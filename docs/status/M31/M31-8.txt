@@ -1,0 +1,1 @@
+A check names a group with the scope host in its table, and check run holds the group's lock on the host from before the check starts until it has ended, waiting up to wait_s for another run's hold, in the directory --group-locks or SWARMOPS_CHECK_GROUP_LOCKS_DIR names, with the lock inherited by the check's processes.
