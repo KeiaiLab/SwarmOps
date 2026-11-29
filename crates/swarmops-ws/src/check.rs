@@ -12,7 +12,8 @@
 //!
 //! [`hold_for_run`] is what `check run`'s workspace form starts from: the workspace under its
 //! lock, settled (not rebasing, not stale) and clean, so that its files are the tree of the
-//! changeset they stand for while its checks run.
+//! changeset they stand for while its checks run. [`edits`] is what `check plan`'s workspace form
+//! starts from: the same settled workspace, read without its lock, and what is edited in it.
 
 use std::time::Duration;
 
@@ -25,7 +26,7 @@ use crate::bootstrap::{self, REPO_CONFIG};
 use crate::lock::WsLock;
 use crate::materialize;
 use crate::run::{self, Run};
-use crate::scan::Want;
+use crate::scan::{self, Want};
 use crate::state::{SWARMWS_DIR, State};
 use crate::status;
 use crate::workspace::{self, Locate, Workspace};
@@ -67,34 +68,7 @@ pub struct Held {
 pub fn hold_for_run(ctx: &Ctx<'_>, at: &Locate) -> Result<Held, OpError> {
     // 1. Under the lock, settled.
     let (ws, lock) = workspace::open_locked(ctx, at)?;
-    if let State::Rebasing { .. } = ws.file.state {
-        return Err(OpError::new(
-            ErrorCode::UnresolvedConflicts,
-            "the workspace is rebasing: finish the rebase before running its checks",
-        )
-        .with_hint("swarmops ws rebase --continue, or swarmops ws rebase --abort"));
-    }
-    status::refuse_stale(ctx.store, &ws.file)?;
-    if ws.file.materialized != ws.file.head {
-        let details = Map::from_iter([
-            ("reason".to_owned(), Value::from("materialized")),
-            (
-                "materialized".to_owned(),
-                Value::from(ws.file.materialized.as_str()),
-            ),
-            ("head".to_owned(), Value::from(ws.file.head.as_str())),
-        ]);
-        return Err(OpError::new(
-            ErrorCode::InvalidArg,
-            "the workspace's files stand for another changeset than its head: nothing to check",
-        )
-        .with_details(details)
-        .with_hint(format!(
-            "an operation on the workspace was cut short: swarmops ws status --ws {} shows \
-             where it stands; finish that operation, then run the checks again",
-            ws.file.name
-        )));
-    }
+    settled(ctx, &ws, "running its checks")?;
 
     // 2. Clean: no edit on disk.
     let changes = status::changes_of(ctx, &ws, &Want::default())?;
@@ -124,6 +98,95 @@ pub fn hold_for_run(ctx: &Ctx<'_>, at: &Locate) -> Result<Held, OpError> {
         changeset: ws.file.materialized,
         tree,
         _lock: lock,
+    })
+}
+
+/// `ws` is settled: not rebasing (`E_UNRESOLVED_CONFLICTS`), its base still on its target's
+/// history (`E_WS_STALE`), and its files standing for its head (`E_INVALID_ARG`,
+/// `details.reason` `materialized`). `doing` names what the caller is about to do, for the
+/// message about a rebase.
+fn settled(ctx: &Ctx<'_>, ws: &Workspace, doing: &str) -> Result<(), OpError> {
+    if let State::Rebasing { .. } = ws.file.state {
+        return Err(OpError::new(
+            ErrorCode::UnresolvedConflicts,
+            format!("the workspace is rebasing: finish the rebase before {doing}"),
+        )
+        .with_hint("swarmops ws rebase --continue, or swarmops ws rebase --abort"));
+    }
+    status::refuse_stale(ctx.store, &ws.file)?;
+    if ws.file.materialized != ws.file.head {
+        let details = Map::from_iter([
+            ("reason".to_owned(), Value::from("materialized")),
+            (
+                "materialized".to_owned(),
+                Value::from(ws.file.materialized.as_str()),
+            ),
+            ("head".to_owned(), Value::from(ws.file.head.as_str())),
+        ]);
+        return Err(OpError::new(
+            ErrorCode::InvalidArg,
+            "the workspace's files stand for another changeset than its head: nothing to check",
+        )
+        .with_details(details)
+        .with_hint(format!(
+            "an operation on the workspace was cut short: swarmops ws status --ws {} shows \
+             where it stands; finish that operation, then run the checks again",
+            ws.file.name
+        )));
+    }
+    Ok(())
+}
+
+/// What a plan of a workspace reads of it: where its chain stands and what is edited on disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Edits {
+    /// Its name.
+    pub name: String,
+    /// Its root directory.
+    pub dir: Utf8PathBuf,
+    /// The ref it lands on.
+    pub target: String,
+    /// The target's changeset its chain starts from.
+    pub base: String,
+    /// The chain's last changeset: what the edits are against.
+    pub head: String,
+    /// The repository paths edited on disk, in path order: at most the limit asked for.
+    pub paths: Vec<String>,
+    /// Whether it is sparse and holds edits off its prefixes, which no path names (a commit of
+    /// it refuses them).
+    pub outside: bool,
+    /// Whether more paths were edited than `paths` lists.
+    pub truncated: bool,
+}
+
+/// The workspace `at` names, read for a plan of its checks: settled as [`hold_for_run`] has it
+/// (not rebasing, not stale, its files standing for its head) and scanned for its edits, at
+/// most `limit` paths of them. It takes no lock and writes nothing: the scan's index is not
+/// kept. A materialisation a crash left is finished on open under the workspace's lock, as every
+/// read of a workspace does, and the scan makes and removes a temporary file in `.swarmws/`.
+pub fn edits(ctx: &Ctx<'_>, at: &Locate, limit: usize) -> Result<Edits, OpError> {
+    // 1. Opened and settled.
+    let ws = Workspace::open(ctx, at.clone())?;
+    settled(ctx, &ws, "planning its checks")?;
+
+    // 2. Scanned, and what the scan learned about its index dropped.
+    let scanned = scan::scan(ctx, &ws, &Want::default())?;
+    let outside = !scanned.outside.is_empty();
+    let mut paths: Vec<String> = (scanned.changes.into_iter())
+        .map(|change| change.path)
+        .collect();
+    let truncated = paths.len() > limit;
+    paths.truncate(limit);
+    Ok(Edits {
+        name: ws.file.name,
+        dir: ws.dir,
+        target: ws.file.target,
+        base: ws.file.base,
+        head: ws.file.head,
+        paths,
+        outside,
+        truncated,
     })
 }
 
