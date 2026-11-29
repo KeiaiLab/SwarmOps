@@ -164,13 +164,16 @@ impl<'a> Gate<'a> {
     /// a marked `main`, `onto` admitted and each changeset it makes signed by the gate's
     /// identity ([`rewrite::relocate`]). A refusal is the repository's error that holds it,
     /// which the sync's errors give back as it is.
+    /// `main` is what `main` names before the sync moves it, the `old` the head it lands onto is
+    /// admitted from.
     pub(crate) fn relocate(
         &self,
+        main: ChangesetId,
         to_land: &[ChangesetId],
         onto: ChangesetId,
         lander: &Signature,
     ) -> Result<Relocated, SyncError> {
-        rewrite::relocate(self, to_land, onto, lander)
+        rewrite::relocate(self, main, to_land, onto, lander)
     }
 
     /// Where in `unpublished` (oldest first) the first changeset stands that the gate did not
@@ -194,7 +197,8 @@ impl<'a> Gate<'a> {
     /// Whether a move of the ref `name` from `old` to `new` that is no land may be made: it
     /// passes with no rule, or with a rule whose `intake` is false; onto a marked ref whose
     /// intake is on it is `signing_required` in this build, which does not judge the commits it
-    /// brings yet.
+    /// brings yet. `old` is the ref's value before the move, so that only the commits the move
+    /// brings above it are judged; `None` only for a creation of the ref.
     pub(crate) fn admit(
         &self,
         name: &str,
@@ -273,6 +277,29 @@ pub(crate) fn signing_required(name: &str, op: &'static str) -> OpError {
     .with_hint(hint);
     error.details.insert("ref".to_owned(), name.into());
     error.details.insert("op".to_owned(), op.into());
+    error
+}
+
+/// `E_POLICY_DENIED` `unsigned_merge`: a sync onto the ref `name`, which the signing file
+/// marks, would make the unpublished merge changeset `merge` again to sign it, and a sync makes
+/// single changes again only.
+pub(crate) fn unsigned_merge(name: &str, merge: ChangesetId) -> OpError {
+    let mut error = refused(
+        ErrorCode::PolicyDenied,
+        "unsigned_merge",
+        format!(
+            "{merge} is an unpublished merge changeset on {name}, which signing.toml marks: a \
+             sync cannot make it again signed"
+        ),
+    )
+    .with_hint(
+        "land the merge's changes again with swarmops land, which signs them, or have the \
+         operator set since in signing.toml to a commit above it",
+    );
+    error.details.insert("ref".to_owned(), name.into());
+    error
+        .details
+        .insert("changeset".to_owned(), merge.to_string().into());
     error
 }
 

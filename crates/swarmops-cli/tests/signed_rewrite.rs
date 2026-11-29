@@ -812,3 +812,73 @@ fn a_native_sync_in_mode_local_signs_what_it_relocates() {
     let verify = run(&["--repo", host.path(), "verify", "--deep"], &env);
     assert_eq!(verify.exit(), 0, "{verify}");
 }
+
+/// A merge changeset made in the store at `store` on `parents`, changing nothing, by [`AGENT`].
+fn merge_of(store: &str, parents: &[&str]) -> String {
+    let repo = LocalRepo::open(Utf8Path::new(store)).expect("open the store");
+    let who = swarmops_core::Signature::new(
+        AGENT.as_bytes().to_vec(),
+        b"agent@test.swarmops.local".to_vec(),
+        1_760_000_100,
+        0,
+        false,
+    )
+    .expect("a signature");
+    let parents = parents.iter().map(|hex| changeset_id(hex)).collect();
+    let req = swarmops_repo::CommitRequest::new(
+        parents,
+        Vec::new(),
+        who.clone(),
+        who,
+        b"merge\n".to_vec(),
+        Vec::new(),
+        true,
+        None,
+    );
+    repo.commit(req).expect("the merge").id.to_string()
+}
+
+/// A git sync onto a marked `main` whose remote did not move refuses to make again a range
+/// that holds a merge (`unsigned_merge`, naming the ref, with a hint that does not say to push
+/// with git): nothing is pushed, `main` and the remote stay, no tool runs. Without the merge,
+/// the same kind of range is made again and pushed: the refusal is the merge's.
+#[test]
+fn a_sync_refuses_to_make_an_unsigned_merge_again() {
+    // 1. An unsigned change and a merge above it on main, unpublished.
+    let s = GitSync::new();
+    s.mark();
+    let base = s.main();
+    let one = s.advanced("one.txt");
+    let side = s.store.commit(AGENT, "side.txt", "s\n", Some(&base));
+    let merge = merge_of(s.store.path(), &[&one, &side]);
+    let set = ["ref", "set", "main", &merge, "--expect", &one];
+    s.store.run_as(AGENT, &set, &[]).ok();
+    let remote = s.remote_head();
+
+    let refused = s.sync(&[]);
+    let envelope = refused.err("E_POLICY_DENIED");
+    assert_eq!(envelope["details"]["reason"], "unsigned_merge", "{refused}");
+    assert_eq!(envelope["details"]["ref"], "main", "{refused}");
+    assert_eq!(
+        envelope["details"]["changeset"],
+        merge.as_str(),
+        "{refused}"
+    );
+    let hint = envelope["hint"].as_str().expect("a hint");
+    assert!(!hint.contains("git"), "{hint}");
+    assert!(hint.contains("since"), "{hint}");
+    assert_eq!(s.main(), merge, "main stays");
+    assert_eq!(s.remote_head(), remote, "nothing pushed");
+    assert!(sign_runs(&s.signer).is_empty(), "no tool ran");
+
+    // 2. A signed land below an unsigned change, and no merge: made again, and pushed.
+    let s = GitSync::new();
+    s.mark();
+    let good = s.landed("good.txt");
+    let unsigned = s.advanced("one.txt");
+    let synced = s.sync(&[]).ok();
+    assert_eq!(synced["status"], "pushed", "{synced}");
+    let cs = s.changeset(&s.main());
+    assert_eq!(cs.parents, [changeset_id(&good)]);
+    assert_eq!(meta(&cs, "synced_from").as_deref(), Some(unsigned.as_str()));
+}

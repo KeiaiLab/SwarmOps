@@ -15,8 +15,8 @@ mutates: true
 identity_required: true
 mcp_tool: "sync"
 envelope_op: "sync"
-exit_codes: [0]
-errors: []
+exit_codes: [0, 5]
+errors: [E_POLICY_DENIED]
 syntax: "swarmops sync [OPTIONS] <REMOTE>\n       swarmops sync <COMMAND>"
 ```
 
@@ -56,7 +56,37 @@ How many times to fetch and land again when the remote or main moved meanwhile: 
 
 ### CLI
 
-No recorded example yet.
+```sh
+GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 HOME=[tmp]/home SWARMOPS_GIT=[git] SWARMOPS_SIGNING_KEY=[key] SWARMOPS_SSH_KEYGEN=[ssh-keygen] swarmops --repo [tmp]/root/acme --as agent/worker-17 sync origin
+```
+
+```json
+{
+  "ok": false,
+  "op": "sync",
+  "api": 1,
+  "error": {
+    "code": "E_POLICY_DENIED",
+    "message": "[merge] is an unpublished merge changeset on main, which signing.toml marks: a sync cannot make it again signed",
+    "retryable": false,
+    "exit": 5,
+    "details": {
+      "changeset": "[merge]",
+      "reason": "unsigned_merge",
+      "ref": "main"
+    },
+    "hint": "land the merge's changes again with swarmops land, which signs them, or have the operator set since in signing.toml to a commit above it"
+  },
+  "meta": {
+    "repo": "[tmp]/root/acme",
+    "elapsed_ms": "[elapsed_ms]",
+    "resolved": {},
+    "auth": "trust"
+  }
+}
+```
+
+Exit code 5. Recorded by the CLI tests. A name in square brackets, such as `[tmp]` or `[c1]`, stands for what differs from run to run: the test's temporary directory, an id, a time.
 
 ### MCP
 
@@ -83,10 +113,11 @@ Envelope `op`: `sync`.
 Exit codes:
 
 - `0`: Success.
+- `5`: An identity or policy requirement refused the operation.
 
 ## Errors
 
-No golden step shows this command failing yet.
+- [`E_POLICY_DENIED`](../errors.md#e_policy_denied) (exit 5): The store's access file grants this identity no such action (`details.reason` `not_granted`, with `identity`, `action` and `ref`), or the file is not valid, so that it grants no one anything (`access_file_invalid`, with the `line`, or `bytes` and `limit` for a file past its size limit), or a fetch wants an object that is no commit a served ref reaches (`not_served`).
 
 Any command that opens a store may also fail with a store error, such as [`E_NOT_A_REPO`](../errors.md#e_not_a_repo), [`E_IO`](../errors.md#e_io) or [`E_STORE_CORRUPT`](../errors.md#e_store_corrupt); a command line the grammar refuses is [`E_INVALID_ARG`](../errors.md#e_invalid_arg) (exit 2).
 

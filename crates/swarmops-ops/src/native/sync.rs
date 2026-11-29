@@ -216,7 +216,7 @@ fn attempt_once(
     // 4. No push asked for: the changes landed onto the upstream's head here.
     if args.mode == SyncMode::Local {
         let relocated = match args.gate {
-            Some(gate) => gate.relocate(&to_land, theirs, args.lander),
+            Some(gate) => gate.relocate(main, &to_land, theirs, args.lander),
             None => engine::relocate(repo, &to_land, theirs, args.lander, None),
         };
         let relocated = relocated.map_err(|e| engine_error(e, args))?;

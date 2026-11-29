@@ -225,5 +225,40 @@ expression: s.transcript()
         "auth": "trust"
       }
     }
+  },
+  {
+    "args": "--repo [tmp]/root/acme --as agent/worker-17 sync origin",
+    "env": {
+      "SWARMOPS_SSH_KEYGEN": "[ssh-keygen]",
+      "SWARMOPS_SIGNING_KEY": "[key]",
+      "SWARMOPS_GIT": "[git]",
+      "HOME": "[tmp]/home",
+      "GIT_CONFIG_NOSYSTEM": "1",
+      "GIT_CONFIG_GLOBAL": "/dev/null"
+    },
+    "exit": 5,
+    "stdout": {
+      "ok": false,
+      "op": "sync",
+      "api": 1,
+      "error": {
+        "code": "E_POLICY_DENIED",
+        "message": "[merge] is an unpublished merge changeset on main, which signing.toml marks: a sync cannot make it again signed",
+        "retryable": false,
+        "exit": 5,
+        "details": {
+          "changeset": "[merge]",
+          "reason": "unsigned_merge",
+          "ref": "main"
+        },
+        "hint": "land the merge's changes again with swarmops land, which signs them, or have the operator set since in signing.toml to a commit above it"
+      },
+      "meta": {
+        "repo": "[tmp]/root/acme",
+        "elapsed_ms": "[elapsed_ms]",
+        "resolved": {},
+        "auth": "trust"
+      }
+    }
   }
 ]

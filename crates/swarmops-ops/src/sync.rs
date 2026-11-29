@@ -55,7 +55,7 @@ use crate::local::{LocalOps, Recording, Resolved};
 use crate::native;
 use crate::phase::{self, Phase, Span};
 use crate::push::mark_published;
-use crate::signing::gate::Gate;
+use crate::signing::gate::{self, Gate};
 
 /// The store ref a sync lands onto the remote's head and publishes.
 const MAIN: &str = "main";
@@ -465,7 +465,7 @@ impl Syncing<'_, '_> {
         let landed = if plan.base == theirs {
             self.kept(&gate, &plan, main)?
         } else {
-            self.land(&gate, &plan, theirs)?
+            self.land(&gate, &plan, (main, theirs))?
         };
         if landed.head != main && !self.move_main(Some(main), landed.head)? {
             return Ok(Step::MainMoved);
@@ -591,8 +591,12 @@ impl Syncing<'_, '_> {
             n => plan.unpublished[n - 1],
         };
         let span = Span::start(Phase::SyncRelocate);
-        let relocated = (gate.relocate(&plan.unpublished[first..], onto, &self.lander))
-            .map_err(|e| self.engine(e))?;
+        let relocated = gate.relocate(main, &plan.unpublished[first..], onto, &self.lander);
+        let relocated = relocated.map_err(|e| match e {
+            // A merge cannot be made again: refused as signing refuses, not with git's way out.
+            SyncError::MergeChangeset(merge) => gate::unsigned_merge(MAIN, merge),
+            e => self.engine(e),
+        })?;
         span.end(relocated.landed.len());
         published.truncate(first);
         published.extend(relocated.landed);
@@ -606,12 +610,13 @@ impl Syncing<'_, '_> {
         })
     }
 
-    /// Drops the changes of `plan` the remote at `theirs` holds, and lands the rest onto it.
+    /// Drops the changes of `plan` the remote at `theirs` holds, and lands the rest onto it;
+    /// `main` is what `main` names now.
     fn land(
         &self,
         gate: &Gate<'_>,
         plan: &engine::SyncPlan,
-        theirs: ChangesetId,
+        (main, theirs): (ChangesetId, ChangesetId),
     ) -> Result<Landed, OpError> {
         let repo = &self.rec.ops.repo;
 
@@ -625,7 +630,7 @@ impl Syncing<'_, '_> {
 
         // 2. The rest, landed in order; a change that merges as none is dropped too.
         let span = Span::start(Phase::SyncRelocate);
-        let relocated = (gate.relocate(&recognised.to_land, theirs, &self.lander))
+        let relocated = (gate.relocate(main, &recognised.to_land, theirs, &self.lander))
             .map_err(|e| self.engine(e))?;
         span.end(relocated.landed.len());
         dropped.extend((relocated.no_ops.iter()).map(|&id| held(id, DropReason::NoOp)));

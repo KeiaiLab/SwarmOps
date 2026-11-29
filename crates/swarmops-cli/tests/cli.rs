@@ -6840,5 +6840,130 @@ fn signed_refusals_golden() {
         "only the failed sign ran"
     );
 
+    // 5. unsigned_merge (M42-4), in a step of its own.
+    let marked = file("lander");
+    unsigned_merge_step(&mut s, &store, (&base, &head), env, &marked);
+
     insta::assert_json_snapshot!(s.transcript());
+}
+
+/// The git `server` runs, as an absolute path.
+fn absolute_git(server: &swarmops_testkit::remote::GitServer) -> String {
+    let program = server.git_program().to_path_buf();
+    let program = if program.is_absolute() {
+        program
+    } else {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        (std::env::split_paths(&path).map(|dir| dir.join(&program)))
+            .find(|candidate| candidate.is_file())
+            .expect("git on PATH")
+    };
+    program.to_str().expect("a UTF-8 path").to_owned()
+}
+
+/// Step 5 of [`signed_refusals_golden`]: `unsigned_merge`. The store `store` holds `base` on
+/// `main` and `head` above it, its commands run with `env`; `marked` is the signing file that
+/// lists the lander and marks `main`.
+fn unsigned_merge_step(
+    s: &mut Session,
+    store: &str,
+    (base, head): (&str, &str),
+    env: [(&str, &str); 2],
+    marked: &str,
+) {
+    let (base, head) = (base.to_owned(), head.to_owned());
+    let store = store.to_owned();
+    let signing = format!("{store}/signing.toml");
+    // unsigned_merge (M42-4): a sync onto a marked main whose remote did not move, an
+    //    unsigned merge among what it would make again. Set up unrecorded.
+    let git_server = swarmops_testkit::remote::GitServer::new();
+    git_server.create("repo");
+    let http = git_server.http(swarmops_testkit::remote::HttpAuth::Anonymous);
+    let remote = http.url("repo");
+    let git_program = absolute_git(&git_server);
+    s.name(&git_program, "git");
+    let home = format!("{}/home", s.tmp());
+    fs::create_dir_all(&home).expect("make HOME");
+    let genv = [
+        env[0],
+        env[1],
+        ("SWARMOPS_GIT", git_program.as_str()),
+        ("HOME", home.as_str()),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+    ];
+    let quiet = |args: &[&str]| {
+        let out = Session::run_raw(&genv, args, None);
+        assert_eq!(out.exit, 0, "{args:?}: {}", out.stdout);
+        out.stdout
+    };
+    fs::remove_file(&signing).expect("remove signing.toml");
+    let add = [
+        "--repo", &store, "remote", "add", "origin", &remote, "--branch", "main",
+    ];
+    quiet(&add);
+    quiet(&["--repo", &store, "--as", AGENT, "sync", "origin"]);
+    let changes = s.file(
+        "one.json",
+        r#"[{"path":"one.txt","op":"put","content":{"inline":"1\n"}}]"#,
+    );
+    let made = |parent: &str| {
+        let line = [
+            "--repo",
+            &store,
+            "--as",
+            AGENT,
+            "commit",
+            "-m",
+            "one",
+            "--changes",
+            &changes,
+            "--parent",
+            parent,
+        ];
+        let out: Value = serde_json::from_str(&quiet(&line)).expect("an envelope");
+        out["result"]["changeset"]
+            .as_str()
+            .expect("a changeset")
+            .to_owned()
+    };
+    let (one, side) = (made(&base), made(&head));
+    let changeset_of = |hex: &str| {
+        let id = swarmops_core::ObjectId::from_hex(hex).expect("a changeset id");
+        swarmops_core::ChangesetId::new(id)
+    };
+    let merge = {
+        let repo = swarmops_repo::LocalRepo::open(camino::Utf8Path::new(&store)).expect("open");
+        let who = swarmops_core::Signature::new(
+            AGENT.as_bytes().to_vec(),
+            b"agent@test.swarmops.local".to_vec(),
+            1_760_000_100,
+            0,
+            false,
+        )
+        .expect("a signature");
+        let parents = vec![changeset_of(&one), changeset_of(&side)];
+        let req = swarmops_repo::CommitRequest::new(
+            parents,
+            Vec::new(),
+            who.clone(),
+            who,
+            b"merge\n".to_vec(),
+            Vec::new(),
+            true,
+            None,
+        );
+        repo.commit(req).expect("the merge").id.to_string()
+    };
+    s.name(&merge, "merge");
+    s.name(&one, "one");
+    let unmarked = marked.replace("land = \"lander\"\n", "land = \"lander\"\nintake = false\n");
+    fs::write(&signing, unmarked).expect("write signing.toml");
+    quiet(&[
+        "--repo", &store, "--as", AGENT, "ref", "set", "main", &merge, "--expect", &base,
+    ]);
+    let sync = ["--repo", &store, "--as", AGENT, "sync", "origin"];
+    let refused = s.run_env(&genv, &sync);
+    assert_eq!(refused["error"]["details"]["reason"], "unsigned_merge");
+    drop(http);
 }

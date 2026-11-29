@@ -27,14 +27,16 @@ use super::verify;
 /// The name of the ref a sync moves.
 const MAIN: &str = "main";
 
-/// A sync's relocation of `to_land` onto `onto`, landed by `lander`, through `gate`: with no
-/// rule for `main`, the relocation as it is without signing. With one, `onto` is admitted as a
-/// move of `main` would be ([`Gate::admit`]), then each changeset the relocation makes is sealed
+/// A sync's relocation of `to_land` onto `onto`, landed by `lander`, through `gate`, `main`
+/// naming `main` before the sync moves it: with no rule for `main`, the relocation as it is
+/// without signing. With one, `onto` is admitted as a move of `main` from `main` would be
+/// ([`Gate::admit`]), then each changeset the relocation makes is sealed
 /// as the gate's identity ([`Gate::seal_fn`]), outside the writer lock. A refusal is the
 /// repository's error that holds it ([`RepoError::SealRefused`]), which the sync's errors give
 /// back as it is.
 pub(crate) fn relocate(
     gate: &Gate<'_>,
+    main: ChangesetId,
     to_land: &[ChangesetId],
     onto: ChangesetId,
     lander: &Signature,
@@ -44,7 +46,7 @@ pub(crate) fn relocate(
     if gate.rule(MAIN).map_err(refused)?.is_none() {
         return engine::relocate(repo, to_land, onto, lander, None);
     }
-    gate.admit(MAIN, None, onto).map_err(refused)?;
+    gate.admit(MAIN, Some(main), onto).map_err(refused)?;
     let mut seal = gate.seal_fn(MAIN).map_err(refused)?;
     engine::relocate(repo, to_land, onto, lander, seal.as_deref_mut())
 }
