@@ -23,13 +23,13 @@ use swarmops_api::{
     RebaseResp, RebaseStatus, RefDeleteReq, RefListReq, RefListResp, RefMoveOut, RefOut, RefSetReq,
     RefSetResp, RemoteAddReq, RemoteHead, RemoteInfo, RemoteList, RemoteListReq, RemoteRemoveReq,
     RemoteRemoveResp, RepoInfo, ResolutionInput, ResolutionsInput, ResolveRevReq, ResolvedRev,
-    RevKind, ServeRecord, ServeService, ShowReq, SignatureOut, Signatures, SyncReq, SyncResp,
-    SyncStatus, SyncStatusKind, SyncStatusReq, TreeEntryOut, TreeListing, UndoReq, UndoResp,
-    VerifyFinding, VerifyReport, VerifyReq, WsChange, WsChangeKind, WsCheckInput, WsCommitReq,
-    WsCommitResp, WsCreateReq, WsDeleteReq, WsDeleteResp, WsDiffReq, WsDiscardReq, WsDiscardResp,
-    WsInfo, WsInfoReq, WsLandReq, WsLandResp, WsList, WsListReq, WsMaterializeReq,
-    WsMaterializeResp, WsRebaseReq, WsRebaseResp, WsRebasing, WsResolveReq, WsResolveResp, WsState,
-    WsStatus, WsStatusReq,
+    RevKind, ServeRecord, ServeService, ShowReq, SignatureFormat, SignatureOut, SignatureReport,
+    SignatureStatus, Signatures, SyncReq, SyncResp, SyncStatus, SyncStatusKind, SyncStatusReq,
+    TreeEntryOut, TreeListing, UndoReq, UndoResp, VerifyFinding, VerifyReport, VerifyReq, WsChange,
+    WsChangeKind, WsCheckInput, WsCommitReq, WsCommitResp, WsCreateReq, WsDeleteReq, WsDeleteResp,
+    WsDiffReq, WsDiscardReq, WsDiscardResp, WsInfo, WsInfoReq, WsLandReq, WsLandResp, WsList,
+    WsListReq, WsMaterializeReq, WsMaterializeResp, WsRebaseReq, WsRebaseResp, WsRebasing,
+    WsResolveReq, WsResolveResp, WsState, WsStatus, WsStatusReq,
 };
 use swarmops_api::{
     CheckFindingLevel, CheckFindingOut, CheckListReq, CheckListResp, CheckLogLineOut, CheckLogReq,
@@ -56,6 +56,11 @@ fn reads_back<T: Serialize + DeserializeOwned + JsonSchema + PartialEq + Debug>(
     fields.retain(|name, _| required.contains(&name.as_str()));
     let read: T = serde_json::from_value(Value::Object(fields)).unwrap();
     assert_eq!(&read, built);
+}
+
+/// The `T` that `value` reads as.
+fn whole<T: DeserializeOwned>(value: &Value) -> T {
+    serde_json::from_value(value.clone()).unwrap()
 }
 
 /// `T::default()` is what an empty JSON object reads.
@@ -260,6 +265,7 @@ fn every_item_new_fills_the_serde_defaults() {
     reads_back(&RefMoveOut::new("x", "x", 7));
     reads_back(&RefOut::new("x", "x", 7));
     reads_back(&SignatureOut::new("x", "x", 7, 7));
+    reads_back(&SignatureReport::new(SignatureStatus::Good));
     reads_back(&TreeEntryOut::new("x", EntryKindOut::File, "x"));
 }
 
@@ -345,6 +351,75 @@ fn every_shared_new_fills_the_serde_defaults() {
         Vec::new(),
         true,
     ));
+}
+
+/// The `signed` flag of `show` and `log` and the `signed` field of their answers read back as
+/// written; a request without the flag and an answer without the field write neither.
+#[test]
+fn the_signed_fields_read_back() {
+    let mut report = SignatureReport::new(SignatureStatus::UnknownKey);
+    report.format = Some(SignatureFormat::Ssh);
+    report.key = Some("ssh-ed25519 AAAA".to_owned());
+    // 1. The answers.
+    let mut summary = ChangesetSummary::new("x", Vec::new(), "x", 7, "x");
+    assert!(
+        serde_json::to_value(&summary)
+            .unwrap()
+            .get("signed")
+            .is_none()
+    );
+    summary.signed = Some(report.clone());
+    let written = serde_json::to_value(&summary).unwrap();
+    assert_eq!(
+        written["signed"],
+        serde_json::json!({"status": "unknown_key", "format": "ssh", "key": "ssh-ed25519 AAAA"})
+    );
+    assert_eq!(whole::<ChangesetSummary>(&written), summary);
+    let none = SignatureReport::new(SignatureStatus::None);
+    assert_eq!(
+        serde_json::to_value(&none).unwrap(),
+        serde_json::json!({"status": "none"})
+    );
+    let signatures = Signatures::new(
+        SignatureOut::new("x", "x", 7, 7),
+        SignatureOut::new("x", "x", 7, 7),
+    );
+    let mut detail = ChangesetDetail::new(
+        "x",
+        7,
+        Vec::new(),
+        "x",
+        Attribution::new("x"),
+        7,
+        "x",
+        Vec::new(),
+        7,
+        true,
+        BTreeMap::new(),
+        signatures,
+    );
+    assert!(
+        serde_json::to_value(&detail)
+            .unwrap()
+            .get("signed")
+            .is_none()
+    );
+    detail.signed = Some(report);
+    let written = serde_json::to_value(&detail).unwrap();
+    assert_eq!(whole::<ChangesetDetail>(&written), detail);
+
+    // 2. The requests.
+    let mut show = ShowReq::new("main");
+    assert!(serde_json::to_value(&show).unwrap().get("signed").is_none());
+    show.signed = true;
+    let written = serde_json::to_value(&show).unwrap();
+    assert_eq!(written["signed"], true);
+    assert_eq!(whole::<ShowReq>(&written), show);
+    let mut log = LogReq::default();
+    assert!(serde_json::to_value(&log).unwrap().get("signed").is_none());
+    log.signed = true;
+    let written = serde_json::to_value(&log).unwrap();
+    assert_eq!(whole::<LogReq>(&written), log);
 }
 
 /// The requests with no required field.

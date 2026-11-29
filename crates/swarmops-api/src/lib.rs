@@ -48,9 +48,9 @@ pub use ops::{
     LogPage, LogReq, LossyClass, LossyCommitOut, MAX_LAND_ATTEMPTS, MAX_TREE_DEPTH, ModeInput,
     OpChangesetOut, OpLogPage, OpLogReq, OperationKind, OperationOut, PathHistoryEntry,
     PathHistoryPage, PathHistoryReq, ReadFileReq, ReadTreeReq, RefDeleteReq, RefListReq,
-    RefListResp, RefMoveOut, RefOut, RefSetReq, RefSetResp, RepoInfo, ShowReq, SignatureOut,
-    Signatures, StoreOps, TreeEntryOut, TreeListing, UndoReq, UndoResp, VerifyFinding,
-    VerifyReport, VerifyReq,
+    RefListResp, RefMoveOut, RefOut, RefSetReq, RefSetResp, RepoInfo, ShowReq, SignatureFormat,
+    SignatureOut, SignatureReport, SignatureStatus, Signatures, StoreOps, TreeEntryOut,
+    TreeListing, UndoReq, UndoResp, VerifyFinding, VerifyReport, VerifyReq,
 };
 pub use ops::{AncestryReq, AncestryResp, DEFAULT_ANCESTRY_LIMIT, MAX_ANCESTRY_LIMIT};
 pub use ops::{

@@ -2,7 +2,7 @@
 
 # Schema types
 
-The 243 request, response and value types of the API, as `swarmops schema` prints their JSON Schemas (2020-12); `swarmops schema <TYPE>` prints one. The command line, the MCP tools and the store exchange exactly this JSON.
+The 246 request, response and value types of the API, as `swarmops schema` prints their JSON Schemas (2020-12); `swarmops schema <TYPE>` prints one. The command line, the MCP tools and the store exchange exactly this JSON.
 
 ## Index
 
@@ -196,7 +196,10 @@ The 243 request, response and value types of the API, as `swarmops schema` print
 | [`ServeService`](#serveservice) | enumeration | What a served request asked for. |
 | [`ShowReq`](#showreq) | object | `show`: one changeset in full. |
 | [`Side`](#side) | enumeration | One side of a land's merge. |
+| [`SignatureFormat`](#signatureformat) | enumeration | How a signature is made and named. |
 | [`SignatureOut`](#signatureout) | object | A git signature: who, and when. |
+| [`SignatureReport`](#signaturereport) | object | A changeset's signature as `show --signed` and `log --signed` report it. |
+| [`SignatureStatus`](#signaturestatus) | enumeration | What checking a changeset's signature found. |
 | [`Signatures`](#signatures) | object | A changeset's git signatures: git-fidelity data for import and export. |
 | [`SnapshotWrite`](#snapshotwrite) | enumeration | What a `ws_snapshot` wrote. |
 | [`StatusAfter`](#statusafter) | enumeration | Whether a workspace mutation's response carries the workspace's status after it. |
@@ -523,6 +526,7 @@ Kind: object. `swarmops schema ChangesetDetail` prints its JSON Schema.
 | `root` | `string` | yes | The root tree's id. |
 | `seq` | `integer` (uint64) | yes | Its position in the store's changeset index, in commit order. |
 | `signatures` | [`Signatures`](#signatures) | yes | The git author and committer signatures, kept for git fidelity. |
+| `signed` | [`SignatureReport`](#signaturereport) or `null` | no | The changeset's `gpgsig` signature as checked against the signing file: given for a request with `signed` only, and then for every changeset, `none` included. |
 | `squashed_from` | array of `string` | no | The changesets a land squashed into it, oldest first: the landed head's first-parent chain after the land's base, ending at that head (its `squashed_from` metadata). Omitted for a changeset no land made. |
 
 ## ChangesetSummary
@@ -537,6 +541,7 @@ Kind: object. `swarmops schema ChangesetSummary` prints its JSON Schema.
 | `created_at` | `integer` (uint64) | yes | When it was recorded: the committer signature's time, in Unix milliseconds. |
 | `id` | `string` | yes | The changeset's id. |
 | `parents` | array of `string` | yes | The parents' ids, mainline parent first. |
+| `signed` | [`SignatureReport`](#signaturereport) or `null` | no | The changeset's signature as checked against the signing file: given by `log` for a request with `signed` only, and then for every entry, `none` included. |
 | `title` | `string` | yes | The message's first line. |
 
 ## CheckFindingLevel
@@ -1821,6 +1826,7 @@ Kind: object. `swarmops schema LogReq` prints its JSON Schema.
 | `limit` | `integer` (uint) | no | The most entries to return: at least 1 (0 is `E_INVALID_ARG`). Default: `50`. At least 1. |
 | `paths` | array of `string` | no | Only the changesets that change one of these paths: a file (its content or kind, or whether it is there), or a directory and anything below it; one trailing `/` is taken. Omitted or empty for every changeset. |
 | `rev` | [`Rev`](#rev) or `null` | no | Where to start; `main` when omitted. |
+| `signed` | `boolean` | no | Also check each entry's signature against the signing file, with the user's `ssh-keygen`, and give the result as the entry's `signed`. Without it the entries have no `signed` and no program runs. |
 
 ## LossyClass
 
@@ -2855,6 +2861,7 @@ Kind: object. `swarmops schema ShowReq` prints its JSON Schema.
 | --- | --- | --- | --- |
 | `max_changes` | `integer` (uint) | no | The most entries of `changes` to return: at least 1 (0 is `E_INVALID_ARG`). Default: `400`. At least 1. |
 | `rev` | [`Rev`](#rev) | yes | The changeset to show. |
+| `signed` | `boolean` | no | Also check the changeset's signature against the signing file, with the user's `ssh-keygen`, and give the result as `signed`. Without it the answer has no `signed` and no program runs. |
 
 ## Side
 
@@ -2866,6 +2873,18 @@ Kind: enumeration. `swarmops schema Side` prints its JSON Schema.
 | --- | --- |
 | `"ours"` | The change: its head. |
 | `"theirs"` | The target: its head when the land merges. |
+
+## SignatureFormat
+
+How a signature is made and named.
+
+Kind: enumeration. `swarmops schema SignatureFormat` prints its JSON Schema.
+
+| Value | Description |
+| --- | --- |
+| `"ssh"` | OpenSSH, checked with `ssh-keygen`. |
+| `"openpgp"` | OpenPGP: this build runs no `gpg`, so it does not check one. |
+| `"x509"` | X.509 (S/MIME): not checked. |
 
 ## SignatureOut
 
@@ -2879,6 +2898,32 @@ Kind: object. `swarmops schema SignatureOut` prints its JSON Schema.
 | `name` | `string` | yes | The name; the agent name for a native changeset. |
 | `offset_secs` | `integer` (int32) | yes | The UTC offset in seconds. |
 | `secs` | `integer` (int64) | yes | Unix time in seconds. |
+
+## SignatureReport
+
+A changeset's signature as `show --signed` and `log --signed` report it.
+
+Kind: object. `swarmops schema SignatureReport` prints its JSON Schema.
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `format` | [`SignatureFormat`](#signatureformat) or `null` | no | The signature's format. Omitted for `none`, and for a header whose value is no signature. |
+| `key` | `string` or `null` | no | The key the signature names, `<type> <base64>`, when the signature names one this build reads: an ssh key. Omitted otherwise. |
+| `signer` | `string` or `null` | no | The `who` of the signing file's table that holds the key, as written (`claude/*`), or `store` for the store's own key. Omitted when the key is in no table, and for `none`. |
+| `status` | [`SignatureStatus`](#signaturestatus) | yes | What checking it found. |
+
+## SignatureStatus
+
+What checking a changeset's signature found.
+
+Kind: enumeration. `swarmops schema SignatureStatus` prints its JSON Schema.
+
+| Value | Description |
+| --- | --- |
+| `"good"` | The tool accepts the signature for a key the signing file lists. |
+| `"bad"` | The key is listed and the signature does not cover the bytes the changeset exports to, or the header's value is no signature. An import that exports to a new commit is `bad`. |
+| `"unknown_key"` | The signature's key is in no table of the signing file (or there is no file), or the signature is of a format this build does not check. |
+| `"none"` | The changeset has no `gpgsig` header. |
 
 ## Signatures
 

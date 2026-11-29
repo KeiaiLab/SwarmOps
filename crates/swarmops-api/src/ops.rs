@@ -835,6 +835,11 @@ pub struct ShowReq {
     #[serde(default = "default_max_changes")]
     #[schemars(range(min = 1))]
     pub max_changes: usize,
+    /// Also check the changeset's signature against the signing file, with the user's
+    /// `ssh-keygen`, and give the result as `signed`. Without it the answer has no `signed` and
+    /// no program runs.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub signed: bool,
 }
 
 impl ShowReq {
@@ -843,6 +848,7 @@ impl ShowReq {
         Self {
             rev: rev.into(),
             max_changes: default_max_changes(),
+            signed: false,
         }
     }
 }
@@ -898,6 +904,10 @@ pub struct ChangesetDetail {
     pub metadata: BTreeMap<String, String>,
     /// The git author and committer signatures, kept for git fidelity.
     pub signatures: Signatures,
+    /// The changeset's `gpgsig` signature as checked against the signing file: given for a
+    /// request with `signed` only, and then for every changeset, `none` included.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signed: Option<SignatureReport>,
 }
 
 impl ChangesetDetail {
@@ -936,6 +946,91 @@ impl ChangesetDetail {
             changes_truncated,
             metadata,
             signatures,
+            signed: None,
+        }
+    }
+}
+
+/// How a signature is made and named.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum SignatureFormat {
+    /// OpenSSH, checked with `ssh-keygen`.
+    Ssh,
+    /// OpenPGP: this build runs no `gpg`, so it does not check one.
+    Openpgp,
+    /// X.509 (S/MIME): not checked.
+    X509,
+}
+
+impl SignatureFormat {
+    /// The format's name, as the wire spells it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SignatureFormat::Ssh => "ssh",
+            SignatureFormat::Openpgp => "openpgp",
+            SignatureFormat::X509 => "x509",
+        }
+    }
+}
+
+/// What checking a changeset's signature found.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum SignatureStatus {
+    /// The tool accepts the signature for a key the signing file lists.
+    Good,
+    /// The key is listed and the signature does not cover the bytes the changeset exports to, or
+    /// the header's value is no signature. An import that exports to a new commit is `bad`.
+    Bad,
+    /// The signature's key is in no table of the signing file (or there is no file), or the
+    /// signature is of a format this build does not check.
+    UnknownKey,
+    /// The changeset has no `gpgsig` header.
+    None,
+}
+
+impl SignatureStatus {
+    /// The status's name, as the wire spells it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SignatureStatus::Good => "good",
+            SignatureStatus::Bad => "bad",
+            SignatureStatus::UnknownKey => "unknown_key",
+            SignatureStatus::None => "none",
+        }
+    }
+}
+
+/// A changeset's signature as `show --signed` and `log --signed` report it.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SignatureReport {
+    /// What checking it found.
+    pub status: SignatureStatus,
+    /// The signature's format. Omitted for `none`, and for a header whose value is no signature.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format: Option<SignatureFormat>,
+    /// The `who` of the signing file's table that holds the key, as written (`claude/*`), or
+    /// `store` for the store's own key. Omitted when the key is in no table, and for `none`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signer: Option<String>,
+    /// The key the signature names, `<type> <base64>`, when the signature names one this build
+    /// reads: an ssh key. Omitted otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+}
+
+impl SignatureReport {
+    /// A report of `status`, with no format, signer or key.
+    pub fn new(status: SignatureStatus) -> Self {
+        Self {
+            status,
+            format: None,
+            signer: None,
+            key: None,
         }
     }
 }
@@ -1063,6 +1158,11 @@ pub struct LogReq {
     /// Omitted or empty for every changeset.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub paths: Vec<String>,
+    /// Also check each entry's signature against the signing file, with the user's
+    /// `ssh-keygen`, and give the result as the entry's `signed`. Without it the entries have no
+    /// `signed` and no program runs.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub signed: bool,
 }
 
 impl Default for LogReq {
@@ -1073,6 +1173,7 @@ impl Default for LogReq {
             limit: default_log_limit(),
             cursor: None,
             paths: Vec::new(),
+            signed: false,
         }
     }
 }
@@ -1116,10 +1217,14 @@ pub struct ChangesetSummary {
     pub created_at: u64,
     /// The message's first line.
     pub title: String,
+    /// The changeset's signature as checked against the signing file: given by `log` for a
+    /// request with `signed` only, and then for every entry, `none` included.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signed: Option<SignatureReport>,
 }
 
 impl ChangesetSummary {
-    /// Takes every field.
+    /// Takes the required fields; the others get their serde defaults.
     pub fn new(
         id: impl Into<String>,
         parents: Vec<String>,
@@ -1133,6 +1238,7 @@ impl ChangesetSummary {
             author_agent: author_agent.into(),
             created_at,
             title: title.into(),
+            signed: None,
         }
     }
 }

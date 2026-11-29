@@ -25,6 +25,7 @@ pub fn schema_for_all() -> serde_json::Value {
     let mut all = store_schemas();
     let groups = [
         ancestry_schemas(),
+        signature_schemas(),
         ref_log_schemas(),
         revert_schemas(),
         land_check_schemas(),
@@ -173,6 +174,11 @@ fn store_schemas() -> serde_json::Value {
 /// `ChangesetSummary`.
 fn ancestry_schemas() -> serde_json::Value {
     schemas![AncestryReq, AncestryResp]
+}
+
+/// The schemas of the types `show --signed` and `log --signed` report a signature with (M42-5).
+fn signature_schemas() -> serde_json::Value {
+    schemas![SignatureReport, SignatureStatus, SignatureFormat]
 }
 
 /// The schemas of ref log's types (the M18 design §3.2).

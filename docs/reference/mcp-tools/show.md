@@ -25,6 +25,7 @@ max_result_chars: null
 | --- | --- | --- | --- | --- |
 | `max_changes` | integer | no | `400` | The most entries of `changes` to return: at least 1 (0 is `E_INVALID_ARG`). |
 | `rev` | string | yes |  | The changeset to show. A revision as the caller wrote it, for the store to resolve: a ref name (`main`, `release/1.2`), a full 64-hex changeset id or a unique prefix of at least 12 hex digits, or a ref's earlier value: `<ref>@{N}` the value it held N moves before its current one (`@{0}` is the current value), `<ref>@{at=<unix seconds>}` the value set by its newest move recorded at or before that instant (the writer's clock, moves read in journal order); optionally followed by `~N` for the N-th first-parent ancestor. |
+| `signed` | boolean | no |  | Also check the changeset's signature against the signing file, with the user's `ssh-keygen`, and give the result as `signed`. Without it the answer has no `signed` and no program runs. |
 
 ### JSON Schema
 
@@ -45,6 +46,10 @@ As `tools/list` gives it: each `$ref` replaced by its definition, so that it sta
     "rev": {
       "description": "The changeset to show. A revision as the caller wrote it, for the store to resolve: a ref name (`main`,\n`release/1.2`), a full 64-hex changeset id or a unique prefix of at least 12 hex digits, or a\nref's earlier value: `<ref>@{N}` the value it held N moves before its current one (`@{0}`\nis the current value), `<ref>@{at=<unix seconds>}` the value set by its newest move\nrecorded at or before that instant (the writer's clock, moves read in journal order);\noptionally followed by `~N` for the N-th first-parent ancestor.",
       "type": "string"
+    },
+    "signed": {
+      "description": "Also check the changeset's signature against the signing file, with the user's\n`ssh-keygen`, and give the result as `signed`. Without it the answer has no `signed` and\nno program runs.",
+      "type": "boolean"
     }
   },
   "required": [
@@ -176,6 +181,7 @@ The server ran as `swarmops mcp --repo [tmp]/store --as agent/worker-17`, after 
 Pass `max_changes` of 100 or less: a changeset's change list can be long, and a result holds the
 envelope twice.
 The result gives the changeset's parents, author, message, changes and signatures.
+Pass `signed` to have the changeset's signature checked against the signing file as well: the result then has `signed`.
 
 ## Return information
 

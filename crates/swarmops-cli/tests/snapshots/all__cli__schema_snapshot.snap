@@ -106,6 +106,17 @@ expression: s.redact(&all)
               },
               "type": "array"
             },
+            "signed": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SignatureReport"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The changeset's signature as checked against the signing file: given by `log` for a\nrequest with `signed` only, and then for every entry, `none` included."
+            },
             "title": {
               "description": "The message's first line.",
               "type": "string"
@@ -119,6 +130,89 @@ expression: s.redact(&all)
             "title"
           ],
           "type": "object"
+        },
+        "SignatureFormat": {
+          "description": "How a signature is made and named.",
+          "oneOf": [
+            {
+              "const": "ssh",
+              "description": "OpenSSH, checked with `ssh-keygen`.",
+              "type": "string"
+            },
+            {
+              "const": "openpgp",
+              "description": "OpenPGP: this build runs no `gpg`, so it does not check one.",
+              "type": "string"
+            },
+            {
+              "const": "x509",
+              "description": "X.509 (S/MIME): not checked.",
+              "type": "string"
+            }
+          ]
+        },
+        "SignatureReport": {
+          "description": "A changeset's signature as `show --signed` and `log --signed` report it.",
+          "properties": {
+            "format": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SignatureFormat"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The signature's format. Omitted for `none`, and for a header whose value is no signature."
+            },
+            "key": {
+              "description": "The key the signature names, `<type> <base64>`, when the signature names one this build\nreads: an ssh key. Omitted otherwise.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "signer": {
+              "description": "The `who` of the signing file's table that holds the key, as written (`claude/*`), or\n`store` for the store's own key. Omitted when the key is in no table, and for `none`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "status": {
+              "$ref": "#/$defs/SignatureStatus",
+              "description": "What checking it found."
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "type": "object"
+        },
+        "SignatureStatus": {
+          "description": "What checking a changeset's signature found.",
+          "oneOf": [
+            {
+              "const": "good",
+              "description": "The tool accepts the signature for a key the signing file lists.",
+              "type": "string"
+            },
+            {
+              "const": "bad",
+              "description": "The key is listed and the signature does not cover the bytes the changeset exports to, or\nthe header's value is no signature. An import that exports to a new commit is `bad`.",
+              "type": "string"
+            },
+            {
+              "const": "unknown_key",
+              "description": "The signature's key is in no table of the signing file (or there is no file), or the\nsignature is of a format this build does not check.",
+              "type": "string"
+            },
+            {
+              "const": "none",
+              "description": "The changeset has no `gpgsig` header.",
+              "type": "string"
+            }
+          ]
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1088,6 +1182,26 @@ expression: s.redact(&all)
             }
           ]
         },
+        "SignatureFormat": {
+          "description": "How a signature is made and named.",
+          "oneOf": [
+            {
+              "const": "ssh",
+              "description": "OpenSSH, checked with `ssh-keygen`.",
+              "type": "string"
+            },
+            {
+              "const": "openpgp",
+              "description": "OpenPGP: this build runs no `gpg`, so it does not check one.",
+              "type": "string"
+            },
+            {
+              "const": "x509",
+              "description": "X.509 (S/MIME): not checked.",
+              "type": "string"
+            }
+          ]
+        },
         "SignatureOut": {
           "description": "A git signature: who, and when.",
           "properties": {
@@ -1117,6 +1231,69 @@ expression: s.redact(&all)
             "offset_secs"
           ],
           "type": "object"
+        },
+        "SignatureReport": {
+          "description": "A changeset's signature as `show --signed` and `log --signed` report it.",
+          "properties": {
+            "format": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SignatureFormat"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The signature's format. Omitted for `none`, and for a header whose value is no signature."
+            },
+            "key": {
+              "description": "The key the signature names, `<type> <base64>`, when the signature names one this build\nreads: an ssh key. Omitted otherwise.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "signer": {
+              "description": "The `who` of the signing file's table that holds the key, as written (`claude/*`), or\n`store` for the store's own key. Omitted when the key is in no table, and for `none`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "status": {
+              "$ref": "#/$defs/SignatureStatus",
+              "description": "What checking it found."
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "type": "object"
+        },
+        "SignatureStatus": {
+          "description": "What checking a changeset's signature found.",
+          "oneOf": [
+            {
+              "const": "good",
+              "description": "The tool accepts the signature for a key the signing file lists.",
+              "type": "string"
+            },
+            {
+              "const": "bad",
+              "description": "The key is listed and the signature does not cover the bytes the changeset exports to, or\nthe header's value is no signature. An import that exports to a new commit is `bad`.",
+              "type": "string"
+            },
+            {
+              "const": "unknown_key",
+              "description": "The signature's key is in no table of the signing file (or there is no file), or the\nsignature is of a format this build does not check.",
+              "type": "string"
+            },
+            {
+              "const": "none",
+              "description": "The changeset has no `gpgsig` header.",
+              "type": "string"
+            }
+          ]
         },
         "Signatures": {
           "description": "A changeset's git signatures: git-fidelity data for import and export.",
@@ -1235,6 +1412,17 @@ expression: s.redact(&all)
           "$ref": "#/$defs/Signatures",
           "description": "The git author and committer signatures, kept for git fidelity."
         },
+        "signed": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SignatureReport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The changeset's `gpgsig` signature as checked against the signing file: given for a\nrequest with `signed` only, and then for every changeset, `none` included."
+        },
         "squashed_from": {
           "description": "The changesets a land squashed into it, oldest first: the landed head's first-parent chain\nafter the land's base, ending at that head (its `squashed_from` metadata). Omitted for a\nchangeset no land made.",
           "items": {
@@ -1261,6 +1449,91 @@ expression: s.redact(&all)
       "type": "object"
     },
     "ChangesetSummary": {
+      "$defs": {
+        "SignatureFormat": {
+          "description": "How a signature is made and named.",
+          "oneOf": [
+            {
+              "const": "ssh",
+              "description": "OpenSSH, checked with `ssh-keygen`.",
+              "type": "string"
+            },
+            {
+              "const": "openpgp",
+              "description": "OpenPGP: this build runs no `gpg`, so it does not check one.",
+              "type": "string"
+            },
+            {
+              "const": "x509",
+              "description": "X.509 (S/MIME): not checked.",
+              "type": "string"
+            }
+          ]
+        },
+        "SignatureReport": {
+          "description": "A changeset's signature as `show --signed` and `log --signed` report it.",
+          "properties": {
+            "format": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SignatureFormat"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The signature's format. Omitted for `none`, and for a header whose value is no signature."
+            },
+            "key": {
+              "description": "The key the signature names, `<type> <base64>`, when the signature names one this build\nreads: an ssh key. Omitted otherwise.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "signer": {
+              "description": "The `who` of the signing file's table that holds the key, as written (`claude/*`), or\n`store` for the store's own key. Omitted when the key is in no table, and for `none`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "status": {
+              "$ref": "#/$defs/SignatureStatus",
+              "description": "What checking it found."
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "type": "object"
+        },
+        "SignatureStatus": {
+          "description": "What checking a changeset's signature found.",
+          "oneOf": [
+            {
+              "const": "good",
+              "description": "The tool accepts the signature for a key the signing file lists.",
+              "type": "string"
+            },
+            {
+              "const": "bad",
+              "description": "The key is listed and the signature does not cover the bytes the changeset exports to, or\nthe header's value is no signature. An import that exports to a new commit is `bad`.",
+              "type": "string"
+            },
+            {
+              "const": "unknown_key",
+              "description": "The signature's key is in no table of the signing file (or there is no file), or the\nsignature is of a format this build does not check.",
+              "type": "string"
+            },
+            {
+              "const": "none",
+              "description": "The changeset has no `gpgsig` header.",
+              "type": "string"
+            }
+          ]
+        }
+      },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "One changeset of a log.",
       "properties": {
@@ -1284,6 +1557,17 @@ expression: s.redact(&all)
             "type": "string"
           },
           "type": "array"
+        },
+        "signed": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SignatureReport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The changeset's signature as checked against the signing file: given by `log` for a\nrequest with `signed` only, and then for every entry, `none` included."
         },
         "title": {
           "description": "The message's first line.",
@@ -10550,6 +10834,17 @@ expression: s.redact(&all)
               },
               "type": "array"
             },
+            "signed": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SignatureReport"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The changeset's signature as checked against the signing file: given by `log` for a\nrequest with `signed` only, and then for every entry, `none` included."
+            },
             "title": {
               "description": "The message's first line.",
               "type": "string"
@@ -10563,6 +10858,89 @@ expression: s.redact(&all)
             "title"
           ],
           "type": "object"
+        },
+        "SignatureFormat": {
+          "description": "How a signature is made and named.",
+          "oneOf": [
+            {
+              "const": "ssh",
+              "description": "OpenSSH, checked with `ssh-keygen`.",
+              "type": "string"
+            },
+            {
+              "const": "openpgp",
+              "description": "OpenPGP: this build runs no `gpg`, so it does not check one.",
+              "type": "string"
+            },
+            {
+              "const": "x509",
+              "description": "X.509 (S/MIME): not checked.",
+              "type": "string"
+            }
+          ]
+        },
+        "SignatureReport": {
+          "description": "A changeset's signature as `show --signed` and `log --signed` report it.",
+          "properties": {
+            "format": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SignatureFormat"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The signature's format. Omitted for `none`, and for a header whose value is no signature."
+            },
+            "key": {
+              "description": "The key the signature names, `<type> <base64>`, when the signature names one this build\nreads: an ssh key. Omitted otherwise.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "signer": {
+              "description": "The `who` of the signing file's table that holds the key, as written (`claude/*`), or\n`store` for the store's own key. Omitted when the key is in no table, and for `none`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "status": {
+              "$ref": "#/$defs/SignatureStatus",
+              "description": "What checking it found."
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "type": "object"
+        },
+        "SignatureStatus": {
+          "description": "What checking a changeset's signature found.",
+          "oneOf": [
+            {
+              "const": "good",
+              "description": "The tool accepts the signature for a key the signing file lists.",
+              "type": "string"
+            },
+            {
+              "const": "bad",
+              "description": "The key is listed and the signature does not cover the bytes the changeset exports to, or\nthe header's value is no signature. An import that exports to a new commit is `bad`.",
+              "type": "string"
+            },
+            {
+              "const": "unknown_key",
+              "description": "The signature's key is in no table of the signing file (or there is no file), or the\nsignature is of a format this build does not check.",
+              "type": "string"
+            },
+            {
+              "const": "none",
+              "description": "The changeset has no `gpgsig` header.",
+              "type": "string"
+            }
+          ]
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -10635,6 +11013,10 @@ expression: s.redact(&all)
             }
           ],
           "description": "Where to start; `main` when omitted."
+        },
+        "signed": {
+          "description": "Also check each entry's signature against the signing file, with the user's\n`ssh-keygen`, and give the result as the entry's `signed`. Without it the entries have no\n`signed` and no program runs.",
+          "type": "boolean"
         }
       },
       "title": "LogReq",
@@ -16316,6 +16698,10 @@ expression: s.redact(&all)
         "rev": {
           "$ref": "#/$defs/Rev",
           "description": "The changeset to show."
+        },
+        "signed": {
+          "description": "Also check the changeset's signature against the signing file, with the user's\n`ssh-keygen`, and give the result as `signed`. Without it the answer has no `signed` and\nno program runs.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -16340,6 +16726,28 @@ expression: s.redact(&all)
         }
       ],
       "title": "Side"
+    },
+    "SignatureFormat": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "How a signature is made and named.",
+      "oneOf": [
+        {
+          "const": "ssh",
+          "description": "OpenSSH, checked with `ssh-keygen`.",
+          "type": "string"
+        },
+        {
+          "const": "openpgp",
+          "description": "OpenPGP: this build runs no `gpg`, so it does not check one.",
+          "type": "string"
+        },
+        {
+          "const": "x509",
+          "description": "X.509 (S/MIME): not checked.",
+          "type": "string"
+        }
+      ],
+      "title": "SignatureFormat"
     },
     "SignatureOut": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -16372,6 +16780,120 @@ expression: s.redact(&all)
       ],
       "title": "SignatureOut",
       "type": "object"
+    },
+    "SignatureReport": {
+      "$defs": {
+        "SignatureFormat": {
+          "description": "How a signature is made and named.",
+          "oneOf": [
+            {
+              "const": "ssh",
+              "description": "OpenSSH, checked with `ssh-keygen`.",
+              "type": "string"
+            },
+            {
+              "const": "openpgp",
+              "description": "OpenPGP: this build runs no `gpg`, so it does not check one.",
+              "type": "string"
+            },
+            {
+              "const": "x509",
+              "description": "X.509 (S/MIME): not checked.",
+              "type": "string"
+            }
+          ]
+        },
+        "SignatureStatus": {
+          "description": "What checking a changeset's signature found.",
+          "oneOf": [
+            {
+              "const": "good",
+              "description": "The tool accepts the signature for a key the signing file lists.",
+              "type": "string"
+            },
+            {
+              "const": "bad",
+              "description": "The key is listed and the signature does not cover the bytes the changeset exports to, or\nthe header's value is no signature. An import that exports to a new commit is `bad`.",
+              "type": "string"
+            },
+            {
+              "const": "unknown_key",
+              "description": "The signature's key is in no table of the signing file (or there is no file), or the\nsignature is of a format this build does not check.",
+              "type": "string"
+            },
+            {
+              "const": "none",
+              "description": "The changeset has no `gpgsig` header.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A changeset's signature as `show --signed` and `log --signed` report it.",
+      "properties": {
+        "format": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SignatureFormat"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The signature's format. Omitted for `none`, and for a header whose value is no signature."
+        },
+        "key": {
+          "description": "The key the signature names, `<type> <base64>`, when the signature names one this build\nreads: an ssh key. Omitted otherwise.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "signer": {
+          "description": "The `who` of the signing file's table that holds the key, as written (`claude/*`), or\n`store` for the store's own key. Omitted when the key is in no table, and for `none`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/SignatureStatus",
+          "description": "What checking it found."
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "title": "SignatureReport",
+      "type": "object"
+    },
+    "SignatureStatus": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What checking a changeset's signature found.",
+      "oneOf": [
+        {
+          "const": "good",
+          "description": "The tool accepts the signature for a key the signing file lists.",
+          "type": "string"
+        },
+        {
+          "const": "bad",
+          "description": "The key is listed and the signature does not cover the bytes the changeset exports to, or\nthe header's value is no signature. An import that exports to a new commit is `bad`.",
+          "type": "string"
+        },
+        {
+          "const": "unknown_key",
+          "description": "The signature's key is in no table of the signing file (or there is no file), or the\nsignature is of a format this build does not check.",
+          "type": "string"
+        },
+        {
+          "const": "none",
+          "description": "The changeset has no `gpgsig` header.",
+          "type": "string"
+        }
+      ],
+      "title": "SignatureStatus"
     },
     "Signatures": {
       "$defs": {
@@ -16723,6 +17245,17 @@ expression: s.redact(&all)
               },
               "type": "array"
             },
+            "signed": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SignatureReport"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The changeset's signature as checked against the signing file: given by `log` for a\nrequest with `signed` only, and then for every entry, `none` included."
+            },
             "title": {
               "description": "The message's first line.",
               "type": "string"
@@ -16754,6 +17287,89 @@ expression: s.redact(&all)
             "changeset"
           ],
           "type": "object"
+        },
+        "SignatureFormat": {
+          "description": "How a signature is made and named.",
+          "oneOf": [
+            {
+              "const": "ssh",
+              "description": "OpenSSH, checked with `ssh-keygen`.",
+              "type": "string"
+            },
+            {
+              "const": "openpgp",
+              "description": "OpenPGP: this build runs no `gpg`, so it does not check one.",
+              "type": "string"
+            },
+            {
+              "const": "x509",
+              "description": "X.509 (S/MIME): not checked.",
+              "type": "string"
+            }
+          ]
+        },
+        "SignatureReport": {
+          "description": "A changeset's signature as `show --signed` and `log --signed` report it.",
+          "properties": {
+            "format": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SignatureFormat"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The signature's format. Omitted for `none`, and for a header whose value is no signature."
+            },
+            "key": {
+              "description": "The key the signature names, `<type> <base64>`, when the signature names one this build\nreads: an ssh key. Omitted otherwise.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "signer": {
+              "description": "The `who` of the signing file's table that holds the key, as written (`claude/*`), or\n`store` for the store's own key. Omitted when the key is in no table, and for `none`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "status": {
+              "$ref": "#/$defs/SignatureStatus",
+              "description": "What checking it found."
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "type": "object"
+        },
+        "SignatureStatus": {
+          "description": "What checking a changeset's signature found.",
+          "oneOf": [
+            {
+              "const": "good",
+              "description": "The tool accepts the signature for a key the signing file lists.",
+              "type": "string"
+            },
+            {
+              "const": "bad",
+              "description": "The key is listed and the signature does not cover the bytes the changeset exports to, or\nthe header's value is no signature. An import that exports to a new commit is `bad`.",
+              "type": "string"
+            },
+            {
+              "const": "unknown_key",
+              "description": "The signature's key is in no table of the signing file (or there is no file), or the\nsignature is of a format this build does not check.",
+              "type": "string"
+            },
+            {
+              "const": "none",
+              "description": "The changeset has no `gpgsig` header.",
+              "type": "string"
+            }
+          ]
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
