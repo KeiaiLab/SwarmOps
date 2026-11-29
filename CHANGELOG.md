@@ -50,6 +50,16 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
 
 ### Fixed
 
+- A wait for a store's writer lock or for the serving repository's lock that times out no longer
+  leaves behind a thread of its own, blocked for as long as the lock stays held. A process now
+  waits for a lock file through one helper thread, which all its waits for that file use and
+  which returns when the lock comes free with no wait left. Behind a holder that hangs it has
+  one such thread for each lock file (two for a store) where it had one for every wait that
+  timed out. The process's counters gain `flock_helpers_started` and `flock_helpers_ended`, and
+  the store crate the module `flock_wait`. Inside one process the waits for a lock now get it
+  in the order they began; the timeouts and `E_BUSY` are unchanged. The reason: a process that
+  lives for weeks, as the planned service will (M43), must not gather threads behind a holder
+  that hangs.
 - A first `clone` or `fetch` over `so://` of a store with many blobs no longer fails with
   `E_INVALID_ARG: a request line past 1048576 bytes` (`line_too_long`). The client asked for
   the blobs of a batch 10,000 at a time, and each want is two ids, a line of about 1.5 MB the
