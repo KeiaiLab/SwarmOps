@@ -134,7 +134,7 @@ impl Access {
         if len > MAX_ACCESS_BYTES {
             return Err(too_large(len));
         }
-        let Some(bytes) = read_capped(&fs, &path)? else {
+        let Some(bytes) = read_capped(&fs, &path, &ACCESS_CAPPED)? else {
             return Err(no_access_file());
         };
 
@@ -271,10 +271,33 @@ fn grant_of(text: &str, file: GrantFile) -> Result<Grant, OpError> {
     })
 }
 
-/// `access.toml`'s bytes at `path`, or `None` if it is gone. Read on a handle of its own, since
-/// the seam reads a file whole: a file that grew past [`MAX_ACCESS_BYTES`] after it was measured
-/// is refused once one byte past the limit is read, never held in full.
-fn read_capped(fs: &StoreFs, path: &Utf8Path) -> Result<Option<Vec<u8>>, OpError> {
+/// What a capped read of a file of the store's root needs to know about the file: its name for
+/// the one refusal the read makes itself, the most bytes it may hold, and the refusal for a file
+/// over them. `access.toml` and `signing.toml` each have one.
+pub(crate) struct Capped {
+    /// The file's name in the store's root.
+    pub(crate) name: &'static str,
+    /// The most bytes the file may hold.
+    pub(crate) limit: u64,
+    /// The error for a file of this many bytes, which is over `limit`.
+    pub(crate) too_large: fn(u64) -> OpError,
+}
+
+/// What `access.toml` is read as.
+const ACCESS_CAPPED: Capped = Capped {
+    name: ACCESS_TOML,
+    limit: MAX_ACCESS_BYTES,
+    too_large,
+};
+
+/// The file `capped` names, at `path`: its bytes, or `None` if it is gone. Read on a handle of
+/// its own, since the seam reads a file whole: a file that grew past `capped.limit` after it was
+/// measured is refused once one byte past the limit is read, never held in full.
+pub(crate) fn read_capped(
+    fs: &StoreFs,
+    path: &Utf8Path,
+    capped: &Capped,
+) -> Result<Option<Vec<u8>>, OpError> {
     let failed = |e: std::io::Error| io(fs.locate(FileOp::Fs(FsMethod::Read), path, e));
 
     // 1. A regular file only, as the seam reads: opening a FIFO would block.
@@ -284,7 +307,7 @@ fn read_capped(fs: &StoreFs, path: &Utf8Path) -> Result<Option<Vec<u8>>, OpError
         Err(e) => return Err(failed(e)),
     };
     if !meta.is_file() {
-        let what = format!("{ACCESS_TOML} is not a regular file");
+        let what = format!("{} is not a regular file", capped.name);
         return Err(failed(std::io::Error::new(ErrorKind::InvalidData, what)));
     }
     let file = match std::fs::File::open(path) {
@@ -294,11 +317,11 @@ fn read_capped(fs: &StoreFs, path: &Utf8Path) -> Result<Option<Vec<u8>>, OpError
     };
 
     // 2. At most one byte past the limit, which tells a file over it.
-    let bytes = take_capped(file, MAX_ACCESS_BYTES).map_err(failed)?;
+    let bytes = take_capped(file, capped.limit).map_err(failed)?;
     let read = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-    if read > MAX_ACCESS_BYTES {
+    if read > capped.limit {
         let now = std::fs::metadata(path).map_or(read, |meta| meta.len().max(read));
-        return Err(too_large(now));
+        return Err((capped.too_large)(now));
     }
     Ok(Some(bytes))
 }
