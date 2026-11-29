@@ -261,8 +261,11 @@ left).
   before `signing.toml` marked it, while its `intake` was off, or by an older build that knows
   no signing file, cannot be signed afterwards. From the build that signs lands on, no writer
   puts one there unasked: the others onto a marked target are `signing_required`. While it is
-  unpublished, the git `sync` makes it again, signed by the syncing identity, with every
-  changeset above it (the old ones stay unreferenced). Once it is published, or in a store with
+  unpublished to this remote, the git `sync` makes it again, signed by the syncing identity,
+  with every changeset above it (the old ones stay unreferenced; one already pushed to another
+  remote or exported is made again under a new commit id). A merge changeset among those is not
+  made again: the sync is refused (`E_POLICY_DENIED` `unsigned_merge`) and pushes nothing, and
+  the merge's changes are landed again with `land`, or the operator sets `since` above it. Once it is published, or in a store with
   no upstream, it stays, and `log --signed` shows it `none`; another store accepts such a
   history by naming its newest unsigned commit as the target's `since`. *Unscheduled: no
   changeset is given a signature after it is made. Found: M42-3.*
