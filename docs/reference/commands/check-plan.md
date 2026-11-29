@@ -94,7 +94,7 @@ Only this check, which must be of the stage; repeatable.
 
 Syntax: `--changed <PATH>...`.
 
-A changed path; repeatable. With --dir.
+A changed path; repeatable. With --dir. List both the old and the new name of a renamed path (git diff --name-only --no-renames does): a check that reads the old name would otherwise be not applicable.
 
 ### `--changed-from`
 
@@ -222,6 +222,10 @@ at most 100,000 paths. A file that is not there, or is no regular file, is `E_IN
 `details.reason` `changed_from`. A path is a repository path: `/`-separated, relative, with no
 empty, `.` or `..` component and no control character. With neither flag the changes are not
 known.
+
+A rename is two changed paths, the old name (gone) and the new one. List both: a list that
+holds only the new name can make a check whose input moved away read `not_applicable`, since
+nothing it reads is among the paths. `git diff --name-only --no-renames` writes both.
 
 ### The rules
 

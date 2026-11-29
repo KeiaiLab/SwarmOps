@@ -1972,7 +1972,9 @@ pub struct PlanArgs {
     /// Only this check, which must be of the stage; repeatable.
     #[arg(long = "check", value_name = "NAME")]
     pub checks: Vec<String>,
-    /// A changed path; repeatable. With --dir.
+    /// A changed path; repeatable. With --dir. List both the old and the new name of a renamed
+    /// path (git diff --name-only --no-renames does): a check that reads the old name would
+    /// otherwise be not applicable.
     #[arg(
         long = "changed",
         value_name = "PATH",
