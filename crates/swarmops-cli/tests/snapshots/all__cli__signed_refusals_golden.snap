@@ -1,0 +1,220 @@
+---
+source: crates/swarmops-cli/tests/cli.rs
+expression: s.transcript()
+---
+[
+  {
+    "args": "init [tmp]/root/acme",
+    "exit": 0,
+    "stdout": {
+      "ok": true,
+      "op": "repo_init",
+      "api": 1,
+      "result": {
+        "repo_id": "[id1]",
+        "name": "acme",
+        "store_version": 3,
+        "changesets": 0,
+        "refs": 0
+      },
+      "meta": {
+        "repo": "[tmp]/root/acme",
+        "elapsed_ms": "[elapsed_ms]",
+        "resolved": {},
+        "auth": "trust"
+      }
+    }
+  },
+  {
+    "args": "--repo [tmp]/root/acme --as agent/worker-17 commit -m base --changes [tmp]/base.json",
+    "exit": 0,
+    "stdout": {
+      "ok": true,
+      "op": "commit",
+      "api": 1,
+      "result": {
+        "changeset": "[base]",
+        "root": "[id2]",
+        "files_changed": 1,
+        "blobs_written": 1,
+        "replayed": false
+      },
+      "meta": {
+        "repo": "[tmp]/root/acme",
+        "elapsed_ms": "[elapsed_ms]",
+        "resolved": {},
+        "auth": "trust"
+      }
+    }
+  },
+  {
+    "args": "--repo [tmp]/root/acme --as agent/worker-17 ref set main [base] --create",
+    "exit": 0,
+    "stdout": {
+      "ok": true,
+      "op": "ref_set",
+      "api": 1,
+      "result": {
+        "name": "main",
+        "new": "[base]",
+        "already_applied": false
+      },
+      "meta": {
+        "repo": "[tmp]/root/acme",
+        "elapsed_ms": "[elapsed_ms]",
+        "resolved": {
+          "[base]": "[base]"
+        },
+        "auth": "trust"
+      }
+    }
+  },
+  {
+    "args": "--repo [tmp]/root/acme --as agent/worker-17 commit -m head --changes [tmp]/head.json --parent [base]",
+    "exit": 0,
+    "stdout": {
+      "ok": true,
+      "op": "commit",
+      "api": 1,
+      "result": {
+        "changeset": "[head]",
+        "parent": "[base]",
+        "root": "[id3]",
+        "files_changed": 1,
+        "blobs_written": 1,
+        "replayed": false
+      },
+      "meta": {
+        "repo": "[tmp]/root/acme",
+        "elapsed_ms": "[elapsed_ms]",
+        "resolved": {
+          "[base]": "[base]"
+        },
+        "auth": "trust"
+      }
+    }
+  },
+  {
+    "args": "--repo [tmp]/root/acme --as agent/worker-17 land [head]",
+    "env": {
+      "SWARMOPS_SSH_KEYGEN": "[ssh-keygen]",
+      "SWARMOPS_SIGNING_KEY": "[key]"
+    },
+    "exit": 5,
+    "stdout": {
+      "ok": false,
+      "op": "land",
+      "api": 1,
+      "error": {
+        "code": "E_POLICY_DENIED",
+        "message": "signing.toml does not list the configured key for agent/worker-17",
+        "retryable": false,
+        "exit": 5,
+        "details": {
+          "identity": "agent/worker-17",
+          "reason": "signer_not_listed"
+        },
+        "hint": "add a [[signer]] table for agent/worker-17 with this key's public half to signing.toml"
+      },
+      "meta": {
+        "repo": "[tmp]/root/acme",
+        "elapsed_ms": "[elapsed_ms]",
+        "resolved": {
+          "[head]": "[head]",
+          "main": "[base]"
+        },
+        "auth": "trust"
+      }
+    }
+  },
+  {
+    "args": "--repo [tmp]/root/acme --as agent/worker-17 land [head]",
+    "env": {
+      "SWARMOPS_SSH_KEYGEN": "[ssh-keygen]",
+      "SWARMOPS_SIGNING_KEY": "[key]"
+    },
+    "exit": 5,
+    "stdout": {
+      "ok": false,
+      "op": "land",
+      "api": 1,
+      "error": {
+        "code": "E_POLICY_DENIED",
+        "message": "ssh-keygen -Y sign did not sign",
+        "retryable": false,
+        "exit": 5,
+        "details": {
+          "exit": 1,
+          "reason": "signing_failed",
+          "timed_out": false,
+          "tool": "ssh-keygen"
+        },
+        "hint": "run ssh-keygen -Y sign by hand with the same key; a key with a passphrase needs an agent"
+      },
+      "meta": {
+        "repo": "[tmp]/root/acme",
+        "elapsed_ms": "[elapsed_ms]",
+        "resolved": {
+          "[head]": "[head]",
+          "main": "[base]"
+        },
+        "auth": "trust"
+      }
+    }
+  },
+  {
+    "args": "--repo [tmp]/root/acme --as agent/worker-17 ref set main [head] --expect [base]",
+    "env": {
+      "SWARMOPS_SSH_KEYGEN": "[ssh-keygen]",
+      "SWARMOPS_SIGNING_KEY": "[key]"
+    },
+    "exit": 5,
+    "stdout": {
+      "ok": false,
+      "op": "ref_set",
+      "api": 1,
+      "error": {
+        "code": "E_POLICY_DENIED",
+        "message": "ref_move onto main: signing.toml marks it, and this build does not sign ref_move",
+        "retryable": false,
+        "exit": 5,
+        "details": {
+          "op": "ref_move",
+          "reason": "signing_required",
+          "ref": "main"
+        },
+        "hint": "swarmops land signs"
+      },
+      "meta": {
+        "repo": "[tmp]/root/acme",
+        "elapsed_ms": "[elapsed_ms]",
+        "resolved": {
+          "[base]": "[base]",
+          "[head]": "[head]"
+        },
+        "auth": "trust"
+      }
+    }
+  },
+  {
+    "ok": false,
+    "op": "wire_land",
+    "api": 1,
+    "error": {
+      "code": "E_POLICY_DENIED",
+      "message": "a land onto main is signed by its lander, and a land through the server cannot be: the server holds no key of the lander's",
+      "retryable": false,
+      "exit": 5,
+      "details": {
+        "reason": "signed_land_not_served",
+        "ref": "main"
+      },
+      "hint": "land on the store's host, enqueue for its runner, or push signed commits with git"
+    },
+    "meta": {
+      "elapsed_ms": "[elapsed_ms]",
+      "resolved": {},
+      "auth": "trust"
+    }
+  }
+]

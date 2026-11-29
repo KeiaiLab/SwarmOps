@@ -6743,3 +6743,83 @@ mod crafted_derived_values {
         assert_eq!(findings(&store), json!([]));
     }
 }
+
+/// The refusals of signing (M42-3), one envelope each: a key the file lists for no lander
+/// (`signer_not_listed`), a tool that fails (`signing_failed`), a writer onto a marked target
+/// this build does not sign (`signing_required`), and a land in the serving process onto a
+/// target its lander signs (`signed_land_not_served`, the native wire's answer).
+#[test]
+fn signed_refusals_golden() {
+    use swarmops_testkit::signer::{FakeSigner, public_key};
+
+    let mut s = Session::new();
+    let root = format!("{}/root", s.tmp());
+    let store = format!("{root}/acme");
+    fs::create_dir_all(&root).expect("make the root");
+    s.run(&["init", &store]);
+    let signer = FakeSigner::new();
+    let key = signer.key("lander");
+    let (tool, key) = (signer.path(), key);
+    let (tool, key) = (tool.to_str().unwrap(), key.to_str().unwrap());
+    s.name(tool, "ssh-keygen");
+    s.name(key, "key");
+    let env = [("SWARMOPS_SSH_KEYGEN", tool), ("SWARMOPS_SIGNING_KEY", key)];
+    let base = s.commit(&store, None, "a.txt", "a\n", "base");
+    let create = ["--repo", &store, "--as", AGENT, "ref", "set", "main", &base, "--create"];
+    s.run(&create);
+    let head = s.commit(&store, Some(&base), "b.txt", "b\n", "head");
+    let file = |listed: &str| {
+        format!(
+            "version = 1\n\n[[signer]]\nwho = \"{AGENT}\"\nformat = \"ssh\"\nkey = \"{}\"\n\n\
+             [[target]]\nref = [\"main\"]\nland = \"lander\"\n",
+            public_key(listed)
+        )
+    };
+    let signing = format!("{store}/signing.toml");
+    let land = ["--repo", &store, "--as", AGENT, "land", &head];
+
+    // 1. signer_not_listed: the file lists another key for the lander.
+    fs::write(&signing, file("someone-else")).expect("write signing.toml");
+    let not_listed = s.run_env(&env, &land);
+    assert_eq!(not_listed["error"]["details"]["reason"], "signer_not_listed");
+
+    // 2. signing_failed: the tool exits 1.
+    fs::write(&signing, file("lander")).expect("write signing.toml");
+    signer.fail(1);
+    let failed = s.run_env(&env, &land);
+    assert_eq!(failed["error"]["details"]["reason"], "signing_failed");
+
+    // 3. signing_required: a ref set onto the marked main.
+    let set = ["--repo", &store, "--as", AGENT, "ref", "set", "main", &head, "--expect", &base];
+    let required = s.run_env(&env, &set);
+    assert_eq!(required["error"]["details"]["reason"], "signing_required");
+
+    // 4. signed_land_not_served: wire_land, the server given the tool and the key.
+    let access = format!(
+        "version = 1\n\n[[grant]]\nwho = [\"{AGENT}\"]\nread = true\npush = [\"**\"]\n\
+         land = [\"main\"]\n"
+    );
+    fs::write(format!("{store}/access.toml"), access).expect("write access.toml");
+    let request = serde_json::json!({
+        "op": "wire_land", "api": swarmops_api::API_VERSION,
+        "protocol": swarmops_api::WIRE_PROTOCOL,
+        "req": {"target": "main", "base": base, "head": head},
+    });
+    let served = Session::run_raw(
+        &[
+            env[0],
+            env[1],
+            ("SSH_ORIGINAL_COMMAND", "swarmops serve --stdio 'acme'"),
+        ],
+        &["serve", "--root", &root, "--as", AGENT],
+        Some(&format!("{request}\n")),
+    );
+    let answer = served.stdout.lines().last().expect("an answer");
+    let json: Json = serde_json::from_str(answer).expect("an envelope");
+    let value: Value = serde_json::from_str(answer).expect("an envelope");
+    assert_eq!(value["error"]["details"]["reason"], "signed_land_not_served", "{answer}");
+    s.steps.push(json);
+    assert!(signer.calls().is_empty() || signer.calls().len() == 1, "only the failed sign ran");
+
+    insta::assert_json_snapshot!(s.transcript());
+}
