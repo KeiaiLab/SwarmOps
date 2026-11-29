@@ -6746,8 +6746,9 @@ mod crafted_derived_values {
 
 /// The refusals of signing (M42-3), one envelope each: a key the file lists for no lander
 /// (`signer_not_listed`), a tool that fails (`signing_failed`), a writer onto a marked target
-/// this build does not sign (`signing_required`), and a land in the serving process onto a
-/// target its lander signs (`signed_land_not_served`, the native wire's answer).
+/// this build does not sign (`signing_required`), a ref move that brings a changeset not signed
+/// (`unsigned_commit`, M42-6), and a land in the serving process onto a target its lander signs
+/// (`signed_land_not_served`, the native wire's answer).
 #[test]
 fn signed_refusals_golden() {
     use swarmops_testkit::signer::{FakeSigner, public_key};
@@ -6794,12 +6795,8 @@ fn signed_refusals_golden() {
     let failed = s.run_env(&env, &land);
     assert_eq!(failed["error"]["details"]["reason"], "signing_failed");
 
-    // 3. signing_required: a ref set onto the marked main.
-    let set = [
-        "--repo", &store, "--as", AGENT, "ref", "set", "main", &head, "--expect", &base,
-    ];
-    let required = s.run_env(&env, &set);
-    assert_eq!(required["error"]["details"]["reason"], "signing_required");
+    // 3, 3b. signing_required and unsigned_commit.
+    unsigned_steps(&mut s, &store, (&base, &head), env);
 
     // 4. signed_land_not_served: wire_land, the server given the tool and the key.
     let access = format!(
@@ -6845,6 +6842,44 @@ fn signed_refusals_golden() {
     merge_not_signable_step(&mut s, &store, (&base, &head), env, &marked);
 
     insta::assert_json_snapshot!(s.transcript());
+}
+
+/// Steps 3 and 3b of [`signed_refusals_golden`]: `signing_required` (an advancing commit onto
+/// the marked `main` of the store `store`) and `unsigned_commit` (a ref set of it from `base` to
+/// `head`, which is not signed), each run with `env`.
+fn unsigned_steps(
+    s: &mut Session,
+    store: &str,
+    (base, head): (&str, &str),
+    env: [(&str, &str); 2],
+) {
+    // 3. signing_required: an advancing commit onto the marked main.
+    let changes = s.file(
+        "advance.json",
+        r#"[{"path":"c.txt","op":"put","content":{"inline":"c\n"}}]"#,
+    );
+    let advance = [
+        "--repo",
+        store,
+        "--as",
+        AGENT,
+        "commit",
+        "-m",
+        "c",
+        "--changes",
+        &changes,
+        "--advance",
+        "main",
+    ];
+    let required = s.run_env(&env, &advance);
+    assert_eq!(required["error"]["details"]["reason"], "signing_required");
+
+    // 3b. unsigned_commit (M42-6): a ref set onto the marked main, to a changeset not signed.
+    let set = [
+        "--repo", store, "--as", AGENT, "ref", "set", "main", head, "--expect", base,
+    ];
+    let unsigned = s.run_env(&env, &set);
+    assert_eq!(unsigned["error"]["details"]["reason"], "unsigned_commit");
 }
 
 /// The git `server` runs, as an absolute path.

@@ -163,6 +163,37 @@ expression: s.transcript()
     }
   },
   {
+    "args": "--repo [tmp]/root/acme --as agent/worker-17 commit -m c --changes [tmp]/advance.json --advance main",
+    "env": {
+      "SWARMOPS_SSH_KEYGEN": "[ssh-keygen]",
+      "SWARMOPS_SIGNING_KEY": "[key]"
+    },
+    "exit": 5,
+    "stdout": {
+      "ok": false,
+      "op": "commit",
+      "api": 1,
+      "error": {
+        "code": "E_POLICY_DENIED",
+        "message": "commit_advance onto main: signing.toml marks it, and this build does not sign commit_advance",
+        "retryable": false,
+        "exit": 5,
+        "details": {
+          "op": "commit_advance",
+          "reason": "signing_required",
+          "ref": "main"
+        },
+        "hint": "swarmops land signs"
+      },
+      "meta": {
+        "repo": "[tmp]/root/acme",
+        "elapsed_ms": "[elapsed_ms]",
+        "resolved": {},
+        "auth": "trust"
+      }
+    }
+  },
+  {
     "args": "--repo [tmp]/root/acme --as agent/worker-17 ref set main [head] --expect [base]",
     "env": {
       "SWARMOPS_SSH_KEYGEN": "[ssh-keygen]",
@@ -175,15 +206,17 @@ expression: s.transcript()
       "api": 1,
       "error": {
         "code": "E_POLICY_DENIED",
-        "message": "ref_move onto main: signing.toml marks it, and this build does not sign ref_move",
+        "message": "a move of main brings changeset [head] (git commit [id4]), whose signature is none: signing.toml marks main, and every new commit on it must be good",
         "retryable": false,
         "exit": 5,
         "details": {
-          "op": "ref_move",
-          "reason": "signing_required",
-          "ref": "main"
+          "changeset": "[head]",
+          "commit": "[id4]",
+          "reason": "unsigned_commit",
+          "ref": "main",
+          "status": "none"
         },
-        "hint": "swarmops land signs"
+        "hint": "swarmops show --signed [head]; sign it where it is made, or set since in signing.toml"
       },
       "meta": {
         "repo": "[tmp]/root/acme",

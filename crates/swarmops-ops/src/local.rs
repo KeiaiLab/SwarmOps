@@ -651,7 +651,6 @@ impl LocalOps {
     /// [`StoreOps::ref_set`] of a move the signing gate judged already, `admitted` its answer
     /// ([`Gate::admit`]): a push judged in its hook moves the ref so, and the commits are not
     /// judged twice. An answer for another move than `req`'s is `E_INTERNAL`.
-    #[expect(dead_code, reason = "a served push moves a ref so (M42-6)")]
     pub(crate) fn ref_set_admitted(
         &self,
         who: &Identity,

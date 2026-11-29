@@ -1762,11 +1762,12 @@ fn a_native_sync_onto_a_lander_signed_upstream_is_refused_and_main_stays() {
 }
 
 /// A sync that would only fast-forward a `main` the host's signing file marks moves it with no
-/// land, and is `signing_required` (`ref_move`) in this build (M42-3); one that would relocate
-/// the host's changes onto the upstream (`--no-push`) signs them (M42-4), and with no key of the
-/// syncing identity listed is `signer_not_listed`, no tool run. `main` stays either way.
+/// land, so the commits it brings are judged (M42-6): the upstream's unsigned land is
+/// `unsigned_commit`; one that would relocate the host's changes onto the upstream
+/// (`--no-push`) signs them (M42-4), and with no key of the syncing identity listed is
+/// `signer_not_listed`, no tool run. `main` stays either way.
 #[test]
-fn a_sync_onto_a_marked_main_is_signing_required() {
+fn a_sync_onto_a_marked_main_is_judged_or_signed() {
     let site = Site::writable();
     let (host, _) = site.cloned();
     let signing = format!(
@@ -1782,10 +1783,10 @@ fn a_sync_onto_a_marked_main_is_signing_required() {
     let refused = site.sync(host.path(), &site.ssh(), &[]);
     let envelope = refused.err("E_POLICY_DENIED");
     assert_eq!(
-        envelope["details"]["reason"], "signing_required",
+        envelope["details"]["reason"], "unsigned_commit",
         "{refused}"
     );
-    assert_eq!(envelope["details"]["op"], "ref_move", "{refused}");
+    assert_eq!(envelope["details"]["status"], "none", "{refused}");
     assert_eq!(ref_in(host.path(), "main"), before);
 
     // 2. A change of the host's on top: a relocation, landed here.

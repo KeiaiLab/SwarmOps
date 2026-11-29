@@ -5,9 +5,10 @@
 //! ```text
 //! judge: 1 refmap::from_git ─▶ 2 access: push ─▶ 3 import the tip, objects only
 //!        ─▶ 3b the store's move rules ─▶ 3c forward from the head now? (else force)
+//!        ─▶ 3d the signing gate: a marked ref's new commits judged from the head now
 //! apply: ── serve.lock ─────────────────────────────────────────────────────────────
-//!   4 the ref's head exported ─▶ 5 old = that export? ─▶ 6 fast-forward? (else force)
-//!   ─▶ 7 store CAS ─▶ 8 the moved ref exported ─▶ ok
+//!   4 the ref's head exported ─▶ 5 old = that export, and the head 3d judged from?
+//!   ─▶ 6 fast-forward? (else force) ─▶ 7 store CAS ─▶ 8 the moved ref exported ─▶ ok
 //!
 //! a deletion: 1 ─▶ main? E_REF_PROTECTED ─▶ 2 access: delete ─▶ 4 ─▶ 5 ─▶ 7 store CAS
 //!   ─▶ 8 serve.git's ref deleted ─▶ ok
@@ -30,6 +31,12 @@
 //! A tag's move is refused at step 3b, by the store's rule on the move as it would be made, so
 //! after step 3 imported its tip: the refusal costs that import and moves nothing, and the
 //! objects stay in the store with no ref naming them.
+//!
+//! Step 3d runs the signing tool, when it runs, in the judge, which holds no `serve.lock`: in
+//! `pre-receive`, so that a push of a commit that is not signed never leaves git's quarantine,
+//! and again in `proc-receive`. The move is made from the head 3d judged from only: another head
+//! under the lock is `stale`, as a client's old value that is not the head is, and the move is
+//! not judged again under the lock.
 //!
 //! Once step 7 has deleted a store ref, the deletion stands: `serve.git`'s ref naming another
 //! commit than step 4 exported (moved by something that holds no `serve.lock`) is left as it
@@ -54,6 +61,7 @@ use super::refresh::{
     SERVE_LOCK_WAIT, StateUpdates, export_one, serve_error, short_name, write_state,
 };
 use crate::error;
+use crate::signing::gate::{Admitted, Gate};
 
 /// The name the texts give the serving repository: never its host path.
 const SERVE_GIT: &str = "serve.git";
@@ -194,16 +202,39 @@ fn judged(ctx: &HookCtx<'_>, command: &Command, objects: Objects<'_>) -> Result<
 
     // 3c. Forward from the head now, read without exporting: main along first parents in the
     //     store, another branch along any parent from the commit serve.git names.
-    let Some(head) = now.filter(|_| kind != RefKind::Tag) else {
-        return Ok(Judged::Move { store, kind, tip });
-    };
+    if let Some(head) = now.filter(|_| kind != RefKind::Tag) {
+        forward_or_force(ctx, command, objects, &store, head, (tip, new))?;
+    }
+
+    // 3d. The signing gate: onto a marked ref, the commits the move brings judged from the head
+    //     now, outside serve.lock.
+    let admitted = Gate::new(ctx.ops, ctx.who).admit(&store, now, tip)?;
+    Ok(Judged::Move {
+        store,
+        kind,
+        tip,
+        admitted,
+    })
+}
+
+/// Step 3c of [the module documentation](self): the move of `store` from `head` to `tip` (the
+/// commit `new`) is forward, `main` along first parents in the store and another branch along
+/// any parent from the commit `serve.git` names; another branch's other move needs `force`.
+fn forward_or_force(
+    ctx: &HookCtx<'_>,
+    command: &Command,
+    objects: Objects<'_>,
+    store: &str,
+    head: ChangesetId,
+    (tip, new): (ChangesetId, GitOid),
+) -> Result<(), Refused> {
     if store == MAIN {
         let read = ctx.ops.repo.snapshot().map_err(error::op)?;
         if !read.is_ancestor(head, tip).map_err(error::op)? {
             let report = Report::ng(command.refname.clone(), MAIN_NOT_FORWARD);
             return Err(Refused::Report(report));
         }
-        return Ok(Judged::Move { store, kind, tip });
+        return Ok(());
     }
     let short = short_name(&command.refname);
     let failed = |e| error::transport_error(e, SERVE_GIT, error::Phase::Push);
@@ -215,15 +246,20 @@ fn judged(ctx: &HookCtx<'_>, command: &Command, objects: Objects<'_>) -> Result<
     if let Some(served) = served
         && !objects.is_ancestor(ctx.repo, served, new).map_err(failed)?
     {
-        ctx.access.check(ctx.who, Action::Force, &store)?;
+        ctx.access.check(ctx.who, Action::Force, store)?;
     }
-    Ok(Judged::Move { store, kind, tip })
+    Ok(())
 }
 
 /// What `proc-receive` reports on `command`, which [`judge`] found to do `judged`.
 pub(crate) fn apply(ctx: &HookCtx<'_>, command: &Command, judged: Judged) -> Report {
     let applied = match judged {
-        Judged::Move { store, kind, tip } => push(ctx, command, &store, kind, tip),
+        Judged::Move {
+            store,
+            kind,
+            tip,
+            admitted,
+        } => push(ctx, command, (&store, kind), tip, &admitted),
         Judged::Delete { store, kind } => delete(ctx, command, &store, kind),
         Judged::Land { .. } => Err(error::unknown_variant("Judged")),
     };
@@ -234,13 +270,14 @@ pub(crate) fn apply(ctx: &HookCtx<'_>, command: &Command, judged: Judged) -> Rep
 }
 
 /// Steps 4 to 8 of [the module documentation](self) for the store ref `store` of kind `kind`,
-/// moved to the changeset `tip`: the report of a move, or why it was refused.
+/// moved to the changeset `tip`, the signing gate's answer `admitted`: the report of a move, or
+/// why it was refused.
 fn push(
     ctx: &HookCtx<'_>,
     command: &Command,
-    store: &str,
-    kind: RefKind,
+    (store, kind): (&str, RefKind),
     tip: ChangesetId,
+    admitted: &Admitted,
 ) -> Result<Report, OpError> {
     let Some(new) = command.new else {
         return Err(error::unknown_variant("Command"));
@@ -252,8 +289,9 @@ fn push(
     let head = export_ref(ctx, &command.refname, store, kind)?;
     record(ctx, &lock, &command.refname, head);
 
-    // 5. The client's old value is that export, or the ref is new on both sides.
-    if head.map(|(_, oid)| oid) != command.old {
+    // 5. The client's old value is that export, or the ref is new on both sides; and the head
+    //    is the one step 3d judged the move from.
+    if head.map(|(_, oid)| oid) != command.old || head.map(|(id, _)| id) != admitted.old {
         return Ok(stale(command));
     }
 
@@ -275,7 +313,7 @@ fn push(
         Some((id, _)) => req.expected_old = Some(Rev::from(id.to_string())),
         None => req.create = true,
     }
-    match ctx.ops.ref_set(ctx.who, req) {
+    match ctx.ops.ref_set_admitted(ctx.who, req, admitted) {
         Err(e) if e.code == ErrorCode::CasMismatch.as_str() => return Ok(stale(command)),
         moved => moved?,
     };

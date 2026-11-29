@@ -364,20 +364,17 @@ fn a_keyed_signed_land_replays() {
 
 /// Every writer onto a marked target that neither signs nor is judged in this build is
 /// `signing_required`, naming the ref and the writer: no frame, and no tool run. (`revert` and
-/// `land group` sign, M42-4.)
+/// `land group` sign, M42-4; `ref set` and `ref txn` judge the commits they bring, M42-6.)
 #[test]
 fn every_other_writer_onto_a_marked_target_is_signing_required() {
     let s = Signed::new("lander");
-    let base = s.main();
-    let head = s.change("b.txt");
     let changes = s.store.changes("advance", "c.txt", "c\n");
     let git = swarmops_testkit::git::empty_repository();
     let repo = git.dir.to_str().expect("a UTF-8 path").to_owned();
     s.store.read(&["git", "export", &repo]).ok();
     s.mark("lander", "\"main\"");
 
-    let txn = format!("main={base}:{head}");
-    let writers: [(&str, Vec<&str>); 4] = [
+    let writers: [(&str, Vec<&str>); 2] = [
         (
             "commit_advance",
             vec![
@@ -390,11 +387,6 @@ fn every_other_writer_onto_a_marked_target_is_signing_required() {
                 "main",
             ],
         ),
-        (
-            "ref_move",
-            vec!["ref", "set", "main", &head, "--expect", &base],
-        ),
-        ("ref_move", vec!["ref", "txn", "--move", &txn]),
         ("git_import", vec!["git", "import", &repo, "--into", "main"]),
     ];
     for (op, args) in writers {

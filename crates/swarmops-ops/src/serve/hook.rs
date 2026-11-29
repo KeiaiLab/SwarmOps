@@ -45,6 +45,7 @@ use super::refresh::serve_error;
 use super::{ServeInvocation, Served, land, packcache, push, refused};
 use crate::LocalOps;
 use crate::error;
+use crate::signing::gate::Admitted;
 
 /// The most commands one push may hold: past it, every command is refused.
 pub const MAX_PUSH_COMMANDS: usize = 1_000;
@@ -132,6 +133,9 @@ pub(crate) enum Judged {
         kind: RefKind,
         /// The pushed commit's changeset, imported.
         tip: ChangesetId,
+        /// The signing gate's answer for the move from the head it was judged from: the move
+        /// is made only from that head ([`crate::signing::gate::Gate::admit`]).
+        admitted: Admitted,
     },
     /// The store ref `store`, of `kind`, deleted.
     Delete {

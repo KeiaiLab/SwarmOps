@@ -7,7 +7,8 @@
 //!   a sync's relocation ──────────── relocate ──► the head it lands onto admitted, each
 //!                                                changeset it makes signed by who syncs
 //!   commit --advance, git import ─── closed ──► signing_required onto a marked ref, for good
-//!   ref set, ref txn, a sync's move  admit ──► passes with no rule or intake = false
+//!   ref set, ref txn, a push,        admit ──► passes with no rule or intake = false, else
+//!   a sync's move of main                       only when every new commit is good
 //! ```
 //!
 //! The file is read when the gate is asked, every time: an invalid file refuses every writer
@@ -17,6 +18,7 @@
 //! of its seals records the commit's external id entry and its memos ([`Gate::landed`]).
 
 use std::cell::{OnceCell, RefCell};
+use std::collections::BTreeSet;
 
 use swarmops_api::{ErrorCode, Identity, OpError};
 use swarmops_core::{ChangesetId, Signature};
@@ -27,6 +29,7 @@ use swarmops_repo::land::{SealFn, SealRefused};
 use swarmops_store::{ExternalEntry, SYSTEM_GIT};
 
 use super::file::{Format, LandBy, Signing, Target};
+use super::intake;
 use super::rewrite;
 use super::seal;
 use super::verify;
@@ -59,6 +62,9 @@ pub(crate) struct Gate<'a> {
     pub(super) sealer: RefCell<Option<Sealer<'a>>>,
     /// Each changeset the gate sealed, with the commit that was signed.
     pub(super) sealed: RefCell<Vec<(ChangesetId, GitOid)>>,
+    /// Each changeset a judged move brought whose signature the tool found `good`: judged once
+    /// per request ([`Gate::admit`]).
+    pub(super) judged: RefCell<BTreeSet<ChangesetId>>,
     /// The file as a reading request found it ([`Gate::owner`]): unset until it is read, then
     /// `None` for no file.
     read: OnceCell<Option<Signing>>,
@@ -72,6 +78,7 @@ impl<'a> Gate<'a> {
             who,
             sealer: RefCell::new(None),
             sealed: RefCell::new(Vec::new()),
+            judged: RefCell::new(BTreeSet::new()),
             read: OnceCell::new(),
         }
     }
@@ -196,25 +203,18 @@ impl<'a> Gate<'a> {
 
     /// Whether a move of the ref `name` from `old` to `new` that is no land may be made: it
     /// passes with no rule, or with a rule whose `intake` is false; onto a marked ref whose
-    /// intake is on it is `signing_required` in this build, which does not judge the commits it
-    /// brings yet. `old` is the ref's value before the move, so that only the commits the move
-    /// brings above it are judged; `None` only for a creation of the ref.
+    /// intake is on, only when every new commit on `new`'s first-parent chain is one the gate
+    /// sealed or `good` for a listed signer ([`intake`]): else `unsigned_commit`, or
+    /// `signature_chain_too_long` past the bound. `old` is the ref's value before the move, so
+    /// that only the commits the move brings above it are judged; `None` only for a creation of
+    /// the ref. What the gate judged good is not judged again in its request.
     pub(crate) fn admit(
         &self,
         name: &str,
         old: Option<ChangesetId>,
         new: ChangesetId,
     ) -> Result<Admitted, OpError> {
-        if let Some(rule) = self.rule(name)?
-            && rule.intake()
-        {
-            return Err(signing_required(name, "ref_move"));
-        }
-        Ok(Admitted {
-            name: name.to_owned(),
-            old,
-            new,
-        })
+        intake::admit(self, name, old, new)
     }
 
     /// [`Gate::landed`] of every changeset the gate sealed, in the order it sealed them: what

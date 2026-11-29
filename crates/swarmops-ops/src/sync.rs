@@ -433,9 +433,11 @@ impl Syncing<'_, '_> {
             return self.onto_nothing(attempt, main);
         };
 
-        // 2. No main: main is the remote's head.
+        // 2. No main: main is the remote's head. One gate for the attempt: what it judges or
+        //    seals is not judged again when main moves.
+        let gate = Gate::new(self.rec.ops, self.who);
         let Some(main) = main else {
-            if !self.move_main(None, theirs)? {
+            if !self.move_main(&gate, None, theirs)? {
                 return Ok(Step::MainMoved);
             }
             let done = self.finish(SyncStatusKind::FastForwarded, attempt, sha, theirs);
@@ -452,7 +454,7 @@ impl Syncing<'_, '_> {
                 let done = self.finish(SyncStatusKind::UpToDate, attempt, sha, main);
                 return Ok(Step::Done(done));
             }
-            if !self.move_main(Some(main), theirs)? {
+            if !self.move_main(&gate, Some(main), theirs)? {
                 return Ok(Step::MainMoved);
             }
             let done = self.finish(SyncStatusKind::FastForwarded, attempt, sha, theirs);
@@ -461,13 +463,12 @@ impl Syncing<'_, '_> {
 
         // 4. What lands onto the remote's head, and main moved there. Onto a marked main, what
         //    the remote did not move under is kept unless it is not signed: that is made again.
-        let gate = Gate::new(self.rec.ops, self.who);
         let landed = if plan.base == theirs {
             self.kept(&gate, &plan, main)?
         } else {
             self.land(&gate, &plan, (main, theirs))?
         };
-        if landed.head != main && !self.move_main(Some(main), landed.head)? {
+        if landed.head != main && !self.move_main(&gate, Some(main), landed.head)? {
             return Ok(Step::MainMoved);
         }
         // The entries of what this attempt signed and main now names.
@@ -639,10 +640,16 @@ impl Syncing<'_, '_> {
 
     /// Moves `main` from `old` (none: makes it) to `new` by compare-and-swap, as the caller,
     /// recorded in the journal and the op log as `ref set` records it; false when `main` named
-    /// something else.
-    fn move_main(&mut self, old: Option<ChangesetId>, new: ChangesetId) -> Result<bool, OpError> {
+    /// something else. `gate` is the attempt's, which judged the head a relocation landed onto
+    /// and sealed what it made: neither is judged again.
+    fn move_main(
+        &mut self,
+        gate: &Gate<'_>,
+        old: Option<ChangesetId>,
+        new: ChangesetId,
+    ) -> Result<bool, OpError> {
         // A move of a main the signing file marks, judged before the move, under git/lock only.
-        Gate::new(self.rec.ops, self.who).admit(MAIN, old, new)?;
+        gate.admit(MAIN, old, new)?;
         let span = Span::start(Phase::SyncMove);
         let outcome = self
             .rec
