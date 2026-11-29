@@ -219,7 +219,7 @@ fn entry(env: Env<'_>, cgi: bool) -> Result<Entry, OpError> {
 }
 
 /// The memo keys of the stores served, from [`MEMO_KEY_VARS`] as they are now.
-fn memo_keys(env: Env<'_>) -> MemoKeys {
+pub(crate) fn memo_keys(env: Env<'_>) -> MemoKeys {
     let mut vars: BTreeMap<&'static str, OsString> = BTreeMap::new();
     for name in MEMO_KEY_VARS {
         if let Some(value) = env(name) {

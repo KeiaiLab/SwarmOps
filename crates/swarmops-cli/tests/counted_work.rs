@@ -42,7 +42,9 @@ use swarmops_api::{
 use swarmops_core::{
     BlobId, ChangesetId, LeafKind, ObjectKind, Signature, Tree, TreeEntry, TreeId, hash_object,
 };
-use swarmops_ops::LocalOps;
+use swarmops_ops::signing::tool::SignerEnv;
+use swarmops_ops::{LocalOps, MEMO_KEY_LEN, MemoKey};
+use swarmops_testkit::signer::{FakeSigner, public_key};
 use swarmops_ops::serve::access::{Access, Action};
 use swarmops_repo::{LocalRepo, RawChangeset};
 use swarmops_store::fs_ops::counters::{Counters, Counts};
@@ -98,6 +100,9 @@ enum Work {
     Status,
     /// A rebase of a side changeset onto a `main` that changed other paths.
     Rebase,
+    /// [`Work::Land`] onto a `main` the signing file marks, with the store's memo key, after
+    /// one unmeasured signed land (M42-3): the stand-in for ssh-keygen signs it.
+    SignedLand,
     /// The grants read and a read checked.
     Grant,
     /// The planted variant: [`Work::Commit`], then a listing of the whole tree.
@@ -270,6 +275,7 @@ fn count(store: &Store, work: Work) -> Counts {
             resp.expect("rebase");
             counts
         }
+        Work::SignedLand => signed_land(store),
         Work::Grant => {
             fs::write(store.root.join("access.toml"), ACCESS).expect("write the grants");
             let check = || {
@@ -292,6 +298,49 @@ fn count(store: &Store, work: Work) -> Counts {
             counted(run).1
         }
     }
+}
+
+/// [`Work::SignedLand`] on `store`: a land signed and memoized under a memo key, unmeasured,
+/// then a second land onto what `main` gained since, counted. The signing file is there only
+/// while a land runs, so that the commits that move `main` between them are not refused.
+fn signed_land(store: &Store) -> Counts {
+    let signer = FakeSigner::new();
+    let key = signer.key("counted");
+    let env = SignerEnv::read(|_| None)
+        .with_var("SWARMOPS_SSH_KEYGEN", signer.path())
+        .with_var("SWARMOPS_SIGNING_KEY", key.as_os_str());
+    let ops = LocalOps::open(&store.root)
+        .expect("open the store")
+        .with_memo_key(MemoKey::from_bytes([7; MEMO_KEY_LEN]))
+        .with_signer_env(env);
+    let file = store.root.join("signing.toml");
+    let text = format!(
+        "version = 1\n\n[[signer]]\nwho = \"{AGENT}\"\nformat = \"ssh\"\nkey = \"{}\"\n\n\
+         [[target]]\nref = [\"main\"]\nland = \"lander\"\n",
+        public_key("counted")
+    );
+    let land = |side: String| {
+        fs::write(&file, &text).expect("write signing.toml");
+        let mut req = LandReq::new(side);
+        req.max_attempts = 1;
+        let (resp, counts) = counted(|| ops.land(&agent(), req));
+        fs::remove_file(&file).expect("remove signing.toml");
+        assert_eq!(resp.expect("a signed land").attempts, 1, "one attempt");
+        counts
+    };
+    let diverge = |n: usize| {
+        let side = store.commit(
+            vec![put(&format!("{}/signed-{n}.txt", store.deep), "side\n")],
+            Advance::No,
+        );
+        let other = put(&format!("other/signed-{n}.txt"), "other\n");
+        store.commit(vec![other], Advance::Main);
+        side
+    };
+    land(diverge(1));
+    let counts = land(diverge(2));
+    assert_eq!(signer.calls().len(), 2, "each land signed once");
+    counts
 }
 
 /// The small pair's two stores, each made in a directory of its own.
@@ -325,6 +374,13 @@ fn a_one_file_commit_counts_the_same() {
 #[test]
 fn one_land_attempt_counts_the_same() {
     same_on_small_pair(Work::Land);
+}
+
+/// A signed land with the store's memo key reads no changeset below its parent: after one
+/// signed land, a second counts the same on 1,000 and on 50,000 changesets.
+#[test]
+fn a_signed_land_attempt_with_a_memo_key_counts_the_same() {
+    same_on_small_pair(Work::SignedLand);
 }
 
 #[test]

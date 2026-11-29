@@ -118,7 +118,7 @@ pub(super) fn run(ctx: &Ctx<'_>, op: &'static str, command: QueueCommand) -> Pri
                     let mut req = RunReq::new(target, RUNNER_DIR);
                     req.inflight = inflight;
                     req.check_timeout = Duration::from_secs(check_timeout);
-                    drain(&ops, root, req)
+                    drain(&ops, root, req, ctx.env)
                 },
             ),
             ctx.format,
@@ -215,9 +215,15 @@ pub(crate) fn wait(
 /// `queue run`: drains `req.target`'s queue with the store's [`LocalOps`] as its driver, then
 /// lists that queue as it left it. Returns at once when another runner holds the lane. It needs
 /// no identity: its runner acts as the store's own, [`RUNNER`].
-fn drain(ops: &dyn StoreOps, root: &Utf8Path, mut req: RunReq) -> Result<QueueStatusResp, OpError> {
-    // 1. The lane's side of the store, beside the recorded operations.
-    let local = LocalOps::open(root)?;
+fn drain(
+    ops: &dyn StoreOps,
+    root: &Utf8Path,
+    mut req: RunReq,
+    env: context::Env<'_>,
+) -> Result<QueueStatusResp, OpError> {
+    // 1. The lane's side of the store, beside the recorded operations; its publish signs with
+    //    the store's memo key where a signing rule matches (M42).
+    let local = LocalOps::open(root)?.with_memo_key_source(super::serve::memo_keys(env));
     let runner = Identity::parse(RUNNER)?;
     let wctx = ws::context(ops, root, Some(&runner)).with_queue(&local);
     req.dir = wctx.store_root.join(RUNNER_DIR);

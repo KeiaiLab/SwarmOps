@@ -1007,9 +1007,11 @@ impl Ctx<'_> {
     /// `ops`, given the store's memo key ([`context::memo_key`]) when `op` exports or imports
     /// git history (one of [`KEYED_OPS`]) or deep-verifies it: the others neither make nor read a
     /// key.
+    /// The others get where the key is found, which signing asks only when a rule of the
+    /// store's signing file matches (M42).
     fn keyed(&self, op: &str, ops: LocalOps) -> Result<LocalOps, OpError> {
         if !KEYED_OPS.contains(&op) {
-            return Ok(ops);
+            return Ok(ops.with_memo_key_source(super::serve::memo_keys(self.env)));
         }
         let repo_id = ops
             .recording(&self.used.resolved)

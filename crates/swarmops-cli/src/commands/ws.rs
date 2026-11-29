@@ -749,7 +749,7 @@ fn on_store<T>(
     //    store, so that `meta.repo` and a panic's envelope say which.
     ctx.used.repo.replace(Some(store.to_owned()));
     let root = Utf8Path::new(store);
-    let local = LocalOps::open(root)?;
+    let local = LocalOps::open(root)?.with_memo_key_source(super::serve::memo_keys(ctx.env));
     let recording = local.recording(&ctx.used.resolved);
     call(&context(&recording, root, who.as_ref()))
 }

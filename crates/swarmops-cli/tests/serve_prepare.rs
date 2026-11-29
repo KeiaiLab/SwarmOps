@@ -871,3 +871,51 @@ fn server_git(server: &GitServer) -> PathBuf {
         .find(|candidate| candidate.is_file())
         .expect("git on PATH")
 }
+
+/// A signed land's head is no imported commit (M42-3): it holds the id of the commit it exports
+/// to, but a land made it here. Without the store's memo key its preparation is skipped as for
+/// a native head; with one, it is prepared, and a seed is asked for no commit, so that a seed
+/// that holds nothing makes no `seed_failed` warning.
+#[test]
+fn a_signed_head_is_not_an_imported_tip() {
+    use swarmops_testkit::signer::{FakeSigner, public_key};
+
+    // 1. A store whose main is a signed land.
+    let signer = FakeSigner::new();
+    let key = signer.key("writer");
+    let tool = signer.path();
+    let env = [
+        ("SWARMOPS_SSH_KEYGEN", tool.to_str().unwrap()),
+        ("SWARMOPS_SIGNING_KEY", key.to_str().unwrap()),
+    ];
+    let store = Store::init().with_env(&env);
+    let base = store.commit(WRITER, "a.txt", "a\n", None);
+    store.run_as(WRITER, &["ref", "set", "main", &base, "--create"], &[]).ok();
+    let head = store.commit(WRITER, "b.txt", "b\n", Some(&base));
+    let signing = format!(
+        "version = 1\n\n[[signer]]\nwho = \"{WRITER}\"\nformat = \"ssh\"\nkey = \"{}\"\n\n\
+         [[target]]\nref = [\"main\"]\nland = \"lander\"\n",
+        public_key("writer")
+    );
+    fs::write(Path::new(store.path()).join("signing.toml"), signing).unwrap();
+    store.run_as(WRITER, &["land", &head], &[]).ok();
+    assert_eq!(signer.calls().len(), 1, "the land was signed");
+    fs::write(Path::new(store.path()).join("access.toml"), ACCESS).unwrap();
+
+    // 2. Without a memo key: skipped, as for a native head.
+    let keyless = [
+        ("SWARMOPS_MEMO_KEY_DIR", ""),
+        ("HOME", ""),
+        ("XDG_STATE_HOME", ""),
+    ];
+    let skipped = store.run_as(WRITER, &["serve", "--prepare"], &keyless).ok();
+    assert!(skipped["skipped"].is_string(), "{skipped}");
+
+    // 3. With one, prepared from a seed that holds nothing: no commit asked of it.
+    let seed = swarmops_testkit::git::empty_repository();
+    let line = ["serve", "--prepare", "--seed-from", seed.dir.to_str().unwrap()];
+    let prepared = store.run_as(WRITER, &line, &[]).ok();
+    assert!(prepared["skipped"].is_null(), "{prepared}");
+    let warnings = prepared["warnings"].to_string();
+    assert!(!warnings.contains(SEED_FAILED), "{prepared}");
+}

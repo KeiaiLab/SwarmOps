@@ -47,7 +47,7 @@ pub(super) fn seal(gate: &Gate<'_>, unsigned: &Changeset) -> Result<Seal, OpErro
 
     // 3. The payload, from one sealer for the request.
     let mut slot = gate.sealer.borrow_mut();
-    let sealer = slot.get_or_insert_with(|| Sealer::new(&ops.repo, ops.memo_key.clone()));
+    let sealer = slot.get_or_insert_with(|| Sealer::new(&ops.repo, ops.signing_memo_key()));
     let payload = sealer.payload(unsigned).map_err(error::op)?;
 
     // 4. The signature: an armor of the configured key, in the namespace git, or a failure.

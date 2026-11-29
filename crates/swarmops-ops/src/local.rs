@@ -579,6 +579,11 @@ pub struct LocalOps {
     /// The variables the signing tool is found and run by, read once when the operations were
     /// built ([`LocalOps::with_signer_env`]).
     signer_env: SignerEnv,
+    /// Where the store's memo key is found when signing needs it and none was given
+    /// ([`LocalOps::with_memo_key_source`]), and the key it gave, asked once.
+    memo_keys: Option<crate::serve::MemoKeys>,
+    /// The key the source gave, once asked.
+    sourced: std::sync::OnceLock<Option<MemoKey>>,
 }
 
 impl fmt::Debug for LocalOps {
@@ -686,6 +691,31 @@ impl LocalOps {
         self
     }
 
+    /// These operations with `keys`, where the store's memo key is found, for the work that signs
+    /// or judges commits (M42): asked once, and only when a signing rule matches, so that a store
+    /// with no signing file makes and reads no key. A key given by [`LocalOps::with_memo_key`]
+    /// is used first.
+    #[must_use]
+    pub fn with_memo_key_source(mut self, keys: crate::serve::MemoKeys) -> LocalOps {
+        self.memo_keys = Some(keys);
+        self
+    }
+
+    /// The memo key signing uses: the one given, else the source's for this store, asked the
+    /// first time; `None` without either. A source that fails gives none: the export oids are
+    /// then derived from the history, which costs time and is no error.
+    pub(crate) fn signing_memo_key(&self) -> Option<MemoKey> {
+        if let Some(key) = &self.memo_key {
+            return Some(key.clone());
+        }
+        let keys = self.memo_keys.as_ref()?;
+        let found = self.sourced.get_or_init(|| {
+            let repo_id = self.repo.info().ok()?.repo_id;
+            keys(&repo_id).ok().flatten()
+        });
+        found.clone()
+    }
+
     /// These operations with `env` for the variables and bounds the signing tool is found and
     /// run by, in place of the process's own: for a test, which cannot set a variable.
     #[must_use]
@@ -746,6 +776,8 @@ impl LocalOps {
             store_path: path.to_owned(),
             memo_key: None,
             signer_env: SignerEnv::process(),
+            memo_keys: None,
+            sourced: std::sync::OnceLock::new(),
         }
     }
 }

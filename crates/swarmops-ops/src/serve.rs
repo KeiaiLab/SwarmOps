@@ -98,7 +98,7 @@ pub enum IdentitySource {
 }
 
 /// The memo key of the store whose id the argument is, as the CLI keeps it outside the store.
-pub type MemoKeys = Box<dyn Fn(&str) -> Result<Option<MemoKey>, OpError>>;
+pub type MemoKeys = Box<dyn Fn(&str) -> Result<Option<MemoKey>, OpError> + Send + Sync>;
 
 /// One run of `serve`: everything it takes from the command line and the environment, read once
 /// by the CLI.
