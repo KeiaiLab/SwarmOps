@@ -16,8 +16,9 @@
 //!   tag 7  always     unless false:        u8(1)
 //! ```
 //!
-//! The digest covers every key of a check's table but `stages`. The name is not hashed: a check
-//! renamed keeps its digest. A field at its default is left out,
+//! The digest covers every key of a check's table but `stages` and `group`: both say when a check
+//! may run, not what it is, so a group renamed by the operator ends no reuse of a result. The
+//! name is not hashed: a check renamed keeps its digest. A field at its default is left out,
 //! so a key added to the file later, while left out, changes no digest. `v0` says the recipe is
 //! provisional: it is no part of the hash contract, and a later release may replace it.
 

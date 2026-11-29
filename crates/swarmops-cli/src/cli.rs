@@ -1704,13 +1704,14 @@ pub enum CheckCommand {
     /// (timeout_s), the stages its answer is wanted at (stages, default before-land) and the
     /// paths it reads (inputs, default the whole tree: path patterns in which * is one whole
     /// segment and a last ** every depth below), the checks that run before it (needs, names of
-    /// checks of the file; a check whose need did not pass is skipped) and whether it runs even
-    /// then (always, default false); any other key is refused at its line, and checks that need
-    /// one another in a circle are refused. This
+    /// checks of the file; a check whose need did not pass is skipped), whether it runs even
+    /// then (always, default false) and the group it belongs to (group, a table of name, scope
+    /// host and wait_s: only one check of a group runs on a host at a time); any other key is
+    /// refused at its line, and checks that need one another in a circle are refused. This
     /// reads .swarmops/checks.toml at REV (default main), resolved once; a tree without it lists
     /// check.argv of .swarmops/workspaces.json as the one check default, and a tree with neither
     /// lists no check. Each check comes with its argv, its directory, its timeout, the digest of
-    /// its definition, its stages, the inputs and the needs it declares, sorted by name; --stage
+    /// its definition, its stages, the inputs, the needs and the group it declares, sorted by name; --stage
     /// lists only the checks of one stage. --dir DIR reads the files below DIR on this host instead, and
     /// opens no store: the answer says vouched, since only the caller stands behind them. A file
     /// that does not read is E_CHECK_FILE, naming its line and key. Reads only: no identity, no
@@ -1809,6 +1810,19 @@ pub enum CheckCommand {
     /// swarmops/check-runs; the newest 20 of each are kept. SIGINT, SIGTERM and SIGHUP kill the
     /// running check's process group and end the run. No identity.
     ///
+    /// A check that names a group (group in its table: name, scope host, wait_s) takes the
+    /// group's lock on this host before it starts, waits for another run's hold on it up to
+    /// wait_s seconds (default 900, at most 86,400; 0 tries once), and holds it until the check
+    /// has ended and its process group is gone: the check's processes hold it too, so a runner
+    /// that is killed leaves the group held while the check lives. The lock is the file NAME.lock
+    /// in DIR, DIR being --group-locks, else SWARMOPS_CHECK_GROUP_LOCKS_DIR (absolute; a directory
+    /// the host's operator makes, never a default, so that accounts share one); a run with a
+    /// check that names a group and no such directory is E_INVALID_ARG (group_locks_dir) before
+    /// anything starts. A check whose wait ran out is not_started with the reason group: no
+    /// process and no log, and the run goes on with the next check. A check whose dir is missing
+    /// waits for nothing. In a workspace the wait is inside the workspace's lock, which a signal
+    /// ends.
+    ///
     /// Each check the run reaches appends one run line, a JSON object of diagnostics (its name,
     /// run, stage, tree, wait, duration, outcome and, on Linux, sampled peak memory), to
     /// run-lines.jsonl in the directory --run-lines names, else SWARMOPS_CHECK_RUN_LINES_DIR,
@@ -1829,6 +1843,9 @@ pub enum CheckCommand {
         /// Append the run lines to run-lines.jsonl in DIR, not beside the runs.
         #[arg(long = "run-lines", value_name = "DIR")]
         run_lines: Option<Utf8PathBuf>,
+        /// Take the locks of the checks' groups in DIR, which the host's operator makes.
+        #[arg(long = "group-locks", value_name = "DIR")]
+        group_locks: Option<Utf8PathBuf>,
         /// Only these checks, each of the stage.
         #[arg(value_name = "NAME")]
         names: Vec<String>,

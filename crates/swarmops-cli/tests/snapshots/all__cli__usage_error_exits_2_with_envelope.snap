@@ -308,6 +308,8 @@ expression: s.transcript()
             "ChangesetSummary",
             "CheckFindingLevel",
             "CheckFindingOut",
+            "CheckGroupOut",
+            "CheckGroupScope",
             "CheckLintFaultOut",
             "CheckLintKind",
             "CheckLintReq",

@@ -67,6 +67,12 @@ const SHARED_CHECK_RUNS: &str = "swarmops-test-check-runs";
 /// it never has its tests write the operator's run lines.
 const CHECK_RUN_LINES_DIR_ENV: &str = "SWARMOPS_CHECK_RUN_LINES_DIR";
 
+/// The variable that names the directory of the host's group locks (`swarmops-ops`'
+/// `check::GROUP_LOCKS_DIR_ENV`, which this crate cannot name): every run of the binary goes
+/// without it ([`removed`]), so that a gate started through `check run` on a host that sets it
+/// never has its tests take, or wait for, the operator's locks.
+const CHECK_GROUP_LOCKS_DIR_ENV: &str = "SWARMOPS_CHECK_GROUP_LOCKS_DIR";
+
 /// The variable that names the user's login file, which this crate cannot name by its constant:
 /// every run of the binary sets it ([`isolate`]), so that no test reads or writes the
 /// developer's.
@@ -148,9 +154,11 @@ pub fn isolation() -> [(&'static str, OsString); 5] {
 
 /// The variables a run of the binary goes without, whatever set them: the run lines' directory
 /// (`SWARMOPS_CHECK_RUN_LINES_DIR`), so that a run's lines go beside its runs, under the
-/// isolation's runs directory or in its workspace, unless the test names a directory of its own.
-pub fn removed() -> [&'static str; 1] {
-    [CHECK_RUN_LINES_DIR_ENV]
+/// isolation's runs directory or in its workspace, unless the test names a directory of its own;
+/// and the group locks' directory (`SWARMOPS_CHECK_GROUP_LOCKS_DIR`), so that no test takes the
+/// host's locks unless it names a directory of its own.
+pub fn removed() -> [&'static str; 2] {
+    [CHECK_RUN_LINES_DIR_ENV, CHECK_GROUP_LOCKS_DIR_ENV]
 }
 
 /// Sets [`isolation`] on `command`, a run of the binary, and takes [`removed`] from it. Every
@@ -811,6 +819,12 @@ mod tests {
         for name in removed() {
             assert_eq!(set(&command, name), None, "{name}");
         }
-        assert_eq!(removed(), ["SWARMOPS_CHECK_RUN_LINES_DIR"]);
+        assert_eq!(
+            removed(),
+            [
+                "SWARMOPS_CHECK_RUN_LINES_DIR",
+                "SWARMOPS_CHECK_GROUP_LOCKS_DIR"
+            ]
+        );
     }
 }

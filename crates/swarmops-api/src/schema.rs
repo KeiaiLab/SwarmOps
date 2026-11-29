@@ -366,6 +366,8 @@ fn check_schemas() -> serde_json::Value {
         CheckListResp,
         CheckOut,
         CheckStage,
+        CheckGroupOut,
+        CheckGroupScope,
         CheckReportOut,
         CheckRunReq,
         CheckRunResp,

@@ -219,6 +219,7 @@ fn run_checks(ctx: &Ctx<'_>, op: &'static str, command: CheckCommand) -> Printed
         stage,
         pass,
         run_lines,
+        group_locks,
         names,
     } = command
     else {
@@ -233,6 +234,7 @@ fn run_checks(ctx: &Ctx<'_>, op: &'static str, command: CheckCommand) -> Printed
         Err(e) => return ctx.finish(op, ctx.used.meta(), Err::<(), _>(e)),
     };
     let stage = stage.stage();
+    let group_locks = context::group_locks_dir(group_locks.as_deref(), ctx.env);
 
     // 2. A directory: no store.
     if let Some(dir) = dir {
@@ -242,6 +244,7 @@ fn run_checks(ctx: &Ctx<'_>, op: &'static str, command: CheckCommand) -> Printed
             opts.stop = Some(&stop);
             opts.runs_root = runs_root;
             opts.lines = lines;
+            opts.group_locks = group_locks;
             check_run::run_dir(&dir, stage, &names, &opts)
         });
         return ctx.finish(op, (None, BTreeMap::new(), None), ran);
@@ -263,6 +266,7 @@ fn run_checks(ctx: &Ctx<'_>, op: &'static str, command: CheckCommand) -> Printed
             opts.pass = pass;
             opts.stop = Some(&stop);
             opts.lines = lines;
+            opts.group_locks = group_locks;
             check_run::run_ws(wctx, req, &opts)
         },
     )

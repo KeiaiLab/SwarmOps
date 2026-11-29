@@ -125,6 +125,7 @@ const RESPONSES: &[&str] = &[
     "CheckPlanCheckOut",
     "CheckPlanResp",
     "CheckFindingOut",
+    "CheckGroupOut",
     "CheckReportOut",
     "CheckReportReadOut",
     "CheckRunLine",
@@ -235,6 +236,7 @@ const SCALARS: &[&str] = &[
     "CheckLogEnd",
     "CheckLogStream",
     "CheckFindingLevel",
+    "CheckGroupScope",
     "CheckNotStarted",
     "CheckOutcome",
     "CheckPlanReason",
@@ -2200,14 +2202,15 @@ mod update {
 mod check {
     use serde_json::json;
     use swarmops_api::{
-        CheckFindingLevel, CheckFindingOut, CheckLintFaultOut, CheckLintKind, CheckLintReq,
-        CheckLintResp, CheckListReq, CheckListResp, CheckLogEnd, CheckLogLineOut, CheckLogReq,
-        CheckLogResp, CheckLogStream, CheckNotStarted, CheckOut, CheckOutcome, CheckPlanCheckOut,
-        CheckPlanReason, CheckPlanReq, CheckPlanResp, CheckPlanState, CheckPlanWidened,
-        CheckReportFault, CheckReportFormat, CheckReportOut, CheckReportReadOut, CheckReportState,
-        CheckRunLine, CheckRunOut, CheckRunReq, CheckRunResp, CheckRunsReq, CheckRunsResp,
-        CheckRunsSource, CheckSectionOut, CheckStage, DEFAULT_CHECK_RUNS_LIMIT, ItemOutcome,
-        MAX_CHECK_RUNS_LIMIT, MAX_FAILED_LOGS, Rev, schema_for_all,
+        CheckFindingLevel, CheckFindingOut, CheckGroupOut, CheckGroupScope, CheckLintFaultOut,
+        CheckLintKind, CheckLintReq, CheckLintResp, CheckListReq, CheckListResp, CheckLogEnd,
+        CheckLogLineOut, CheckLogReq, CheckLogResp, CheckLogStream, CheckNotStarted, CheckOut,
+        CheckOutcome, CheckPlanCheckOut, CheckPlanReason, CheckPlanReq, CheckPlanResp,
+        CheckPlanState, CheckPlanWidened, CheckReportFault, CheckReportFormat, CheckReportOut,
+        CheckReportReadOut, CheckReportState, CheckRunLine, CheckRunOut, CheckRunReq, CheckRunResp,
+        CheckRunsReq, CheckRunsResp, CheckRunsSource, CheckSectionOut, CheckStage,
+        DEFAULT_CHECK_RUNS_LIMIT, ItemOutcome, MAX_CHECK_RUNS_LIMIT, MAX_FAILED_LOGS, Rev,
+        schema_for_all,
     };
 
     /// A request for the run lines names a workspace; no filter, the first page of 100 when it
@@ -3097,6 +3100,85 @@ mod check {
         .unwrap();
         assert_eq!(older.stages, [CheckStage::BeforeLand]);
         assert_eq!(older.reports, []);
+    }
+
+    /// A check's group (M31-8): listed after `always` and before the line, `{name, scope,
+    /// wait_s}`; a check without one lists no key, and one as an older build wrote reads with
+    /// none. A run's check and a run line carry `group` and `group_wait_ms` after the wait
+    /// they belong to, each omitted without a group; the reason `group` is a word of its own.
+    #[test]
+    fn a_group_is_listed_and_its_run_says_so() {
+        let mut check = CheckOut::new("bench", vec!["just".to_owned()], ".", 900, "ab");
+        check.always = true;
+        check.group = Some(CheckGroupOut::new("heavy", CheckGroupScope::Host, 3600));
+        check.line = Some(4);
+        let text = serde_json::to_string(&check).unwrap();
+        assert_eq!(
+            text,
+            [
+                r#"{"name":"bench","argv":["just"],"dir":".","timeout_s":900,"#,
+                r#""definition_digest":"ab","stages":["before-land"],"always":true,"#,
+                r#""group":{"name":"heavy","scope":"host","wait_s":3600},"line":4}"#,
+            ]
+            .concat()
+        );
+        assert_eq!(serde_json::from_str::<CheckOut>(&text).unwrap(), check);
+        let older: CheckOut = serde_json::from_str(&text.replace(
+            r#""group":{"name":"heavy","scope":"host","wait_s":3600},"#,
+            "",
+        ))
+        .unwrap();
+        assert_eq!(older.group, None);
+
+        let all = schema_for_all();
+        assert_eq!(
+            all["CheckGroupOut"]["required"],
+            json!(["name", "scope", "wait_s"])
+        );
+        assert_ignores_unknown_fields::<CheckGroupOut>(
+            "CheckGroupOut",
+            json!({"name": "heavy", "scope": "host", "wait_s": 1}),
+        );
+        let words: Vec<&str> = (all["CheckGroupScope"]["oneOf"].as_array().unwrap().iter())
+            .map(|v| v["const"].as_str().unwrap())
+            .collect();
+        assert_eq!(words, ["host"]);
+        assert_eq!(CheckGroupScope::Host.as_str(), "host");
+
+        // A check that waited for its group: the keys follow `need` in its result.
+        let mut out = CheckRunOut::new("bench", CheckOutcome::NotStarted, "ab", 900);
+        out.not_started = Some(CheckNotStarted::Group);
+        out.message = Some("the group heavy stayed held for 3600 s".to_owned());
+        out.group = Some("heavy".to_owned());
+        out.group_wait_ms = Some(3_600_000);
+        assert_eq!(
+            serde_json::to_string(&out).unwrap(),
+            [
+                r#"{"name":"bench","outcome":"not_started","definition_digest":"ab","#,
+                r#""timeout_s":900,"duration_ms":0,"not_started":"group","message":"#,
+                r#""the group heavy stayed held for 3600 s","group":"heavy","#,
+                r#""group_wait_ms":3600000}"#,
+            ]
+            .concat()
+        );
+
+        // Its run line, after `wait_ms`.
+        let mut line = CheckRunLine::new(
+            7,
+            "r",
+            "bench",
+            CheckStage::BeforeLand,
+            CheckOutcome::Passed,
+        );
+        line.wait_ms = 250;
+        line.group = Some("heavy".to_owned());
+        line.group_wait_ms = Some(250);
+        let text = serde_json::to_string(&line).unwrap();
+        assert!(
+            text.contains(r#""wait_ms":250,"group":"heavy","group_wait_ms":250,"duration_ms""#),
+            "{text}"
+        );
+        assert_eq!(serde_json::from_str::<CheckRunLine>(&text).unwrap(), line);
     }
 
     /// A check as 0.13.0 wrote it, before `inputs`, reads with no input and is written back

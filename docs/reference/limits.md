@@ -32,6 +32,8 @@ The limits of the SwarmOps contract: what a request may hold, with the error a r
 | [Check argv strings](#check-argv-strings) | 1,024 strings | `swarmops_ops::check::MAX_ARGV_ITEMS` | [`E_CHECK_FILE`](errors.md#e_check_file) |
 | [Check argv size](#check-argv-size) | 65,536 bytes (64 KiB) | `swarmops_ops::check::MAX_ARGV_BYTES` | [`E_CHECK_FILE`](errors.md#e_check_file) |
 | [Check timeout](#check-timeout) | 86,400 s | `swarmops_ops::check::MAX_CHECK_TIMEOUT_S` | [`E_CHECK_FILE`](errors.md#e_check_file) |
+| [Group wait](#group-wait) | 86,400 s | `swarmops_ops::check::MAX_GROUP_WAIT_S` | [`E_CHECK_FILE`](errors.md#e_check_file) |
+| [Group wait default](#group-wait-default) | 900 s | `swarmops_ops::check::DEFAULT_GROUP_WAIT_S` | git's own |
 | [Check reports](#check-reports) | 16 reports | `swarmops_ops::check::MAX_CHECK_REPORTS` | [`E_CHECK_FILE`](errors.md#e_check_file) |
 | [Check inputs](#check-inputs) | 256 patterns | `swarmops_ops::check::MAX_CHECK_INPUTS` | [`E_CHECK_FILE`](errors.md#e_check_file) |
 | [Check input pattern](#check-input-pattern) | 4,096 bytes (4 KiB) | `swarmops_ops::check::MAX_INPUT_PATTERN_BYTES` | [`E_CHECK_FILE`](errors.md#e_check_file) |
@@ -258,6 +260,23 @@ A check's `timeout_s`, from 1: a longer one, or 0, is refused with `details.reas
 - Constant: `swarmops_ops::check::MAX_CHECK_TIMEOUT_S`, in `crates/swarmops-ops/src/check.rs`.
 - Commands: [`check list`](commands/check-list.md), [`check lint`](commands/check-lint.md), [`check plan`](commands/check-plan.md), [`check run`](commands/check-run.md).
 - Error: [`E_CHECK_FILE`](errors.md#e_check_file).
+
+### Group wait
+
+A group's `wait_s`, from 0: a longer one is refused with `details.reason` `value`, at its line. `check run` waits for the group's lock on the host up to it; 0 tries once and does not wait.
+
+- Value: 86,400 s.
+- Constant: `swarmops_ops::check::MAX_GROUP_WAIT_S`, in `crates/swarmops-ops/src/check.rs`.
+- Commands: [`check list`](commands/check-list.md), [`check lint`](commands/check-lint.md), [`check plan`](commands/check-plan.md), [`check run`](commands/check-run.md).
+- Error: [`E_CHECK_FILE`](errors.md#e_check_file).
+
+### Group wait default
+
+The wait for a check's group when its `group` names no `wait_s`.
+
+- Value: 900 s.
+- Constant: `swarmops_ops::check::DEFAULT_GROUP_WAIT_S`, in `crates/swarmops-ops/src/check.rs`.
+- Commands: [`check run`](commands/check-run.md).
 
 ### Check reports
 
@@ -713,6 +732,7 @@ Not part of the contract: these tune the implementation, or bound the store's la
 | Queue request | 65,536 bytes (64 KiB) | `swarmops_store::meta::queue::REQUEST_MAX` | The longest request a write leaves in `meta/queue/` while it waits for the lock; a longer one waits for the lock alone. |
 | Queue answer | 1,048,576 bytes (1 MiB) | `swarmops_store::meta::queue::ANSWER_MAX` | The longest answer the lock's holder writes to a write it committed for it; a write whose answer would be longer is declined, and runs alone. |
 | Answer poll | 1 ms | `swarmops_store::meta::queue::ANSWER_POLL` | How often a write waiting in the queue looks for its answer. |
+| Group lock poll | 250 ms | `swarmops_ops::check::GROUP_LOCK_POLL` | How long `check run` pauses between two tries of a group's lock that another run holds; a group's wait is counted in these pauses, four to the second. |
 | Queue manifest | 32,507,904 bytes (31,746 KiB) | `swarmops_store::meta::queue::MANIFEST_MAX` | The longest manifest the lock's holder leaves in `meta/queue/` before it claims the other members of its batch: per member at most an answer and 64 bytes. The next holder settles a dead one's batch from it, and reads no more of it. |
 | Wire protocol | 1 version | `swarmops_api::WIRE_PROTOCOL` | The protocol of the native wire between two stores that this build speaks: a request names its protocol, and a peer refuses one it does not take before it reads the request. |
 | Wire line | 1,048,576 bytes (1 MiB) | `swarmops_api::MAX_WIRE_LINE` | The longest request or answer line of the native wire: a longer request is refused before a byte is sent, and a longer answer ends the session. |

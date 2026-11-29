@@ -6,7 +6,8 @@
 //!                                                      name, argv, dir, timeout_s, stages,
 //!                                                      reports: [{format, path}, …],
 //!                                                      inputs: [pattern, …],
-//!                                                      needs: [check name, …], always
+//!                                                      needs: [check name, …], always,
+//!                                                      group: {name, scope, wait_s}
 //!   then the needs of every check, followed from the first name: a cycle is `cycle`
 //!   any key but those ─▶ unknown_key at its line (a later key fails closed here)
 //! ```
@@ -21,17 +22,18 @@ use std::fmt::Write as _;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use swarmops_api::{
-    CheckOut, CheckReportFormat, CheckReportOut, CheckStage, DEFAULT_CHECK_TIMEOUT_S, ErrorCode,
-    OpError,
+    CheckGroupOut, CheckGroupScope, CheckOut, CheckReportFormat, CheckReportOut, CheckStage,
+    DEFAULT_CHECK_TIMEOUT_S, ErrorCode, OpError,
 };
 use swarmops_core::RepoPath;
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 
 use super::{
-    CHECK_FILE, CHECK_FILE_VERSION, LEGACY_FILE, MAX_ARGV_BYTES, MAX_ARGV_ITEMS,
-    MAX_CHECK_FILE_BYTES, MAX_CHECK_INPUTS, MAX_CHECK_NAME_BYTES, MAX_CHECK_NEEDS,
-    MAX_CHECK_REPORTS, MAX_CHECK_TIMEOUT_S, MAX_CHECKS, MAX_LEGACY_BYTES, digest, inputs,
+    CHECK_FILE, CHECK_FILE_VERSION, DEFAULT_GROUP_WAIT_S, LEGACY_FILE, MAX_ARGV_BYTES,
+    MAX_ARGV_ITEMS, MAX_CHECK_FILE_BYTES, MAX_CHECK_INPUTS, MAX_CHECK_NAME_BYTES, MAX_CHECK_NEEDS,
+    MAX_CHECK_REPORTS, MAX_CHECK_TIMEOUT_S, MAX_CHECKS, MAX_GROUP_WAIT_S, MAX_LEGACY_BYTES, digest,
+    inputs,
 };
 use crate::error::{line_of, one_line};
 
@@ -50,13 +52,13 @@ const VERSION_KEY: &str = "version";
 /// What the hint of a refused check file says it takes.
 const CHECK_FILE_HINT: &str = "version 1 of .swarmops/checks.toml takes version = 1, then one \
 [check.<name>] table a check, with argv (required), dir, timeout_s, stages, inputs (path \
-patterns), needs (names of checks that run first), always (true or false) and reports (tables \
-of format, junit or sarif, and path)";
+patterns), needs (names of checks that run first), always (true or false), group (a table of \
+name, scope host and wait_s) and reports (tables of format, junit or sarif, and path)";
 
 /// What the hint of a key version 1 does not take says.
 const UNKNOWN_KEY_HINT: &str = "version 1 of .swarmops/checks.toml takes version and \
-[check.<name>] tables of argv, dir, timeout_s, stages, inputs, needs, always and reports (of \
-format and path); a newer swarmops may read this key";
+[check.<name>] tables of argv, dir, timeout_s, stages, inputs, needs, always, group (of name, \
+scope and wait_s) and reports (of format and path); a newer swarmops may read this key";
 
 /// What the hint of a cycle in `needs`, or a need `check run` cannot satisfy, says.
 pub(super) const NEEDS_HINT: &str = "needs names checks of the same file that run first, each of \
@@ -84,7 +86,8 @@ pub struct CheckFile {
 }
 
 /// One check, its defaults filled in: its definition is `argv`, `dir`, `timeout_s`, `reports`,
-/// `inputs`, `needs` and `always`; its `stages` say when its answer is wanted.
+/// `inputs`, `needs` and `always`; its `stages` say when its answer is wanted, and its `group`
+/// when it may run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Check {
@@ -111,6 +114,10 @@ pub struct Check {
     pub needs: Vec<String>,
     /// Whether it starts even when a check it needs did not pass.
     pub always: bool,
+    /// The group it names: only one check of a group runs on a host at a time. None when it
+    /// names none. It says when the check may run, as `stages` does, and is no part of the
+    /// definition digest.
+    pub group: Option<Group>,
     /// The line its table starts at; none for [`LEGACY_CHECK`].
     pub line: Option<u64>,
 }
@@ -136,10 +143,34 @@ impl Report {
     }
 }
 
+/// A group a check names: `group = { name, scope, wait_s }`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Group {
+    /// Its name, a check name's grammar; it names the lock file `<name>.lock`.
+    pub name: String,
+    /// What its lock is held across: the host.
+    pub scope: CheckGroupScope,
+    /// The most seconds a run waits for it, 0 to [`MAX_GROUP_WAIT_S`]; [`DEFAULT_GROUP_WAIT_S`]
+    /// when the file names none.
+    pub wait_s: u64,
+}
+
+impl Group {
+    /// The group `name` of `scope`, waited for `wait_s` seconds.
+    pub fn new(name: impl Into<String>, scope: CheckGroupScope, wait_s: u64) -> Group {
+        Group {
+            name: name.into(),
+            scope,
+            wait_s,
+        }
+    }
+}
+
 impl Check {
     /// The digest of its definition: 64 hex digits, by a provisional recipe that names the
     /// program, its arguments, the directory, the timeout, the reports, the inputs, the needs
-    /// and `always`, not the check, nor its stages.
+    /// and `always`, not the check, nor its stages, nor its group.
     pub fn definition_digest(&self) -> String {
         digest::definition(&digest::Definition {
             argv: &self.argv,
@@ -168,6 +199,8 @@ impl Check {
         out.inputs.clone_from(&self.inputs);
         out.needs.clone_from(&self.needs);
         out.always = self.always;
+        out.group = (self.group.as_ref())
+            .map(|group| CheckGroupOut::new(group.name.clone(), group.scope, group.wait_s));
         out.line = self.line;
         out
     }
@@ -471,6 +504,7 @@ pub fn parse_legacy(bytes: &[u8]) -> Result<Option<Check>, Refusal> {
         inputs: Vec::new(),
         needs: Vec::new(),
         always: false,
+        group: None,
         line: None,
     }))
 }
@@ -703,6 +737,7 @@ fn check_of(lines: &Lines, name: &str, at: u64, fields: &DeTable<'_>) -> Result<
     let mut inputs = None;
     let mut needs = None;
     let mut always = None;
+    let mut group = None;
     for (key, value) in in_file_order(fields) {
         let field: &str = key.get_ref();
         let path = dotted(&[CHECKS_KEY, name, field]);
@@ -732,6 +767,7 @@ fn check_of(lines: &Lines, name: &str, at: u64, fields: &DeTable<'_>) -> Result<
             "always" => {
                 always = Some(always_of(value).map_err(|what| refused(what, value.span()))?);
             }
+            "group" => group = Some(group_of(lines, name, at, value)?),
             _ => return Err(unknown_key(path, line(key.span()))),
         }
     }
@@ -752,6 +788,7 @@ fn check_of(lines: &Lines, name: &str, at: u64, fields: &DeTable<'_>) -> Result<
         inputs: inputs.unwrap_or_default(),
         needs: needs.unwrap_or_default(),
         always: always.unwrap_or(false),
+        group,
         line: Some(at),
     })
 }
@@ -859,6 +896,118 @@ fn reports_of(
         reports.push(Report::new(format, path));
     }
     Ok(reports)
+}
+
+/// The group of check `name`'s `group`, or the refusal of the first fault in file order: not a
+/// table, a key but `name`, `scope` and `wait_s`, a `name` that is no check name's grammar, a
+/// `scope` that is not `host`, a `wait_s` that is not a whole number from 0 to
+/// [`MAX_GROUP_WAIT_S`]; then, with every key read, no `name` or no `scope`, at the table's line.
+/// `at` is the line of the check's own table.
+fn group_of(
+    lines: &Lines,
+    name: &str,
+    at: u64,
+    value: &Spanned<DeValue<'_>>,
+) -> Result<Group, Refusal> {
+    let line = |span: std::ops::Range<usize>| lines.line(span.start);
+    let refused = |field: Option<&str>, what: String, span: std::ops::Range<usize>| {
+        let key = match field {
+            Some(field) => dotted(&[CHECKS_KEY, name, "group", field]),
+            None => dotted(&[CHECKS_KEY, name, "group"]),
+        };
+        let what = format!("has {key} {what}");
+        Refusal::new(CHECK_FILE, Reason::Value, what)
+            .at(line(span))
+            .key(key)
+    };
+
+    // 1. A table.
+    let DeValue::Table(fields) = value.get_ref() else {
+        let what = format!(
+            "{}, not a table of name, scope and wait_s",
+            shown(value.get_ref())
+        );
+        return Err(refused(None, what, value.span()));
+    };
+
+    // 2. Each key, in file order.
+    let (mut group_name, mut scope, mut wait_s) = (None, None, None);
+    for (key, item) in in_file_order(fields) {
+        let field: &str = key.get_ref();
+        match field {
+            "name" => {
+                let DeValue::String(text) = item.get_ref() else {
+                    let what = format!("{}, not a string", shown(item.get_ref()));
+                    return Err(refused(Some("name"), what, item.span()));
+                };
+                if !is_check_name(text) {
+                    let what = format!(
+                        "{}, not a group's name: 1 to {MAX_CHECK_NAME_BYTES} bytes of a-z, 0-9, - \
+                         and _, starting with a letter or digit",
+                        quoted(text)
+                    );
+                    return Err(refused(Some("name"), what, item.span()));
+                }
+                group_name = Some(text.to_string());
+            }
+            "scope" => {
+                let word = match item.get_ref() {
+                    DeValue::String(word) => Some(word.as_ref()),
+                    _ => None,
+                };
+                let known = [CheckGroupScope::Host]
+                    .into_iter()
+                    .find(|scope| Some(scope.as_str()) == word);
+                let Some(known) = known else {
+                    let what = format!("{}, not a scope: host", shown(item.get_ref()));
+                    return Err(refused(Some("scope"), what, item.span()));
+                };
+                scope = Some(known);
+            }
+            "wait_s" => {
+                let seconds = match item.get_ref() {
+                    DeValue::Integer(integer) => {
+                        u64::from_str_radix(integer.as_str(), integer.radix()).ok()
+                    }
+                    _ => None,
+                };
+                let Some(seconds) = seconds.filter(|seconds| *seconds <= MAX_GROUP_WAIT_S) else {
+                    let what = format!(
+                        "{}, not a whole number of seconds from 0 to {MAX_GROUP_WAIT_S}",
+                        shown(item.get_ref())
+                    );
+                    return Err(refused(Some("wait_s"), what, item.span()));
+                };
+                wait_s = Some(seconds);
+            }
+            _ => {
+                let path = dotted(&[CHECKS_KEY, name, "group", field]);
+                return Err(unknown_key(path, line(key.span())));
+            }
+        }
+    }
+
+    // 3. A name and a scope: a table that lacks one is refused at its own line (the check's, for
+    //    a table written as its own `[check.<name>.group]` header).
+    let lacks = if group_name.is_none() {
+        "name"
+    } else {
+        "scope"
+    };
+    let (Some(group_name), Some(scope)) = (group_name, scope) else {
+        let key = dotted(&[CHECKS_KEY, name, "group", lacks]);
+        let what = format!("has no {key}: a group names itself and its scope");
+        let table = line(value.span());
+        let line = if table == 0 { at } else { table };
+        return Err(Refusal::new(CHECK_FILE, Reason::Value, what)
+            .at(line)
+            .key(key));
+    };
+    Ok(Group::new(
+        group_name,
+        scope,
+        wait_s.unwrap_or(DEFAULT_GROUP_WAIT_S),
+    ))
 }
 
 /// `stages`' stages, in their own order, or what is wrong with them and where: not an array,

@@ -24,6 +24,10 @@
 //! work: a need that names no check, an input pattern that matches no path, a directory the
 //! tree lacks. It runs nothing.
 //!
+//! A check may name a group ([`mod@group`], M31-8): only one check of a group runs on a host at a
+//! time. `check run` takes the group's lock, a file in the directory the operator names, before
+//! the check starts and holds it until the check has ended; the check's processes hold it too.
+//!
 //! `check run` (M31, [`mod@run`]) runs one stage's checks of a directory or of a workspace held
 //! clean, each with the environment of [`mod@env`], its output in a log of [`mod@log`]'s format.
 //! Once a check has ended, what it reported is read as findings (`intake`): its report file
@@ -39,6 +43,7 @@ pub mod env;
 mod file;
 pub mod findings;
 pub mod follow;
+pub mod group;
 pub mod inputs;
 mod intake;
 pub mod junit;
@@ -63,7 +68,7 @@ use swarmops_api::{
     ReadFileReq, ResolveRevReq, ShowReq, StoreOps,
 };
 
-pub use self::file::{Check, CheckFile, LEGACY_CHECK, ROOT_DIR, Reason, Refusal, Report};
+pub use self::file::{Check, CheckFile, Group, LEGACY_CHECK, ROOT_DIR, Reason, Refusal, Report};
 pub use self::file::{parse, parse_legacy};
 pub use self::intake::REPORT_FRESH_SLACK;
 use crate::error;
@@ -107,6 +112,20 @@ pub const MAX_INPUT_PATTERN_BYTES: usize = 4 * 1024;
 
 /// The most seconds a check's `timeout_s` may give: 24 hours.
 pub const MAX_CHECK_TIMEOUT_S: u64 = 86_400;
+
+/// The seconds a check waits for its group when its `group` names no `wait_s`: 15 minutes.
+pub const DEFAULT_GROUP_WAIT_S: u64 = 900;
+
+/// The most seconds a group's `wait_s` may give: 24 hours.
+pub const MAX_GROUP_WAIT_S: u64 = 86_400;
+
+/// How long `check run` pauses between two tries of a group's lock that another holds: 250 ms.
+/// The wait's bound is counted in these pauses.
+pub const GROUP_LOCK_POLL: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// The variable that names the directory of the host's group locks, when `--group-locks` does
+/// not: an absolute directory, which the operator makes. It has no default.
+pub const GROUP_LOCKS_DIR_ENV: &str = "SWARMOPS_CHECK_GROUP_LOCKS_DIR";
 
 /// The most findings a run of `check run` returns, its checks' together; the rest are counted.
 pub const MAX_RUN_FINDINGS: usize = 10_000;

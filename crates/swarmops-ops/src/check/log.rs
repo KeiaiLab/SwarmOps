@@ -123,6 +123,10 @@ pub struct Start {
     pub dir: String,
     /// Its timeout, in seconds.
     pub timeout_s: u64,
+    /// The name of the group it names (M31-8); none when it names none.
+    pub group: Option<String>,
+    /// The milliseconds it waited for its group; none without one.
+    pub group_wait_ms: Option<u64>,
 }
 
 impl Start {
@@ -138,6 +142,8 @@ impl Start {
             argv: Vec::new(),
             dir: ".".to_owned(),
             timeout_s: swarmops_api::DEFAULT_CHECK_TIMEOUT_S,
+            group: None,
+            group_wait_ms: None,
         }
     }
 }
@@ -244,7 +250,7 @@ impl<W: Write + Send> LineLog<W> {
             sections: Vec::new(),
             partial: [Partial::default(), Partial::default()],
         };
-        let object = json!({
+        let mut object = json!({
             "check": start.check,
             "run": start.run,
             "stage": start.stage,
@@ -255,6 +261,12 @@ impl<W: Write + Send> LineLog<W> {
             "timeout_s": start.timeout_s,
             "started_at_ms": started_at_ms,
         });
+        if let (Some(group), Some(object)) = (&start.group, object.as_object_mut()) {
+            object.insert("group".to_owned(), group.as_str().into());
+            if let Some(wait_ms) = start.group_wait_ms {
+                object.insert("group_wait_ms".to_owned(), wait_ms.into());
+            }
+        }
         log.runner_line("start", &object, Bound::Always)?;
         Ok(log)
     }

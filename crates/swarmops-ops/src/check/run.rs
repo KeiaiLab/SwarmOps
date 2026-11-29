@@ -13,14 +13,18 @@
 //!                       ─▶ the run's directory, its lock, run.json (running),
 //!                                        runs past the 20 kept removed
 //!   each check, needs first: one whose need did not pass is `skipped`, not started, unless it
-//!                        is `always`; else its dir ─▶ its environment (check::env) ─▶ the
-//!                        process runner,
+//!                        is `always`; else, if it names a group and its dir is one, the
+//!                        group's lock on the host (check::group), waited for up to the
+//!                        group's wait_s ─▶ its dir ─▶ its environment (check::env) ─▶ the
+//!                        process runner, which gives the check's processes the lock's
+//!                        descriptor too,
 //!                        the output into its LineLog ─▶ its outcome ─▶ its group gone, its
 //!                        report file and the reports it declares read (check::intake):
 //!                        findings, within the run's bound; a declared report is looked at
 //!                        before the check starts, so that one left from before is not read;
-//!                        then its run line appended (check::lines) and run.json written
-//!                        again (running, the checks ended so far), before the next starts
+//!                        then its run line appended (check::lines), the group let go, and
+//!                        run.json written again (running, the checks ended so far), before
+//!                        the next starts
 //!   run.json (ended), the lock let go ─▶ all passed: the result; else E_CHECK_FAILED{run}
 //! ```
 //!
@@ -33,7 +37,9 @@
 //! are diagnostics, which nothing decides from. A set stop flag (a signal, in the CLI) kills the
 //! running check's group: that check is `cancelled`, the ones after it `not_run`. A check
 //! `skipped` has no process, no log and no run line, and counts among the checks that did not
-//! pass.
+//! pass. A check whose group stayed held for the whole of its wait is `not_started`, reason
+//! `group`: no process and no log, a run line; the run goes on with the next check. A stop that
+//! comes while a check waits leaves it and the later ones `not_run`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -41,6 +47,7 @@ use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{self, Write as _};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -54,6 +61,7 @@ use swarmops_ws::workspace::Locate;
 
 use super::env::{self, Pinned, REPORT_FILE};
 use super::findings::Budget;
+use super::group::{self, Guard, Taken};
 use super::intake;
 use super::lines::{self, Sink};
 use super::log::{End, LineLog, Start, dir_key};
@@ -101,11 +109,17 @@ pub struct RunOpts<'a> {
     /// The directory the caller named for the run lines ([`lines::named`]); none: beside the
     /// directory's runs, or in the workspace's.
     pub lines: Option<Utf8PathBuf>,
+    /// The directory of the host's group locks ([`group::named`]); none when the caller names
+    /// none, which refuses a run that has a check naming a group.
+    pub group_locks: Option<Utf8PathBuf>,
+    /// How a wait for a group pauses: `thread::sleep`; a seam, so that no test sleeps.
+    pub(crate) pause: &'a dyn Fn(Duration),
 }
 
 impl<'a> RunOpts<'a> {
-    /// A run that passes nothing more, with no stop flag, no runs root and no directory named
-    /// for its lines, reading the caller's environment through `lookup`.
+    /// A run that passes nothing more, with no stop flag, no runs root, no directory named for
+    /// its lines and none for the group locks, reading the caller's environment through
+    /// `lookup`.
     pub fn new(lookup: &'a dyn Fn(&str) -> Option<OsString>) -> RunOpts<'a> {
         RunOpts {
             pass: Vec::new(),
@@ -113,6 +127,8 @@ impl<'a> RunOpts<'a> {
             lookup,
             runs_root: None,
             lines: None,
+            group_locks: None,
+            pause: &thread::sleep,
         }
     }
 
@@ -135,6 +151,7 @@ pub fn run_dir(
     env::check_pass(&opts.pass)?;
     let listed = list_dir(dir, None).map_err(rehint_dir)?;
     let selected = select(&listed, stage, names, dir.as_str(), &format!("--dir {dir}"))?;
+    group::preflight(opts.group_locks.as_deref(), &selected)?;
     let root = canonical(dir)?;
 
     // 2. Where its runs go: below the runs root, by the directory's key.
@@ -184,6 +201,7 @@ pub fn run_ws(
     let held = swarmops_ws::check::hold_for_run(ctx, &Locate::Name(workspace))?;
     let listed = list(ctx.store, CheckListReq::new(held.changeset.as_str()))?;
     let selected = select(&listed, stage, &checks, &held.name, &held.changeset)?;
+    group::preflight(opts.group_locks.as_deref(), &selected)?;
 
     // 2. The run, in the workspace's private state, the lock held throughout.
     let runs = held.dir.join(WS_RUNS_DIR);
@@ -482,9 +500,17 @@ fn run_checks(
             let _ = write_record(&dir, "running", &resp);
             continue;
         }
-        let cwd = cwd_of(subject, check);
-        let before = intake::Before::look(&cwd, &check.reports);
-        let ran = run_one(subject, &id, &dir, check, &inherited, legacy, opts);
+        // A stop that comes while it waits for its group ends the run.
+        let at_ctx = (id.as_str(), dir.as_path());
+        let Some(Reached {
+            guard,
+            ran,
+            cwd,
+            before,
+        }) = reach(subject, at_ctx, check, (inherited.as_slice(), legacy), opts)
+        else {
+            break;
+        };
         let mut out = ran.out;
         take_findings(&mut out, &dir, check, (&cwd, &before), &mut budget);
         let times = lines::Times {
@@ -495,6 +521,7 @@ fn run_checks(
         if let Some(warning) = sink.append(&lines::line_of(&of, &out, &times)) {
             let _ = writeln!(io::stderr(), "warning: run lines: {warning}");
         }
+        drop(guard);
         let cancelled = out.outcome == CheckOutcome::Cancelled;
         resp.checks[at] = out;
         // The record so far, for a reader of a run that still runs; diagnostics, as the lines.
@@ -503,14 +530,7 @@ fn run_checks(
             break;
         }
     }
-    resp.cancelled = (resp.checks.iter())
-        .any(|c| matches!(c.outcome, CheckOutcome::Cancelled | CheckOutcome::NotRun));
-    resp.duration_ms = millis(started.elapsed());
-    resp.findings_omitted = budget.omitted();
-    resp.failed = (resp.checks.iter())
-        .filter(|c| c.outcome != CheckOutcome::Passed)
-        .map(|c| c.name.clone())
-        .collect();
+    conclude(&mut resp, started, &budget);
 
     // 4. The record of the end, the lock let go; the answer.
     let recorded = write_record(&dir, "ended", &resp);
@@ -521,6 +541,176 @@ fn run_checks(
         return Ok(resp);
     }
     Err(failed(&resp, &subject.hint_at))
+}
+
+/// The totals of the run `resp`, whose checks have all been reached or left: whether a stop cut
+/// it short, its duration since `started`, the findings its `budget` left out, and the checks
+/// that did not pass.
+fn conclude(resp: &mut CheckRunResp, started: Instant, budget: &Budget) {
+    resp.cancelled = (resp.checks.iter())
+        .any(|c| matches!(c.outcome, CheckOutcome::Cancelled | CheckOutcome::NotRun));
+    resp.duration_ms = millis(started.elapsed());
+    resp.findings_omitted = budget.omitted();
+    resp.failed = (resp.checks.iter())
+        .filter(|c| c.outcome != CheckOutcome::Passed)
+        .map(|c| c.name.clone())
+        .collect();
+}
+
+/// A check reached by its run: its group taken (the guard lets it go), the check run, and what
+/// the intake of its reports needs.
+struct Reached {
+    /// The lock of its group, if it names one and holds it.
+    guard: Option<Guard>,
+    /// The check as it ran.
+    ran: Ran,
+    /// The directory it ran in.
+    cwd: Utf8PathBuf,
+    /// Its declared reports as they were before it started.
+    before: intake::Before,
+}
+
+/// Reaches `check` of the run whose id and directory are `at`: its group, if it names one and its
+/// directory is one (else it does not start, and waits for nothing), taken before its reports are
+/// looked at and held until the guard is dropped; then the check run, or not started because
+/// its group stayed held. None when a stop came while it waited.
+fn reach(
+    subject: &Subject,
+    (id, dir): (&str, &Utf8Path),
+    check: &CheckOut,
+    (inherited, legacy): (&[(String, OsString)], bool),
+    opts: &RunOpts<'_>,
+) -> Option<Reached> {
+    let cwd = cwd_of(subject, check);
+    let (guard, taken, refused) = match wait_for_group(check, &cwd, opts) {
+        Waited::Held(guard, taken) => (Some(guard), Some(taken), None),
+        Waited::Free(taken) => (None, taken, None),
+        Waited::Refused(taken, message) => (None, Some(taken), Some(message)),
+        Waited::Stopped => return None,
+    };
+    let before = intake::Before::look(&cwd, &check.reports);
+    let ran = match refused {
+        Some(message) => group_not_started(check, taken.as_ref(), message),
+        None => run_one(
+            subject,
+            id,
+            dir,
+            check,
+            (inherited, taken.as_ref(), guard.as_ref()),
+            legacy,
+            opts,
+        ),
+    };
+    Some(Reached {
+        guard,
+        ran,
+        cwd,
+        before,
+    })
+}
+
+/// The group a check names, as the run waited for it.
+struct GroupTaken {
+    /// The group's name.
+    name: String,
+    /// The milliseconds waited for it: a whole number of pauses.
+    wait_ms: u64,
+}
+
+/// How a check's wait for its group ended.
+enum Waited {
+    /// The group is held; the guard lets it go.
+    Held(Guard, GroupTaken),
+    /// No lock is held and none is needed: the check names no group (none), or its directory is
+    /// missing, so that it does not start and waits for nothing.
+    Free(Option<GroupTaken>),
+    /// The check cannot start: its wait ran out, or its lock could not be opened or tried. The
+    /// message says why, in one line.
+    Refused(GroupTaken, String),
+    /// A stop came while the wait went on: no check starts any more.
+    Stopped,
+}
+
+/// Takes the group `check` names, if it names one and its directory `cwd` is a directory: the
+/// lock's file opened afresh, then waited for as [`group::acquire`] says.
+fn wait_for_group(check: &CheckOut, cwd: &Utf8Path, opts: &RunOpts<'_>) -> Waited {
+    let Some(named) = &check.group else {
+        return Waited::Free(None);
+    };
+    let mut group = GroupTaken {
+        name: named.name.clone(),
+        wait_ms: 0,
+    };
+    if !std::fs::metadata(cwd).is_ok_and(|meta| meta.is_dir()) {
+        return Waited::Free(Some(group));
+    }
+    let file = match opts.group_locks.as_deref() {
+        Some(dir) => group::open(dir, &named.name),
+        None => Err(error::error(
+            ErrorCode::InvalidArg,
+            "no directory for the group locks",
+        )),
+    };
+    let file = match file {
+        Ok(file) => file,
+        Err(e) => return Waited::Refused(group, error::one_line(e.message)),
+    };
+    match group::acquire(file, named.wait_s, opts.stop, opts.pause) {
+        Taken::Held(guard, pauses) => {
+            let poll = super::GROUP_LOCK_POLL.as_millis();
+            group.wait_ms = millis_of(u128::from(pauses).saturating_mul(poll));
+            Waited::Held(guard, group)
+        }
+        Taken::TimedOut => {
+            group.wait_ms = named.wait_s.saturating_mul(1_000);
+            let why = format!(
+                "the group {} stayed held for {} s",
+                named.name, named.wait_s
+            );
+            Waited::Refused(group, why)
+        }
+        Taken::Stopped => Waited::Stopped,
+        Taken::Failed(e) => {
+            let why = format!("the group {} cannot be locked: {}", named.name, e.kind());
+            Waited::Refused(group, why)
+        }
+    }
+}
+
+/// `millis` as a `u64`, the most it holds if it is more.
+fn millis_of(millis: u128) -> u64 {
+    u64::try_from(millis).unwrap_or(u64::MAX)
+}
+
+/// The result of `check` as it begins: `not_started`, with the group it names and the time it
+/// waited for it, if it names one.
+fn not_started_out(check: &CheckOut, group: Option<&GroupTaken>) -> CheckRunOut {
+    let mut out = CheckRunOut::new(
+        &check.name,
+        CheckOutcome::NotStarted,
+        &check.definition_digest,
+        check.timeout_s,
+    );
+    if let Some(group) = group {
+        out.group = Some(group.name.clone());
+        out.group_wait_ms = Some(group.wait_ms);
+    }
+    out
+}
+
+/// The result of `check`, which did not start because its group could not be taken, `message`
+/// saying why: no process and no log.
+fn group_not_started(check: &CheckOut, group: Option<&GroupTaken>, message: String) -> Ran {
+    let (at_ms, started) = (now_ms(), Instant::now());
+    let mut out = not_started_out(check, group);
+    out.not_started = Some(CheckNotStarted::Group);
+    out.message = Some(message);
+    Ran {
+        out,
+        at_ms,
+        started,
+        peak_rss_kib: None,
+    }
 }
 
 /// One check as [`run_one`] ran it: its result, and what its run line holds beside it.
@@ -537,7 +727,8 @@ struct Ran {
 
 /// Runs `check` of run `id`, its log and own directory in the run's `dir`, with what it
 /// `inherited` of the caller's environment (or the whole of it, for the `legacy` check), its
-/// group's memory sampled.
+/// group's memory sampled. `held` is what the check's wait for its group made: its environment,
+/// the group it names and the lock held, whose descriptor the check's processes inherit.
 ///
 /// A log that cannot be written is the check's outcome, never the run's error: before the
 /// program starts, `not_started: log`; once it ran, `failed`, its exit code and tails kept, the
@@ -547,10 +738,11 @@ fn run_one(
     id: &str,
     dir: &Utf8Path,
     check: &CheckOut,
-    inherited: &[(String, OsString)],
+    held: (&[(String, OsString)], Option<&GroupTaken>, Option<&Guard>),
     legacy: bool,
     opts: &RunOpts<'_>,
 ) -> Ran {
+    let (inherited, group, guard) = held;
     // 1. Its start, on both clocks; its log, started; its own directory and its environment.
     let (at_ms, started) = (now_ms(), Instant::now());
     let ran = |out: CheckRunOut, peak_rss_kib: Option<u64>| Ran {
@@ -559,16 +751,11 @@ fn run_one(
         started,
         peak_rss_kib,
     };
-    let mut out = CheckRunOut::new(
-        &check.name,
-        CheckOutcome::NotStarted,
-        &check.definition_digest,
-        check.timeout_s,
-    );
+    let mut out = not_started_out(check, group);
     let log_path = dir.join("logs").join(format!("{}.log", check.name));
     out.log = Some(log_path.to_string());
     let own = dir.join("checks").join(&check.name);
-    let log = match start_log(subject, id, check, (&log_path, at_ms), &own) {
+    let log = match start_log(subject, id, check, (&log_path, at_ms, group), &own) {
         Ok(log) => log,
         Err((path, e)) => {
             out.not_started = Some(CheckNotStarted::Log);
@@ -608,6 +795,7 @@ fn run_one(
     };
     spec.stop = opts.stop;
     spec.measure = Measure::GroupRss;
+    spec.inherit = guard.map(Guard::file);
     let (done, log, failed) = Slot::run(&check.argv, &cwd, &spec, log, &log_path);
 
     // 4. Its outcome, and the log's end. The output is the slot's, whose writes never fail:
@@ -705,10 +893,14 @@ fn start_log(
     subject: &Subject,
     id: &str,
     check: &CheckOut,
-    (path, at_ms): (&Utf8Path, u64),
+    (path, at_ms, group): (&Utf8Path, u64, Option<&GroupTaken>),
     own: &Utf8Path,
 ) -> Result<LineLog<File>, (Utf8PathBuf, io::Error)> {
     let mut start = Start::new(&check.name, id, subject.stage.as_str());
+    if let Some(group) = group {
+        start.group = Some(group.name.clone());
+        start.group_wait_ms = Some(group.wait_ms);
+    }
     start.tree.clone_from(&subject.tree);
     start.argv.clone_from(&check.argv);
     start.dir.clone_from(&check.dir);

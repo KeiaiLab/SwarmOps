@@ -9,9 +9,10 @@
 //!           at most 16, junit or sarif, repository paths, none twice, listed in order; inputs
 //!           (M30-3) at most 256, sorted, none twice, each a pattern its own reader takes; needs
 //!           (M30-7) at most 32, sorted, none twice, each of the name grammar, none the check
-//!           itself, and no circle among those that name a check of the file; each digest the one
-//!           its definition gives; written back by this target as TOML, read as
-//!           the same checks
+//!           itself, and no circle among those that name a check of the file; group (M31-8) none or
+//!           a name of the grammar, scope host and a wait_s of at most 86,400, listed as read and
+//!           no part of the digest; each digest the one its definition gives; written back by
+//!           this target as TOML, read as the same checks
 //! refused:  E_CHECK_FILE, a known reason, a line from 1 to the input's lines + 1, a message
 //!           of one line and at most 512 bytes
 //! ```
@@ -20,11 +21,12 @@
 use std::fmt::Write as _;
 
 use libfuzzer_sys::fuzz_target;
-use swarmops_api::{CheckReportFormat, CheckStage};
+use swarmops_api::{CheckGroupScope, CheckReportFormat, CheckStage};
 use swarmops_ops::check::{
     self, CHECK_FILE, Check, LEGACY_CHECK, LEGACY_FILE, MAX_ARGV_BYTES, MAX_ARGV_ITEMS,
     MAX_CHECK_INPUTS, MAX_CHECK_NAME_BYTES, MAX_CHECK_NEEDS, MAX_CHECK_REPORTS,
-    MAX_CHECK_TIMEOUT_S, MAX_CHECKS, MAX_INPUT_PATTERN_BYTES, ROOT_DIR, Reason, Refusal, inputs,
+    MAX_CHECK_TIMEOUT_S, MAX_CHECKS, MAX_GROUP_WAIT_S, MAX_INPUT_PATTERN_BYTES, ROOT_DIR, Reason,
+    Refusal, inputs,
 };
 
 fuzz_target!(|data: &[u8]| {
@@ -50,6 +52,7 @@ fuzz_target!(|data: &[u8]| {
             assert!(default.reports.is_empty(), "{default:?}");
             assert!(default.inputs.is_empty(), "{default:?}");
             assert!(default.needs.is_empty() && !default.always, "{default:?}");
+            assert!(default.group.is_none(), "{default:?}");
             accepted(std::slice::from_ref(&default));
         }
         Ok(None) => {}
@@ -168,6 +171,33 @@ fn accepted(checks: &[Check]) {
         assert_eq!(out.needs, check.needs);
         assert_eq!(out.always, check.always);
 
+        // A group is a name of the grammar, the host's scope and a wait within its bound; it is
+        // listed as read, and no part of the digest.
+        let listed = out
+            .group
+            .as_ref()
+            .map(|g| (g.name.as_str(), g.scope, g.wait_s));
+        let read = (check.group.as_ref()).map(|g| (g.name.as_str(), g.scope, g.wait_s));
+        assert_eq!(listed, read, "{check:?}");
+        if let Some(group) = &check.group {
+            let first = group.name.as_bytes().first().copied().unwrap_or(b'-');
+            assert!(
+                (1..=MAX_CHECK_NAME_BYTES).contains(&group.name.len())
+                    && (first.is_ascii_lowercase() || first.is_ascii_digit())
+                    && group.name.bytes().all(|b| allowed(&b)),
+                "{check:?}"
+            );
+            assert_eq!(group.scope, CheckGroupScope::Host, "{check:?}");
+            assert!(group.wait_s <= MAX_GROUP_WAIT_S, "{check:?}");
+            let mut ungrouped = Check::clone(check);
+            ungrouped.group = None;
+            assert_eq!(
+                ungrouped.definition_digest(),
+                check.definition_digest(),
+                "{check:?}"
+            );
+        }
+
         let same = Check::clone(check);
         assert_eq!(same.definition_digest(), check.definition_digest());
         assert_eq!(check.definition_digest().len(), 64, "{check:?}");
@@ -207,6 +237,14 @@ fn round_trip(checks: &[Check]) {
         if check.always {
             let _ = writeln!(text, "always = true");
         }
+        if let Some(group) = &check.group {
+            let (name, scope) = (basic(&group.name), basic(group.scope.as_str()));
+            let wait_s = group.wait_s;
+            let _ = writeln!(
+                text,
+                "group = {{ name = {name}, scope = {scope}, wait_s = {wait_s} }}"
+            );
+        }
     }
     let again = check::parse(text.as_bytes()).unwrap_or_else(|e| panic!("{text:?}: {e:?}"));
     assert_eq!(again.checks.len(), checks.len(), "{text:?}");
@@ -224,6 +262,7 @@ fn round_trip(checks: &[Check]) {
             (&check.needs, check.always),
             "{text:?}"
         );
+        assert_eq!(read.group, check.group, "{text:?}");
         assert_eq!(read.definition_digest(), check.definition_digest());
     }
 }

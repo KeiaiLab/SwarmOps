@@ -1493,3 +1493,171 @@ fn a_skipped_check_is_named_with_its_need() {
         "{log}"
     );
 }
+
+// Exclusive groups (M31-8).
+
+/// A tree whose one check `a` runs `script` and names the group `heavy`, waiting at most 0 s.
+fn heavy_tree(script: &str) -> Tree {
+    Tree::new(&format!(
+        "[check.a]\nargv = [\"sh\", \"-c\", {script:?}]\n\
+         group = {{ name = \"heavy\", scope = \"host\", wait_s = 0 }}\n"
+    ))
+}
+
+/// Whether the lock of `heavy.lock` in `locks` is held by a process: its `try_lock` would block.
+fn heavy_is_held(locks: &Path) -> bool {
+    let file = fs::File::open(locks.join("heavy.lock")).unwrap();
+    matches!(file.try_lock(), Err(fs::TryLockError::WouldBlock))
+}
+
+/// The directory for the locks of `tree`, made beside it.
+fn locks_of(tree: &Tree) -> PathBuf {
+    let locks = tree.tmp().join("locks");
+    fs::create_dir_all(&locks).unwrap();
+    locks
+}
+
+/// The directory of the locks is `--group-locks DIR`, else `SWARMOPS_CHECK_GROUP_LOCKS_DIR`, the
+/// flag first; a variable that is not absolute, and a host with neither, are refused with
+/// `details.reason` `group_locks_dir` and a hint naming both, before anything runs; a run of
+/// checks that name no group asks for neither.
+#[test]
+fn group_locks_come_from_the_flag_then_the_variable() {
+    let tree = heavy_tree("true");
+    let locks = locks_of(&tree);
+    let dir = locks.to_str().unwrap();
+    let ran = |run: &Value| check(run, "a")["group"] == "heavy";
+
+    // The flag alone, the variable alone, and both: the flag wins over a variable that is no
+    // directory.
+    let run = tree.run(&["--group-locks", dir], &[]).ok();
+    assert!(ran(&run), "{run}");
+    assert!(locks.join("heavy.lock").is_file());
+    let run = tree
+        .run(&[], &[("SWARMOPS_CHECK_GROUP_LOCKS_DIR", dir)])
+        .ok();
+    assert!(ran(&run), "{run}");
+    let nowhere = [("SWARMOPS_CHECK_GROUP_LOCKS_DIR", "/nonexistent-swarmops")];
+    let run = tree.run(&["--group-locks", dir], &nowhere).ok();
+    assert!(ran(&run), "{run}");
+    assert_eq!(check(&run, "a")["group_wait_ms"], 0);
+
+    // The variable must be absolute; a host with neither is refused alike.
+    for env in [
+        &[("SWARMOPS_CHECK_GROUP_LOCKS_DIR", "locks")][..],
+        &[("SWARMOPS_CHECK_GROUP_LOCKS_DIR", "")][..],
+        &[][..],
+    ] {
+        let out = tree.run(&[], env);
+        let error = out.err("E_INVALID_ARG", 2);
+        assert_eq!(error["details"]["reason"], "group_locks_dir", "{error}");
+        assert_eq!(error["details"]["group"], "heavy", "{error}");
+        let hint = error["hint"].as_str().unwrap();
+        assert!(
+            hint.contains("--group-locks") && hint.contains("SWARMOPS_CHECK_GROUP_LOCKS_DIR"),
+            "{hint}"
+        );
+    }
+
+    // A check that names no group asks for neither.
+    let plain = Tree::new("[check.ok]\nargv = [\"true\"]\n");
+    let env = [("SWARMOPS_CHECK_GROUP_LOCKS_DIR", "relative")];
+    let run = plain.run(&[], &env).ok();
+    assert_eq!(check(&run, "ok")["outcome"], "passed");
+}
+
+/// A runner that is killed (SIGKILL) while its check runs leaves the group held for as long as
+/// the check lives: the check holds the lock's descriptor too. Once the orphan ends, the lock is
+/// free.
+#[test]
+fn a_killed_runner_leaves_the_group_held_while_its_check_lives() {
+    // 1. The runner, its check waiting for a file.
+    let tree = heavy_tree("touch started; while [ ! -e go ]; do sleep 0.05; done");
+    let locks = locks_of(&tree);
+    let dir = tree.dir();
+    let runs = tree.runs();
+    let line = [
+        "check",
+        "run",
+        "--dir",
+        dir.to_str().unwrap(),
+        "--group-locks",
+        locks.to_str().unwrap(),
+    ];
+    let env = [("SWARMOPS_CHECK_RUNS_DIR", runs.to_str().unwrap())];
+    let mut command = support::swarmops(&line, &env);
+    command.current_dir(tree.tmp());
+    let mut child = Child::spawn(&mut command);
+
+    // 2. Once the check runs, the runner is killed and reaped; the lock is still taken.
+    let started = dir.join("started");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !started.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(started.exists(), "the check never started");
+    let pid = Pid::from_raw(i32::try_from(child.id()).unwrap()).unwrap();
+    rustix::process::kill_process(pid, Signal::KILL).unwrap();
+    let (_, killed) = child.finish(Instant::now() + Duration::from_secs(60));
+    assert!(!killed, "the runner ended by itself");
+    let held = heavy_is_held(&locks);
+    let go = dir.join("go");
+    fs::write(&go, "").unwrap();
+    assert!(held, "the orphaned check holds the group");
+
+    // 3. The orphan ends now that it is let go (it is no child of this test): the group is
+    //    free, within a bound that only stops the wait for it.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while heavy_is_held(&locks) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        !heavy_is_held(&locks),
+        "the group is free once the check ended"
+    );
+}
+
+/// A lock file the run makes is readable by every account whatever the runner's umask: started
+/// with umask 077, the new `heavy.lock` has mode 0644.
+#[test]
+fn a_group_lock_made_under_umask_077_is_open_to_other_accounts() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let tree = heavy_tree("true");
+    let locks = locks_of(&tree);
+    let dir = tree.dir();
+    let runs = tree.runs();
+    let line = [
+        "check",
+        "run",
+        "--dir",
+        dir.to_str().unwrap(),
+        "--group-locks",
+        locks.to_str().unwrap(),
+    ];
+    let env = [("SWARMOPS_CHECK_RUNS_DIR", runs.to_str().unwrap())];
+    let inner = support::swarmops(&line, &env);
+    let mut command = std::process::Command::new("/bin/sh");
+    command
+        .arg("-c")
+        .arg("umask 077; exec \"$0\" \"$@\"")
+        .arg(inner.get_program())
+        .args(inner.get_args());
+    for (name, value) in inner.get_envs() {
+        match value {
+            Some(value) => command.env(name, value),
+            None => command.env_remove(name),
+        };
+    }
+    command.current_dir(tree.tmp());
+    let output = command.output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let mode = fs::metadata(locks.join("heavy.lock"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o644, "{mode:o}");
+}

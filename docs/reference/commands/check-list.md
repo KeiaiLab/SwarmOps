@@ -4,7 +4,7 @@
 
 List the checks REV's tree describes, or those of a directory with --dir.
 
-A tree names its checks in .swarmops/checks.toml (version 1): one \[check.NAME\] table a check, each one command (argv) run with no shell, with a directory (dir), a timeout (timeout\_s), the stages its answer is wanted at (stages, default before-land) and the paths it reads (inputs, default the whole tree: path patterns in which \* is one whole segment and a last \*\* every depth below), the checks that run before it (needs, names of checks of the file; a check whose need did not pass is skipped) and whether it runs even then (always, default false); any other key is refused at its line, and checks that need one another in a circle are refused. This reads .swarmops/checks.toml at REV (default main), resolved once; a tree without it lists check.argv of .swarmops/workspaces.json as the one check default, and a tree with neither lists no check. Each check comes with its argv, its directory, its timeout, the digest of its definition, its stages, the inputs and the needs it declares, sorted by name; --stage lists only the checks of one stage. --dir DIR reads the files below DIR on this host instead, and opens no store: the answer says vouched, since only the caller stands behind them. A file that does not read is E\_CHECK\_FILE, naming its line and key. Reads only: no identity, no lock.
+A tree names its checks in .swarmops/checks.toml (version 1): one \[check.NAME\] table a check, each one command (argv) run with no shell, with a directory (dir), a timeout (timeout\_s), the stages its answer is wanted at (stages, default before-land) and the paths it reads (inputs, default the whole tree: path patterns in which \* is one whole segment and a last \*\* every depth below), the checks that run before it (needs, names of checks of the file; a check whose need did not pass is skipped), whether it runs even then (always, default false) and the group it belongs to (group, a table of name, scope host and wait\_s: only one check of a group runs on a host at a time); any other key is refused at its line, and checks that need one another in a circle are refused. This reads .swarmops/checks.toml at REV (default main), resolved once; a tree without it lists check.argv of .swarmops/workspaces.json as the one check default, and a tree with neither lists no check. Each check comes with its argv, its directory, its timeout, the digest of its definition, its stages, the inputs, the needs and the group it declares, sorted by name; --stage lists only the checks of one stage. --dir DIR reads the files below DIR on this host instead, and opens no store: the answer says vouched, since only the caller stands behind them. A file that does not read is E\_CHECK\_FILE, naming its line and key. Reads only: no identity, no lock.
 
 ```yaml
 title: "swarmops check list"
@@ -203,6 +203,7 @@ reports = [{ format = "junit", path = "target/nextest/ci/junit.xml" }]
 | `inputs` | no | the whole tree | The paths the check reads: 1 to 256 path patterns of at most 4,096 bytes each, none twice. A pattern is names between `/`: a name stands for itself, `*` for any one name, and a last `**` for everything below that point, never the directory itself. So `crates/app/*` meets `crates/app/Cargo.toml` and not `crates/app/src/lib.rs`, `crates/app/**` meets both and not `crates/app`, and `**` meets every path. A pattern is matched against a path from the tree's root, whatever the check's `dir`. A `*` beside other bytes (`*.rs`, `server-*`), a `**` before the last segment and a name no repository path holds (an empty one, `.`, `..`) are refused. A pattern matches files, executables and symbolic links, a link by its own path and never by what it points at; it matches no directory, so `web` matches nothing in a tree where `web` is a directory. Whether a pattern matches any path of the tree is not checked. Not an array, an empty one (leave the key out for the whole tree), an item that is not a string, a pattern outside these rules, one given twice or a 257th is refused as `value` with `details.key` `check.<name>.inputs`, at the line of the item (or the array) at fault. |
 | `needs` | no | none | The checks that must pass before this one starts: 1 to 32 names of checks of the same file, each of the grammar of a check's name, none twice, none the check itself. [`check run`](../commands/check-run.md) runs a check after the checks it needs, and skips it when one of them did not pass, unless it says `always`. Not an array, an empty one (leave the key out), an item that is not a string or not a check's name, the check itself, a name given twice or a 33rd is refused as `value` with `details.key` `check.<name>.needs`, at the line of the item (or the array) at fault. Whether a need names a check of the file is not judged by `check list`, nor by the reader: `check run` refuses a run that selects a check whose need is no check of the stage it runs, and [`check lint`](../commands/check-lint.md) names each such fault. Checks that need one another in a circle are refused as `cycle` (below). |
 | `always` | no | `false` | `true` to run the check even when a check it needs did not pass, or was skipped. Not a boolean is refused as `value` with `details.key` `check.<name>.always`. |
+| `group` | no | none | A table `{ name, scope, wait_s }` naming an exclusive group: `check run` lets only one check of a group run on a host at a time, the others wait. `name` is required, of the grammar of a check's name, and names the lock file `<name>.lock`; `scope` is required and is `host` (another word is refused as `value`); `wait_s` is a whole number of seconds from 0 to 86,400, 900 when left out: how long `check run` waits for the group, 0 trying once. A table that is none, lacks `name` or `scope`, or holds another key is refused as `value` (`unknown_key` for another key), with `details.key` `check.<name>.group` or `check.<name>.group.<key>`, at the line at fault. The directory the locks are in is the operator's setting of `check run`, not a key of the file. |
 
 The file holds at most 1 MiB and 1,000 checks, and a check at most 16 reports, 256 input
 patterns and 32 needs. Any TOML table syntax reads alike: a header, dotted keys (`check.unit.argv = [...]`) or
@@ -212,7 +213,7 @@ an inline table. The
 **Any other key is refused**, at its line, as `unknown_key`. Later releases add keys to version 1
 (what a check is run with, say); a build that does not know a key refuses the file instead of
 listing, or running, a check without it: a build up to 0.13.0 refuses a file that names `inputs`,
-`needs` or `always`. A change to what an
+`needs`, `always` or `group` (as `unknown_key`, at the key's line). A change to what an
 existing key means is a new version.
 
 ### The answer
@@ -220,10 +221,11 @@ existing key means is a new version.
 The checks come sorted by name, so moving a table in the file changes nothing but their `line`. Each
 has its `argv`, its `dir`, its `timeout_s` and its `stages` with the defaults filled in, the `line`
 its table starts on, its `reports` in declared order, its `inputs` and its `needs` sorted
-bytewise when it declares any, `always` when it is `true`, and `definition_digest`, a digest of
-`argv`, `dir`, `timeout_s`, `reports`, `inputs`, `needs` and `always` (not of the name, nor of the
-stages, which say when an answer is wanted, not what the command computes): two checks that differ
-only in name or stages, or a check renamed, share a digest, and a default written out gives the
+bytewise when it declares any, `always` when it is `true`, its `group` when it names one, and
+`definition_digest`, a digest of `argv`, `dir`, `timeout_s`, `reports`, `inputs`, `needs` and
+`always` (not of the name, nor of the stages, which say when an answer is wanted, nor of the group,
+which says when the command may run: not what it computes): two checks that differ only in name,
+stages or group, or a check renamed, share a digest, and a default written out gives the
 same digest as one left out; a check that declares no report, no input, no need and no `always`
 has the digest it had before those keys existed, and the order `inputs` or `needs` are written in
 changes none. `stages`

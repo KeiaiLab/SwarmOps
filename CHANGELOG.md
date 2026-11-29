@@ -217,6 +217,28 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
   not read is refused as `check list` refuses it. `CheckLintReq`, `CheckLintResp`,
   `CheckLintFaultOut` and `CheckLintKind` are new. `just check` runs `check lint --dir .` with
   the build under test, after `check list --dir .`.
+- Exclusive groups on a host (M31-8). A check may name a group, `group = { name, scope = "host",
+  wait_s }` in its table (`name` of a check name's grammar, `scope` the one word `host`, `wait_s`
+  0 to 86,400, 900 when left out), and `check run` runs only one check of a group on a host at a
+  time: it takes the group's lock, the kernel's advisory lock on the file `<name>.lock`, before
+  the check starts, waits for it in pauses of 250 ms up to `wait_s` seconds (0 tries once), and
+  holds it until the check has ended, its process group is gone and its run line is appended. The
+  directory of the lock files is the operator's: `check run --group-locks DIR`, else the absolute
+  directory `SWARMOPS_CHECK_GROUP_LOCKS_DIR` names, read by the MCP tool `check_run` as the
+  variable alone. It has no default, so that accounts share one lock; a run that has a check
+  naming a group and no such directory is `E_INVALID_ARG` with the new `details.reason`
+  `group_locks_dir` before anything starts, and a lock file that is no regular file is `E_IO`. A
+  lock file the run makes has mode 0644 whatever the umask, and a `flock(1)` on it excludes with
+  the run. A check whose wait ran out is `not_started` with the new reason `group` (the new
+  `CheckNotStarted::Group`), no process and no log, and the run goes on with the next check; a
+  signal while a check waits leaves it and the later ones `not_run`. The check's processes
+  inherit a duplicate of the lock's descriptor, so a runner killed with SIGKILL leaves the group
+  held while its check lives; a runner that lives lets it go once the check's group is killed.
+  `check list` gives `group` (`CheckGroupOut`, `CheckGroupScope`), the result of a check, its
+  log's `start` line and its run line gain `group` and `group_wait_ms`, and `wait_ms` includes
+  the wait. A group is no part of `definition_digest`: it says when a check may run, as `stages`
+  does, and a group renamed ends no reuse. A build up to 0.13.0 refuses a file that names
+  `group` (`unknown_key`). `swarmops_ws::run::Spec` gains `inherit`.
 
 ### Changed
 

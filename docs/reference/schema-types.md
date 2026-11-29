@@ -2,7 +2,7 @@
 
 # Schema types
 
-The 258 request, response and value types of the API, as `swarmops schema` prints their JSON Schemas (2020-12); `swarmops schema <TYPE>` prints one. The command line, the MCP tools and the store exchange exactly this JSON.
+The 260 request, response and value types of the API, as `swarmops schema` prints their JSON Schemas (2020-12); `swarmops schema <TYPE>` prints one. The command line, the MCP tools and the store exchange exactly this JSON.
 
 ## Index
 
@@ -32,6 +32,8 @@ The 258 request, response and value types of the API, as `swarmops schema` print
 | [`ChangesetSummary`](#changesetsummary) | object | One changeset of a log. |
 | [`CheckFindingLevel`](#checkfindinglevel) | enumeration | How much a finding matters. |
 | [`CheckFindingOut`](#checkfindingout) | object | One finding of a check: something it reports at a level, about a path and lines of the tree or about the tree as a whole. |
+| [`CheckGroupOut`](#checkgroupout) | object | The group a check names (`group` of its table): a check of a group runs only while no other check of it runs on the same host. |
+| [`CheckGroupScope`](#checkgroupscope) | enumeration | Across what a group's lock is held. |
 | [`CheckLintFaultOut`](#checklintfaultout) | object | One definition that cannot work. |
 | [`CheckLintKind`](#checklintkind) | enumeration | What makes a check's definition unable to work, in the order a check's faults are listed. |
 | [`CheckLintReq`](#checklintreq) | object | `check_lint` (CLI `check lint`): the definitions of the tree of `rev` that cannot work. |
@@ -585,6 +587,28 @@ Kind: object. `swarmops schema CheckFindingOut` prints its JSON Schema.
 | `report` | `integer` (uint32) | yes | The report it came from: its index, from 0, in its check's `reports`. |
 | `title` | `string` | yes | What it is, in one line: at most 200 bytes, cut with `…`. |
 
+## CheckGroupOut
+
+The group a check names (`group` of its table): a check of a group runs only while no other check of it runs on the same host.
+
+Kind: object. `swarmops schema CheckGroupOut` prints its JSON Schema.
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | `string` | yes | The group's name: a check name's grammar, 1 to 64 bytes of `a-z`, `0-9`, `-` and `_`, starting with a letter or digit. It names the lock file `<name>.lock` in the directory `check run` is given for the host's locks. |
+| `scope` | [`CheckGroupScope`](#checkgroupscope) | yes | What the group's lock is held across: `host`. |
+| `wait_s` | `integer` (uint64) | yes | The most seconds `check run` waits for the group, 0 to 86,400; 0 tries once and does not wait. 900 when the file names none. |
+
+## CheckGroupScope
+
+Across what a group's lock is held.
+
+Kind: enumeration. `swarmops schema CheckGroupScope` prints its JSON Schema.
+
+| Value | Description |
+| --- | --- |
+| `"host"` | The host: every run of every account that is given the same directory of locks. |
+
 ## CheckLintFaultOut
 
 One definition that cannot work.
@@ -769,6 +793,7 @@ Kind: enumeration. `swarmops schema CheckNotStarted` prints its JSON Schema.
 | `"dir"` | Its directory is not a directory of the tree on disk (a sparse workspace may lack it). |
 | `"program"` | Its program could not be started: not found, or not executable. |
 | `"log"` | Its log, or its own directory in the run's, could not be made or written (a full disk, say): nothing was run without a log. |
+| `"group"` | Its group, which only one check of at a time runs on the host, stayed held by another for the whole of the group's `wait_s`: no process, no log. The next check goes on. |
 
 ## CheckOut
 
@@ -780,8 +805,9 @@ Kind: object. `swarmops schema CheckOut` prints its JSON Schema.
 | --- | --- | --- | --- |
 | `always` | `boolean` | no | Whether `check run` starts it even when a check it needs did not pass. Omitted when `false`, its default. |
 | `argv` | array of `string` | yes | The program and its arguments, run with no shell: at least the program. |
-| `definition_digest` | `string` | yes | The digest of its definition (`argv`, `dir`, `timeout_s`, `reports`, `inputs`, `needs`, `always`, the defaults filled in; not its name, nor its stages): 64 hex digits. Two checks that differ only in name share it. Provisional: the recipe may change in a later release, so compare digests of one release only. |
+| `definition_digest` | `string` | yes | The digest of its definition (`argv`, `dir`, `timeout_s`, `reports`, `inputs`, `needs`, `always`, the defaults filled in; not its name, nor its stages, nor its group): 64 hex digits. Two checks that differ only in name share it. Provisional: the recipe may change in a later release, so compare digests of one release only. |
 | `dir` | `string` | yes | The directory of the tree it runs in, as a repository path; `.` is the root. |
+| `group` | [`CheckGroupOut`](#checkgroupout) or `null` | no | The group it names: only one check of a group runs on a host at a time, the others wait for it, up to the group's `wait_s`. Not part of `definition_digest`. Omitted when it names none. |
 | `inputs` | array of `string` | no | The patterns of the paths it reads, sorted bytewise whatever order the file wrote them in. A pattern is names between `/`: a name stands for itself, `*` for any one name, and a last `**` for everything below that point, never the directory itself. A pattern is read from the tree's root, whatever the check's `dir`, and meets files, executables and symbolic links, a link at its own path. Omitted when it declares none: it reads the whole tree. |
 | `line` | `integer` (uint64) or `null` | no | The line of `.swarmops/checks.toml` that starts its table. Omitted for the check `default` read from `.swarmops/workspaces.json`. |
 | `name` | `string` | yes | Its name: 1 to 64 bytes of `a-z`, `0-9`, `-` and `_`, starting with a letter or digit. |
@@ -990,6 +1016,8 @@ Kind: object. `swarmops schema CheckRunLine` prints its JSON Schema.
 | `duration_ms` | `integer` (uint64) | yes | The check's milliseconds, from its start to the end of its output; 0 for `not_started`. |
 | `exit_code` | `integer` (int32) or `null` | no | Its exit code, when it exited. |
 | `findings` | `integer` (uint64) | no | The findings read from its reports. Omitted when 0. |
+| `group` | `string` or `null` | no | The name of the group the check names. Omitted when it names none. |
+| `group_wait_ms` | `integer` (uint64) or `null` | no | The milliseconds the check waited for its group (a whole number of 250 ms pauses). Omitted without `group`. |
 | `labels` | array of `string` | no | The runner labels the check requires. Omitted when it requires none. |
 | `outcome` | [`CheckOutcome`](#checkoutcome) | yes | How it ended; never `not_run` or `skipped`, which leave no line. |
 | `peak_rss_kib` | `integer` (uint64) or `null` | no | The most resident memory the check's process group held at once, in KiB, as the runner sampled it: the sum over the group's processes, about once a second, on Linux. A spike between two samples is not seen. Omitted on other hosts, and for a check no sample saw. |
@@ -998,7 +1026,7 @@ Kind: object. `swarmops schema CheckRunLine` prints its JSON Schema.
 | `stage` | [`CheckStage`](#checkstage) | yes | The stage run. |
 | `tree` | `string` or `null` | no | The root tree the check ran on: 64 hex digits. Omitted in the directory form, which knows no tree. |
 | `vouched` | `boolean` | yes | Whether only the caller stands behind the files the check ran on: `true` in the directory form. |
-| `wait_ms` | `integer` (uint64) | yes | The milliseconds from the run's start to the check's start: in a run of one check at a time, the time the checks before it took. |
+| `wait_ms` | `integer` (uint64) | yes | The milliseconds from the run's start to the check's start: in a run of one check at a time, the time the checks before it took, and the wait for its group. |
 | `workspace` | `string` or `null` | no | The workspace's name. Omitted in the directory form. |
 
 ## CheckRunOut
@@ -1015,7 +1043,9 @@ Kind: object. `swarmops schema CheckRunOut` prints its JSON Schema.
 | `exit_code` | `integer` (int32) or `null` | no | Its exit code, when it exited. |
 | `findings` | array of [`CheckFindingOut`](#checkfindingout) | no | Its findings that the run returns, in order: those of its report file, in line order, then those of each report it declares, in declared order. Findings change no outcome. Omitted when none is returned. |
 | `findings_total` | `integer` (uint64) | no | Every finding read from its reports, returned or not: more than `findings` holds once the run's bound is reached. Omitted when 0. |
-| `log` | `string` or `null` | no | Its log's path on the host it ran on, absolute. Omitted for `not_run` and `skipped`, which have none. |
+| `group` | `string` or `null` | no | The name of the group the check names. Omitted when it names none, and for `not_run` and `skipped`, which never reached its group. |
+| `group_wait_ms` | `integer` (uint64) or `null` | no | The milliseconds `check run` waited for the group, a whole number of its 250 ms pauses; it is included in the check's wait on the run's clock. Omitted without `group`. |
+| `log` | `string` or `null` | no | Its log's path on the host it ran on, absolute. Omitted for `not_run`, `skipped` and a check `not_started` because its group stayed held, which have none. |
 | `message` | `string` or `null` | no | The host's words for why it did not start, one line, for `not_started`; or, for a check that ran and is `failed` because its log could not be written, why not. |
 | `name` | `string` | yes | Its name. |
 | `need` | `string` or `null` | no | The check that kept it from starting, for `skipped`: the first by name of the checks it needs that did not pass (or were skipped themselves). Omitted otherwise. |

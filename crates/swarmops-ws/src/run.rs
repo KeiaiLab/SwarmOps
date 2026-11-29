@@ -154,8 +154,8 @@ pub enum Measure {
     GroupRss,
 }
 
-/// How a command runs: its environment, its timeout, the flag that stops it, and what is
-/// measured of it.
+/// How a command runs: its environment, its timeout, the flag that stops it, what is measured of
+/// it, and the open file it inherits.
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub struct Spec<'a> {
@@ -168,16 +168,22 @@ pub struct Spec<'a> {
     pub stop: Option<&'a AtomicBool>,
     /// What is measured while it runs.
     pub measure: Measure,
+    /// An open file the command, and what it starts, inherits (Unix): a duplicate of it, sharing
+    /// its open file description, so that a lock on it (`flock`) is held while any of them has
+    /// it open. Its descriptor number is not promised.
+    pub inherit: Option<&'a File>,
 }
 
 impl<'a> Spec<'a> {
-    /// A run of at most `timeout`, in the caller's environment, with no stop flag, not measured.
+    /// A run of at most `timeout`, in the caller's environment, with no stop flag, not measured,
+    /// inheriting no file.
     pub fn new(timeout: Duration) -> Spec<'a> {
         Spec {
             env: Env::Inherit(&[]),
             timeout,
             stop: None,
             measure: Measure::None,
+            inherit: None,
         }
     }
 }
@@ -277,7 +283,8 @@ fn started_with(
         }
     }
     own_group(&mut command);
-    let mut child = command.spawn().map_err(|e| not_started(program, &e))?;
+    let spawned = spawn(&mut command, spec.inherit, shown)?;
+    let mut child = spawned.map_err(|e| not_started(program, &e))?;
     started(child.id());
 
     // 3. Each stream read on a thread of its own, into the output and its tail.
@@ -523,6 +530,37 @@ fn own_group(command: &mut Command) {
 /// Windows: no process group; only the child is killed.
 #[cfg(not(unix))]
 fn own_group(_command: &mut Command) {}
+
+/// Starts `command`, which inherits a duplicate of `inherit` if it is given, on Unix: the
+/// duplicate has no close-on-exec, is made and dropped around the spawn under a lock that every
+/// spawn of this process takes, so that no other spawn of it, in that window, inherits it too.
+/// The outer error is the duplicate's, which `shown` names; the inner one is the spawn's.
+#[cfg(unix)]
+fn spawn(
+    command: &mut Command,
+    inherit: Option<&File>,
+    shown: &Utf8Path,
+) -> Result<io::Result<Child>, OpError> {
+    static SPAWN: Mutex<()> = Mutex::new(());
+    let _window = SPAWN.lock().unwrap_or_else(PoisonError::into_inner);
+    let duplicate = inherit
+        .map(rustix::io::dup)
+        .transpose()
+        .map_err(|e| host_failed("inheriting the open file of", shown, &io::Error::from(e)))?;
+    let spawned = command.spawn();
+    drop(duplicate);
+    Ok(spawned)
+}
+
+/// Starts `command`: Windows passes no open file on.
+#[cfg(not(unix))]
+fn spawn(
+    command: &mut Command,
+    _inherit: Option<&File>,
+    _shown: &Utf8Path,
+) -> Result<io::Result<Child>, OpError> {
+    Ok(command.spawn())
+}
 
 /// Whether `child` has exited, looked at without reaping it: its pid, and so its group's id,
 /// stays its own until the caller waits for it.

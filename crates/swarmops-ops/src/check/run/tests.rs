@@ -1,10 +1,11 @@
 //! `check run` in the directory form: selection, outcomes, the environment, the runs kept.
 
+use std::cell::Cell;
 use std::ffi::OsString;
 
 use camino::{Utf8Path, Utf8PathBuf};
 use serde_json::Value;
-use swarmops_api::{CheckOutcome, CheckStage, OpError};
+use swarmops_api::{CheckOutcome, CheckReportState, CheckStage, OpError};
 
 use super::*;
 use crate::check::log::{Kind, parse};
@@ -888,4 +889,320 @@ fn a_need_that_names_nothing_refuses_the_run() {
          (line 4)"
     );
     assert!(!runs.exists(), "nothing started");
+}
+
+// Exclusive groups (M31-8).
+
+/// The check file's table of a check `name` running `script` with the group `heavy`, waited for
+/// `wait_s` seconds.
+fn grouped(name: &str, script: &str, wait_s: u64) -> String {
+    format!(
+        "[check.{name}]\nargv = [\"/bin/sh\", \"-c\", {script:?}]\n\
+         group = {{ name = \"heavy\", scope = \"host\", wait_s = {wait_s} }}\n"
+    )
+}
+
+/// The directory of the host's locks beside `runs`, made.
+fn locks_beside(runs: &Utf8Path) -> Utf8PathBuf {
+    let locks = runs.parent().unwrap().join("locks");
+    std::fs::create_dir_all(&locks).unwrap();
+    locks
+}
+
+/// The lock of the group `heavy` in `locks`, taken by the test: the file, for it to let go.
+fn held_by_test(locks: &Utf8Path) -> File {
+    let file = group::open(locks, "heavy").unwrap();
+    file.try_lock().unwrap();
+    file
+}
+
+/// Whether the lock of the group `heavy` in `locks` is held by someone else right now.
+fn heavy_is_held(locks: &Utf8Path) -> bool {
+    let file = group::open(locks, "heavy").unwrap();
+    matches!(file.try_lock(), Err(TryLockError::WouldBlock))
+}
+
+/// Waits up to 60 s for `path` to be there.
+fn appears(path: &Utf8Path) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !path.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(path.exists(), "{path} never appeared");
+}
+
+/// A check that names a group runs with no directory for the locks: refused before anything
+/// starts, naming the first group, the flag and the variable; no run directory is made. A
+/// directory that is not absolute, or is no directory, is refused alike.
+#[test]
+fn a_group_with_no_locks_directory_runs_nothing() {
+    let (_tmp, dir, runs) = tree(&grouped("a", "true", 900));
+    let error = run(&dir, &runs, &[], &[]).unwrap_err();
+    assert_eq!(error.code, "E_INVALID_ARG", "{error:?}");
+    assert_eq!(error.details["reason"], "group_locks_dir");
+    assert_eq!(error.details["group"], "heavy");
+    let hint = error.hint.unwrap();
+    assert!(
+        hint.contains("--group-locks") && hint.contains("SWARMOPS_CHECK_GROUP_LOCKS_DIR"),
+        "{hint}"
+    );
+    assert!(!runs.exists(), "no run directory");
+
+    for given in ["relative/locks", "/nonexistent-swarmops/locks"] {
+        let mut opts = RunOpts::new(&caller);
+        opts.runs_root = Some(runs.clone());
+        opts.group_locks = Some(Utf8PathBuf::from(given));
+        let error = run_dir(&dir, CheckStage::BeforeLand, &[], &opts).unwrap_err();
+        assert_eq!(
+            error.details["reason"], "group_locks_dir",
+            "{given}: {error:?}"
+        );
+        assert!(!runs.exists());
+    }
+}
+
+/// A check holds its group while it runs: the check makes a file, then waits for a second one;
+/// the test, once the first is there, finds the lock taken, makes the second, and the run
+/// passes. The group is free once the run is over, and the check's log and line name it.
+#[test]
+fn a_check_holds_its_group_while_it_runs() {
+    let script = "touch started; while [ ! -e second ]; do sleep 0.05; done";
+    let (_tmp, dir, runs) = tree(&grouped("a", script, 900));
+    let locks = locks_beside(&runs);
+    let mut opts = RunOpts::new(&caller);
+    opts.runs_root = Some(runs.clone());
+    opts.group_locks = Some(locks.clone());
+    let resp = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            appears(&dir.join("started"));
+            assert!(
+                heavy_is_held(&locks),
+                "the group is held while the check runs"
+            );
+            std::fs::write(dir.join("second"), "").unwrap();
+        });
+        run_dir(&dir, CheckStage::BeforeLand, &[], &opts).unwrap()
+    });
+    assert_eq!(resp.checks[0].outcome, CheckOutcome::Passed);
+    assert!(!heavy_is_held(&locks), "the group is let go with the run");
+    let check = &resp.checks[0];
+    assert_eq!(
+        (check.group.as_deref(), check.group_wait_ms),
+        (Some("heavy"), Some(0))
+    );
+
+    // Its log's start line and its run line say the same.
+    let text = std::fs::read_to_string(check.log.as_deref().unwrap()).unwrap();
+    let start = parse(&text)[0].event("start").unwrap();
+    assert_eq!(
+        (&start["group"], &start["group_wait_ms"]),
+        (&Value::from("heavy"), &Value::from(0))
+    );
+    let lines = run_lines(&resp);
+    assert_eq!(
+        (lines[0].group.as_deref(), lines[0].group_wait_ms),
+        (Some("heavy"), Some(0))
+    );
+    assert!(lines::valid(&lines[0]));
+}
+
+/// A group held by someone else, for a check whose `wait_s` is 0, leaves the check `not_started`
+/// with the reason `group`: no log, the next check still runs, the run is `E_CHECK_FAILED`; its
+/// run line names the group and the wait, 0 ms. The check that names no group has neither key.
+#[test]
+fn a_held_group_leaves_the_check_not_started() {
+    let (_tmp, dir, runs) = tree(&format!(
+        "{}[check.b]\nargv = [\"/usr/bin/true\"]\n",
+        grouped("a", "true", 0)
+    ));
+    let locks = locks_beside(&runs);
+    let holder = held_by_test(&locks);
+    let mut opts = RunOpts::new(&caller);
+    opts.runs_root = Some(runs.clone());
+    opts.group_locks = Some(locks.clone());
+    let error = run_dir(&dir, CheckStage::BeforeLand, &[], &opts).unwrap_err();
+    assert_eq!(error.message, "1 of 2 checks did not pass: a did not start");
+    let resp = run_of(&error);
+    assert_eq!(
+        outcomes_of(&resp),
+        [("a", CheckOutcome::NotStarted), ("b", CheckOutcome::Passed)]
+    );
+    let a = &resp.checks[0];
+    assert_eq!(a.not_started, Some(CheckNotStarted::Group));
+    assert_eq!(
+        a.message.as_deref(),
+        Some("the group heavy stayed held for 0 s")
+    );
+    assert!(a.log.is_none(), "{a:?}");
+    assert!(!Utf8Path::new(&resp.dir).join("logs/a.log").exists());
+    assert_eq!(
+        (a.group.as_deref(), a.group_wait_ms),
+        (Some("heavy"), Some(0))
+    );
+    let b = &resp.checks[1];
+    assert_eq!((b.group.as_deref(), b.group_wait_ms), (None, None));
+    let lines = run_lines(&resp);
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert_eq!(
+        (
+            lines[0].outcome,
+            lines[0].group.as_deref(),
+            lines[0].group_wait_ms
+        ),
+        (CheckOutcome::NotStarted, Some("heavy"), Some(0))
+    );
+    assert!(lines[1].group.is_none() && lines[1].group_wait_ms.is_none());
+    assert!(heavy_is_held(&locks), "the test's hold is the test's");
+    drop(holder);
+}
+
+/// A stop that comes while a check waits for its group leaves this check and the later ones
+/// `not_run`, the run `cancelled`, and no line: nothing of the run ran.
+#[test]
+fn a_stop_while_waiting_leaves_the_check_not_run() {
+    let (_tmp, dir, runs) = tree(&format!(
+        "{}[check.b]\nargv = [\"/usr/bin/true\"]\n",
+        grouped("a", "true", 3_600)
+    ));
+    let locks = locks_beside(&runs);
+    let _holder = held_by_test(&locks);
+    let stop = AtomicBool::new(false);
+    let pause = |_: Duration| stop.store(true, Ordering::SeqCst);
+    let mut opts = RunOpts::new(&caller);
+    opts.runs_root = Some(runs.clone());
+    opts.group_locks = Some(locks);
+    opts.stop = Some(&stop);
+    opts.pause = &pause;
+    let error = run_dir(&dir, CheckStage::BeforeLand, &[], &opts).unwrap_err();
+    assert_eq!(error.message, "the run was stopped: 2 not run");
+    let resp = run_of(&error);
+    assert!(resp.cancelled);
+    assert_eq!(
+        outcomes_of(&resp),
+        [("a", CheckOutcome::NotRun), ("b", CheckOutcome::NotRun)]
+    );
+    assert!(
+        resp.checks
+            .iter()
+            .all(|c| c.log.is_none() && c.group.is_none())
+    );
+    let keyed = Utf8Path::new(&resp.dir).parent().unwrap();
+    assert!(!keyed.join(lines::RUN_LINES_FILE).exists(), "no line");
+}
+
+/// The wait comes before the check's reports are looked at: a report that is at the declared path
+/// only because it was written while the check waited is there before the check starts, and a
+/// check that writes none does not have it read as its own (`stale`, no findings).
+#[test]
+fn a_report_written_during_the_wait_is_not_this_run_s() {
+    let (_tmp, dir, runs) = tree(
+        "[check.a]\nargv = [\"/usr/bin/true\"]\n\
+         group = { name = \"heavy\", scope = \"host\", wait_s = 60 }\n\
+         reports = [{ format = \"junit\", path = \"r.xml\" }]\n",
+    );
+    let locks = locks_beside(&runs);
+    let holder = held_by_test(&locks);
+    let report = "<testsuite><testcase name=\"t\"><failure message=\"x\"/></testcase></testsuite>";
+    let calls = Cell::new(0_u32);
+    let pause = |_: Duration| {
+        calls.set(calls.get() + 1);
+        std::fs::write(dir.join("r.xml"), report).unwrap();
+        holder.unlock().unwrap();
+    };
+    let mut opts = RunOpts::new(&caller);
+    opts.runs_root = Some(runs);
+    opts.group_locks = Some(locks);
+    opts.pause = &pause;
+    let resp = run_dir(&dir, CheckStage::BeforeLand, &[], &opts).unwrap();
+    assert_eq!(calls.get(), 1);
+    let check = &resp.checks[0];
+    assert_eq!(check.outcome, CheckOutcome::Passed);
+    assert_eq!(check.group_wait_ms, Some(250), "one pause of 250 ms");
+    assert_eq!(check.findings_total, 0, "{check:?}");
+    assert_eq!(check.reports.len(), 1);
+    assert_eq!(check.reports[0].state, CheckReportState::Stale);
+}
+
+/// A check whose directory is missing does not wait for its group: `not_started` with the reason
+/// `dir` at once, the pause never called, though the group is held and `wait_s` is 60.
+#[test]
+fn a_missing_dir_does_not_wait_for_the_group() {
+    let (_tmp, dir, runs) = tree(
+        "[check.a]\nargv = [\"/usr/bin/true\"]\ndir = \"missing\"\n\
+         group = { name = \"heavy\", scope = \"host\", wait_s = 60 }\n",
+    );
+    let locks = locks_beside(&runs);
+    let _holder = held_by_test(&locks);
+    let calls = Cell::new(0_u32);
+    let pause = |_: Duration| calls.set(calls.get() + 1);
+    let mut opts = RunOpts::new(&caller);
+    opts.runs_root = Some(runs);
+    opts.group_locks = Some(locks);
+    opts.pause = &pause;
+    let resp = run_of(&run_dir(&dir, CheckStage::BeforeLand, &[], &opts).unwrap_err());
+    assert_eq!(resp.checks[0].not_started, Some(CheckNotStarted::Dir));
+    assert_eq!(calls.get(), 0);
+}
+
+/// A check that names no group needs no directory for the locks, and a run of it with none set
+/// is as it was: no group in its answer, its log or its line.
+#[test]
+fn a_check_without_a_group_needs_no_directory() {
+    let (_tmp, dir, runs) = tree("[check.a]\nargv = [\"/usr/bin/true\"]\n");
+    let resp = run(&dir, &runs, &[], &[]).unwrap();
+    let check = &resp.checks[0];
+    assert_eq!(check.outcome, CheckOutcome::Passed);
+    assert_eq!((check.group.as_deref(), check.group_wait_ms), (None, None));
+    let log = std::fs::read_to_string(check.log.as_deref().unwrap()).unwrap();
+    let start = parse(&log)[0].event("start").unwrap();
+    assert!(start.get("group").is_none() && start.get("group_wait_ms").is_none());
+    let lines = run_lines(&resp);
+    assert!(lines[0].group.is_none() && lines[0].group_wait_ms.is_none());
+}
+
+/// A group is let go on every way a check ends: it failed, passed, timed out, or was killed by
+/// the stop flag; each later check of the group finds it free (`wait_s = 0` tries once).
+#[test]
+fn the_group_is_let_go_on_every_kind_of_end() {
+    let (_tmp, dir, runs) = tree(&format!(
+        "{}{}{}",
+        grouped("a-fail", "exit 3", 0),
+        grouped("b-pass", "true", 0),
+        "[check.c-timeout]\nargv = [\"/bin/sh\", \"-c\", \"sleep 60\"]\ntimeout_s = 1\n\
+         group = { name = \"heavy\", scope = \"host\", wait_s = 0 }\n"
+    ));
+    let locks = locks_beside(&runs);
+    let mut opts = RunOpts::new(&caller);
+    opts.runs_root = Some(runs.clone());
+    opts.group_locks = Some(locks.clone());
+    let resp = run_of(&run_dir(&dir, CheckStage::BeforeLand, &[], &opts).unwrap_err());
+    assert_eq!(
+        outcomes_of(&resp),
+        [
+            ("a-fail", CheckOutcome::Failed),
+            ("b-pass", CheckOutcome::Passed),
+            ("c-timeout", CheckOutcome::TimedOut),
+        ]
+    );
+    assert!(resp.checks.iter().all(|c| c.group_wait_ms == Some(0)));
+    assert!(!heavy_is_held(&locks));
+
+    // Killed by the stop flag while it runs.
+    let (_tmp, dir, runs) = tree(&grouped("a", "touch started; sleep 60", 0));
+    let locks = locks_beside(&runs);
+    let stop = AtomicBool::new(false);
+    let mut opts = RunOpts::new(&caller);
+    opts.runs_root = Some(runs);
+    opts.group_locks = Some(locks.clone());
+    opts.stop = Some(&stop);
+    let error = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            appears(&dir.join("started"));
+            assert!(heavy_is_held(&locks));
+            stop.store(true, Ordering::SeqCst);
+        });
+        run_dir(&dir, CheckStage::BeforeLand, &[], &opts).unwrap_err()
+    });
+    assert_eq!(run_of(&error).checks[0].outcome, CheckOutcome::Cancelled);
+    assert!(!heavy_is_held(&locks));
 }

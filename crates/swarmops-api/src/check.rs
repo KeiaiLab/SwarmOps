@@ -7,7 +7,7 @@
 //!                                                         or workspaces.json's check.argv
 //!   CheckListResp {vouched, tree, file, version, stage, checks: [CheckOut sorted by name]}
 //!   CheckOut {name, argv, dir, timeout_s, definition_digest, stages, reports, inputs, needs,
-//!             always, line}
+//!             always, group?, line}
 //! ```
 //!
 //! `check plan` says which of a tree's checks a change needs, and why ([`CheckPlanResp`]):
@@ -61,7 +61,8 @@
 //!
 //! ```text
 //!   run-lines.jsonl:  {at, run, check, attempt, stage, tree?, vouched, workspace?,
-//!                      definition_digest, wait_ms, duration_ms, outcome, exit_code?, findings?,
+//!                      definition_digest, wait_ms, group?, group_wait_ms?, duration_ms, outcome,
+//!                      exit_code?, findings?,
 //!                      labels?, peak_rss_kib?, run_dir?}      one JSON object a line
 //! ```
 //!
@@ -175,8 +176,8 @@ pub struct CheckOut {
     /// not read it, and takes its own `--check-timeout`.
     pub timeout_s: u64,
     /// The digest of its definition (`argv`, `dir`, `timeout_s`, `reports`, `inputs`, `needs`,
-    /// `always`, the defaults filled in; not its name, nor its stages): 64 hex digits. Two checks that differ only in
-    /// name share it. Provisional: the recipe may change in a later release, so compare digests
+    /// `always`, the defaults filled in; not its name, nor its stages, nor its group): 64 hex
+    /// digits. Two checks that differ only in name share it. Provisional: the recipe may change in a later release, so compare digests
     /// of one release only.
     pub definition_digest: String,
     /// When its answer is wanted: one to six stages, in the stages' own order (`before-land`,
@@ -208,6 +209,11 @@ pub struct CheckOut {
     /// `false`, its default.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub always: bool,
+    /// The group it names: only one check of a group runs on a host at a time, the others wait
+    /// for it, up to the group's `wait_s`. Not part of `definition_digest`. Omitted when it names
+    /// none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<CheckGroupOut>,
     /// The line of `.swarmops/checks.toml` that starts its table. Omitted for the check
     /// `default` read from `.swarmops/workspaces.json`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -235,7 +241,53 @@ impl CheckOut {
             inputs: Vec::new(),
             needs: Vec::new(),
             always: false,
+            group: None,
             line: None,
+        }
+    }
+}
+
+/// The group a check names (`group` of its table): a check of a group runs only while no other
+/// check of it runs on the same host.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CheckGroupOut {
+    /// The group's name: a check name's grammar, 1 to 64 bytes of `a-z`, `0-9`, `-` and `_`,
+    /// starting with a letter or digit. It names the lock file `<name>.lock` in the directory
+    /// `check run` is given for the host's locks.
+    pub name: String,
+    /// What the group's lock is held across: `host`.
+    pub scope: CheckGroupScope,
+    /// The most seconds `check run` waits for the group, 0 to 86,400; 0 tries once and does not
+    /// wait. 900 when the file names none.
+    pub wait_s: u64,
+}
+
+impl CheckGroupOut {
+    /// The group `name` of `scope`, waited for `wait_s` seconds.
+    pub fn new(name: impl Into<String>, scope: CheckGroupScope, wait_s: u64) -> Self {
+        Self {
+            name: name.into(),
+            scope,
+            wait_s,
+        }
+    }
+}
+
+/// Across what a group's lock is held.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum CheckGroupScope {
+    /// The host: every run of every account that is given the same directory of locks.
+    Host,
+}
+
+impl CheckGroupScope {
+    /// Its word in a check file and on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CheckGroupScope::Host => "host",
         }
     }
 }
@@ -824,8 +876,16 @@ pub struct CheckRunOut {
     /// needs that did not pass (or were skipped themselves). Omitted otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub need: Option<String>,
-    /// Its log's path on the host it ran on, absolute. Omitted for `not_run` and `skipped`,
-    /// which have none.
+    /// The name of the group the check names. Omitted when it names none, and for `not_run` and
+    /// `skipped`, which never reached its group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// The milliseconds `check run` waited for the group, a whole number of its 250 ms pauses;
+    /// it is included in the check's wait on the run's clock. Omitted without `group`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_wait_ms: Option<u64>,
+    /// Its log's path on the host it ran on, absolute. Omitted for `not_run`, `skipped` and a
+    /// check `not_started` because its group stayed held, which have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log: Option<String>,
     /// The sections it opened with a marker line, in order. Omitted when it opened none.
@@ -875,6 +935,8 @@ impl CheckRunOut {
             not_started: None,
             message: None,
             need: None,
+            group: None,
+            group_wait_ms: None,
             log: None,
             sections: Vec::new(),
             dropped_bytes: 0,
@@ -936,6 +998,9 @@ pub enum CheckNotStarted {
     /// Its log, or its own directory in the run's, could not be made or written (a full disk,
     /// say): nothing was run without a log.
     Log,
+    /// Its group, which only one check of at a time runs on the host, stayed held by another
+    /// for the whole of the group's `wait_s`: no process, no log. The next check goes on.
+    Group,
 }
 
 /// A section a check opened with a marker line: from its marker to the next one, or to the end
@@ -1216,8 +1281,15 @@ pub struct CheckRunLine {
     /// The digest of the check's definition, as `check list` gives it (provisional).
     pub definition_digest: String,
     /// The milliseconds from the run's start to the check's start: in a run of one check at a
-    /// time, the time the checks before it took.
+    /// time, the time the checks before it took, and the wait for its group.
     pub wait_ms: u64,
+    /// The name of the group the check names. Omitted when it names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// The milliseconds the check waited for its group (a whole number of 250 ms pauses). Omitted
+    /// without `group`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_wait_ms: Option<u64>,
     /// The check's milliseconds, from its start to the end of its output; 0 for `not_started`.
     pub duration_ms: u64,
     /// How it ended; never `not_run` or `skipped`, which leave no line.
@@ -1263,6 +1335,8 @@ impl CheckRunLine {
             workspace: None,
             definition_digest: String::new(),
             wait_ms: 0,
+            group: None,
+            group_wait_ms: None,
             duration_ms: 0,
             outcome,
             exit_code: None,
@@ -1663,6 +1737,8 @@ mod tests {
         line.workspace = Some("w".to_owned());
         line.definition_digest = "cd".repeat(32);
         line.wait_ms = 3;
+        line.group = Some("heavy".to_owned());
+        line.group_wait_ms = Some(250);
         line.duration_ms = 4;
         line.exit_code = Some(5);
         line.findings = 6;

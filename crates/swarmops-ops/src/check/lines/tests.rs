@@ -322,7 +322,7 @@ fn lines_go_where_the_flag_or_the_variable_says_or_beside_the_runs() {
 
 /// What the reader refuses in a line: a run that is no UUID, a name that is no check's, a tree
 /// that is not 64 hex digits, `not_run`, a run directory that is relative or too long, a control
-/// character in the workspace's name.
+/// character in the workspace's name, a group that is no check's name.
 #[test]
 fn a_line_s_values_are_checked() {
     let good = || {
@@ -334,7 +334,11 @@ fn a_line_s_values_are_checked() {
         line
     };
     assert!(valid(&good()), "the good line");
-    let broken: [fn(&mut CheckRunLine); 10] = [
+    let mut grouped = good();
+    grouped.group = Some("heavy".to_owned());
+    grouped.group_wait_ms = Some(250);
+    assert!(valid(&grouped), "a line of a check in a group");
+    let broken: [fn(&mut CheckRunLine); 12] = [
         |line| line.run = "run".to_owned(),
         |line| line.run = RUN.to_uppercase(),
         |line| line.check = "Unit".to_owned(),
@@ -345,6 +349,8 @@ fn a_line_s_values_are_checked() {
         |line| line.outcome = CheckOutcome::Skipped,
         |line| line.run_dir = Some("runs/r".to_owned()),
         |line| line.workspace = Some("w\n".to_owned()),
+        |line| line.group = Some("Heavy".to_owned()),
+        |line| line.group = Some(String::new()),
     ];
     for (i, change) in broken.iter().enumerate() {
         let mut line = good();

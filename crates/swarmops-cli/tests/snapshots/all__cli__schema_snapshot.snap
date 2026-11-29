@@ -1694,6 +1694,57 @@ expression: s.redact(&all)
       "title": "CheckFindingOut",
       "type": "object"
     },
+    "CheckGroupOut": {
+      "$defs": {
+        "CheckGroupScope": {
+          "description": "Across what a group's lock is held.",
+          "oneOf": [
+            {
+              "const": "host",
+              "description": "The host: every run of every account that is given the same directory of locks.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The group a check names (`group` of its table): a check of a group runs only while no other\ncheck of it runs on the same host.",
+      "properties": {
+        "name": {
+          "description": "The group's name: a check name's grammar, 1 to 64 bytes of `a-z`, `0-9`, `-` and `_`,\nstarting with a letter or digit. It names the lock file `<name>.lock` in the directory\n`check run` is given for the host's locks.",
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/CheckGroupScope",
+          "description": "What the group's lock is held across: `host`."
+        },
+        "wait_s": {
+          "description": "The most seconds `check run` waits for the group, 0 to 86,400; 0 tries once and does not\nwait. 900 when the file names none.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "scope",
+        "wait_s"
+      ],
+      "title": "CheckGroupOut",
+      "type": "object"
+    },
+    "CheckGroupScope": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Across what a group's lock is held.",
+      "oneOf": [
+        {
+          "const": "host",
+          "description": "The host: every run of every account that is given the same directory of locks.",
+          "type": "string"
+        }
+      ],
+      "title": "CheckGroupScope"
+    },
     "CheckLintFaultOut": {
       "$defs": {
         "CheckLintKind": {
@@ -1996,6 +2047,41 @@ expression: s.redact(&all)
     },
     "CheckListResp": {
       "$defs": {
+        "CheckGroupOut": {
+          "description": "The group a check names (`group` of its table): a check of a group runs only while no other\ncheck of it runs on the same host.",
+          "properties": {
+            "name": {
+              "description": "The group's name: a check name's grammar, 1 to 64 bytes of `a-z`, `0-9`, `-` and `_`,\nstarting with a letter or digit. It names the lock file `<name>.lock` in the directory\n`check run` is given for the host's locks.",
+              "type": "string"
+            },
+            "scope": {
+              "$ref": "#/$defs/CheckGroupScope",
+              "description": "What the group's lock is held across: `host`."
+            },
+            "wait_s": {
+              "description": "The most seconds `check run` waits for the group, 0 to 86,400; 0 tries once and does not\nwait. 900 when the file names none.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "name",
+            "scope",
+            "wait_s"
+          ],
+          "type": "object"
+        },
+        "CheckGroupScope": {
+          "description": "Across what a group's lock is held.",
+          "oneOf": [
+            {
+              "const": "host",
+              "description": "The host: every run of every account that is given the same directory of locks.",
+              "type": "string"
+            }
+          ]
+        },
         "CheckOut": {
           "description": "One check: a command run with no shell, in a directory of the tree, for at most its time.",
           "properties": {
@@ -2011,12 +2097,23 @@ expression: s.redact(&all)
               "type": "array"
             },
             "definition_digest": {
-              "description": "The digest of its definition (`argv`, `dir`, `timeout_s`, `reports`, `inputs`, `needs`,\n`always`, the defaults filled in; not its name, nor its stages): 64 hex digits. Two checks that differ only in\nname share it. Provisional: the recipe may change in a later release, so compare digests\nof one release only.",
+              "description": "The digest of its definition (`argv`, `dir`, `timeout_s`, `reports`, `inputs`, `needs`,\n`always`, the defaults filled in; not its name, nor its stages, nor its group): 64 hex\ndigits. Two checks that differ only in name share it. Provisional: the recipe may change in a later release, so compare digests\nof one release only.",
               "type": "string"
             },
             "dir": {
               "description": "The directory of the tree it runs in, as a repository path; `.` is the root.",
               "type": "string"
+            },
+            "group": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CheckGroupOut"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The group it names: only one check of a group runs on a host at a time, the others wait\nfor it, up to the group's `wait_s`. Not part of `definition_digest`. Omitted when it names\nnone."
             },
             "inputs": {
               "description": "The patterns of the paths it reads, sorted bytewise whatever order the file wrote them\nin. A pattern is names between `/`: a name stands for itself, `*` for any one name, and a\nlast `**` for everything below that point, never the directory itself. A pattern is read\nfrom the tree's root, whatever the check's `dir`, and meets files, executables and\nsymbolic links, a link at its own path. Omitted when it declares none: it reads the whole\ntree.",
@@ -2893,12 +2990,52 @@ expression: s.redact(&all)
           "const": "log",
           "description": "Its log, or its own directory in the run's, could not be made or written (a full disk,\nsay): nothing was run without a log.",
           "type": "string"
+        },
+        {
+          "const": "group",
+          "description": "Its group, which only one check of at a time runs on the host, stayed held by another\nfor the whole of the group's `wait_s`: no process, no log. The next check goes on.",
+          "type": "string"
         }
       ],
       "title": "CheckNotStarted"
     },
     "CheckOut": {
       "$defs": {
+        "CheckGroupOut": {
+          "description": "The group a check names (`group` of its table): a check of a group runs only while no other\ncheck of it runs on the same host.",
+          "properties": {
+            "name": {
+              "description": "The group's name: a check name's grammar, 1 to 64 bytes of `a-z`, `0-9`, `-` and `_`,\nstarting with a letter or digit. It names the lock file `<name>.lock` in the directory\n`check run` is given for the host's locks.",
+              "type": "string"
+            },
+            "scope": {
+              "$ref": "#/$defs/CheckGroupScope",
+              "description": "What the group's lock is held across: `host`."
+            },
+            "wait_s": {
+              "description": "The most seconds `check run` waits for the group, 0 to 86,400; 0 tries once and does not\nwait. 900 when the file names none.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "name",
+            "scope",
+            "wait_s"
+          ],
+          "type": "object"
+        },
+        "CheckGroupScope": {
+          "description": "Across what a group's lock is held.",
+          "oneOf": [
+            {
+              "const": "host",
+              "description": "The host: every run of every account that is given the same directory of locks.",
+              "type": "string"
+            }
+          ]
+        },
         "CheckReportFormat": {
           "description": "The format of a report a check's findings come from.",
           "oneOf": [
@@ -2988,12 +3125,23 @@ expression: s.redact(&all)
           "type": "array"
         },
         "definition_digest": {
-          "description": "The digest of its definition (`argv`, `dir`, `timeout_s`, `reports`, `inputs`, `needs`,\n`always`, the defaults filled in; not its name, nor its stages): 64 hex digits. Two checks that differ only in\nname share it. Provisional: the recipe may change in a later release, so compare digests\nof one release only.",
+          "description": "The digest of its definition (`argv`, `dir`, `timeout_s`, `reports`, `inputs`, `needs`,\n`always`, the defaults filled in; not its name, nor its stages, nor its group): 64 hex\ndigits. Two checks that differ only in name share it. Provisional: the recipe may change in a later release, so compare digests\nof one release only.",
           "type": "string"
         },
         "dir": {
           "description": "The directory of the tree it runs in, as a repository path; `.` is the root.",
           "type": "string"
+        },
+        "group": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckGroupOut"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The group it names: only one check of a group runs on a host at a time, the others wait\nfor it, up to the group's `wait_s`. Not part of `definition_digest`. Omitted when it names\nnone."
         },
         "inputs": {
           "description": "The patterns of the paths it reads, sorted bytewise whatever order the file wrote them\nin. A pattern is names between `/`: a name stands for itself, `*` for any one name, and a\nlast `**` for everything below that point, never the directory itself. A pattern is read\nfrom the tree's root, whatever the check's `dir`, and meets files, executables and\nsymbolic links, a link at its own path. Omitted when it declares none: it reads the whole\ntree.",
@@ -4198,6 +4346,22 @@ expression: s.redact(&all)
           "minimum": 0,
           "type": "integer"
         },
+        "group": {
+          "description": "The name of the group the check names. Omitted when it names none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "group_wait_ms": {
+          "description": "The milliseconds the check waited for its group (a whole number of 250 ms pauses). Omitted\nwithout `group`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "labels": {
           "description": "The runner labels the check requires. Omitted when it requires none.",
           "items": {
@@ -4245,7 +4409,7 @@ expression: s.redact(&all)
           "type": "boolean"
         },
         "wait_ms": {
-          "description": "The milliseconds from the run's start to the check's start: in a run of one check at a\ntime, the time the checks before it took.",
+          "description": "The milliseconds from the run's start to the check's start: in a run of one check at a\ntime, the time the checks before it took, and the wait for its group.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -4375,6 +4539,11 @@ expression: s.redact(&all)
             {
               "const": "log",
               "description": "Its log, or its own directory in the run's, could not be made or written (a full disk,\nsay): nothing was run without a log.",
+              "type": "string"
+            },
+            {
+              "const": "group",
+              "description": "Its group, which only one check of at a time runs on the host, stayed held by another\nfor the whole of the group's `wait_s`: no process, no log. The next check goes on.",
               "type": "string"
             }
           ]
@@ -4673,8 +4842,24 @@ expression: s.redact(&all)
           "minimum": 0,
           "type": "integer"
         },
+        "group": {
+          "description": "The name of the group the check names. Omitted when it names none, and for `not_run` and\n`skipped`, which never reached its group.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "group_wait_ms": {
+          "description": "The milliseconds `check run` waited for the group, a whole number of its 250 ms pauses;\nit is included in the check's wait on the run's clock. Omitted without `group`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "log": {
-          "description": "Its log's path on the host it ran on, absolute. Omitted for `not_run` and `skipped`,\nwhich have none.",
+          "description": "Its log's path on the host it ran on, absolute. Omitted for `not_run`, `skipped` and a\ncheck `not_started` because its group stayed held, which have none.",
           "type": [
             "string",
             "null"
@@ -4932,6 +5117,11 @@ expression: s.redact(&all)
             {
               "const": "log",
               "description": "Its log, or its own directory in the run's, could not be made or written (a full disk,\nsay): nothing was run without a log.",
+              "type": "string"
+            },
+            {
+              "const": "group",
+              "description": "Its group, which only one check of at a time runs on the host, stayed held by another\nfor the whole of the group's `wait_s`: no process, no log. The next check goes on.",
               "type": "string"
             }
           ]
@@ -5202,8 +5392,24 @@ expression: s.redact(&all)
               "minimum": 0,
               "type": "integer"
             },
+            "group": {
+              "description": "The name of the group the check names. Omitted when it names none, and for `not_run` and\n`skipped`, which never reached its group.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "group_wait_ms": {
+              "description": "The milliseconds `check run` waited for the group, a whole number of its 250 ms pauses;\nit is included in the check's wait on the run's clock. Omitted without `group`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "log": {
-              "description": "Its log's path on the host it ran on, absolute. Omitted for `not_run` and `skipped`,\nwhich have none.",
+              "description": "Its log's path on the host it ran on, absolute. Omitted for `not_run`, `skipped` and a\ncheck `not_started` because its group stayed held, which have none.",
               "type": [
                 "string",
                 "null"
@@ -5671,6 +5877,22 @@ expression: s.redact(&all)
               "minimum": 0,
               "type": "integer"
             },
+            "group": {
+              "description": "The name of the group the check names. Omitted when it names none.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "group_wait_ms": {
+              "description": "The milliseconds the check waited for its group (a whole number of 250 ms pauses). Omitted\nwithout `group`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "labels": {
               "description": "The runner labels the check requires. Omitted when it requires none.",
               "items": {
@@ -5718,7 +5940,7 @@ expression: s.redact(&all)
               "type": "boolean"
             },
             "wait_ms": {
-              "description": "The milliseconds from the run's start to the check's start: in a run of one check at a\ntime, the time the checks before it took.",
+              "description": "The milliseconds from the run's start to the check's start: in a run of one check at a\ntime, the time the checks before it took, and the wait for its group.",
               "format": "uint64",
               "minimum": 0,
               "type": "integer"

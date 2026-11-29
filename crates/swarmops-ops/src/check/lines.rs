@@ -207,6 +207,8 @@ pub(crate) fn line_of(of: &Of<'_>, out: &CheckRunOut, times: &Times) -> CheckRun
     line.workspace = of.workspace.map(str::to_owned);
     line.definition_digest.clone_from(&out.definition_digest);
     line.wait_ms = times.wait_ms;
+    line.group.clone_from(&out.group);
+    line.group_wait_ms = out.group_wait_ms;
     line.duration_ms = out.duration_ms;
     line.exit_code = out.exit_code;
     line.findings = out.findings_total;
@@ -220,8 +222,8 @@ pub(crate) fn line_of(of: &Of<'_>, out: &CheckRunOut, times: &Times) -> CheckRun
 /// check's name, a tree of 64 lowercase hex digits if any, an outcome other than `not_run` and
 /// `skipped`, which leave no line, a
 /// run directory that is absolute and within [`MAX_RUN_LINE_DIR_BYTES`] if any, and no control
-/// character in the workspace's name. A reader skips a line that fails it: the file may be
-/// another account's.
+/// character in the workspace's name, and a group, if any, that is a check name. A reader skips a
+/// line that fails it: the file may be another account's.
 pub fn valid(line: &CheckRunLine) -> bool {
     let hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
     let tree = |tree: &String| tree.len() == TREE_HEX && tree.bytes().all(hex);
@@ -232,6 +234,7 @@ pub fn valid(line: &CheckRunLine) -> bool {
         && line.tree.as_ref().is_none_or(tree)
         && !matches!(line.outcome, CheckOutcome::NotRun | CheckOutcome::Skipped)
         && line.run_dir.as_ref().is_none_or(dir)
+        && line.group.as_ref().is_none_or(|group| is_check_name(group))
         && (line.workspace.as_ref()).is_none_or(|name| !name.contains(char::is_control))
 }
 

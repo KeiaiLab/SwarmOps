@@ -63,6 +63,10 @@ pub const CHECK_RUNS_DIR_ENV: &str = swarmops_ops::check::run::CHECK_RUNS_DIR_EN
 /// ([`run_lines_dir`]).
 pub const RUN_LINES_DIR_ENV: &str = swarmops_ops::check::lines::RUN_LINES_DIR_ENV;
 
+/// The environment variable that names the directory of the host's group locks, which `check run`
+/// takes the lock of a check's group in ([`group_locks_dir`]).
+pub const GROUP_LOCKS_DIR_ENV: &str = swarmops_ops::check::GROUP_LOCKS_DIR_ENV;
+
 /// The environment variable that names the directory of the stores' memo keys ([`memo_key`]).
 pub const MEMO_KEY_DIR_ENV: &str = "SWARMOPS_MEMO_KEY_DIR";
 
@@ -180,6 +184,15 @@ pub fn run_lines_dir(
 ) -> Result<Option<Utf8PathBuf>, OpError> {
     let var = env(RUN_LINES_DIR_ENV).filter(|value| !value.is_empty());
     swarmops_ops::check::lines::named(flag, var.as_deref())
+}
+
+/// The directory of the host's group locks a caller named: `flag` (`--group-locks`), made
+/// absolute, else [`GROUP_LOCKS_DIR_ENV`]; `None` when neither is given, and a run with a check
+/// that names a group is refused (`group_locks_dir`). The directory is judged when a check needs
+/// it, so that a host that sets the variable wrongly stops no check that names no group.
+pub fn group_locks_dir(flag: Option<&Utf8Path>, env: Env<'_>) -> Option<Utf8PathBuf> {
+    let var = env(GROUP_LOCKS_DIR_ENV).filter(|value| !value.is_empty());
+    swarmops_ops::check::group::named(flag, var.as_deref())
 }
 
 /// The memo key of the store whose id is `repo_id` (operations spec §1, storage spec §5): 32

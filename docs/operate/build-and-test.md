@@ -40,6 +40,15 @@ Commands and outputs here follow the
   A check's findings come with its outcome: those it writes to `SWARMOPS_CHECK_REPORT`, and the
   failed tests and results of the JUnit and SARIF reports it declares in `reports`.
 
+  A check that must not run beside another on the same machine (a benchmark, say) names an
+  exclusive group, `group = { name = "heavy", scope = "host", wait_s = 3600 }`. `check run` takes
+  the group's lock before the check starts, waits for it up to `wait_s` seconds, and holds it
+  until the check has ended. The locks are files in one directory that the machine's operator
+  makes and every account that runs checks there names, `--group-locks DIR` or
+  `SWARMOPS_CHECK_GROUP_LOCKS_DIR`: there is no default, since a directory of each account's own
+  would give each account a lock of its own. A check file with `group` is refused by a build that
+  does not know the key, as it refuses any other.
+
 A workspace is a directory holding a changeset's tree, or only the paths under `--prefix`, and
 `.swarmws/`, its private state. The agent edits, builds and tests in it with the project's own
 tools; `ws land --check` then lands exactly the tree the check ran on.

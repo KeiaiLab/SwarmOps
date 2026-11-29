@@ -158,7 +158,12 @@ pub(super) static WS_TOOLS: [WsSpec; 15] = [
                       declares, come with its outcome, at most 10,000 a run, the rest counted. \
                       Holds the workspace's lock while it runs; never writes the store. Each \
                       check reached leaves one run line of diagnostics in the workspace's state \
-                      (or the directory the server's SWARMOPS_CHECK_RUN_LINES_DIR names).",
+                      (or the directory the server's SWARMOPS_CHECK_RUN_LINES_DIR names). A \
+                      check that names a group takes its lock on the host before it starts, in \
+                      the directory the server's SWARMOPS_CHECK_GROUP_LOCKS_DIR names (without \
+                      it the run is E_INVALID_ARG), and waits for it up to the group's wait_s \
+                      inside the workspace's lock: a wait that runs out is not_started, reason \
+                      group.",
     },
     WsSpec {
         tool: WsTool::CheckLog,
@@ -307,12 +312,13 @@ pub(super) fn operate_ws<O: Operate>(tool: WsTool, how: O) -> O::Done {
             swarmops_ws::info(&ws_ctx(store, root, who), req)
         }),
         // The server's own environment gives the fixed list; it passes no more, and it names
-        // where the run lines go, if anything does. While the run runs, SIGINT, SIGTERM and
-        // SIGHUP stop it instead of ending the server (`Busy`).
+        // where the run lines go and where the group locks are, if anything does. While the run
+        // runs, SIGINT, SIGTERM and SIGHUP stop it instead of ending the server (`Busy`).
         WsTool::CheckRun => how.workspace(|store, root, who, _, req| {
             let lookup = |name: &str| std::env::var_os(name);
             let mut opts = RunOpts::new(&lookup);
             opts.lines = crate::context::run_lines_dir(None, &lookup)?;
+            opts.group_locks = crate::context::group_locks_dir(None, &lookup);
             let busy = Busy::start();
             opts.stop = busy.stop();
             swarmops_ops::check::run::run_ws(&ws_ctx(store, root, who), req, &opts)

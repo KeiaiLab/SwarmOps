@@ -83,6 +83,8 @@ swarmops schema NoSuchType
         "ChangesetSummary",
         "CheckFindingLevel",
         "CheckFindingOut",
+        "CheckGroupOut",
+        "CheckGroupScope",
         "CheckLintFaultOut",
         "CheckLintKind",
         "CheckLintReq",

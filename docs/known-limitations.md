@@ -1209,7 +1209,14 @@ check file with its stages, `check list` and `check run` are built
   level is not looked up. *Unscheduled. Found: the M31 plan.*
 - **Two runs of one directory are not kept apart.** `check run --dir` takes no lock on the
   directory: two runs at once run their checks side by side, each with a run directory of its
-  own. The workspace form holds the workspace's lock. *Target: M31-8. Found: the M31 plan.*
+  own, but for the checks of one exclusive group, of which only one runs on a host at a time. The
+  workspace form holds the workspace's lock. *Unscheduled. Found: the M31 plan.*
+- **A host group stays held while a process of a killed runner's check lives.** With a host
+  group, the group stays held while a process of a check whose runner was killed still holds the
+  lock's descriptor; another check of the group waits, and its wait runs out as `not_started:
+  group`. A runner that lives lets the group go once the check's process group is killed, and a
+  process the check left behind on purpose does not hold it. Nothing names the process that holds
+  the lock. *Target: M31-9. Found: the M31 plan.*
 - **Run lines are kept on the host that ran the check.** `check run` appends them in the
   workspace's state, beside a directory's runs (removed with them once that directory is gone),
   or where the caller says; none is kept beside a store, and `ws land --check` and the queue's

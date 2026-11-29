@@ -205,7 +205,7 @@ const fn internal_value(
 // ---- The tables ----
 
 /// The limits a request is refused past, with the error it gets.
-static CONTRACT: [Limit; 35] = [
+static CONTRACT: [Limit; 37] = [
     Limit {
         name: "Request text",
         constant: code(
@@ -584,6 +584,34 @@ static CONTRACT: [Limit; 35] = [
         errors: &[ErrorCode::CheckFile],
         what: "A check's `timeout_s`, from 1: a longer one, or 0, is refused with \
                    `details.reason` `value`. `check run` kills a check's process group past it.",
+    },
+    Limit {
+        name: "Group wait",
+        constant: code(
+            "swarmops_ops::check::MAX_GROUP_WAIT_S",
+            CHECK,
+            "pub const MAX_GROUP_WAIT_S: u64 = 86_400;",
+            || swarmops_ops::check::MAX_GROUP_WAIT_S,
+        ),
+        unit: Unit::Seconds,
+        commands: &["check list", "check lint", "check plan", "check run"],
+        errors: &[ErrorCode::CheckFile],
+        what: "A group's `wait_s`, from 0: a longer one is refused with `details.reason` \
+                   `value`, at its line. `check run` waits for the group's lock on the host up to \
+                   it; 0 tries once and does not wait.",
+    },
+    Limit {
+        name: "Group wait default",
+        constant: code(
+            "swarmops_ops::check::DEFAULT_GROUP_WAIT_S",
+            CHECK,
+            "pub const DEFAULT_GROUP_WAIT_S: u64 = 900;",
+            || swarmops_ops::check::DEFAULT_GROUP_WAIT_S,
+        ),
+        unit: Unit::Seconds,
+        commands: &["check run"],
+        errors: &[],
+        what: "The wait for a check's group when its `group` names no `wait_s`.",
     },
     Limit {
         name: "Check reports",
@@ -1379,7 +1407,7 @@ static DEFAULTS: [DefaultRow; 17] = [
 
 /// Values that tune the implementation, or bound the store's layout where no request reaches:
 /// no option sets them, and they are not part of the contract.
-static INTERNAL: [Limit; 47] = [
+static INTERNAL: [Limit; 48] = [
     internal_value(
         "Writer lock wait",
         declared(
@@ -1831,6 +1859,18 @@ static INTERNAL: [Limit; 47] = [
         ),
         Unit::Millis,
         "How often a write waiting in the queue looks for its answer.",
+    ),
+    internal_value(
+        "Group lock poll",
+        code(
+            "swarmops_ops::check::GROUP_LOCK_POLL",
+            CHECK,
+            "pub const GROUP_LOCK_POLL: std::time::Duration = std::time::Duration::from_millis(250);",
+            || u64::try_from(swarmops_ops::check::GROUP_LOCK_POLL.as_millis()).unwrap_or(u64::MAX),
+        ),
+        Unit::Millis,
+        "How long `check run` pauses between two tries of a group's lock that another run holds; \
+             a group's wait is counted in these pauses, four to the second.",
     ),
     internal_value(
         "Queue manifest",

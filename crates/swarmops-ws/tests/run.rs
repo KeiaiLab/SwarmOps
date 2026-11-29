@@ -284,3 +284,26 @@ fn a_measured_command_has_its_group_s_peak_memory() {
     let (ran, _, _) = kept(&sh("true"), &dir, &measured);
     assert_eq!(ran.peak_rss_kib, None, "{ran:?}");
 }
+
+/// A file given to the runner as `inherit` is one more open descriptor in the command: `ls
+/// /dev/fd` lists one entry more than without it, the same shell and `ls` both times. The
+/// runner does not keep it: a run without it afterwards is back at the first count.
+#[test]
+fn an_inherited_file_is_one_more_descriptor_in_the_command() {
+    let (_tmp, dir) = workdir();
+    let held = std::fs::File::create(dir.join("held")).unwrap();
+    let count = |inherit: Option<&std::fs::File>| {
+        let mut spec = Spec::new(Duration::from_secs(60));
+        spec.inherit = inherit;
+        let (run, out, _) = kept(&sh("ls /dev/fd | wc -l"), &dir, &spec);
+        assert_eq!(run.exit_code, Some(0));
+        String::from_utf8(out)
+            .unwrap()
+            .trim()
+            .parse::<usize>()
+            .unwrap()
+    };
+    let without = count(None);
+    assert_eq!(count(Some(&held)), without + 1);
+    assert_eq!(count(None), without);
+}

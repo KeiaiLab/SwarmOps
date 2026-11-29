@@ -137,6 +137,37 @@ fn a_run_of_three_checks_adds_three_lines_that_pass_their_schema_check() {
     // 4. The run's own directory holds no lines file: they went where the flag said.
     let keyed = PathBuf::from(run["dir"].as_str().unwrap());
     assert!(!keyed.parent().unwrap().join(RUN_LINES_FILE).exists());
+
+    // 5. A check of a group (M31-8): its line holds `group` and `group_wait_ms`, both properties
+    //    of the type, and reads back as it was written.
+    let tree = Tree::new(
+        "[check.heavy]\nargv = [\"true\"]\n\
+         group = { name = \"heavy\", scope = \"host\", wait_s = 0 }\n",
+    );
+    let locks = tree.tmp().join("locks");
+    fs::create_dir(&locks).unwrap();
+    let lines_dir = tree.tmp().join("lines");
+    let flags = [
+        "--run-lines",
+        lines_dir.to_str().unwrap(),
+        "--group-locks",
+        locks.to_str().unwrap(),
+    ];
+    tree.run(&flags, &[]).ok();
+    let lines = lines_of(&lines_dir.join(RUN_LINES_FILE));
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(
+        (&lines[0]["group"], &lines[0]["group_wait_ms"]),
+        (&json!("heavy"), &json!(0))
+    );
+    let keys: BTreeSet<String> = lines[0].as_object().unwrap().keys().cloned().collect();
+    assert!(
+        keys.is_subset(&properties),
+        "{keys:?} against {properties:?}"
+    );
+    let read: CheckRunLine = serde_json::from_value(lines[0].clone()).unwrap();
+    assert_eq!(serde_json::to_value(&read).unwrap(), lines[0], "read back");
+    assert!(swarmops_ops::check::lines::valid(&read), "{read:?}");
 }
 
 /// The file rotates past its bound (M31-11): a file of 64 MiB and a byte gets the run's line

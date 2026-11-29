@@ -8,6 +8,8 @@ Runs the checks of STAGE (default before-land) that .swarmops/checks.toml names,
 
 The workspace form (--ws, --ws-path, else the workspace around the working directory) needs a clean workspace: no edits, not rebasing, not stale. It reads the check file from the store at the changeset the files stand for, holds the workspace's lock while the checks run, and never writes the store; its runs are kept in .swarmws/check-runs/. --dir DIR runs the checks of the files below DIR as they are, opens no store, and says vouched: its runs are kept below SWARMOPS\_CHECK\_RUNS\_DIR, else the state directory's swarmops/check-runs; the newest 20 of each are kept. SIGINT, SIGTERM and SIGHUP kill the running check's process group and end the run. No identity.
 
+A check that names a group (group in its table: name, scope host, wait\_s) takes the group's lock on this host before it starts, waits for another run's hold on it up to wait\_s seconds (default 900, at most 86,400; 0 tries once), and holds it until the check has ended and its process group is gone: the check's processes hold it too, so a runner that is killed leaves the group held while the check lives. The lock is the file NAME.lock in DIR, DIR being --group-locks, else SWARMOPS\_CHECK\_GROUP\_LOCKS\_DIR (absolute; a directory the host's operator makes, never a default, so that accounts share one); a run with a check that names a group and no such directory is E\_INVALID\_ARG (group\_locks\_dir) before anything starts. A check whose wait ran out is not\_started with the reason group: no process and no log, and the run goes on with the next check. A check whose dir is missing waits for nothing. In a workspace the wait is inside the workspace's lock, which a signal ends.
+
 Each check the run reaches appends one run line, a JSON object of diagnostics (its name, run, stage, tree, wait, duration, outcome and, on Linux, sampled peak memory), to run-lines.jsonl in the directory --run-lines names, else SWARMOPS\_CHECK\_RUN\_LINES\_DIR, else beside the runs kept; nothing decides from it, and a line that cannot be written is a warning on stderr.
 
 ```yaml
@@ -74,6 +76,12 @@ A variable of your environment the checks also get; repeatable.
 Syntax: `--run-lines <DIR>`.
 
 Append the run lines to run-lines.jsonl in DIR, not beside the runs.
+
+### `--group-locks`
+
+Syntax: `--group-locks <DIR>`.
+
+Take the locks of the checks' groups in DIR, which the host's operator makes.
 
 ### `NAME`
 
@@ -234,7 +242,7 @@ not pass (below). Outcomes:
 | `passed` | It exited 0. |
 | `failed` | It exited with another code (`exit_code`), or a signal the runner did not send ended it (`signal`), or its log could not be written whole (a full disk, say): then `message` says why, whatever it exited with. |
 | `timed_out` | It ran past `timeout_s`; its process group was killed. |
-| `not_started` | Its `dir` is not a directory here (`not_started: dir`, as a sparse workspace may lack it), its program did not start (`not_started: program`, with the host's `message`), or its log or its own directory could not be made (`not_started: log`, with the host's `message`). |
+| `not_started` | Its `dir` is not a directory here (`not_started: dir`, as a sparse workspace may lack it), its program did not start (`not_started: program`, with the host's `message`), its log or its own directory could not be made (`not_started: log`, with the host's `message`), or its group stayed held for the whole of its wait (`not_started: group`, with no log; see exclusive groups below). |
 | `cancelled` | A signal stopped the run while it ran; its process group was killed. |
 | `not_run` | The run was stopped before it started: no process, no log. |
 | `skipped` | A check it needs did not pass (or was skipped itself), and it does not say `always`: it was not started, so it has no process, no log and no run line; `need` names the first by name of the needs that did not pass. |
@@ -342,6 +350,54 @@ one at a time, at most 64 MiB of it, and of its findings at most as many as the 
 return are kept. The JUnit and SARIF mappings may read more of a report in a later release; the
 report file's format is the one this release fixes.
 
+### Exclusive groups
+
+A check that names a `group` (`{ name, scope = "host", wait_s }` in its table) runs only while no
+other check of that group runs on this host. Before the check starts, `check run` takes the
+group's lock; it holds it until the check has ended, its process group is gone and its run line is
+appended, and then lets it go, so a lock is never held while nothing of the run runs. The lock is
+the kernel's advisory lock (`flock`) on the file `<name>.lock` in a directory the operator names:
+`--group-locks DIR`, else the absolute directory `SWARMOPS_CHECK_GROUP_LOCKS_DIR` names. The
+directory has no default and the run never makes it, so that every account that is given the same
+directory shares one lock per group: a default below one account's state directory would let two
+accounts each hold "the host's" group at once. The run makes a lock file that is missing, with
+mode 0644 whatever its umask, never writes to it, and opens it to read, without following a link;
+a lock file that is no regular file, or cannot be opened or made, is `E_IO` with `details.path`.
+Because the lock is the file's, a `flock(1)` on the same file excludes with it.
+
+Both are checked before any check starts, and only when a selected check names a group: a run
+with none named, a directory that is not absolute, or one that is no directory, is
+`E_INVALID_ARG` with `details.reason: group_locks_dir`, `details.group` the first group that needs
+it, and a hint naming the flag and the variable. Checks that name no group ask for neither.
+
+The wait comes after the check's `needs` have been judged (a check that will be skipped waits for
+nothing) and before its reports are looked at, so that a report another run wrote while this one
+waited is not read as this run's. It is one try of the lock; while another holds it, a pause of
+250 ms and another try, at most `wait_s` times 4 pauses. The bound is counted in pauses and not
+read from a clock. A stop (a signal) is looked at before each pause: the run ends there, this
+check and the later ones `not_run`, no line. A check whose directory is missing waits for
+nothing: it is `not_started: dir` at once.
+
+- Taken: the check runs; its result, its log's `start` line and its run line say the group and
+  `group_wait_ms`, the pauses waited times 250. The check's `wait_ms` includes that wait.
+- Bound over: the check is `not_started` with the reason `group`, a `message` such as "the group
+  heavy stayed held for 3600 s", `group_wait_ms` the whole bound and no log; the run goes on with
+  the next check and ends `E_CHECK_FAILED`.
+
+An order among waiters is not promised: a waiter blocked in `flock(1)` is served before one that
+polls. In the workspace form the wait is inside the workspace's lock, which is held for the
+check's run anyway, up to 24 hours: every other change to that workspace is `E_WS_LOCKED` while it
+lasts, and so is an MCP call that waits; the bound is not lowered there, and a signal ends the
+wait.
+
+**The check's processes hold the lock too.** The check, and whatever it starts, inherit an open
+descriptor on the lock file that shares the runner's open file description, so a runner that is
+killed (SIGKILL, out of memory) leaves the group held for as long as any process that inherited
+the descriptor lives, as `exec 9<heavy.lock; flock 9; just bench` does. While the runner lives,
+it lets the lock go itself once the check's group is killed and its line appended, whoever still
+has the descriptor open: a process the check left behind on purpose does not hold the group.
+The check sees one more open descriptor, whose number is not promised.
+
 ### Signals
 
 SIGINT, SIGTERM and SIGHUP stop the run: the running check's process group is killed, that check
@@ -421,7 +477,9 @@ ended. A run of three checks adds three lines.
 | `vouched` | bool | always | `true` in the directory form. |
 | `workspace` | string | in a workspace | The workspace's name. |
 | `definition_digest` | string | always | As `check list` gives it (provisional). |
-| `wait_ms` | integer | always | The milliseconds from the run's start to the check's start: with one check at a time, the time the checks before it took. |
+| `wait_ms` | integer | always | The milliseconds from the run's start to the check's start: with one check at a time, the time the checks before it took, and the wait for its group. |
+| `group` | string | when the check names one | The group's name. |
+| `group_wait_ms` | integer | with `group` | The milliseconds it waited for the group: a whole number of 250 ms pauses; 0 when the group was free. |
 | `duration_ms` | integer | always | The check's, as in the result; 0 for `not_started`. |
 | `outcome` | string | always | As in the result; never `not_run` or `skipped`. |
 | `exit_code` | integer | when it exited | |
@@ -471,7 +529,10 @@ none, and neither has a check on a host that is not Linux. The cost of a sample,
 the command's does: there is no directory form there, and no `--pass`,
 since the server's environment is not the agent's to hand out; a check gets the fixed list of the
 server's variables. A call holds the server until the run ends, each check bounded by its
-timeout. SIGINT, SIGTERM or SIGHUP to the server stops the run as it stops `check run`: the call is
+timeout. The directory of the group locks is the one the server's `SWARMOPS_CHECK_GROUP_LOCKS_DIR`
+names (there is no `--group-locks`), and a run with a check that names a group and no such
+directory is `E_INVALID_ARG`; a check that waits for its group holds the call, and the
+workspace's lock, for up to its `wait_s`. SIGINT, SIGTERM or SIGHUP to the server stops the run as it stops `check run`: the call is
 answered, and then the server exits. A check that did not pass makes the call's result an error,
 `E_CHECK_FAILED`, with every outcome in `details.run`. Its checks leave run lines as the
 command's do: in the directory the server's `SWARMOPS_CHECK_RUN_LINES_DIR` names, else in the

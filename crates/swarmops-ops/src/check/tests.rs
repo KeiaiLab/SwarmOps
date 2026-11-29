@@ -6,8 +6,8 @@ use camino::Utf8PathBuf;
 use proptest::prelude::*;
 use serde_json::{Value, json};
 use swarmops_api::{
-    ChangeInput, ChangeOp, CheckListReq, CheckReportFormat, CheckStage, CommitReq, ContentInput,
-    ErrorCode, Identity, ModeInput, OpError, StoreOps,
+    ChangeInput, ChangeOp, CheckGroupScope, CheckListReq, CheckReportFormat, CheckStage, CommitReq,
+    ContentInput, ErrorCode, Identity, ModeInput, OpError, StoreOps,
 };
 
 use super::*;
@@ -74,6 +74,7 @@ fn check(name: &str, argv: &[&str], dir: &str, timeout_s: u64) -> Check {
         inputs: Vec::new(),
         needs: Vec::new(),
         always: false,
+        group: None,
         line: None,
     }
 }
@@ -1094,6 +1095,215 @@ fn always_is_a_boolean() {
     let written = checks(&at("always = true\nneeds = [\"b\"]"));
     let out = serde_json::to_string(&written[0].out()).unwrap();
     assert!(out.contains(r#""needs":["b"],"always":true"#), "{out}");
+}
+
+// A check's group (M31-8).
+
+/// The first check of the file `a` whose table holds `body` after its argv.
+fn group_file(body: &str) -> String {
+    one("a", &format!("argv = [\"x\"]\n{body}"))
+}
+
+/// A group names itself, says `host`, and waits 900 s unless it says otherwise; `check list`
+/// gives it as `{name, scope, wait_s}`, and a check with none lists no key.
+#[test]
+fn a_group_reads_with_its_defaults() {
+    let read = |body: &str| checks(&group_file(body)).remove(0);
+    assert!(read("").group.is_none());
+
+    let group = read("group = { name = \"heavy\", scope = \"host\" }")
+        .group
+        .unwrap();
+    assert_eq!(
+        (group.name.as_str(), group.scope, group.wait_s),
+        ("heavy", CheckGroupScope::Host, 900)
+    );
+    assert_eq!(DEFAULT_GROUP_WAIT_S, 900);
+
+    // The keys in any order, over several lines, a bound at each end.
+    let spelled = "group = {\n  wait_s = 0,\n  scope = \"host\",\n  name = \"a_1-b\",\n}";
+    let group = read(spelled).group.unwrap();
+    assert_eq!((group.name.as_str(), group.wait_s), ("a_1-b", 0));
+    let most = format!("group = {{ name = \"h\", scope = \"host\", wait_s = {MAX_GROUP_WAIT_S} }}");
+    assert_eq!(read(&most).group.unwrap().wait_s, 86_400);
+
+    // The table's own table form reads the same.
+    let table = "[check.a.group]\nname = \"heavy\"\nscope = \"host\"\nwait_s = 3600\n";
+    let text = format!("version = 1\n[check.a]\nargv = [\"x\"]\n{table}");
+    assert_eq!(checks(&text)[0].group.as_ref().unwrap().wait_s, 3600);
+
+    // `check list` gives it, and a check with none lists no key.
+    let out = read("group = { name = \"heavy\", scope = \"host\", wait_s = 7 }").out();
+    let listed = serde_json::to_value(&out).unwrap();
+    assert_eq!(
+        listed["group"],
+        json!({"name": "heavy", "scope": "host", "wait_s": 7})
+    );
+    let bare = serde_json::to_value(read("").out()).unwrap();
+    assert!(bare.get("group").is_none(), "{bare}");
+    let legacy = parse_legacy(br#"{"check": {"argv": ["make"]}}"#)
+        .unwrap()
+        .unwrap();
+    assert!(legacy.group.is_none());
+}
+
+/// Each fault of a group is `value` (an unknown key `unknown_key`), naming the key and the line
+/// of what is at fault: a group that is no table, one without a name or a scope, a name outside
+/// the grammar, a scope other than `host`, a `wait_s` past 86,400 or not a whole number.
+#[test]
+fn a_group_is_refused_at_its_line() {
+    let at = |body: &str| group_file(body);
+    let group = "check.a.group";
+
+    // Not a table: at the value.
+    refuses(
+        &at("group = \"heavy\""),
+        Reason::Value,
+        Some(4),
+        Some(group),
+    );
+    refuses(
+        &at("group = [\"heavy\"]"),
+        Reason::Value,
+        Some(4),
+        Some(group),
+    );
+    refuses(&at("group = 1"), Reason::Value, Some(4), Some(group));
+
+    // No name, no scope: at the group's line, naming the key that is missing.
+    refuses(
+        &at("group = { scope = \"host\" }"),
+        Reason::Value,
+        Some(4),
+        Some("check.a.group.name"),
+    );
+    refuses(
+        &at("group = { name = \"heavy\" }"),
+        Reason::Value,
+        Some(4),
+        Some("check.a.group.scope"),
+    );
+    refuses(
+        &at("group = {}"),
+        Reason::Value,
+        Some(4),
+        Some("check.a.group.name"),
+    );
+
+    // A name outside the grammar, or not a string, at the name's line.
+    let name = Some("check.a.group.name");
+    let with_name = |name: &str| {
+        at(&format!(
+            "group = {{\n  name = {name},\n  scope = \"host\",\n}}"
+        ))
+    };
+    let too_long = format!("\"{}\"", "n".repeat(MAX_CHECK_NAME_BYTES + 1));
+    for bad in [
+        "\"Heavy\"",
+        "\"a b\"",
+        "\"\"",
+        "\"-x\"",
+        "\"a/b\"",
+        "1",
+        "true",
+        &too_long,
+    ] {
+        refuses(&with_name(bad), Reason::Value, Some(5), name);
+    }
+    let long = format!("\"{}\"", "n".repeat(MAX_CHECK_NAME_BYTES));
+    let taken = checks(&with_name(&long));
+    assert_eq!(
+        taken[0].group.as_ref().unwrap().name.len(),
+        MAX_CHECK_NAME_BYTES
+    );
+
+    // A scope other than host, at the scope's line.
+    let scope = Some("check.a.group.scope");
+    let with_scope = |scope: &str| {
+        at(&format!(
+            "group = {{\n  name = \"h\",\n  scope = {scope},\n}}"
+        ))
+    };
+    for bad in ["\"store\"", "\"Host\"", "\"\"", "1", "[\"host\"]"] {
+        refuses(&with_scope(bad), Reason::Value, Some(6), scope);
+    }
+}
+
+/// A group's `wait_s` outside 0 to 86,400, or not a whole number, is refused at its line, as is
+/// a key of the table that is none of its three; the first fault in file order is the one named,
+/// and the message and the hint say what is wrong.
+#[test]
+fn a_group_s_wait_and_other_keys_are_refused_at_their_line() {
+    let at = |body: &str| group_file(body);
+    let with_scope = |scope: &str| {
+        at(&format!(
+            "group = {{\n  name = \"h\",\n  scope = {scope},\n}}"
+        ))
+    };
+    // A wait outside 0 to 86,400, or not a whole number, at the wait's line.
+    let wait = Some("check.a.group.wait_s");
+    let with_wait = |wait: &str| {
+        at(&format!(
+            "group = {{\n  name = \"h\",\n  scope = \"host\",\n  wait_s = {wait},\n}}"
+        ))
+    };
+    for bad in ["86_401", "-1", "1.5", "\"60\"", "true", "86401"] {
+        refuses(&with_wait(bad), Reason::Value, Some(7), wait);
+    }
+
+    // Any other key of the table: `unknown_key`, at its line, a build that knows no group
+    // says the same of the key `group`.
+    let extra = at("group = {\n  name = \"h\",\n  scope = \"host\",\n  order = 1,\n}");
+    refuses(
+        &extra,
+        Reason::UnknownKey,
+        Some(7),
+        Some("check.a.group.order"),
+    );
+    let flat = at("group_scope = \"host\"");
+    refuses(
+        &flat,
+        Reason::UnknownKey,
+        Some(4),
+        Some("check.a.group_scope"),
+    );
+
+    // The first fault in file order is the one named.
+    let two = at("group = {\n  scope = \"store\",\n  name = \"A\",\n}");
+    refuses(&two, Reason::Value, Some(5), Some("check.a.group.scope"));
+
+    // The message says what is wrong and where; the hint names the key.
+    let error = refused(with_scope("\"store\"").as_bytes()).into_error(false);
+    assert_eq!(
+        error.message,
+        ".swarmops/checks.toml has check.a.group.scope \"store\", not a scope: host (line 6)"
+    );
+    assert_eq!(
+        Value::Object(error.details),
+        json!({"file": ".swarmops/checks.toml", "reason": "value", "vouched": false,
+               "line": 6, "key": "check.a.group.scope"})
+    );
+    assert!(error.hint.unwrap().contains("group"));
+    let error = refused(extra.as_bytes()).into_error(false);
+    assert!(error.hint.unwrap().contains("group"));
+}
+
+/// A group says when a check may run, as `stages` does, and is no part of the definition: the
+/// digest with and without it, and with any group, is the same, and renaming the group ends no
+/// reuse.
+#[test]
+fn a_group_changes_no_digest() {
+    let digest = |body: &str| checks(&group_file(body))[0].definition_digest();
+    let none = digest("");
+    assert_eq!(none, check("a", &["x"], ".", 900).definition_digest());
+    assert_eq!(
+        digest("group = { name = \"heavy\", scope = \"host\" }"),
+        none
+    );
+    assert_eq!(
+        digest("group = { name = \"light\", scope = \"host\", wait_s = 0 }"),
+        none
+    );
 }
 
 /// Checks that need one another in a circle are refused at parse, after every fault of a key,

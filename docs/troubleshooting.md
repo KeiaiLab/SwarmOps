@@ -1583,7 +1583,11 @@ counts the findings past the run's bound of 10,000, which are counted in each ch
 `findings_total` but not returned. A check `timed_out` ran past its `timeout_s`: raise it
 in the check file, or make the check faster. One `not_started` names why: `dir`, a directory the
 tree does not hold here (a sparse workspace may lack it: `ws materialize` it), or `program`, a
-program that is not on the check's `PATH`. A check gets only a fixed list of your environment's
+program that is not on the check's `PATH`, or `group`, a group the check names that another run on
+this host held for its whole `wait_s` (wait longer, or find what holds the lock: a process of a
+check whose runner was killed holds it while it lives). A run that has a check naming a group and
+no directory for the locks is `E_INVALID_ARG` with `details.reason` `group_locks_dir`: name it
+with `--group-locks DIR` or `SWARMOPS_CHECK_GROUP_LOCKS_DIR`. A check gets only a fixed list of your environment's
 variables (`HOME`, `LANG`, `LC_ALL`, `LC_CTYPE`, `LOGNAME`, `PATH`, `TMPDIR`, `TZ`, `USER`): name
 one more it needs with `--pass NAME`. `cancelled` and `not_run` follow a signal that stopped the
 run (`details.run.cancelled`); a check `skipped` was not started because a check it `needs`
@@ -1603,7 +1607,7 @@ reads and a `check run` cannot satisfy a need it names, so nothing ran, or `chec
 definitions in it that cannot work: the command line was right, the file is not.
 
 ```text
-{"ok":false,"op":"check_list","api":1,"error":{"code":"E_CHECK_FILE","message":".swarmops/checks.toml has an unknown key check.lint.stage (line 11)","retryable":false,"exit":1,"details":{"file":".swarmops/checks.toml","key":"check.lint.stage","line":11,"reason":"unknown_key","vouched":true},"hint":"version 1 of .swarmops/checks.toml takes version and [check.<name>] tables of argv, dir, timeout_s, stages, inputs, needs, always and reports (of format and path); a newer swarmops may read this key"},"meta":{"elapsed_ms":0,"resolved":{},"auth":"trust"}}
+{"ok":false,"op":"check_list","api":1,"error":{"code":"E_CHECK_FILE","message":".swarmops/checks.toml has an unknown key check.lint.stage (line 11)","retryable":false,"exit":1,"details":{"file":".swarmops/checks.toml","key":"check.lint.stage","line":11,"reason":"unknown_key","vouched":true},"hint":"version 1 of .swarmops/checks.toml takes version and [check.<name>] tables of argv, dir, timeout_s, stages, inputs, needs, always, group (of name, scope and wait_s) and reports (of format and path); a newer swarmops may read this key"},"meta":{"elapsed_ms":0,"resolved":{},"auth":"trust"}}
 ```
  `details.file` names the file, `details.reason` what is wrong,
 `details.line` the line (1 is the first) when the fault has one, and `details.key` the key at

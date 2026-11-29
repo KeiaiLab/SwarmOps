@@ -32,12 +32,12 @@ use swarmops_api::{
     WsRebaseResp, WsRebasing, WsResolveReq, WsResolveResp, WsState, WsStatus, WsStatusReq,
 };
 use swarmops_api::{
-    CheckFindingLevel, CheckFindingOut, CheckLintFaultOut, CheckLintKind, CheckLintReq,
-    CheckLintResp, CheckListReq, CheckListResp, CheckLogLineOut, CheckLogReq, CheckLogResp,
-    CheckLogStream, CheckOut, CheckOutcome, CheckPlanCheckOut, CheckPlanReason, CheckPlanReq,
-    CheckPlanResp, CheckPlanState, CheckReportFormat, CheckReportOut, CheckReportReadOut,
-    CheckReportState, CheckRunLine, CheckRunOut, CheckRunReq, CheckRunResp, CheckRunsReq,
-    CheckRunsResp, CheckSectionOut, CheckStage,
+    CheckFindingLevel, CheckFindingOut, CheckGroupOut, CheckGroupScope, CheckLintFaultOut,
+    CheckLintKind, CheckLintReq, CheckLintResp, CheckListReq, CheckListResp, CheckLogLineOut,
+    CheckLogReq, CheckLogResp, CheckLogStream, CheckOut, CheckOutcome, CheckPlanCheckOut,
+    CheckPlanReason, CheckPlanReq, CheckPlanResp, CheckPlanState, CheckReportFormat,
+    CheckReportOut, CheckReportReadOut, CheckReportState, CheckRunLine, CheckRunOut, CheckRunReq,
+    CheckRunResp, CheckRunsReq, CheckRunsResp, CheckSectionOut, CheckStage,
 };
 use swarmops_api::{SnapshotWrite, WsSnapshotReq, WsSnapshotResp};
 use swarmops_api::{UpdateOut, UpdatePending, UpdatePendingKind};
@@ -231,6 +231,7 @@ fn every_item_new_fills_the_serde_defaults() {
     reads_back(&BlobOut::new("x", 7, ContentEncoding::Utf8, "x"));
     reads_back(&ChangeOut::new("x", ChangeOp::Put));
     reads_back(&CheckOut::new("x", Vec::new(), "x", 7, "x"));
+    reads_back(&CheckGroupOut::new("x", CheckGroupScope::Host, 7));
     reads_back(&CheckLintFaultOut::new(
         "x",
         CheckLintKind::DirMissing,
