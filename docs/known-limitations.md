@@ -1188,8 +1188,9 @@ check file with its stages, `check list` and `check run` are built
   `swarmops` or `swarmops mcp` is killed with SIGKILL, which it cannot catch. There is no grace
   before the kill, and the outcome does not name a process that left. *Target: M31-9. Found: the
   M31 plan; the M31-1 review.*
-- **A check is told no changed paths.** `SWARMOPS_CHECK_CHANGED` is set and empty: with no plan,
-  a check takes the whole tree as changed. *Target: M30-4. Found: the M31 plan.*
+- **A check is told no changed paths.** `SWARMOPS_CHECK_CHANGED` is set and empty: `check run`
+  takes no plan, though `check plan` now makes one, so a check takes the whole tree as changed.
+  *Target: M31-20. Found: the M31 plan.*
 - **A check's outputs, summary and artifacts are read by nothing.** `check run` gives each check
   the paths `SWARMOPS_CHECK_OUTPUTS`, `SWARMOPS_CHECK_SUMMARY` and `SWARMOPS_CHECK_ARTIFACTS`;
   what a check writes there changes no answer yet. *Target: M31-6, M31-18, M36-3. Found: the M31

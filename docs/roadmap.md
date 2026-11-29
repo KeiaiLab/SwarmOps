@@ -723,7 +723,7 @@ Planned and provisional: none of these commands exists, and each milestone's pla
 
 ```sh
 so check plan my-change                        # which checks this change needs, and why
-so check run --stage before-land               # in a workspace: run the plan's checks on this host
+so check run --stage before-land               # in a workspace: run the stage's checks on this host
 so check status my-change                      # the roll-up: what a land still waits for
 so check wait my-change                        # one blocking call; the exit status is the verdict
 so runner run --follow                         # on a runner's host: ask the store for work
@@ -886,9 +886,9 @@ store and freezes nothing in the hash contract. 17 units.
 | M30-1 | The check file `.swarmops/checks.toml`, `version = 1`: named checks, each one argv with no shell, a directory and a timeout; read from the store at a named changeset, or with `--dir` from a directory, in which case every answer says the caller vouched for the file | M5 | in 0.13.0 |
 | M30-2 | `check list`: the checks of a changeset's file, or of a directory's, each with the digest of its definition | M30-1 | in 0.13.0 |
 | M30-3 | Declared inputs: a check's path patterns, in the access file's `*` and `**` grammar, resolve against a tree to the entries they match; no pattern means the whole tree | M30-1 | on stable |
-| M30-4 | `check plan`: for a changeset against its target, a workspace's edits, a `land-check` item or, in the directory form, a list of changed paths, each check marked `run` or `not_applicable` with one reason from a closed set; no lock, nothing written | M30-3, M18 | planned |
+| M30-4 | `check plan`: for a changeset against its target, a workspace's edits, a `land-check` item or, in the directory form, a list of changed paths, each check marked `run` or `not_applicable` with one reason from a closed set; no store lock, nothing written to a store; the workspace form reads the workspace as `ws status` does and leaves its index as it was | M30-3, M18 | on stable |
 | M30-5 | Planning fails closed: unresolvable inputs, an unreadable path, a renamed or deleted definition, or a definition that differs from the one at the target's head widen the check to `run`, with the reason `widened` or `definition_changed`; a check whose definition changed is never `not_applicable` or `reused` for that land; an error never yields an empty plan | M30-4 | planned |
-| M30-6 | Stages: a check names when its answer is needed, `before-land`, `after-land`, `scheduled`, `release`, `manual` or `deploy`; `check plan --stage` | M30-1 | in 0.13.0 (`check plan --stage` with M30-4) |
+| M30-6 | Stages: a check names when its answer is needed, `before-land`, `after-land`, `scheduled`, `release`, `manual` or `deploy`; `check plan --stage` | M30-1 | in 0.13.0 (`check plan --stage` on stable) |
 | M30-7 | Order between checks: `needs` lists the checks that go first; a failed need skips its dependants unless they say `always`; a cycle is refused at parse | M30-1 | planned |
 | M30-8 | Variants: a check expands over declared value lists into named variants, with exclusions, added combinations, a cap on the count and a stop-at-first-failure switch | M30-1 | planned |
 | M30-9 | Runner requirements: a check names the labels its runner must hold and a size hint; `check plan` reports them | M30-1 | planned |
@@ -908,8 +908,8 @@ land --check`. 22 units.
 
 | Slice | Deliverable | Depends on | State |
 | --- | --- | --- | --- |
-| M31-1 | `check run`: runs the checks of a stage (all of them, or a plan's once M30-4 exists) in a workspace or, in the directory form, in a directory, each with no shell and no stdin, in its own process group, under its timeout; one envelope names every check's outcome | M30-1, M30-6, M19 | in 0.13.0 |
-| M31-2 | The environment a check gets: the check's name, tree, stage and attempt, the paths for its report, outputs, summary and artifacts, a file listing the changed paths of its plan, and the values it declared; nothing else is inherited unless listed; the older `check.argv` form keeps the inherited environment it has today | M31-1 | in 0.13.0 |
+| M31-1 | `check run`: runs the checks of a stage (all of them; a plan's with M31-10 and M31-20) in a workspace or, in the directory form, in a directory, each with no shell and no stdin, in its own process group, under its timeout; one envelope names every check's outcome | M30-1, M30-6, M19 | in 0.13.0 |
+| M31-2 | The environment a check gets: the check's name, tree, stage and attempt, the paths for its report, outputs, summary and artifacts, a file listing the changed paths of its plan (empty until M31-20 gives `check run` a plan), and the values it declared; nothing else is inherited unless listed; the older `check.argv` form keeps the inherited environment it has today | M31-1 | in 0.13.0 |
 | M31-3 | The captured log: both streams with a time per line, and sections a check opens with a marker line; `check log --follow` on the same host reads it while it grows; the envelope keeps the existing tails | M31-1 | in 0.13.0 |
 | M31-4 | Findings: a check writes path, line range, level, title and message as JSON lines to its report file; the envelope returns them, bounded, in `details.findings` | M31-2 | in 0.13.0 |
 | M31-5 | Intake of test and scanner reports: a check declares a JUnit or SARIF file, and its failed cases and results become findings and counts | M31-4 | in 0.13.0 |
@@ -1241,7 +1241,7 @@ existing milestone or a unit of an earlier step.
 | 2 | A | M31-1, M30-6, M31-2, M31-3 | On the runners on the maintainers' host, the `check` job of `ci.yml` starts the gate with `check run --dir . --stage before-land`, using the pinned build; maintainers and agents start it the same way before pushing. GitHub is the trigger and the reporter. A fork's job keeps calling `just check` directly. The check file's timeout is the job's 30 minutes | Nothing; starts now |
 | 3 | A | M31-4, M31-5 | A red gate answers with the test runner's failed cases as findings in its envelope, and an agent repairing it reads those. The existing upload of the JUnit file stays | Nothing; starts now |
 | 4 | A | M31-11, M31-12, M31-13 | Every gate run on the runners leaves a run line in the operator's directory; `check runs` and `check log --failed` read them. The baseline for G27, runs and seconds per pushed commit, is read from these lines | Nothing; starts now |
-| 5 | A | M30-4, M30-3, M30-5 | The `scope` job of `site.yml` and the path list of `server.yml` are answered by `check plan` in the directory form over the changed paths, and `freshness.py scope` retires from that duty. The use is advisory: it decides whether a job that is not required runs | Nothing; starts now |
+| 5 | A | M30-4, M30-3, M30-5 | The `scope` job of `site.yml` and the path list of `server.yml` are answered by `check plan` in the directory form over the changed paths; `server.yml`'s two globs with a `*` inside a segment are listed as the files they match, and a test pins the two lists, and `freshness.py scope` retires from that duty. The use is advisory: it decides whether a job that is not required runs | Nothing; starts now |
 | 6 | A | M30-7, M30-16 | The gate becomes several checks with declared inputs and one build check they need (repository work, not a unit); `check lint` in `just check` proves that every dependency and pattern resolves. The split gate's total time is measured against the single recipe before the split is kept; while the checks share one build directory they run one at a time | Nothing; starts now. Before it, the gate's real duration is measured |
 | 7 | A | M31-20 | The gate runs with `--shadow`: every check still runs, and each run records what the plan would have skipped. This is the evidence asked for before anything is skipped | Nothing; starts now |
 | 8 | A | M31-8 | The `bench-gate` and `perf-cases` jobs of `scheduled.yml` take the host's heavy lock as an exclusive group, in place of the lock taken in the workflow file | Nothing; starts now. Before it, how many machines the maintainers' runners are is settled: it decides where the lock's directory lives |
