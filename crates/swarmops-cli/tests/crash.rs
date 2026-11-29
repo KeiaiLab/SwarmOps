@@ -1437,3 +1437,149 @@ fn resume_by_status(store: &Store, count: usize, k: u64) {
         thread::sleep(Duration::from_millis(50));
     }
 }
+
+/// A store whose commands run with a stand-in for ssh-keygen and the key `name`, and the file
+/// to sign with (M42-3); the stand-in, which must outlive it.
+fn signing_store(name: &str) -> (Store, swarmops_testkit::signer::FakeSigner) {
+    let signer = swarmops_testkit::signer::FakeSigner::new();
+    let key = signer.key(name);
+    let tool = signer.path();
+    let store = Store::init().with_env(&[
+        (NOW_ENV, &NOW.to_string()),
+        ("SWARMOPS_SSH_KEYGEN", tool.to_str().unwrap()),
+        ("SWARMOPS_SIGNING_KEY", key.to_str().unwrap()),
+    ]);
+    (store, signer)
+}
+
+/// Writes into `store` the signing file that lists the key `name` for `who` and marks `main`.
+fn mark_main(store: &Store, name: &str, who: &str) {
+    let text = format!(
+        "version = 1\n\n[[signer]]\nwho = \"{who}\"\nformat = \"ssh\"\nkey = \"{}\"\n\n\
+         [[target]]\nref = [\"main\"]\nland = \"lander\"\n",
+        swarmops_testkit::signer::public_key(name)
+    );
+    fs::write(Path::new(store.path()).join("signing.toml"), text).expect("write signing.toml");
+}
+
+/// Whether the changeset `id` of `store` carries a signature: a `gpgsig` header and `git.oid`.
+fn signed(store: &Store, id: &str) -> bool {
+    let repo = LocalRepo::open(Utf8Path::new(store.path())).expect("open the store");
+    let id = swarmops_core::ChangesetId::new(id.parse().expect("an id"));
+    let cs = repo.changeset(id).unwrap().expect("the changeset").changeset;
+    cs.extra_headers.iter().any(|(key, _)| key == b"gpgsig")
+        && cs.metadata.iter().any(|(key, _)| key == "git.oid")
+}
+
+/// A signed land crashed at any filesystem call lands once, signed, or not at all (M42-3):
+/// after each cut `main` names its old head or a changeset that carries a signature, the store
+/// verifies clean, and the keyed land run again lands once, on the old head, the dry run's
+/// changeset (the stand-in's signature is a function of what it signs, and every run signs at
+/// one time). The cuts reach both sides of the land's frame, and with them the windows a seal
+/// adds: after the blobs and trees are flushed and before the seal, and after the frame and
+/// before the external id entry.
+#[test]
+fn a_signed_land_crashing_at_any_call_lands_once_signed() {
+    const KEY: &str = "crash-signed-land-1";
+    let (template, _signer) = signing_store("lander");
+    let t0 = template.commit(&agent(0), "base.txt", "the base\n", None);
+    let create = ["ref", "set", "main", t0.as_str(), "--create"];
+    template.run_as(&agent(0), &create, &[]).ok();
+    let head = template.commit(&agent(0), "change.txt", "the change\n", Some(&t0));
+    mark_main(&template, "lander", &agent(1));
+    let land = ["land", head.as_str(), "--key", KEY];
+
+    let dry = Store::copy_of(&template);
+    let file = calls_file(&dry);
+    let result = dry.run_as(&agent(1), &land, &[(FS_CALLS_ENV, file.to_str().unwrap())]);
+    let landed = result.ok()["landed"].as_str().unwrap().to_owned();
+    assert!(signed(&dry, &landed), "the dry run's land is signed");
+    let calls = reported_calls(&file);
+
+    let published = sweep(1..=calls + 1, |k| {
+        let store = Store::copy_of(&template);
+        let crash_at = k.to_string();
+        let run = store.run_as(&agent(1), &land, &[(CRASH_AT_ENV, &crash_at)]);
+        if k <= calls {
+            assert!(run.aborted(), "k={k} of {calls}: {run}");
+        }
+        let main = store.show("main")["id"].as_str().unwrap().to_owned();
+        assert!(main == t0 || signed(&store, &main), "k={k}: main at {main}");
+        store.assert_clean(&format!("k={k}: after the crash"));
+        let again = store.run_as(&agent(1), &land, &[]).ok();
+        assert_eq!(
+            (&again["landed"], &again["rebased_onto"]),
+            (&json!(landed), &json!(t0)),
+            "k={k}: {again}"
+        );
+        store.assert_clean(&format!("k={k}: after the same land again"));
+        again["status"] == "replayed"
+    });
+    assert!(published.iter().any(|&replayed| replayed), "a cut after the frame");
+    assert!(published.iter().any(|&replayed| !replayed), "a cut before it");
+}
+
+/// A signed queue runner crashed at each of its filesystem calls lands each entry once, signed
+/// (M42-3): the sweep of [`queue_runner_crashing_at_every_step_lands_each_once`] with the
+/// runner's key listed and `main` marked. Its cuts reach the window after `seal_chain`'s frame
+/// and before `publish_exact`, where the sealed chain stays unreferenced and the next run signs
+/// again.
+#[test]
+fn a_signed_queue_runner_crashing_at_every_step_lands_each_once_signed() {
+    use crate::support::queue::{TARGET, checked, enqueued, listed};
+
+    const RUNNER: &str = "swarmops/queue-runner";
+    let (template, _signer) = signing_store("runner");
+    let base = checked(&template, "exit 0");
+    mark_main(&template, "runner", RUNNER);
+    let entries = enqueued(&template, &base, QUEUED);
+    let run = ["queue", "run", TARGET, "--inflight", "1"];
+
+    let dry = Store::copy_of(&template);
+    let file = calls_file(&dry);
+    dry.run_as(&agent(2), &run, &[(FS_CALLS_ENV, file.to_str().unwrap())])
+        .ok();
+    let counted = reported_calls(&file);
+
+    let mut from = 1;
+    loop {
+        let ks = from..=from + QUEUE_AT_ONCE - 1;
+        let aborted = sweep(ks, |k| crash_signed_queue_at(&template, &base, &entries, k));
+        if aborted.iter().any(|&aborted| !aborted) {
+            break;
+        }
+        from += QUEUE_AT_ONCE;
+        assert!(from < QUEUE_MAX_CALLS, "the runner never finished under a crash hook");
+    }
+    assert!(from + QUEUE_AT_ONCE > counted, "every counted call crashed");
+    for entry in listed(&dry) {
+        assert!(signed(&dry, entry["landed"].as_str().unwrap()), "{entry}");
+    }
+}
+
+/// [`crash_queue_at`] on a store whose `main` is marked: after the resume, each entry landed
+/// once on a signed changeset.
+fn crash_signed_queue_at(template: &Store, base: &str, entries: &[String], k: u64) -> bool {
+    use crate::support::queue::{TARGET, landed_once, listed, runner_gone};
+
+    let store = Store::copy_of(template);
+    let run = ["queue", "run", TARGET, "--inflight", "1"];
+    let crash_at = k.to_string();
+    let crashed = store.run_as(&agent(2), &run, &[(CRASH_AT_ENV, &crash_at)]);
+    let aborted = crashed.aborted();
+    if !aborted {
+        assert_eq!(crashed.exit(), 0, "k={k}: {crashed}");
+    }
+    let main = store.show("main")["id"].as_str().unwrap().to_owned();
+    assert!(main == base || signed(&store, &main), "k={k}: main at {main}");
+    store.assert_clean(&format!("k={k}: after the crash"));
+    store.run_as(&agent(2), &run, &[]).ok();
+    runner_gone(&store);
+    landed_once(&store, base, entries, &format!("k={k}"));
+    for entry in listed(&store) {
+        let id = entry["landed"].as_str().unwrap();
+        assert!(signed(&store, id), "k={k}: {entry}");
+    }
+    store.assert_clean(&format!("k={k}: after the resume"));
+    aborted
+}

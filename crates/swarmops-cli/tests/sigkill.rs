@@ -2006,3 +2006,110 @@ fn check_pids(runs: &Path, at_least: usize) -> Vec<u32> {
         thread::sleep(Duration::from_millis(20));
     }
 }
+
+/// The stand-in for ssh-keygen of the signing kill tests, the store whose commands run with it
+/// and the key `name`, and the file that lists that key for `who` and marks `main` (M42-3). The
+/// file is written by [`mark_signed`], once `main` exists.
+fn signed_store(name: &str) -> (Store, swarmops_testkit::signer::FakeSigner) {
+    let signer = swarmops_testkit::signer::FakeSigner::new();
+    let key = signer.key(name);
+    let tool = signer.path();
+    let store = Store::init().with_env(&[
+        ("SWARMOPS_SSH_KEYGEN", tool.to_str().unwrap()),
+        ("SWARMOPS_SIGNING_KEY", key.to_str().unwrap()),
+    ]);
+    (store, signer)
+}
+
+/// Marks `main` in `store`'s signing file, the key `name` listed for `who`.
+fn mark_signed(store: &Store, name: &str, who: &str) {
+    let text = format!(
+        "version = 1\n\n[[signer]]\nwho = \"{who}\"\nformat = \"ssh\"\nkey = \"{}\"\n\n\
+         [[target]]\nref = [\"main\"]\nland = \"lander\"\n",
+        swarmops_testkit::signer::public_key(name)
+    );
+    fs::write(Path::new(store.path()).join("signing.toml"), text).expect("write signing.toml");
+}
+
+/// Waits until the stand-in has recorded a run: the kill point.
+fn tool_started(signer: &swarmops_testkit::signer::FakeSigner) {
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while signer.calls().is_empty() {
+        assert!(Instant::now() < deadline, "the tool never ran");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// A land killed while its tool runs (M42-3) has moved nothing: `main` is where it was and the
+/// store verifies clean; the same keyed land run again lands once, signed, on that head.
+#[test]
+fn a_land_killed_while_its_tool_runs_lands_once() {
+    let (store, signer) = signed_store("lander");
+    let t0 = store.commit(&agent(0), "base.txt", "the base\n", None);
+    store.run_as(&agent(0), &["ref", "set", MAIN, &t0, "--create"], &[]).ok();
+    let head = store.commit(&agent(0), "change.txt", "the change\n", Some(&t0));
+    mark_signed(&store, "lander", &agent(1));
+
+    // 1. The land, killed once its tool has recorded its run.
+    signer.hold();
+    let land = store.args(&agent(1), &["land", &head, "--key", "killed-signed-land"]);
+    let (tool, key) = (signer.path(), signer.key("lander"));
+    let env = [
+        ("SWARMOPS_SSH_KEYGEN", tool.to_str().unwrap()),
+        ("SWARMOPS_SIGNING_KEY", key.to_str().unwrap()),
+    ];
+    let mut child = Child::spawn(&mut swarmops(&land, &env));
+    tool_started(&signer);
+    let (output, killed) = child.finish(Instant::now());
+    assert!(killed, "the land ended before its kill: {output:?}");
+    assert_eq!(output.status.signal(), Some(SIGKILL), "{output:?}");
+    signer.release();
+    assert_eq!(main_head(&store), t0, "nothing moved");
+    store.assert_clean("after the kill");
+
+    // 2. Again: landed once, on t0, signed.
+    let again = store.run_as(&agent(1), &["land", &head, "--key", "killed-signed-land"], &[]);
+    let again = again.ok();
+    assert_eq!(again["status"], "landed", "{again}");
+    assert_eq!(again["rebased_onto"], t0.as_str(), "{again}");
+    let log = store.read(&["log"]).ok();
+    assert_eq!(log["entries"].as_array().unwrap().len(), 2, "{log}");
+    assert_eq!(signer.calls().len(), 2, "signed again");
+    store.assert_clean("after the land again");
+}
+
+/// A queue runner killed while its tool signs the publish (M42-3) has landed nothing; the next
+/// run lands each entry once, signed.
+#[test]
+fn a_queue_runner_killed_while_its_tool_runs_lands_each_once() {
+    use crate::support::queue::{TARGET, checked, enqueued, landed_once, runner_gone};
+
+    const RUNNER: &str = "swarmops/queue-runner";
+    let (store, signer) = signed_store("runner");
+    let base = checked(&store, "exit 0");
+    mark_signed(&store, "runner", RUNNER);
+    let entries = enqueued(&store, &base, 2);
+
+    // 1. The runner, killed once its publish's tool has recorded its run.
+    signer.hold();
+    let run = store.args(&agent(2), &["queue", "run", TARGET]);
+    let (tool, key) = (signer.path(), signer.key("runner"));
+    let env = [
+        ("SWARMOPS_SSH_KEYGEN", tool.to_str().unwrap()),
+        ("SWARMOPS_SIGNING_KEY", key.to_str().unwrap()),
+    ];
+    let mut child = Child::spawn(&mut swarmops(&run, &env));
+    tool_started(&signer);
+    let (output, killed) = child.finish(Instant::now());
+    assert!(killed, "the runner ended before its kill: {output:?}");
+    assert_eq!(output.status.signal(), Some(SIGKILL), "{output:?}");
+    signer.release();
+    assert_eq!(main_head(&store), base, "nothing landed");
+    store.assert_clean("after the kill");
+
+    // 2. The next run lands them.
+    store.run_as(&agent(2), &["queue", "run", TARGET], &[]).ok();
+    runner_gone(&store);
+    landed_once(&store, &base, &entries, "after the kill");
+    store.assert_clean("after the next run");
+}
