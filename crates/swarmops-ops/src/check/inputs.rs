@@ -10,10 +10,12 @@
 //!   no inputs ─ resolve ─────────▶ Whole: the tree itself is the input
 //! ```
 //!
-//! The grammar is `access.toml`'s, read by the one matcher both share: `/`-separated segments,
-//! each a name or `*` (one whole segment), the last one possibly `**` (every depth below, at
-//! least one segment). A name must be one a repository path may hold. `docs/*` matches
-//! `docs/a.md`, not `docs/a/b.md`; `docs/**` matches both, not `docs`.
+//! The grammar is `access.toml`'s, read by the one matcher both share: a pattern is segments
+//! between `/`, each a name or `*` (one whole segment), and its last may be `**` (every depth
+//! below, at least one segment). A name must be one a repository path may hold.
+//! `crates/app/*` matches `crates/app/Cargo.toml`, not `crates/app/src/lib.rs`;
+//! `crates/app/**` matches both, not `crates/app`. A pattern is matched against a path from the
+//! tree's root, whatever the check's `dir`.
 //!
 //! A pattern matches files, executables and symbolic links, a link by its own path and never
 //! by what it points at. It matches no directory: `web` names an entry `web`, and matches
@@ -167,6 +169,8 @@ pub struct StoreTree<'s> {
     store: &'s dyn StoreOps,
     /// The changeset, by its full id, so that every page reads one tree.
     id: String,
+    /// The entries asked for at a time.
+    page: usize,
 }
 
 impl<'s> StoreTree<'s> {
@@ -175,7 +179,15 @@ impl<'s> StoreTree<'s> {
         StoreTree {
             store,
             id: id.into(),
+            page: STORE_PAGE,
         }
+    }
+
+    /// The same tree, read `page` entries at a time, so that a test pages through a small one.
+    #[cfg(test)]
+    pub(crate) fn with_page(mut self, page: usize) -> StoreTree<'s> {
+        self.page = page;
+        self
     }
 }
 
@@ -189,7 +201,7 @@ impl Tree for StoreTree<'_> {
             let mut req = ReadTreeReq::new(self.id.as_str());
             req.path = dir.map(str::to_owned);
             req.depth = 1;
-            req.limit = STORE_PAGE;
+            req.limit = self.page;
             req.cursor = cursor.take();
             let page = match self.store.read_tree(req) {
                 Ok(page) => page,
@@ -220,10 +232,14 @@ impl Tree for StoreTree<'_> {
     }
 }
 
-/// The files below a directory of the caller's host, read as the tree a workspace there would
-/// hold: no link followed, `.swarmws` at the root and every `.git` directory left out, and so
-/// are a name that is not UTF-8 and an entry that is neither a file, a link nor a directory. An
-/// entry has no id. Only the caller stands behind what the directory holds.
+/// The files below a directory of the caller's host: `.swarmws` at the root and every `.git`
+/// directory are left out, and so are a name that is not UTF-8 and an entry that is neither a
+/// file, a link nor a directory. No ignore file is read: what `.gitignore` or `.swarmignore`
+/// names, build output say, is listed like the rest, unlike a workspace's scan. A link is listed
+/// as itself and never read through; each part of a directory's path is checked not to be one
+/// before the directory is read, as a best effort and no guarantee, for a directory swapped for
+/// a link in between is read through. An entry has no id. Only the caller stands behind what the
+/// directory holds, and it is the caller's doing if the directory changes while it is read.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct HostTree {

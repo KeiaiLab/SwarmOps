@@ -98,6 +98,22 @@ fn paths(tree: &dyn Tree, patterns: &[&str]) -> Vec<String> {
     entries.into_iter().map(|(path, _)| path).collect()
 }
 
+/// A directory read through several pages lists every entry once, in the store's order, the
+/// same as one read in a single page, below the root as at it.
+#[test]
+fn a_store_directory_is_listed_across_pages() {
+    let (_dir, ops, id) = store_with(&FILES);
+    let whole = StoreTree::new(&ops, id.as_str());
+    for dir in [None, Some("docs")] {
+        let one_page = whole.list(dir).unwrap();
+        assert!(one_page.len() > 2, "{dir:?}: {one_page:?}");
+        for page in [1, 2, one_page.len() - 1, one_page.len()] {
+            let paged = StoreTree::new(&ops, id.as_str()).with_page(page);
+            assert_eq!(paged.list(dir).unwrap(), one_page, "{dir:?}, {page} a page");
+        }
+    }
+}
+
 /// Patterns match files, executables and links, each once, in the bytewise order of their
 /// paths; a directory named exactly matches nothing; a limit cuts the list and says so.
 #[test]
