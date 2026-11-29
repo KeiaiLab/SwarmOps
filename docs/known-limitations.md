@@ -256,6 +256,19 @@ left).
 
 ## Commits, refs and history
 
+- **An unsigned changeset on a signed target stays unsigned.** A signature exists only in a
+  changeset made with it, and `main` moves only forward, so a changeset put on a target before
+  `signing.toml` marked it, while its `intake` was off, or by an older build that knows no
+  signing file, cannot be signed afterwards. From the build that signs lands on, no writer puts
+  one there unasked: the others onto a marked target are `signing_required`. Another store
+  accepts such a history by naming its newest unsigned commit as the target's `since`.
+  *Target: M42-4 (a sync makes an unpublished one again, signed). Found: M42-3.*
+- **Signing a land without a memo key reads the history below it.** The commit a land signs
+  names its parent's git commit id, which is derived from the store's objects; without the
+  store's memo key (a host with no state directory) that walk reads the whole history once per
+  land, as `push` does there. *Target: a memo key source for the commands that sign. Found:
+  M42-3.*
+
 - **A retried commit that omits its parent can record a second changeset.** `commit --key` (a
   uuid v7) makes a retry of the same request replay the first attempt: the commit signs at the
   key's time and records the key as `commit_key`, so on the same parent it is the same
@@ -539,6 +552,14 @@ left).
   unscheduled. Found: the 2026-10-20 security review.*
 
 ## Serving requests
+
+- **A land through the server onto a target its lander signs is refused.** `signing.toml`'s
+  `land = "lander"` needs the lander's key, which the server does not hold, and it must not sign
+  with one it holds a commit that names another lander: a push to `refs/land/<target>`, the
+  native wire's land, and so a client's native `sync` that pushes, are `E_POLICY_DENIED`
+  `signed_land_not_served`, and no tool runs. Such a target takes signed commits by a land on
+  the store's host, by its queue's runner, or by a git push of commits signed where they were
+  made. *Target: M42-7 (`land = "store"`). Found: M42-3.*
 
 - **A usage error placed before `mcp` is printed on stdout.** `swarmops --frob mcp` fails
   while the command line is parsed, before any server starts, and its `E_INVALID_ARG` envelope

@@ -22,6 +22,19 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
 
 ### Added
 
+- Signed lands (M42-3). Onto a target `signing.toml` marks, `land` (and `ws land`, and MCP's
+  land) on the store's host signs its changeset with the lander's key, through the user's
+  `ssh-keygen` (`SWARMOPS_SIGNING_KEY`, `SWARMOPS_SSH_KEYGEN`), outside the writer lock, and
+  moves the ref only to the signed changeset; a target that moved meanwhile is merged and signed
+  again, never made anew under the lock. The queue's runner signs its green prefix at its publish
+  as `swarmops/queue-runner`, and an enqueue onto a target the runner cannot sign is refused. A
+  tool that fails, or answers with no signature of the configured key (an empty answer among
+  them), moves nothing (`E_POLICY_DENIED` `signing_failed`); a key the file does not list for the
+  lander runs no tool (`signer_not_listed`). A land through the server (`refs/land/<target>`, the
+  native wire's land) onto such a target is refused (`signed_land_not_served`), and every other
+  writer onto it (`commit --advance`, `revert`, `land-group`, `git import`, `ref set`, `ref txn`,
+  a sync's relocation and move of `main`) is `signing_required` until a later unit signs or
+  judges it.
 - The signed changeset (M42-2), in the libraries alone: no command signs a land yet.
   `swarmops-git` gains `sign::Sealer`, which gives the bytes a land's commit is signed as and
   seals the land's changeset with the signature. The sealed changeset carries the signature as
