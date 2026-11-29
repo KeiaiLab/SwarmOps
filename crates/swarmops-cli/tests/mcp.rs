@@ -61,7 +61,7 @@ type Startup<'a> = (&'a [&'a str], &'a [(&'a str, &'a str)]);
 /// remotes (M13), then the landing queue's (M22), in the order `tools/list` gives them, each with the request type its arguments
 /// are and the response type its envelope's `result` is. A task that adds a tool adds its line
 /// here and in `mcp_parity.rs`' `PARITY` or `PARITY_EXEMPT`, in the same commit.
-pub(crate) const TOOLS: [(&str, &str, &str); 55] = [
+pub(crate) const TOOLS: [(&str, &str, &str); 56] = [
     ("repo_info", "InfoReq", "RepoInfo"),
     ("resolve_rev", "ResolveRevReq", "ResolvedRev"),
     ("read_file", "ReadFileReq", "FileContent"),
@@ -85,6 +85,7 @@ pub(crate) const TOOLS: [(&str, &str, &str); 55] = [
     ("land_check", "LandCheckReq", "LandCheckResp"),
     ("land_group", "LandGroupReq", "LandGroupResp"),
     ("check_list", "CheckListReq", "CheckListResp"),
+    ("check_lint", "CheckLintReq", "CheckLintResp"),
     ("check_plan", "CheckPlanReq", "CheckPlanResp"),
     ("rebase", "RebaseReq", "RebaseResp"),
     ("blob_put", "BlobPutReq", "BlobPutResp"),
@@ -534,6 +535,7 @@ fn call_the_store_tools(golden: &mut Golden, store: &Store) {
     // 9. The checks main's tree describes: none, since it holds no check file; and which of them
     //    the change that landed last needs: none either, and nothing left to land.
     golden.ok("check_list", json!({}));
+    golden.ok("check_lint", json!({}));
     golden.ok("check_plan", json!({"head": grouped}));
 
     // 10. Two release refs made at once, then moved together, and the store verified.

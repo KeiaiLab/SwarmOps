@@ -142,6 +142,9 @@ const CHECK: &str = "crates/swarmops-ops/src/check.rs";
 /// The file that declares the plan of a change's checks and its bounds (M30-4).
 const CHECK_PLAN: &str = "crates/swarmops-ops/src/check/plan.rs";
 
+/// The file that declares the lint of a tree's checks and its bound (M30-16).
+const CHECK_LINT: &str = "crates/swarmops-ops/src/check/lint.rs";
+
 /// The file that declares the environment a check gets (M31).
 const CHECK_ENV: &str = "crates/swarmops-ops/src/check/env.rs";
 
@@ -202,7 +205,7 @@ const fn internal_value(
 // ---- The tables ----
 
 /// The limits a request is refused past, with the error it gets.
-static CONTRACT: [Limit; 34] = [
+static CONTRACT: [Limit; 35] = [
     Limit {
         name: "Request text",
         constant: code(
@@ -507,7 +510,7 @@ static CONTRACT: [Limit; 34] = [
             || swarmops_ops::check::MAX_CHECK_FILE_BYTES,
         ),
         unit: Unit::Bytes,
-        commands: &["check list", "check plan", "check run"],
+        commands: &["check list", "check lint", "check plan", "check run"],
         errors: &[ErrorCode::CheckFile],
         what: "A tree's `.swarmops/checks.toml`: a longer one is refused by its size, not \
                    read, with `details.reason` `too_large`, `bytes` and `limit`.",
@@ -521,7 +524,7 @@ static CONTRACT: [Limit; 34] = [
             || bytes::to_u64(swarmops_ops::check::MAX_CHECKS),
         ),
         unit: Unit::Count("checks"),
-        commands: &["check list", "check plan", "check run"],
+        commands: &["check list", "check lint", "check plan", "check run"],
         errors: &[ErrorCode::CheckFile],
         what: "The `[check.<name>]` tables of one check file: one more is refused with \
                    `details.reason` `too_many`, at its line.",
@@ -535,7 +538,7 @@ static CONTRACT: [Limit; 34] = [
             || bytes::to_u64(swarmops_ops::check::MAX_CHECK_NAME_BYTES),
         ),
         unit: Unit::Bytes,
-        commands: &["check list", "check plan", "check run"],
+        commands: &["check list", "check lint", "check plan", "check run"],
         errors: &[ErrorCode::CheckFile],
         what: "A check's name, of `a-z`, `0-9`, `-` and `_`: a longer one is refused with \
                    `details.reason` `name`.",
@@ -549,7 +552,7 @@ static CONTRACT: [Limit; 34] = [
             || bytes::to_u64(swarmops_ops::check::MAX_ARGV_ITEMS),
         ),
         unit: Unit::Count("strings"),
-        commands: &["check list", "check plan", "check run"],
+        commands: &["check list", "check lint", "check plan", "check run"],
         errors: &[ErrorCode::CheckFile],
         what: "A check's `argv`, the program and its arguments: more are refused with \
                    `details.reason` `value`.",
@@ -563,7 +566,7 @@ static CONTRACT: [Limit; 34] = [
             || swarmops_ops::check::MAX_ARGV_BYTES,
         ),
         unit: Unit::Bytes,
-        commands: &["check list", "check plan", "check run"],
+        commands: &["check list", "check lint", "check plan", "check run"],
         errors: &[ErrorCode::CheckFile],
         what: "A check's `argv` strings together: more are refused with `details.reason` \
                    `value`.",
@@ -577,7 +580,7 @@ static CONTRACT: [Limit; 34] = [
             || swarmops_ops::check::MAX_CHECK_TIMEOUT_S,
         ),
         unit: Unit::Seconds,
-        commands: &["check list", "check plan", "check run"],
+        commands: &["check list", "check lint", "check plan", "check run"],
         errors: &[ErrorCode::CheckFile],
         what: "A check's `timeout_s`, from 1: a longer one, or 0, is refused with \
                    `details.reason` `value`. `check run` kills a check's process group past it.",
@@ -591,7 +594,7 @@ static CONTRACT: [Limit; 34] = [
             || bytes::to_u64(swarmops_ops::check::MAX_CHECK_REPORTS),
         ),
         unit: Unit::Count("reports"),
-        commands: &["check list", "check plan", "check run"],
+        commands: &["check list", "check lint", "check plan", "check run"],
         errors: &[ErrorCode::CheckFile],
         what: "The reports one check's `reports` declares, from 1: more are refused with \
                    `details.reason` `value` at the line of the first past it.",
@@ -605,7 +608,7 @@ static CONTRACT: [Limit; 34] = [
             || bytes::to_u64(swarmops_ops::check::MAX_CHECK_INPUTS),
         ),
         unit: Unit::Count("patterns"),
-        commands: &["check list", "check plan", "check run"],
+        commands: &["check list", "check lint", "check plan", "check run"],
         errors: &[ErrorCode::CheckFile],
         what: "The path patterns one check's `inputs` declares, from 1: more are refused with \
                    `details.reason` `value` at the line of the first past it.",
@@ -619,7 +622,7 @@ static CONTRACT: [Limit; 34] = [
             || bytes::to_u64(swarmops_ops::check::MAX_INPUT_PATTERN_BYTES),
         ),
         unit: Unit::Bytes,
-        commands: &["check list", "check plan", "check run"],
+        commands: &["check list", "check lint", "check plan", "check run"],
         errors: &[ErrorCode::CheckFile],
         what: "One pattern of a check's `inputs`: a longer one is refused with \
                    `details.reason` `value`, at its line.",
@@ -633,10 +636,24 @@ static CONTRACT: [Limit; 34] = [
             || bytes::to_u64(swarmops_ops::check::MAX_CHECK_NEEDS),
         ),
         unit: Unit::Count("checks"),
-        commands: &["check list", "check plan", "check run"],
+        commands: &["check list", "check lint", "check plan", "check run"],
         errors: &[ErrorCode::CheckFile],
         what: "The checks one check's `needs` names, from 1: more are refused with \
                    `details.reason` `value` at the line of the first past it.",
+    },
+    Limit {
+        name: "Lint faults",
+        constant: code(
+            "swarmops_ops::check::lint::MAX_LINT_FAULTS",
+            CHECK_LINT,
+            "pub const MAX_LINT_FAULTS: usize = 1_000;",
+            || bytes::to_u64(swarmops_ops::check::lint::MAX_LINT_FAULTS),
+        ),
+        unit: Unit::Count("faults"),
+        commands: &["check lint"],
+        errors: &[ErrorCode::CheckFile],
+        what: "The faults one `check lint` answer returns, ordered by check, kind and value: \
+                   the rest are counted in `faults_omitted`.",
     },
     Limit {
         name: "Changed paths of a plan",

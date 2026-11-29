@@ -140,10 +140,12 @@ A change is done when `just check` passes on it. It runs, in order:
    channel that is none and with a commit and the channel together, each of which must fail
    with its compile-time guard's message; last, `swarmops` and `so` in `target/debug` are linked
    again without either;
-6. `check list --dir .` with that build, the build under test: this repository's checks
-   (`.swarmops/checks.toml`), which a file that does not parse fails, with its
-   `E_CHECK_FILE` line in the log (that the file is there with its six checks is pinned by the
-   test `check::this_repository_s_checks_are_its_recipes`, in step 3's run);
+6. `check list --dir .` and `check lint --dir .` with that build, the build under test: this
+   repository's checks (`.swarmops/checks.toml`), which a file that does not parse fails, with its
+   `E_CHECK_FILE` line in the log, and a need that names no check, an input pattern that matches no
+   path or a directory the tree lacks fails the same way (that the file is there with its six
+   checks is pinned by the test `check::this_repository_s_checks_are_its_recipes`, in step 3's
+   run, and that it lints clean by `check::this_repository_s_check_file_lints_clean`);
 7. `cargo doc` with `RUSTDOCFLAGS="-D warnings"` and `--document-private-items`, which documents
    private items too, so that the CLI's internal docs (its modules are private to its library)
    stay link-checked, run twice: as it stands, and with `--all-features`, which also renders and

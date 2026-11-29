@@ -61,7 +61,12 @@ format and path); a newer swarmops may read this key";
 /// What the hint of a cycle in `needs`, or a need `check run` cannot satisfy, says.
 pub(super) const NEEDS_HINT: &str = "needs names checks of the same file that run first, each of \
 every stage of the check that names it, and never leads back to it: define the check, give it the \
-stage, or drop it from needs";
+stage, or drop it from needs; swarmops check lint lists every such fault";
+
+/// What the hint of a file that reads and holds definitions that cannot work says.
+pub(super) const LINT_HINT: &str = "each fault is in details.lint.faults with its key and line: \
+define or drop the need, write a pattern that matches a path of the tree, or name a directory the \
+tree holds";
 
 /// What the hint of a refused `workspaces.json` says it takes.
 const LEGACY_HINT: &str = "check.argv of .swarmops/workspaces.json is an array of strings, the \
@@ -201,11 +206,13 @@ pub enum Reason {
     /// every stage of the check that names it. Not found by [`parse`], which does not judge
     /// what a need names.
     Need,
+    /// A file that reads and holds definitions that cannot work, which `check lint` found.
+    Lint,
 }
 
 impl Reason {
     /// Every reason, in the order the reference lists them.
-    pub const ALL: [Reason; 11] = [
+    pub const ALL: [Reason; 12] = [
         Reason::TooLarge,
         Reason::NotText,
         Reason::NotAFile,
@@ -217,6 +224,7 @@ impl Reason {
         Reason::TooMany,
         Reason::Cycle,
         Reason::Need,
+        Reason::Lint,
     ];
 
     /// Its word in `details.reason`.
@@ -233,6 +241,7 @@ impl Reason {
             Reason::TooMany => "too_many",
             Reason::Cycle => "cycle",
             Reason::Need => "need",
+            Reason::Lint => "lint",
         }
     }
 }
@@ -357,6 +366,7 @@ impl Refusal {
         let hint = match (self.file, self.reason) {
             (CHECK_FILE, Reason::UnknownKey) => UNKNOWN_KEY_HINT,
             (CHECK_FILE, Reason::Cycle | Reason::Need) => NEEDS_HINT,
+            (CHECK_FILE, Reason::Lint) => LINT_HINT,
             (CHECK_FILE, _) => CHECK_FILE_HINT,
             _ => LEGACY_HINT,
         };

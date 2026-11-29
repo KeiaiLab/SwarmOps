@@ -116,7 +116,10 @@ default: check
 # rebuilds that crate alone, incrementally.
 # That build, the build under test, then lists this repository's checks in the directory form
 # (`check list --dir .`, M30): a .swarmops/checks.toml that does not parse fails the gate here,
-# its E_CHECK_FILE line in the log. That the file is there and names the six checks is the
+# its E_CHECK_FILE line in the log. It then lints them (`check lint --dir .`, M30-16): a need
+# that names no check, an input pattern that matches no path or a directory the tree lacks fails
+# the gate the same way, each fault named in the message. The nextest step runs the same lint
+# (`check::this_repository_s_check_file_lints_clean`), so a fault shows in the test run too. That the file is there and names the six checks is the
 # nextest step's to fail: `check::this_repository_s_checks_are_its_recipes` lists it in the same
 # form and pins the names, so a file deleted or moved back to workspaces.json fails that test.
 # Then scripts/test-install.py runs the one-line installer against a fake release on 127.0.0.1,
@@ -153,6 +156,7 @@ check:
         --no-tests=fail
     python3 -I scripts/check-stamped.py
     cargo run --locked --quiet -p swarmops-cli --bin swarmops --all-features -- --human check list --dir .
+    cargo run --locked --quiet -p swarmops-cli --bin swarmops --all-features -- --human check lint --dir .
     python3 -I scripts/test-doc-clean.py
     (target="$(cargo metadata --locked --format-version 1 --no-deps | python3 -I -c 'import json, os, sys; t = json.load(sys.stdin)["target_directory"]; n = os.path.normpath(t); print(n if os.path.isabs(t) and n.strip("/") else "")')"; case "$target" in /?*) ;; *) echo "check: cargo metadata gave no absolute target directory below /; no doc run" >&2; exit 1 ;; esac; \
         doc="$(mktemp -d "$target/doc-run.XXXXXX")" || exit 1; trap 'rm -rf "$doc"' EXIT; \

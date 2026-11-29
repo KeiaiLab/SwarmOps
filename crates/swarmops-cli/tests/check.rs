@@ -249,6 +249,27 @@ fn the_legacy_check_is_what_a_checked_land_runs() {
     }
 }
 
+/// This repository's own `.swarmops/checks.toml` lints clean through the directory form, as the
+/// gate's `check lint --dir .` reads it: every need names a check of the stage, every pattern
+/// matches a path, every directory is there. Run here, a fault shows in the test run, not only in
+/// the recipe's last lines.
+#[test]
+fn this_repository_s_check_file_lints_clean() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let lab = Lab::new();
+    let out = run_in(
+        lab.store.tmp(),
+        &[],
+        &["check", "lint", "--dir", root.to_str().unwrap()],
+        None,
+    );
+    let linted = out.ok();
+    assert_eq!(linted["vouched"], true, "{linted}");
+    assert_eq!(linted["file"], ".swarmops/checks.toml", "{linted}");
+    assert_eq!(linted["faults"], json!([]), "{linted}");
+    assert!(linted["checks"].as_u64().is_some_and(|n| n > 0), "{linted}");
+}
+
 /// This repository's own `.swarmops/checks.toml` lists through the directory form, as `just check`
 /// lists it: the gate's seven checks, each a recipe of the justfile run by `just`, with no shell.
 #[test]

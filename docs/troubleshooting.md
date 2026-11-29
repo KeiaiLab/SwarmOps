@@ -1599,8 +1599,8 @@ A tree names its checks in `.swarmops/checks.toml`, or, without that file, `chec
 ### `E_CHECK_FILE`
 
 Exit 1, not retryable. The tree's check file does not read, so `check list` listed nothing, or it
-reads and a `check run` cannot satisfy a need it names, so nothing ran: the command line was
-right, the file is not.
+reads and a `check run` cannot satisfy a need it names, so nothing ran, or `check lint` found
+definitions in it that cannot work: the command line was right, the file is not.
 
 ```text
 {"ok":false,"op":"check_list","api":1,"error":{"code":"E_CHECK_FILE","message":".swarmops/checks.toml has an unknown key check.lint.stage (line 11)","retryable":false,"exit":1,"details":{"file":".swarmops/checks.toml","key":"check.lint.stage","line":11,"reason":"unknown_key","vouched":true},"hint":"version 1 of .swarmops/checks.toml takes version and [check.<name>] tables of argv, dir, timeout_s, stages, inputs, needs, always and reports (of format and path); a newer swarmops may read this key"},"meta":{"elapsed_ms":0,"resolved":{},"auth":"trust"}}
@@ -1623,6 +1623,7 @@ read from a directory the caller named, not from the store.
 | `too_many` | More checks than the file may hold. | Remove checks. |
 | `cycle` | Checks that need one another in a circle: `details.cycle` names them from the smallest check on it round to itself, `details.key` is that check's `needs`. | Drop a need on the circle. |
 | `need` | `check run` selected a check whose need is no check of the file, or not of the stage run: `details.check`, `details.need` and `details.stage` say which. Nothing was started. | Define the check, give it the stage, or drop it from `needs`. |
+| `lint` | `check lint` found definitions that cannot work: a need that names no check or is not of every stage of its check, an input pattern that matches no path, a `dir` the tree lacks. `details.lint.faults` holds each with its `key`, `value` and `line`. | Define or drop the need, write a pattern that matches a path of the tree, or name a directory the tree holds. |
 
 A key that a later version of SwarmOps adds is `unknown_key` to an older build, which refuses the
 file rather than list it without that key: the hint says so. Without `.swarmops/checks.toml`,

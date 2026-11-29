@@ -1694,6 +1694,241 @@ expression: s.redact(&all)
       "title": "CheckFindingOut",
       "type": "object"
     },
+    "CheckLintFaultOut": {
+      "$defs": {
+        "CheckLintKind": {
+          "description": "What makes a check's definition unable to work, in the order a check's faults are listed.",
+          "oneOf": [
+            {
+              "const": "need_undefined",
+              "description": "A need that names no check of the file.",
+              "type": "string"
+            },
+            {
+              "const": "need_off_stage",
+              "description": "A need that is a check of the file but not of every stage the check that names it is of:\n`check run` of one of those stages refuses the run.",
+              "type": "string"
+            },
+            {
+              "const": "input_matches_nothing",
+              "description": "An input pattern that matches no entry of the tree.",
+              "type": "string"
+            },
+            {
+              "const": "dir_missing",
+              "description": "A `dir` that is no directory of the tree.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One definition that cannot work.",
+      "properties": {
+        "check": {
+          "description": "The check whose definition it is.",
+          "type": "string"
+        },
+        "key": {
+          "description": "The key at fault, as a dotted path: `check.<name>.needs`, `.inputs` or `.dir`.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/CheckLintKind",
+          "description": "What is wrong."
+        },
+        "line": {
+          "description": "The line of `.swarmops/checks.toml` that starts the check's table. Omitted for the check\n`default` of `.swarmops/workspaces.json`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "value": {
+          "description": "What the key names that cannot work: the need, the pattern or the directory.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "check",
+        "kind",
+        "key",
+        "value"
+      ],
+      "title": "CheckLintFaultOut",
+      "type": "object"
+    },
+    "CheckLintKind": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What makes a check's definition unable to work, in the order a check's faults are listed.",
+      "oneOf": [
+        {
+          "const": "need_undefined",
+          "description": "A need that names no check of the file.",
+          "type": "string"
+        },
+        {
+          "const": "need_off_stage",
+          "description": "A need that is a check of the file but not of every stage the check that names it is of:\n`check run` of one of those stages refuses the run.",
+          "type": "string"
+        },
+        {
+          "const": "input_matches_nothing",
+          "description": "An input pattern that matches no entry of the tree.",
+          "type": "string"
+        },
+        {
+          "const": "dir_missing",
+          "description": "A `dir` that is no directory of the tree.",
+          "type": "string"
+        }
+      ],
+      "title": "CheckLintKind"
+    },
+    "CheckLintReq": {
+      "$defs": {
+        "Rev": {
+          "description": "A revision as the caller wrote it, for the store to resolve: a ref name (`main`,\n`release/1.2`), a full 64-hex changeset id or a unique prefix of at least 12 hex digits, or a\nref's earlier value: `<ref>@{N}` the value it held N moves before its current one (`@{0}`\nis the current value), `<ref>@{at=<unix seconds>}` the value set by its newest move\nrecorded at or before that instant (the writer's clock, moves read in journal order);\noptionally followed by `~N` for the N-th first-parent ancestor.",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`check_lint` (CLI `check lint`): the definitions of the tree of `rev` that cannot work. It\nreads the check file as `check list` reads it, and looks at what each check names: the checks\nit needs, the paths it reads and the directory it runs in. Reads only: no lock, no identity,\nnothing written, nothing run.",
+      "properties": {
+        "rev": {
+          "$ref": "#/$defs/Rev",
+          "default": "main",
+          "description": "The changeset whose tree's checks to lint; `main` when omitted."
+        }
+      },
+      "title": "CheckLintReq",
+      "type": "object"
+    },
+    "CheckLintResp": {
+      "$defs": {
+        "CheckLintFaultOut": {
+          "description": "One definition that cannot work.",
+          "properties": {
+            "check": {
+              "description": "The check whose definition it is.",
+              "type": "string"
+            },
+            "key": {
+              "description": "The key at fault, as a dotted path: `check.<name>.needs`, `.inputs` or `.dir`.",
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/CheckLintKind",
+              "description": "What is wrong."
+            },
+            "line": {
+              "description": "The line of `.swarmops/checks.toml` that starts the check's table. Omitted for the check\n`default` of `.swarmops/workspaces.json`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "value": {
+              "description": "What the key names that cannot work: the need, the pattern or the directory.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "check",
+            "kind",
+            "key",
+            "value"
+          ],
+          "type": "object"
+        },
+        "CheckLintKind": {
+          "description": "What makes a check's definition unable to work, in the order a check's faults are listed.",
+          "oneOf": [
+            {
+              "const": "need_undefined",
+              "description": "A need that names no check of the file.",
+              "type": "string"
+            },
+            {
+              "const": "need_off_stage",
+              "description": "A need that is a check of the file but not of every stage the check that names it is of:\n`check run` of one of those stages refuses the run.",
+              "type": "string"
+            },
+            {
+              "const": "input_matches_nothing",
+              "description": "An input pattern that matches no entry of the tree.",
+              "type": "string"
+            },
+            {
+              "const": "dir_missing",
+              "description": "A `dir` that is no directory of the tree.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`check_lint`: what the check file of a tree names that cannot work, ordered by check, then\nkind, then value. A tree with no fault answers it with `faults` empty; one with a fault is\n`E_CHECK_FILE` (`details.reason` `lint`) whose `details.lint` is this whole result.",
+      "properties": {
+        "checks": {
+          "description": "How many checks the file defines.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "faults": {
+          "description": "What cannot work, at most 1,000 of them: ordered by check name, then by kind (`need_undefined`,\n`need_off_stage`, `input_matches_nothing`, `dir_missing`), then by value.",
+          "items": {
+            "$ref": "#/$defs/CheckLintFaultOut"
+          },
+          "type": "array"
+        },
+        "faults_omitted": {
+          "description": "The faults past the 1,000 returned, counted. Omitted when 0.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "file": {
+          "description": "The file the checks came from, as `check list` names it. Omitted when the tree holds no\ncheck.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tree": {
+          "description": "The root tree the file was read from: 64 hex digits. Omitted for a directory.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "description": "The check file's `version`, 1. Omitted unless `file` is `.swarmops/checks.toml`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "vouched": {
+          "description": "Whether only the caller stands behind the file: `true` when it was read from a directory\nthe caller named (`check lint --dir`); `false` when it was read from the store, at `tree`.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "vouched",
+        "checks",
+        "faults"
+      ],
+      "title": "CheckLintResp",
+      "type": "object"
+    },
     "CheckListReq": {
       "$defs": {
         "CheckStage": {

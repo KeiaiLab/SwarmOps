@@ -20,6 +20,10 @@
 //! which resolve against a tree to the entries they match. A check that declares none reads the
 //! whole tree.
 //!
+//! `check lint` (M30-16, [`mod@lint`]) reads the same file and says what it names that cannot
+//! work: a need that names no check, an input pattern that matches no path, a directory the
+//! tree lacks. It runs nothing.
+//!
 //! `check run` (M31, [`mod@run`]) runs one stage's checks of a directory or of a workspace held
 //! clean, each with the environment of [`mod@env`], its output in a log of [`mod@log`]'s format.
 //! Once a check has ended, what it reported is read as findings (`intake`): its report file
@@ -39,6 +43,7 @@ pub mod inputs;
 mod intake;
 pub mod junit;
 pub mod lines;
+pub mod lint;
 pub mod log;
 pub mod plan;
 pub mod run;

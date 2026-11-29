@@ -205,6 +205,18 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
   `widened`, and no error; `--check NAME` brings the checks the named ones need, as `check run`
   selects them. `CheckPlanReason::Needed` is new, and `CheckPlanCheckOut.needs` and `needed_by`,
   which the plan's answer already held, are filled in.
+- `check lint` and the MCP tool `check_lint` (M30-16): what a tree's check file names that cannot
+  work, found without running anything. `check lint [REV]` reads the tree of `REV` (default
+  `main`) from the store, `check lint --dir DIR` the files below a directory of the host, with
+  no store, following no link, and says `vouched: true`. It reports each need that names no check
+  of the file (`need_undefined`) or is not of every stage of its check (`need_off_stage`), each
+  input pattern that matches no entry of the tree (`input_matches_nothing`) and each `dir` that
+  is no directory of it (`dir_missing`), with its key, value and line, ordered by check, kind and
+  value, at most 1,000. No fault is exit 0; a fault is `E_CHECK_FILE` with the new `reason`
+  `lint`, the first fault's line and key, and every fault in `details.lint`; a file that does
+  not read is refused as `check list` refuses it. `CheckLintReq`, `CheckLintResp`,
+  `CheckLintFaultOut` and `CheckLintKind` are new. `just check` runs `check lint --dir .` with
+  the build under test, after `check list --dir .`.
 
 ### Changed
 

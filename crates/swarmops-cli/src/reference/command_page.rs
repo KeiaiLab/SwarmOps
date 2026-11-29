@@ -141,8 +141,9 @@ const UPDATE_SINCE: &str = "0.12.0";
 const CHECK_COMMANDS: [&str; 4] = ["check list", "check run", "check runs", "check log"];
 const CHECK_SINCE: &str = "0.13.0";
 
-/// The plan of a change's checks (M30-4), and the release it first ships in: the one after 0.13.0.
-const CHECK_PLAN_COMMANDS: [&str; 1] = ["check plan"];
+/// The plan of a change's checks (M30-4) and the lint of a tree's (M30-16), and the release they
+/// first ship in: the one after 0.13.0.
+const CHECK_PLAN_COMMANDS: [&str; 2] = ["check plan", "check lint"];
 const CHECK_PLAN_SINCE: &str = "0.14.0";
 
 /// The release the command at `path` first shipped in.
@@ -307,7 +308,7 @@ struct Meta {
 
 /// Every command, in the grammar's order. `meta_matches_the_code` checks each column it can
 /// against the code.
-const META: [Meta; 76] = [
+const META: [Meta; 77] = [
     meta("init", Group::Store, true, false, Returns::Type("RepoInfo")),
     meta(
         "info",
@@ -514,6 +515,13 @@ const META: [Meta; 76] = [
         false,
         false,
         Returns::Type("CheckListResp"),
+    ),
+    meta(
+        "check lint",
+        Group::Checks,
+        false,
+        false,
+        Returns::Type("CheckLintResp"),
     ),
     meta(
         "check plan",
@@ -1590,7 +1598,7 @@ fn source(path: &str) -> String {
 }
 
 /// Where each result type is returned: the file, and the function whose signature names it.
-const RETURN_SITES: [(&str, &str, &str); 71] = [
+const RETURN_SITES: [(&str, &str, &str); 72] = [
     ("init", "src/commands/run.rs", "fn init("),
     ("info", "../swarmops-api/src/ops.rs", "fn repo_info("),
     (
@@ -1652,6 +1660,11 @@ const RETURN_SITES: [(&str, &str, &str); 71] = [
     ("ws list", "../swarmops-ws/src/list.rs", "pub fn list("),
     ("ws info", "../swarmops-ws/src/info.rs", "pub fn info("),
     ("check list", "../swarmops-ops/src/check.rs", "pub fn list("),
+    (
+        "check lint",
+        "../swarmops-ops/src/check/lint.rs",
+        "pub fn lint(",
+    ),
     (
         "check plan",
         "../swarmops-ops/src/check/plan.rs",

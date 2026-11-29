@@ -81,13 +81,14 @@ Options:
   -h, --help             Print help
 
 $ so check --help
-List the checks a tree names in .swarmops/checks.toml, plan which a change
-needs, run one stage of them, read a log
+List the checks a tree names in .swarmops/checks.toml, lint them, plan which a
+change needs, run one stage of them, read a log
 
 Usage: so check [OPTIONS] <COMMAND>
 
 Commands:
   list  List the checks of a changeset's tree, or of a directory
+  lint  Report what a tree's checks name that cannot work
   plan  Say which checks a change needs, from its changed paths
   run   Run one stage's checks of a clean workspace or a directory
   runs  List the run lines of a workspace's or a directory's checks

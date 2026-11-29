@@ -426,6 +426,7 @@ pub(crate) const FAMILIES: [Family; 9] = [
                 "list",
                 "List the checks of a changeset's tree, or of a directory",
             ),
+            entry("lint", "Report what a tree's checks name that cannot work"),
             entry(
                 "plan",
                 "Say which checks a change needs, from its changed paths",

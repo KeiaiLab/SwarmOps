@@ -70,7 +70,8 @@
 //! `resolve_rev`, `read_file`, `read_tree`, `show`, `log`, `ancestry`, `path_history`, `diff`,
 //! `merge_base`, `op_log`, `ref_list`, `ref_set`, `ref_delete`, `ref_log`, `ref_txn`, `undo`,
 //! `commit`, `land`, `revert`, `land_check`, `land_group`, `check_list` (M30: a tree's checks,
-//! through the store's own reads), `check_plan` (M30: which of them a change needs, planned
+//! through the store's own reads), `check_lint` (M30: what they name that cannot work, through
+//! the same reads), `check_plan` (M30: which of them a change needs, planned
 //! through `land_check`), `blob_put`, `blob_has`, `verify` and the maintenance's `gc`,
 //! `repair` and `upgrade` (M6), in `tools/list`'s order; then the git remotes' client-side
 //! operations (M13), which no [`StoreOps`] has: `remote_list`, `fetch`, `push`, `sync` and `sync_status`, run on the
@@ -293,7 +294,7 @@ const READ_FILE_RESULT_CHARS: u32 = 200_000;
 const RESULT_CHARS_KEY: &str = "anthropic/maxResultSizeChars";
 
 /// The tools, in the order `tools/list` gives them.
-static TOOLS: [Spec; 40] = [
+static TOOLS: [Spec; 41] = [
     Spec {
         tool: Tool::RepoInfo,
         name: "repo_info",
@@ -601,6 +602,23 @@ static TOOLS: [Spec; 40] = [
                       the digest of its definition, sorted by name, with the tree they were \
                       read from. Reads only. A tree with neither file lists none; a file that \
                       does not read is E_CHECK_FILE with its line and key. Nothing runs a check.",
+        effect: Effect::Reads,
+        result_chars: None,
+    },
+    Spec {
+        tool: Tool::CheckLint,
+        name: "check_lint",
+        request: "CheckLintReq",
+        title: "Lint a tree's checks",
+        description: "Reports what the checks of the tree of rev, main by default, name that \
+                      cannot work, without running any: a need that is no check of the file or \
+                      not of every stage of the check that names it, an input pattern that \
+                      matches no path of the tree, and a dir that is no directory of it. With \
+                      none the result says how many checks it looked at; with one it is \
+                      E_CHECK_FILE (details.reason lint) whose details.lint holds every fault \
+                      with its key, value and line, ordered by check, kind and value, at most \
+                      1,000 of them. Reads only. A file that does not read is E_CHECK_FILE too, \
+                      with its line and key.",
         effect: Effect::Reads,
         result_chars: None,
     },
@@ -1651,6 +1669,7 @@ fn operate<O: Operate>(tool: Tool, how: O) -> O::Done {
         Tool::LandCheck => how.read(|ops, req| ops.land_check(req)),
         Tool::LandGroup => how.mutate(|ops, who, req| ops.land_group(who, req)),
         Tool::CheckList => how.read(|ops, req| swarmops_ops::check::list(ops, req)),
+        Tool::CheckLint => how.read(|ops, req| swarmops_ops::check::lint::lint(ops, req)),
         Tool::CheckPlan => how.read(|ops, req| swarmops_ops::check::plan::plan(ops, req)),
         Tool::Rebase => how.mutate(|ops, who, req| ops.rebase(who, req)),
         Tool::BlobPut => how.mutate(|ops, who, req| ops.blob_put(who, req)),
@@ -2001,6 +2020,7 @@ impl Refuse for RefLogReq {}
 impl Refuse for swarmops_api::LandCheckReq {}
 impl Refuse for swarmops_api::LandGroupReq {}
 impl Refuse for swarmops_api::CheckListReq {}
+impl Refuse for swarmops_api::CheckLintReq {}
 impl Refuse for swarmops_api::CheckPlanReq {}
 impl Refuse for UndoReq {}
 impl Refuse for VerifyReq {}
@@ -2625,6 +2645,7 @@ enum Tool {
     LandCheck,
     LandGroup,
     CheckList,
+    CheckLint,
     CheckPlan,
     Rebase,
     BlobPut,
@@ -3237,11 +3258,12 @@ mod tests {
             "one tool per operation's request type"
         );
 
-        // `check_list` and `check_plan` (M30) are no `StoreOps` methods: each reads a tree
-        // through the store's own reads, and the first of them resolves the revision once, or
-        // plans the change as `land_check` does.
+        // `check_list`, `check_lint` and `check_plan` (M30) are no `StoreOps` methods: each reads
+        // a tree through the store's own reads, and the first of them resolves the revision once,
+        // or plans the change as `land_check` does.
         let composed = [
             ("check_list", ("resolve_rev", "ResolveRevReq")),
+            ("check_lint", ("resolve_rev", "ResolveRevReq")),
             ("check_plan", ("land_check", "LandCheckReq")),
         ];
         for spec in &TOOLS {

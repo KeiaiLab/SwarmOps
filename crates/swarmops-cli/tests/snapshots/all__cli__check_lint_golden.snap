@@ -1,0 +1,214 @@
+---
+source: crates/swarmops-cli/tests/cli.rs
+expression: s.transcript()
+---
+[
+  {
+    "args": "--repo [tmp]/store check lint",
+    "exit": 1,
+    "stdout": {
+      "ok": false,
+      "op": "check_lint",
+      "api": 1,
+      "error": {
+        "code": "E_CHECK_FILE",
+        "message": ".swarmops/checks.toml has 4 definitions that cannot work: check.api.dir \"srv\" is no directory; check.docs.needs names no check \"biuld\"; check.docs.needs \"slow\" is not of every stage of docs; and 1 more (line 3)",
+        "retryable": false,
+        "exit": 1,
+        "details": {
+          "file": ".swarmops/checks.toml",
+          "key": "check.api.dir",
+          "line": 3,
+          "lint": {
+            "checks": 5,
+            "faults": [
+              {
+                "check": "api",
+                "key": "check.api.dir",
+                "kind": "dir_missing",
+                "line": 3,
+                "value": "srv"
+              },
+              {
+                "check": "docs",
+                "key": "check.docs.needs",
+                "kind": "need_undefined",
+                "line": 10,
+                "value": "biuld"
+              },
+              {
+                "check": "docs",
+                "key": "check.docs.needs",
+                "kind": "need_off_stage",
+                "line": 10,
+                "value": "slow"
+              },
+              {
+                "check": "docs",
+                "key": "check.docs.inputs",
+                "kind": "input_matches_nothing",
+                "line": 10,
+                "value": "web/**"
+              }
+            ],
+            "file": ".swarmops/checks.toml",
+            "tree": "[id1]",
+            "version": 1,
+            "vouched": false
+          },
+          "reason": "lint",
+          "vouched": false
+        },
+        "hint": "each fault is in details.lint.faults with its key and line: define or drop the need, write a pattern that matches a path of the tree, or name a directory the tree holds"
+      },
+      "meta": {
+        "repo": "[tmp]/store",
+        "elapsed_ms": "[elapsed_ms]",
+        "resolved": {
+          "[c0]": "[c0]",
+          "main": "[c0]"
+        },
+        "auth": "trust"
+      }
+    }
+  },
+  {
+    "args": "check lint --dir [tmp]/tree",
+    "exit": 1,
+    "stdout": {
+      "ok": false,
+      "op": "check_lint",
+      "api": 1,
+      "error": {
+        "code": "E_CHECK_FILE",
+        "message": ".swarmops/checks.toml has 4 definitions that cannot work: check.api.dir \"srv\" is no directory; check.docs.needs names no check \"biuld\"; check.docs.needs \"slow\" is not of every stage of docs; and 1 more (line 3)",
+        "retryable": false,
+        "exit": 1,
+        "details": {
+          "file": ".swarmops/checks.toml",
+          "key": "check.api.dir",
+          "line": 3,
+          "lint": {
+            "checks": 5,
+            "faults": [
+              {
+                "check": "api",
+                "key": "check.api.dir",
+                "kind": "dir_missing",
+                "line": 3,
+                "value": "srv"
+              },
+              {
+                "check": "docs",
+                "key": "check.docs.needs",
+                "kind": "need_undefined",
+                "line": 10,
+                "value": "biuld"
+              },
+              {
+                "check": "docs",
+                "key": "check.docs.needs",
+                "kind": "need_off_stage",
+                "line": 10,
+                "value": "slow"
+              },
+              {
+                "check": "docs",
+                "key": "check.docs.inputs",
+                "kind": "input_matches_nothing",
+                "line": 10,
+                "value": "web/**"
+              }
+            ],
+            "file": ".swarmops/checks.toml",
+            "version": 1,
+            "vouched": true
+          },
+          "reason": "lint",
+          "vouched": true
+        },
+        "hint": "each fault is in details.lint.faults with its key and line: define or drop the need, write a pattern that matches a path of the tree, or name a directory the tree holds"
+      },
+      "meta": {
+        "elapsed_ms": "[elapsed_ms]",
+        "resolved": {},
+        "auth": "trust"
+      }
+    }
+  },
+  {
+    "args": "--repo [tmp]/store check lint",
+    "exit": 0,
+    "stdout": {
+      "ok": true,
+      "op": "check_lint",
+      "api": 1,
+      "result": {
+        "vouched": false,
+        "tree": "[tree_c1]",
+        "file": ".swarmops/checks.toml",
+        "version": 1,
+        "checks": 4,
+        "faults": []
+      },
+      "meta": {
+        "repo": "[tmp]/store",
+        "elapsed_ms": "[elapsed_ms]",
+        "resolved": {
+          "[c1]": "[c1]",
+          "main": "[c1]"
+        },
+        "auth": "trust"
+      }
+    }
+  },
+  {
+    "args": "check lint --dir [tmp]/tree",
+    "exit": 0,
+    "stdout": {
+      "ok": true,
+      "op": "check_lint",
+      "api": 1,
+      "result": {
+        "vouched": true,
+        "file": ".swarmops/checks.toml",
+        "version": 1,
+        "checks": 4,
+        "faults": []
+      },
+      "meta": {
+        "elapsed_ms": "[elapsed_ms]",
+        "resolved": {},
+        "auth": "trust"
+      }
+    }
+  },
+  {
+    "args": "check lint --dir [tmp]/tree",
+    "exit": 1,
+    "stdout": {
+      "ok": false,
+      "op": "check_lint",
+      "api": 1,
+      "error": {
+        "code": "E_CHECK_FILE",
+        "message": ".swarmops/checks.toml has an unknown key check.lint.stage (line 11)",
+        "retryable": false,
+        "exit": 1,
+        "details": {
+          "file": ".swarmops/checks.toml",
+          "key": "check.lint.stage",
+          "line": 11,
+          "reason": "unknown_key",
+          "vouched": true
+        },
+        "hint": "version 1 of .swarmops/checks.toml takes version and [check.<name>] tables of argv, dir, timeout_s, stages, inputs, needs, always and reports (of format and path); a newer swarmops may read this key"
+      },
+      "meta": {
+        "elapsed_ms": "[elapsed_ms]",
+        "resolved": {},
+        "auth": "trust"
+      }
+    }
+  }
+]

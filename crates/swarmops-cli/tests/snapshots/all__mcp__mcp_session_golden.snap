@@ -1713,6 +1713,30 @@ expression: golden.transcript()
                 "openWorldHint": false,
                 "readOnlyHint": true
               },
+              "description": "Reports what the checks of the tree of rev, main by default, name that cannot work, without running any: a need that is no check of the file or not of every stage of the check that names it, an input pattern that matches no path of the tree, and a dir that is no directory of it. With none the result says how many checks it looked at; with one it is E_CHECK_FILE (details.reason lint) whose details.lint holds every fault with its key, value and line, ordered by check, kind and value, at most 1,000 of them. Reads only. A file that does not read is E_CHECK_FILE too, with its line and key.",
+              "inputSchema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "description": "`check_lint` (CLI `check lint`): the definitions of the tree of `rev` that cannot work. It\nreads the check file as `check list` reads it, and looks at what each check names: the checks\nit needs, the paths it reads and the directory it runs in. Reads only: no lock, no identity,\nnothing written, nothing run.",
+                "properties": {
+                  "rev": {
+                    "default": "main",
+                    "description": "The changeset whose tree's checks to lint; `main` when omitted. A revision as the caller wrote it, for the store to resolve: a ref name (`main`,\n`release/1.2`), a full 64-hex changeset id or a unique prefix of at least 12 hex digits, or a\nref's earlier value: `<ref>@{N}` the value it held N moves before its current one (`@{0}`\nis the current value), `<ref>@{at=<unix seconds>}` the value set by its newest move\nrecorded at or before that instant (the writer's clock, moves read in journal order);\noptionally followed by `~N` for the N-th first-parent ancestor.",
+                    "type": "string"
+                  }
+                },
+                "title": "CheckLintReq",
+                "type": "object"
+              },
+              "name": "check_lint",
+              "title": "Lint a tree's checks"
+            },
+            {
+              "annotations": {
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false,
+                "readOnlyHint": true
+              },
               "description": "Says which of the checks of the tree that landing head onto target, main by default, would make a change needs: each is run or not_applicable with its one reason, from the paths the change would change (as land_check plans it, with base and idempotency_key as land takes them) against each check's inputs. A plan fails closed: a conflict, more than 1,000 changed paths or a path it cannot read makes every check run, and widened_by says why. Reads only: nothing runs a check. A check file that does not read is E_CHECK_FILE with its line and key.",
               "inputSchema": {
                 "$schema": "https://json-schema.org/draft/2020-12/schema",

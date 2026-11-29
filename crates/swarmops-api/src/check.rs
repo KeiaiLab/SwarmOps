@@ -20,6 +20,14 @@
 //!                  removed}
 //! ```
 //!
+//! `check lint` says what the check file of a tree names that cannot work ([`CheckLintResp`]):
+//!
+//! ```text
+//!   CheckLintReq {rev}
+//!   CheckLintResp {vouched, tree?, file?, version?, checks, faults: [CheckLintFaultOut {check,
+//!                  kind, key, value, line?}], faults_omitted?}
+//! ```
+//!
 //! `check run` runs one stage's checks, one at a time, and answers one [`CheckRunResp`]: an
 //! outcome per check ([`CheckRunOut`]), each check's log, its findings ([`CheckFindingOut`]) and
 //! the reports they came from ([`CheckReportReadOut`]), and, for a check that did not pass, the
@@ -540,6 +548,130 @@ pub enum CheckPlanWidened {
     DefinitionsMerged,
     /// A sparse workspace holds edits off its prefixes.
     EditsOutside,
+}
+
+/// `check_lint` (CLI `check lint`): the definitions of the tree of `rev` that cannot work. It
+/// reads the check file as `check list` reads it, and looks at what each check names: the checks
+/// it needs, the paths it reads and the directory it runs in. Reads only: no lock, no identity,
+/// nothing written, nothing run.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CheckLintReq {
+    /// The changeset whose tree's checks to lint; `main` when omitted.
+    #[serde(default = "default_rev")]
+    pub rev: Rev,
+}
+
+impl Default for CheckLintReq {
+    /// The request a JSON object without fields reads: `main`'s checks.
+    fn default() -> Self {
+        Self { rev: default_rev() }
+    }
+}
+
+impl CheckLintReq {
+    /// The checks of `rev`'s tree.
+    pub fn new(rev: impl Into<Rev>) -> Self {
+        Self { rev: rev.into() }
+    }
+}
+
+/// `check_lint`: what the check file of a tree names that cannot work, ordered by check, then
+/// kind, then value. A tree with no fault answers it with `faults` empty; one with a fault is
+/// `E_CHECK_FILE` (`details.reason` `lint`) whose `details.lint` is this whole result.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CheckLintResp {
+    /// Whether only the caller stands behind the file: `true` when it was read from a directory
+    /// the caller named (`check lint --dir`); `false` when it was read from the store, at `tree`.
+    pub vouched: bool,
+    /// The root tree the file was read from: 64 hex digits. Omitted for a directory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tree: Option<String>,
+    /// The file the checks came from, as `check list` names it. Omitted when the tree holds no
+    /// check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    /// The check file's `version`, 1. Omitted unless `file` is `.swarmops/checks.toml`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<u32>,
+    /// How many checks the file defines.
+    pub checks: u64,
+    /// What cannot work, at most 1,000 of them: ordered by check name, then by kind (`need_undefined`,
+    /// `need_off_stage`, `input_matches_nothing`, `dir_missing`), then by value.
+    pub faults: Vec<CheckLintFaultOut>,
+    /// The faults past the 1,000 returned, counted. Omitted when 0.
+    #[serde(default, skip_serializing_if = "crate::ops::is_zero")]
+    pub faults_omitted: u64,
+}
+
+impl CheckLintResp {
+    /// An answer of `checks` checks with no fault, vouched for by the caller or not.
+    pub fn new(vouched: bool, checks: u64) -> Self {
+        Self {
+            vouched,
+            tree: None,
+            file: None,
+            version: None,
+            checks,
+            faults: Vec::new(),
+            faults_omitted: 0,
+        }
+    }
+}
+
+/// One definition that cannot work.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CheckLintFaultOut {
+    /// The check whose definition it is.
+    pub check: String,
+    /// What is wrong.
+    pub kind: CheckLintKind,
+    /// The key at fault, as a dotted path: `check.<name>.needs`, `.inputs` or `.dir`.
+    pub key: String,
+    /// What the key names that cannot work: the need, the pattern or the directory.
+    pub value: String,
+    /// The line of `.swarmops/checks.toml` that starts the check's table. Omitted for the check
+    /// `default` of `.swarmops/workspaces.json`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u64>,
+}
+
+impl CheckLintFaultOut {
+    /// The fault `kind` of `check` at `key`, naming `value`; no line.
+    pub fn new(
+        check: impl Into<String>,
+        kind: CheckLintKind,
+        key: impl Into<String>,
+        value: impl Into<String>,
+    ) -> Self {
+        Self {
+            check: check.into(),
+            kind,
+            key: key.into(),
+            value: value.into(),
+            line: None,
+        }
+    }
+}
+
+/// What makes a check's definition unable to work, in the order a check's faults are listed.
+#[derive(
+    Serialize, Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash,
+)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum CheckLintKind {
+    /// A need that names no check of the file.
+    NeedUndefined,
+    /// A need that is a check of the file but not of every stage the check that names it is of:
+    /// `check run` of one of those stages refuses the run.
+    NeedOffStage,
+    /// An input pattern that matches no entry of the tree.
+    InputMatchesNothing,
+    /// A `dir` that is no directory of the tree.
+    DirMissing,
 }
 
 /// `check_run` (CLI `check run`): run the checks of one stage of a workspace's tree, one at a

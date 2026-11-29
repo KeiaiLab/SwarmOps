@@ -49,10 +49,10 @@ are not served. The results of `server/discover` and `tools/list` may be kept fo
 
 ### Tools
 
-`tools/list` gives 55 tools, one per operation, named as the envelope's `op` is: the 40 store
+`tools/list` gives 56 tools, one per operation, named as the envelope's `op` is: the 41 store
 operations `repo_info`, `resolve_rev`, `read_file`, `read_tree`, `show`, `log`, `ancestry`,
 `path_history`, `diff`, `merge_base`, `op_log`, `ref_list`, `ref_set`, `ref_delete`, `ref_log`,
-`ref_txn`, `undo`, `commit`, `land`, `revert`, `land_check`, `land_group`, `check_list`, `check_plan`, `rebase`,
+`ref_txn`, `undo`, `commit`, `land`, `revert`, `land_check`, `land_group`, `check_list`, `check_lint`, `check_plan`, `rebase`,
 `blob_put`, `blob_has`, `verify`, `gc`, `repair`, `upgrade`, `remote_list`, `fetch`, `push`, `sync`,
 `sync_status`, `queue_enqueue`, `queue_status`, `queue_withdraw` and `queue_wait`, then the 15 workspace operations `ws_create`, `ws_status`, `ws_diff`,
 `ws_commit`, `ws_rebase`, `ws_resolve`, `ws_land`, `ws_materialize`, `ws_discard`, `ws_snapshot`,
@@ -62,7 +62,7 @@ annotations say what it does to the store:
 
 | Tools | `readOnlyHint` | `destructiveHint` | `idempotentHint` | `openWorldHint` |
 | --- | --- | --- | --- | --- |
-| The 19 store reads, `land_check`, `check_list`, `check_plan`, `blob_has`, `verify`, `remote_list` and `sync_status` among them; `ws_status`, `ws_diff`, `ws_list`, `ws_info`, `check_log` | `true` | `false` | `true` | `false` |
+| The 19 store reads, `land_check`, `check_list`, `check_lint`, `check_plan`, `blob_has`, `verify`, `remote_list` and `sync_status` among them; `ws_status`, `ws_diff`, `ws_list`, `ws_info`, `check_log` | `true` | `false` | `true` | `false` |
 | `commit`, `rebase`, `blob_put`, `ws_commit`, `check_run` | `false` | `false` | `false` | `false` |
 | `ref_set`, `ref_delete`, `ref_txn`, `undo`, `gc`, `repair`, `upgrade` | `false` | `true` | `true` | `false` |
 | `land`, `revert`, `land_group`, `ws_create`, `ws_rebase`, `ws_resolve`, `ws_land`, `ws_materialize` | `false` | `false` | `true` | `false` |

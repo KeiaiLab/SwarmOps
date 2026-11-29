@@ -38,8 +38,9 @@ nothing runs then, so a gate that would run nothing fails. A file that does not 
 satisfy: a need of a selected check that the file does not define, or that is not of the stage
 run, refuses the run before anything starts, with `details.reason: need`, `details.check` and
 `details.need`, `details.stage`, `details.key` (`check.<name>.needs`) and `details.line` (the
-check's table); the first check by name is named, with its first such need. A check not selected
-is not judged.
+check's table); the first check by name is named, with its first such need.
+[`check lint`](../../commands/check-lint.md) lists every such fault of a file without running it.
+A check not selected is not judged.
 
 Each check runs its `argv` with no shell and no stdin, in its `dir` below the root, in a process
 group of its own, for at most its `timeout_s`; past it, the whole group is killed. However the

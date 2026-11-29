@@ -50,8 +50,8 @@ use std::time::Duration;
 use camino::{Utf8Path, Utf8PathBuf};
 use serde_json::Value;
 use swarmops_api::{
-    CheckListReq, CheckLogLineOut, CheckLogResp, CheckLogStream, CheckPlanReq, CheckRunReq,
-    CheckRunsReq, CheckRunsResp, ErrorCode, OpError, Rev,
+    CheckLintReq, CheckListReq, CheckLogLineOut, CheckLogResp, CheckLogStream, CheckPlanReq,
+    CheckRunReq, CheckRunsReq, CheckRunsResp, ErrorCode, OpError, Rev,
 };
 use swarmops_ops::check::follow::{self, Follower};
 use swarmops_ops::check::lines as check_lines;
@@ -93,6 +93,19 @@ pub(super) fn run(ctx: &Ctx<'_>, op: &'static str, command: CheckCommand) -> Pri
                 Ok(req)
             },
             |ops, req| swarmops_ops::check::list(ops, req),
+        ),
+        CheckCommand::Lint { dir: Some(dir), .. } => {
+            let no_store = (None, BTreeMap::new(), None);
+            ctx.finish(op, no_store, swarmops_ops::check::lint::lint_dir(&dir))
+        }
+        CheckCommand::Lint { rev, dir: None } => ctx.on_store(
+            op,
+            || {
+                Ok(rev.map_or_else(CheckLintReq::default, |rev| {
+                    CheckLintReq::new(Rev::from(rev))
+                }))
+            },
+            |ops, req| swarmops_ops::check::lint::lint(ops, req),
         ),
         plan @ CheckCommand::Plan(_) => plan_checks(ctx, op, plan),
         run @ CheckCommand::Run { .. } => run_checks(ctx, op, run),

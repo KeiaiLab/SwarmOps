@@ -786,6 +786,91 @@ fn check_list_golden() {
     insta::assert_json_snapshot!(s.transcript());
 }
 
+/// A check file with a fault of each of the four kinds, for `check lint`'s golden: `api` runs in a
+/// directory the tree lacks; `docs` needs `biuld`, which is no check, and `slow`, which is not of
+/// its stage, and reads `web/**`, which matches nothing; `site` and `build` work.
+const CHECK_LINT_FIXTURE: &str = "version = 1\n\n[check.api]\nargv = [\"true\"]\ndir = \"srv\"\n\n\
+[check.build]\nargv = [\"true\"]\n\n\
+[check.docs]\nargv = [\"true\"]\ninputs = [\"docs/**\", \"web/**\"]\nneeds = [\"biuld\", \"build\", \"slow\"]\n\n\
+[check.site]\nargv = [\"true\"]\ndir = \"site\"\ninputs = [\"site/*\"]\n\n\
+[check.slow]\nargv = [\"true\"]\nstages = [\"manual\"]\n";
+
+/// The same file with the faults mended: the directory exists, `biuld` is `build`, `slow` is of
+/// the stage, `web/**` is `docs/**` alone.
+const CHECK_LINT_MENDED: &str = "version = 1\n\n[check.api]\nargv = [\"true\"]\ndir = \"site\"\n\n\
+[check.build]\nargv = [\"true\"]\n\n\
+[check.docs]\nargv = [\"true\"]\ninputs = [\"docs/**\"]\nneeds = [\"build\"]\n\n\
+[check.site]\nargv = [\"true\"]\ndir = \"site\"\ninputs = [\"site/*\"]\n";
+
+/// `check lint` (M30-16), its pinned JSON form: a file with a fault of each kind is `E_CHECK_FILE`,
+/// reason `lint`, exit 1, with every fault in `details.lint`; the same files in a directory give
+/// the same faults, vouched for; the file mended is exit 0 with no fault; a file that does not
+/// read is refused as `check list` refuses it.
+#[test]
+fn check_lint_golden() {
+    let mut s = Session::new();
+    let store = s.store();
+    let init = Session::run_raw(&[], &["init", &store], None);
+    assert_eq!(init.exit, 0, "{}", init.stdout);
+
+    // 1. The faulty file on main, with the files it names in part: four faults, exit 1.
+    let faulty = json!([
+        {"path": ".swarmops/checks.toml", "op": "put", "content": {"inline": CHECK_LINT_FIXTURE}},
+        {"path": "docs/guide.md", "op": "put", "content": {"inline": "guide\n"}},
+        {"path": "site/index.html", "op": "put", "content": {"inline": "<p>\n"}},
+    ]);
+    commit_to_main(&mut s, &store, &faulty, "c0");
+    let linted = s.run(&["--repo", &store, "check", "lint"]);
+    assert_eq!((linted.exit, linted.code()), (1, "E_CHECK_FILE"));
+    let details = &linted["error"]["details"];
+    assert_eq!(
+        (&details["reason"], &details["line"]),
+        (&json!("lint"), &json!(3))
+    );
+    assert_eq!(details["key"], "check.api.dir");
+    assert_eq!(details["lint"]["faults"].as_array().map(Vec::len), Some(4));
+    assert_eq!(details["vouched"], false);
+
+    // 2. The same files in a directory: the same faults, vouched for, no store.
+    let dir = format!("{}/tree", s.tmp());
+    fs::create_dir_all(format!("{dir}/.swarmops")).unwrap();
+    fs::create_dir_all(format!("{dir}/docs")).unwrap();
+    fs::create_dir_all(format!("{dir}/site")).unwrap();
+    fs::write(format!("{dir}/.swarmops/checks.toml"), CHECK_LINT_FIXTURE).unwrap();
+    fs::write(format!("{dir}/docs/guide.md"), "guide\n").unwrap();
+    fs::write(format!("{dir}/site/index.html"), "<p>\n").unwrap();
+    let hosted = s.run(&["check", "lint", "--dir", &dir]);
+    assert_eq!((hosted.exit, hosted.code()), (1, "E_CHECK_FILE"));
+    assert_eq!(
+        hosted["error"]["details"]["lint"]["faults"],
+        details["lint"]["faults"]
+    );
+    assert_eq!(hosted["error"]["details"]["vouched"], true);
+    assert!(hosted["meta"].get("repo").is_none(), "{}", hosted.json);
+
+    // 3. The file mended: exit 0, no fault, the tree named.
+    let mended = json!([
+        {"path": ".swarmops/checks.toml", "op": "put", "content": {"inline": CHECK_LINT_MENDED}},
+    ]);
+    commit_to_main(&mut s, &store, &mended, "c1");
+    let clean = s.run(&["--repo", &store, "check", "lint"]);
+    assert_eq!(clean.exit, 0, "{}", clean.json);
+    assert_eq!(clean["result"]["faults"], json!([]));
+    assert_eq!(clean["result"]["checks"], 4);
+    s.name_at(&clean, "/result/tree", "tree_c1");
+    fs::write(format!("{dir}/.swarmops/checks.toml"), CHECK_LINT_MENDED).unwrap();
+    let clean_dir = s.run(&["check", "lint", "--dir", &dir]);
+    assert_eq!(clean_dir.exit, 0, "{}", clean_dir.json);
+    assert_eq!(clean_dir["result"]["vouched"], true);
+
+    // 4. A file that does not read: refused as `check list` refuses it.
+    fs::write(format!("{dir}/.swarmops/checks.toml"), CHECK_REFUSED).unwrap();
+    let refused = s.run(&["check", "lint", "--dir", &dir]);
+    assert_eq!((refused.exit, refused.code()), (1, "E_CHECK_FILE"));
+    assert_eq!(refused["error"]["details"]["reason"], "unknown_key");
+    insta::assert_json_snapshot!(s.transcript());
+}
+
 /// `check plan` (M30-4), its pinned JSON form: the plan's fixture at main, and a change off main
 /// that edits a doc: the check that reads docs runs, `input_changed`; the two that declare no
 /// input run, `whole_tree`; a change of a file nothing reads leaves the first `not_applicable`;

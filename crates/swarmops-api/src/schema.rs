@@ -358,7 +358,8 @@ fn queue_schemas() -> serde_json::Value {
 /// The schemas of the checks' types (M30, M31): `check list`, the checks a tree describes;
 /// `check run`, a run of one stage's checks, with their findings and the reports they came from;
 /// `check log`, a check's log of a run; the run line a check of a run leaves; `check runs`,
-/// a page of those lines; and `check plan`, which checks a change needs.
+/// a page of those lines; `check plan`, which checks a change needs; and `check lint`, what the
+/// check file names that cannot work.
 fn check_schemas() -> serde_json::Value {
     schemas![
         CheckListReq,
@@ -388,6 +389,10 @@ fn check_schemas() -> serde_json::Value {
         CheckLogMoreOut,
         CheckLogStream,
         CheckLogEnd,
+        CheckLintReq,
+        CheckLintResp,
+        CheckLintFaultOut,
+        CheckLintKind,
         CheckPlanReq,
         CheckPlanResp,
         CheckPlanCheckOut,

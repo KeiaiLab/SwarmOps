@@ -24,9 +24,10 @@ pub mod wire;
 
 pub use auth::{AuthEntry, AuthLogin, AuthLogout, AuthStatus};
 pub use check::{
-    CheckFindingLevel, CheckFindingOut, CheckListReq, CheckListResp, CheckLogEnd, CheckLogLineOut,
-    CheckLogMoreOut, CheckLogReq, CheckLogResp, CheckLogStream, CheckNotStarted, CheckOut,
-    CheckOutcome, CheckPlanCheckOut, CheckPlanReason, CheckPlanReq, CheckPlanResp, CheckPlanState,
+    CheckFindingLevel, CheckFindingOut, CheckLintFaultOut, CheckLintKind, CheckLintReq,
+    CheckLintResp, CheckListReq, CheckListResp, CheckLogEnd, CheckLogLineOut, CheckLogMoreOut,
+    CheckLogReq, CheckLogResp, CheckLogStream, CheckNotStarted, CheckOut, CheckOutcome,
+    CheckPlanCheckOut, CheckPlanReason, CheckPlanReq, CheckPlanResp, CheckPlanState,
     CheckPlanWidened, CheckReportFault, CheckReportFormat, CheckReportOut, CheckReportReadOut,
     CheckReportState, CheckRunLine, CheckRunOut, CheckRunReq, CheckRunResp, CheckRunsReq,
     CheckRunsResp, CheckRunsSource, CheckSectionOut, CheckStage, DEFAULT_CHECK_LOG_TAIL,

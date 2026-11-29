@@ -650,8 +650,8 @@ pub enum Command {
     /// DIR names another.
     #[command(subcommand)]
     Ws(WsCommand),
-    /// List the checks a tree names in .swarmops/checks.toml, plan which a change needs, run one
-    /// stage of them, read a log.
+    /// List the checks a tree names in .swarmops/checks.toml, lint them, plan which a change
+    /// needs, run one stage of them, read a log.
     #[command(subcommand)]
     Check(CheckCommand),
     /// Name the changeset REV names, and whether REV is a ref's name.
@@ -883,7 +883,8 @@ pub enum Command {
     ///
     /// One tool per operation (repo_info, resolve_rev, read_file, read_tree, show, log, ancestry,
     /// path_history, diff, merge_base, op_log, ref_list, ref_set, ref_delete, ref_log, ref_txn,
-    /// undo, commit, land, revert, land_check, land_group, check_list, check_plan, rebase,
+    /// undo, commit, land, revert, land_check, land_group, check_list, check_lint, check_plan,
+    /// rebase,
     /// blob_put, blob_has, verify, the maintenance's gc, repair and upgrade, the git remotes'
     /// remote_list, fetch, push, sync and sync_status, the landing queue's queue_enqueue,
     /// queue_status, queue_withdraw and queue_wait, and the workspaces' ws_create, ws_status, ws_diff,
@@ -1725,6 +1726,26 @@ pub enum CheckCommand {
         #[arg(long, value_enum, value_name = "STAGE")]
         stage: Option<StageArg>,
     },
+    /// Report what a tree's check file names that cannot work, without running anything.
+    ///
+    /// Reads .swarmops/checks.toml at REV (default main) as check list reads it, or the files
+    /// below DIR with --dir, and looks at what each check names: a need that is no check of the
+    /// file, or is not of every stage the check is of (check run would refuse it); an input
+    /// pattern that matches no path of the tree (a pattern that names a directory matches
+    /// nothing); a dir that is no directory of the tree. No fault is exit 0. A fault is
+    /// E_CHECK_FILE with details.reason lint, the first fault's line and key, and every fault,
+    /// ordered by check, kind and value, in details.lint (at most 1,000, the rest counted); the
+    /// message counts them and names the first three. A file that does not read, or whose checks
+    /// need one another in a circle, is refused as check list refuses it. --dir reads the host's
+    /// files, follows no link and says vouched. Reads only: no identity, no lock, nothing is run.
+    Lint {
+        /// The changeset whose tree's checks to lint.
+        #[arg(value_name = "REV")]
+        rev: Option<String>,
+        /// Read the check file and the tree below DIR on this host, not from the store.
+        #[arg(long, value_name = "DIR", conflicts_with = "rev")]
+        dir: Option<Utf8PathBuf>,
+    },
     /// Say which checks a change needs, and why: a change in the store, a workspace or a directory.
     ///
     /// Each check of the tree the change lands comes with one state, run or not_applicable, and
@@ -2479,6 +2500,7 @@ pub fn op_name<S: AsRef<str>>(path: &[S]) -> Option<&'static str> {
         ["ws", "delete"] => "ws_delete",
         ["ws", "hook"] => "ws_hook",
         ["check", "list"] => "check_list",
+        ["check", "lint"] => "check_lint",
         ["check", "plan"] => "check_plan",
         ["check", "run"] => "check_run",
         ["check", "runs"] => "check_runs",
@@ -2664,10 +2686,10 @@ mod tests {
             .iter()
             .map(|path| op_name(path).unwrap_or_else(|| panic!("{path:?} names no op")))
             .collect();
-        assert_eq!(ops.len(), 76);
+        assert_eq!(ops.len(), 77);
         ops.sort_unstable();
         ops.dedup();
-        assert_eq!(ops.len(), 76, "two subcommands name one op");
+        assert_eq!(ops.len(), 77, "two subcommands name one op");
         assert_eq!(op_name(&["remote", "set"]), Some("remote_set"));
 
         // Automatic update follows every operation but these, and not `serve --prepare`,

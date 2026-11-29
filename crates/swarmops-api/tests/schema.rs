@@ -23,6 +23,7 @@ const REQUESTS: &[&str] = &[
     "BlobHasReq",
     "BlobPutReq",
     "ChangeInput",
+    "CheckLintReq",
     "CheckListReq",
     "CheckLogReq",
     "CheckPlanReq",
@@ -114,6 +115,8 @@ const RESPONSES: &[&str] = &[
     "ChangeOut",
     "ChangesetDetail",
     "ChangesetSummary",
+    "CheckLintFaultOut",
+    "CheckLintResp",
     "CheckListResp",
     "CheckLogLineOut",
     "CheckLogMoreOut",
@@ -228,6 +231,7 @@ const RESPONSES: &[&str] = &[
 const SCALARS: &[&str] = &[
     "AutoUpdate",
     "ChangeOp",
+    "CheckLintKind",
     "CheckLogEnd",
     "CheckLogStream",
     "CheckFindingLevel",
@@ -2196,14 +2200,14 @@ mod update {
 mod check {
     use serde_json::json;
     use swarmops_api::{
-        CheckFindingLevel, CheckFindingOut, CheckListReq, CheckListResp, CheckLogEnd,
-        CheckLogLineOut, CheckLogReq, CheckLogResp, CheckLogStream, CheckNotStarted, CheckOut,
-        CheckOutcome, CheckPlanCheckOut, CheckPlanReason, CheckPlanReq, CheckPlanResp,
-        CheckPlanState, CheckPlanWidened, CheckReportFault, CheckReportFormat, CheckReportOut,
-        CheckReportReadOut, CheckReportState, CheckRunLine, CheckRunOut, CheckRunReq, CheckRunResp,
-        CheckRunsReq, CheckRunsResp, CheckRunsSource, CheckSectionOut, CheckStage,
-        DEFAULT_CHECK_RUNS_LIMIT, ItemOutcome, MAX_CHECK_RUNS_LIMIT, MAX_FAILED_LOGS, Rev,
-        schema_for_all,
+        CheckFindingLevel, CheckFindingOut, CheckLintFaultOut, CheckLintKind, CheckLintReq,
+        CheckLintResp, CheckListReq, CheckListResp, CheckLogEnd, CheckLogLineOut, CheckLogReq,
+        CheckLogResp, CheckLogStream, CheckNotStarted, CheckOut, CheckOutcome, CheckPlanCheckOut,
+        CheckPlanReason, CheckPlanReq, CheckPlanResp, CheckPlanState, CheckPlanWidened,
+        CheckReportFault, CheckReportFormat, CheckReportOut, CheckReportReadOut, CheckReportState,
+        CheckRunLine, CheckRunOut, CheckRunReq, CheckRunResp, CheckRunsReq, CheckRunsResp,
+        CheckRunsSource, CheckSectionOut, CheckStage, DEFAULT_CHECK_RUNS_LIMIT, ItemOutcome,
+        MAX_CHECK_RUNS_LIMIT, MAX_FAILED_LOGS, Rev, schema_for_all,
     };
 
     /// A request for the run lines names a workspace; no filter, the first page of 100 when it
@@ -2906,6 +2910,81 @@ mod check {
         assert_eq!(
             serde_json::to_string(&staged).unwrap(),
             r#"{"rev":"main","stage":"after-land"}"#
+        );
+    }
+
+    /// A lint request names a revision, `main` by default; an answer with no fault is an empty
+    /// list; one with faults lists each with its check, kind, key and value, and its line when the
+    /// check has one, and counts the faults it did not return.
+    #[test]
+    fn a_check_lint_answer_omits_what_it_lacks() {
+        let read: CheckLintReq = serde_json::from_str("{}").unwrap();
+        assert_eq!(read, CheckLintReq::default());
+        assert_eq!(read.rev, Rev::from("main"));
+        assert_eq!(
+            serde_json::to_string(&CheckLintReq::new("release/1.0")).unwrap(),
+            r#"{"rev":"release/1.0"}"#
+        );
+        assert_eq!(schema_for_all()["CheckLintReq"].get("required"), None);
+        assert_ignores_unknown_fields::<CheckLintReq>("CheckLintReq", json!({}));
+
+        let clean = CheckLintResp::new(true, 3);
+        assert_eq!(
+            serde_json::to_string(&clean).unwrap(),
+            r#"{"vouched":true,"checks":3,"faults":[]}"#
+        );
+        let mut resp = CheckLintResp::new(false, 4);
+        resp.tree = Some("ab".to_owned());
+        resp.file = Some(".swarmops/checks.toml".to_owned());
+        resp.version = Some(1);
+        let mut docs = CheckLintFaultOut::new(
+            "docs",
+            CheckLintKind::NeedUndefined,
+            "check.docs.needs",
+            "biuld",
+        );
+        docs.line = Some(7);
+        let default = CheckLintFaultOut::new(
+            "default",
+            CheckLintKind::DirMissing,
+            "check.default.dir",
+            "x",
+        );
+        resp.faults = vec![docs, default];
+        resp.faults_omitted = 2;
+        let text = serde_json::to_string(&resp).unwrap();
+        assert_eq!(
+            text,
+            [
+                r#"{"vouched":false,"tree":"ab","file":".swarmops/checks.toml","version":1,"#,
+                r#""checks":4,"faults":[{"check":"docs","kind":"need_undefined","#,
+                r#""key":"check.docs.needs","value":"biuld","line":7},"#,
+                r#"{"check":"default","kind":"dir_missing","key":"check.default.dir","#,
+                r#""value":"x"}],"faults_omitted":2}"#,
+            ]
+            .concat()
+        );
+        assert_eq!(serde_json::from_str::<CheckLintResp>(&text).unwrap(), resp);
+
+        // The four kinds, as words, in the order a check's faults are listed.
+        let kinds = [
+            (CheckLintKind::NeedUndefined, "need_undefined"),
+            (CheckLintKind::NeedOffStage, "need_off_stage"),
+            (CheckLintKind::InputMatchesNothing, "input_matches_nothing"),
+            (CheckLintKind::DirMissing, "dir_missing"),
+        ];
+        for (kind, word) in kinds {
+            assert_eq!(serde_json::to_value(kind).unwrap(), json!(word));
+        }
+        assert!(kinds.windows(2).all(|pair| pair[0].0 < pair[1].0));
+        let all = schema_for_all();
+        assert_eq!(
+            all["CheckLintResp"]["required"],
+            json!(["vouched", "checks", "faults"])
+        );
+        assert_eq!(
+            all["CheckLintFaultOut"]["required"],
+            json!(["check", "kind", "key", "value"])
         );
     }
 

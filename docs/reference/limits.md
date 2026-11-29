@@ -36,6 +36,7 @@ The limits of the SwarmOps contract: what a request may hold, with the error a r
 | [Check inputs](#check-inputs) | 256 patterns | `swarmops_ops::check::MAX_CHECK_INPUTS` | [`E_CHECK_FILE`](errors.md#e_check_file) |
 | [Check input pattern](#check-input-pattern) | 4,096 bytes (4 KiB) | `swarmops_ops::check::MAX_INPUT_PATTERN_BYTES` | [`E_CHECK_FILE`](errors.md#e_check_file) |
 | [Check needs](#check-needs) | 32 checks | `swarmops_ops::check::MAX_CHECK_NEEDS` | [`E_CHECK_FILE`](errors.md#e_check_file) |
+| [Lint faults](#lint-faults) | 1,000 faults | `swarmops_ops::check::lint::MAX_LINT_FAULTS` | [`E_CHECK_FILE`](errors.md#e_check_file) |
 | [Changed paths of a plan](#changed-paths-of-a-plan) | 100,000 paths | `swarmops_ops::check::plan::MAX_PLAN_CHANGED_PATHS` | git's own |
 | [Changed paths file](#changed-paths-file) | 16,777,216 bytes (16 MiB) | `swarmops_ops::check::plan::MAX_PLAN_CHANGED_BYTES` | git's own |
 | [Variables passed](#variables-passed) | 64 names | `swarmops_ops::check::env::MAX_PASS` | [`E_INVALID_ARG`](errors.md#e_invalid_arg) |
@@ -210,7 +211,7 @@ A tree's `.swarmops/checks.toml`: a longer one is refused by its size, not read,
 
 - Value: 1,048,576 bytes (1 MiB).
 - Constant: `swarmops_ops::check::MAX_CHECK_FILE_BYTES`, in `crates/swarmops-ops/src/check.rs`.
-- Commands: [`check list`](commands/check-list.md), [`check plan`](commands/check-plan.md), [`check run`](commands/check-run.md).
+- Commands: [`check list`](commands/check-list.md), [`check lint`](commands/check-lint.md), [`check plan`](commands/check-plan.md), [`check run`](commands/check-run.md).
 - Error: [`E_CHECK_FILE`](errors.md#e_check_file).
 
 ### Checks of a file
@@ -219,7 +220,7 @@ The `[check.<name>]` tables of one check file: one more is refused with `details
 
 - Value: 1,000 checks.
 - Constant: `swarmops_ops::check::MAX_CHECKS`, in `crates/swarmops-ops/src/check.rs`.
-- Commands: [`check list`](commands/check-list.md), [`check plan`](commands/check-plan.md), [`check run`](commands/check-run.md).
+- Commands: [`check list`](commands/check-list.md), [`check lint`](commands/check-lint.md), [`check plan`](commands/check-plan.md), [`check run`](commands/check-run.md).
 - Error: [`E_CHECK_FILE`](errors.md#e_check_file).
 
 ### Check name
@@ -228,7 +229,7 @@ A check's name, of `a-z`, `0-9`, `-` and `_`: a longer one is refused with `deta
 
 - Value: 64 bytes.
 - Constant: `swarmops_ops::check::MAX_CHECK_NAME_BYTES`, in `crates/swarmops-ops/src/check.rs`.
-- Commands: [`check list`](commands/check-list.md), [`check plan`](commands/check-plan.md), [`check run`](commands/check-run.md).
+- Commands: [`check list`](commands/check-list.md), [`check lint`](commands/check-lint.md), [`check plan`](commands/check-plan.md), [`check run`](commands/check-run.md).
 - Error: [`E_CHECK_FILE`](errors.md#e_check_file).
 
 ### Check argv strings
@@ -237,7 +238,7 @@ A check's `argv`, the program and its arguments: more are refused with `details.
 
 - Value: 1,024 strings.
 - Constant: `swarmops_ops::check::MAX_ARGV_ITEMS`, in `crates/swarmops-ops/src/check.rs`.
-- Commands: [`check list`](commands/check-list.md), [`check plan`](commands/check-plan.md), [`check run`](commands/check-run.md).
+- Commands: [`check list`](commands/check-list.md), [`check lint`](commands/check-lint.md), [`check plan`](commands/check-plan.md), [`check run`](commands/check-run.md).
 - Error: [`E_CHECK_FILE`](errors.md#e_check_file).
 
 ### Check argv size
@@ -246,7 +247,7 @@ A check's `argv` strings together: more are refused with `details.reason` `value
 
 - Value: 65,536 bytes (64 KiB).
 - Constant: `swarmops_ops::check::MAX_ARGV_BYTES`, in `crates/swarmops-ops/src/check.rs`.
-- Commands: [`check list`](commands/check-list.md), [`check plan`](commands/check-plan.md), [`check run`](commands/check-run.md).
+- Commands: [`check list`](commands/check-list.md), [`check lint`](commands/check-lint.md), [`check plan`](commands/check-plan.md), [`check run`](commands/check-run.md).
 - Error: [`E_CHECK_FILE`](errors.md#e_check_file).
 
 ### Check timeout
@@ -255,7 +256,7 @@ A check's `timeout_s`, from 1: a longer one, or 0, is refused with `details.reas
 
 - Value: 86,400 s.
 - Constant: `swarmops_ops::check::MAX_CHECK_TIMEOUT_S`, in `crates/swarmops-ops/src/check.rs`.
-- Commands: [`check list`](commands/check-list.md), [`check plan`](commands/check-plan.md), [`check run`](commands/check-run.md).
+- Commands: [`check list`](commands/check-list.md), [`check lint`](commands/check-lint.md), [`check plan`](commands/check-plan.md), [`check run`](commands/check-run.md).
 - Error: [`E_CHECK_FILE`](errors.md#e_check_file).
 
 ### Check reports
@@ -264,7 +265,7 @@ The reports one check's `reports` declares, from 1: more are refused with `detai
 
 - Value: 16 reports.
 - Constant: `swarmops_ops::check::MAX_CHECK_REPORTS`, in `crates/swarmops-ops/src/check.rs`.
-- Commands: [`check list`](commands/check-list.md), [`check plan`](commands/check-plan.md), [`check run`](commands/check-run.md).
+- Commands: [`check list`](commands/check-list.md), [`check lint`](commands/check-lint.md), [`check plan`](commands/check-plan.md), [`check run`](commands/check-run.md).
 - Error: [`E_CHECK_FILE`](errors.md#e_check_file).
 
 ### Check inputs
@@ -273,7 +274,7 @@ The path patterns one check's `inputs` declares, from 1: more are refused with `
 
 - Value: 256 patterns.
 - Constant: `swarmops_ops::check::MAX_CHECK_INPUTS`, in `crates/swarmops-ops/src/check.rs`.
-- Commands: [`check list`](commands/check-list.md), [`check plan`](commands/check-plan.md), [`check run`](commands/check-run.md).
+- Commands: [`check list`](commands/check-list.md), [`check lint`](commands/check-lint.md), [`check plan`](commands/check-plan.md), [`check run`](commands/check-run.md).
 - Error: [`E_CHECK_FILE`](errors.md#e_check_file).
 
 ### Check input pattern
@@ -282,7 +283,7 @@ One pattern of a check's `inputs`: a longer one is refused with `details.reason`
 
 - Value: 4,096 bytes (4 KiB).
 - Constant: `swarmops_ops::check::MAX_INPUT_PATTERN_BYTES`, in `crates/swarmops-ops/src/check.rs`.
-- Commands: [`check list`](commands/check-list.md), [`check plan`](commands/check-plan.md), [`check run`](commands/check-run.md).
+- Commands: [`check list`](commands/check-list.md), [`check lint`](commands/check-lint.md), [`check plan`](commands/check-plan.md), [`check run`](commands/check-run.md).
 - Error: [`E_CHECK_FILE`](errors.md#e_check_file).
 
 ### Check needs
@@ -291,7 +292,16 @@ The checks one check's `needs` names, from 1: more are refused with `details.rea
 
 - Value: 32 checks.
 - Constant: `swarmops_ops::check::MAX_CHECK_NEEDS`, in `crates/swarmops-ops/src/check.rs`.
-- Commands: [`check list`](commands/check-list.md), [`check plan`](commands/check-plan.md), [`check run`](commands/check-run.md).
+- Commands: [`check list`](commands/check-list.md), [`check lint`](commands/check-lint.md), [`check plan`](commands/check-plan.md), [`check run`](commands/check-run.md).
+- Error: [`E_CHECK_FILE`](errors.md#e_check_file).
+
+### Lint faults
+
+The faults one `check lint` answer returns, ordered by check, kind and value: the rest are counted in `faults_omitted`.
+
+- Value: 1,000 faults.
+- Constant: `swarmops_ops::check::lint::MAX_LINT_FAULTS`, in `crates/swarmops-ops/src/check/lint.rs`.
+- Commands: [`check lint`](commands/check-lint.md).
 - Error: [`E_CHECK_FILE`](errors.md#e_check_file).
 
 ### Changed paths of a plan

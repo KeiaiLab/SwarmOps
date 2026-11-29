@@ -32,11 +32,12 @@ use swarmops_api::{
     WsRebaseResp, WsRebasing, WsResolveReq, WsResolveResp, WsState, WsStatus, WsStatusReq,
 };
 use swarmops_api::{
-    CheckFindingLevel, CheckFindingOut, CheckListReq, CheckListResp, CheckLogLineOut, CheckLogReq,
-    CheckLogResp, CheckLogStream, CheckOut, CheckOutcome, CheckPlanCheckOut, CheckPlanReason,
-    CheckPlanReq, CheckPlanResp, CheckPlanState, CheckReportFormat, CheckReportOut,
-    CheckReportReadOut, CheckReportState, CheckRunLine, CheckRunOut, CheckRunReq, CheckRunResp,
-    CheckRunsReq, CheckRunsResp, CheckSectionOut, CheckStage,
+    CheckFindingLevel, CheckFindingOut, CheckLintFaultOut, CheckLintKind, CheckLintReq,
+    CheckLintResp, CheckListReq, CheckListResp, CheckLogLineOut, CheckLogReq, CheckLogResp,
+    CheckLogStream, CheckOut, CheckOutcome, CheckPlanCheckOut, CheckPlanReason, CheckPlanReq,
+    CheckPlanResp, CheckPlanState, CheckReportFormat, CheckReportOut, CheckReportReadOut,
+    CheckReportState, CheckRunLine, CheckRunOut, CheckRunReq, CheckRunResp, CheckRunsReq,
+    CheckRunsResp, CheckSectionOut, CheckStage,
 };
 use swarmops_api::{SnapshotWrite, WsSnapshotReq, WsSnapshotResp};
 use swarmops_api::{UpdateOut, UpdatePending, UpdatePendingKind};
@@ -185,6 +186,7 @@ fn every_response_new_fills_the_serde_defaults() {
     reads_back(&UpdateOut::new("x", true, AutoUpdate::On));
     reads_back(&CheckListResp::new(true, Vec::new()));
     reads_back(&CheckPlanResp::new(true, Vec::new()));
+    reads_back(&CheckLintResp::new(true, 7));
     reads_back(&CheckRunResp::new(true, "x", CheckStage::Manual, "x", "x"));
     reads_back(&CheckLogResp::new(true, "x", "x"));
     reads_back(&CheckRunsResp::new(true, "x"));
@@ -229,6 +231,12 @@ fn every_item_new_fills_the_serde_defaults() {
     reads_back(&BlobOut::new("x", 7, ContentEncoding::Utf8, "x"));
     reads_back(&ChangeOut::new("x", ChangeOp::Put));
     reads_back(&CheckOut::new("x", Vec::new(), "x", 7, "x"));
+    reads_back(&CheckLintFaultOut::new(
+        "x",
+        CheckLintKind::DirMissing,
+        "x",
+        "x",
+    ));
     reads_back(&CheckPlanCheckOut::new(
         "x",
         CheckPlanState::Run,
@@ -436,6 +444,7 @@ fn the_signed_fields_read_back() {
 #[test]
 fn every_default_is_the_empty_request() {
     reads_empty::<CheckListReq>();
+    reads_empty::<CheckLintReq>();
     reads_empty::<DeriveReq>();
     reads_empty::<InfoReq>();
     reads_empty::<LogReq>();

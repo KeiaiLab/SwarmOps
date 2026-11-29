@@ -2,7 +2,7 @@
 
 # Schema types
 
-The 254 request, response and value types of the API, as `swarmops schema` prints their JSON Schemas (2020-12); `swarmops schema <TYPE>` prints one. The command line, the MCP tools and the store exchange exactly this JSON.
+The 258 request, response and value types of the API, as `swarmops schema` prints their JSON Schemas (2020-12); `swarmops schema <TYPE>` prints one. The command line, the MCP tools and the store exchange exactly this JSON.
 
 ## Index
 
@@ -32,6 +32,10 @@ The 254 request, response and value types of the API, as `swarmops schema` print
 | [`ChangesetSummary`](#changesetsummary) | object | One changeset of a log. |
 | [`CheckFindingLevel`](#checkfindinglevel) | enumeration | How much a finding matters. |
 | [`CheckFindingOut`](#checkfindingout) | object | One finding of a check: something it reports at a level, about a path and lines of the tree or about the tree as a whole. |
+| [`CheckLintFaultOut`](#checklintfaultout) | object | One definition that cannot work. |
+| [`CheckLintKind`](#checklintkind) | enumeration | What makes a check's definition unable to work, in the order a check's faults are listed. |
+| [`CheckLintReq`](#checklintreq) | object | `check_lint` (CLI `check lint`): the definitions of the tree of `rev` that cannot work. |
+| [`CheckLintResp`](#checklintresp) | object | `check_lint`: what the check file of a tree names that cannot work, ordered by check, then kind, then value. |
 | [`CheckListReq`](#checklistreq) | object | `check_list` (CLI `check list`): the checks the tree of `rev` describes. |
 | [`CheckListResp`](#checklistresp) | object | `check_list`: the checks a tree describes, sorted by name. |
 | [`CheckLogEnd`](#checklogend) | enumeration | How a check's log ended. |
@@ -580,6 +584,59 @@ Kind: object. `swarmops schema CheckFindingOut` prints its JSON Schema.
 | `path` | `string` or `null` | no | The file it is about: a repository path from the tree's root. Omitted when the finding names no file. |
 | `report` | `integer` (uint32) | yes | The report it came from: its index, from 0, in its check's `reports`. |
 | `title` | `string` | yes | What it is, in one line: at most 200 bytes, cut with `…`. |
+
+## CheckLintFaultOut
+
+One definition that cannot work.
+
+Kind: object. `swarmops schema CheckLintFaultOut` prints its JSON Schema.
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `check` | `string` | yes | The check whose definition it is. |
+| `key` | `string` | yes | The key at fault, as a dotted path: `check.<name>.needs`, `.inputs` or `.dir`. |
+| `kind` | [`CheckLintKind`](#checklintkind) | yes | What is wrong. |
+| `line` | `integer` (uint64) or `null` | no | The line of `.swarmops/checks.toml` that starts the check's table. Omitted for the check `default` of `.swarmops/workspaces.json`. |
+| `value` | `string` | yes | What the key names that cannot work: the need, the pattern or the directory. |
+
+## CheckLintKind
+
+What makes a check's definition unable to work, in the order a check's faults are listed.
+
+Kind: enumeration. `swarmops schema CheckLintKind` prints its JSON Schema.
+
+| Value | Description |
+| --- | --- |
+| `"need_undefined"` | A need that names no check of the file. |
+| `"need_off_stage"` | A need that is a check of the file but not of every stage the check that names it is of: `check run` of one of those stages refuses the run. |
+| `"input_matches_nothing"` | An input pattern that matches no entry of the tree. |
+| `"dir_missing"` | A `dir` that is no directory of the tree. |
+
+## CheckLintReq
+
+`check_lint` (CLI `check lint`): the definitions of the tree of `rev` that cannot work. It reads the check file as `check list` reads it, and looks at what each check names: the checks it needs, the paths it reads and the directory it runs in. Reads only: no lock, no identity, nothing written, nothing run.
+
+Kind: object. `swarmops schema CheckLintReq` prints its JSON Schema.
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `rev` | [`Rev`](#rev) | no | The changeset whose tree's checks to lint; `main` when omitted. Default: `"main"`. |
+
+## CheckLintResp
+
+`check_lint`: what the check file of a tree names that cannot work, ordered by check, then kind, then value. A tree with no fault answers it with `faults` empty; one with a fault is `E_CHECK_FILE` (`details.reason` `lint`) whose `details.lint` is this whole result.
+
+Kind: object. `swarmops schema CheckLintResp` prints its JSON Schema.
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `checks` | `integer` (uint64) | yes | How many checks the file defines. |
+| `faults` | array of [`CheckLintFaultOut`](#checklintfaultout) | yes | What cannot work, at most 1,000 of them: ordered by check name, then by kind (`need_undefined`, `need_off_stage`, `input_matches_nothing`, `dir_missing`), then by value. |
+| `faults_omitted` | `integer` (uint64) | no | The faults past the 1,000 returned, counted. Omitted when 0. |
+| `file` | `string` or `null` | no | The file the checks came from, as `check list` names it. Omitted when the tree holds no check. |
+| `tree` | `string` or `null` | no | The root tree the file was read from: 64 hex digits. Omitted for a directory. |
+| `version` | `integer` (uint32) or `null` | no | The check file's `version`, 1. Omitted unless `file` is `.swarmops/checks.toml`. |
+| `vouched` | `boolean` | yes | Whether only the caller stands behind the file: `true` when it was read from a directory the caller named (`check lint --dir`); `false` when it was read from the store, at `tree`. |
 
 ## CheckListReq
 
