@@ -7,14 +7,14 @@
 //!                                each changeset it makes sealed as the syncing identity, as a
 //!                                land is (Gate::seal_fn), outside the writer lock
 //!   first_not_good(unpublished)  the first, oldest first, that the gate did not seal and whose
-//!                                signature is not `good` (verify::status): a git sync makes it,
+//!                                signature is not `good` (Gate::is_good): a git sync makes it,
 //!                                and every one above it, again, signed
 //! ```
 //!
 //! A revert and a group land are signed through their land's seal ([`Gate::seal_fn`]) where the
 //! operations make them; nothing of theirs is here.
 
-use swarmops_api::{OpError, SignatureStatus};
+use swarmops_api::OpError;
 use swarmops_core::{ChangesetId, Signature};
 use swarmops_git::sign::Sealer;
 use swarmops_git::sync::{self as engine, Relocated, SyncError};
@@ -22,7 +22,6 @@ use swarmops_repo::RepoError;
 use swarmops_repo::land::SealRefused;
 
 use super::gate::Gate;
-use super::verify;
 
 /// The name of the ref a sync moves.
 const MAIN: &str = "main";
@@ -59,9 +58,10 @@ pub(crate) fn relocate(
 }
 
 /// Where in `unpublished`, `main`'s changesets above what the remote holds, oldest first, the
-/// first stands that `gate` did not seal and whose signature is not `good` for a key the
-/// signing file lists ([`verify::status`]); `None` when each is one or the other. The tool
-/// checks each signed one, under the sync's `git/lock`.
+/// first stands that is not good for `gate` ([`Gate::is_good`]: sealed by it, found good by it
+/// before in its request, or `good` for a key the signing file lists); `None` when each is.
+/// The tool checks each signed one the gate has not found good yet, under the sync's
+/// `git/lock`, and what it finds good the gate keeps.
 pub(crate) fn first_not_good(
     gate: &Gate<'_>,
     unpublished: &[ChangesetId],
@@ -69,11 +69,7 @@ pub(crate) fn first_not_good(
     let ops = gate.ops;
     let mut sealer = Sealer::new(&ops.repo, ops.signing_memo_key());
     for (n, &id) in unpublished.iter().enumerate() {
-        if gate.sealed.borrow().iter().any(|(sealed, _)| *sealed == id) {
-            continue;
-        }
-        let report = verify::status(gate, &mut sealer, id)?;
-        if report.status != SignatureStatus::Good {
+        if gate.is_good(&mut sealer, id)?.is_err() {
             return Ok(Some(n));
         }
     }

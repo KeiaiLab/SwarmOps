@@ -23,7 +23,7 @@
 use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeSet;
 
-use swarmops_api::{ErrorCode, Identity, OpError};
+use swarmops_api::{ErrorCode, Identity, OpError, SignatureStatus};
 use swarmops_core::{ChangesetId, Signature};
 use swarmops_git::GitOid;
 use swarmops_git::sign::Sealer;
@@ -218,6 +218,27 @@ impl<'a> Gate<'a> {
         new: ChangesetId,
     ) -> Result<Admitted, OpError> {
         intake::admit(self, name, old, new)
+    }
+
+    /// Whether changeset `id` is good: one the gate sealed, one it found good before in its
+    /// request, or one whose signature the tool finds `good` for a key the file lists
+    /// ([`verify::status`]), kept then so that it is not checked again. `Err` holds the status
+    /// of one that is not. `sealer` exports what is checked.
+    pub(super) fn is_good(
+        &self,
+        sealer: &mut Sealer<'_>,
+        id: ChangesetId,
+    ) -> Result<Result<(), SignatureStatus>, OpError> {
+        let own = self.sealed.borrow().iter().any(|(made, _)| *made == id);
+        if own || self.judged.borrow().contains(&id) {
+            return Ok(Ok(()));
+        }
+        let report = verify::status(self, sealer, id)?;
+        if report.status != SignatureStatus::Good {
+            return Ok(Err(report.status));
+        }
+        self.judged.borrow_mut().insert(id);
+        Ok(Ok(()))
     }
 
     /// [`Gate::landed`] of every changeset the gate sealed, in the order it sealed them: what

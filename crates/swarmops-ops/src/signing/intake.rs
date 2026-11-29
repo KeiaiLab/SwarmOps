@@ -34,7 +34,6 @@ use swarmops_repo::{RepoError, RepoRead};
 use swarmops_store::FsObjectStore;
 
 use super::gate::{Admitted, Gate};
-use super::verify;
 use crate::error;
 use crate::serve::refused;
 
@@ -77,16 +76,10 @@ pub(super) fn admit(
 
     // 3. Each judged, newest first.
     for id in chain {
-        let own = gate.sealed.borrow().iter().any(|(made, _)| *made == id);
-        if own || gate.judged.borrow().contains(&id) {
-            continue;
-        }
-        let report = verify::status(gate, &mut sealer, id)?;
-        if report.status != SignatureStatus::Good {
+        if let Err(status) = gate.is_good(&mut sealer, id)? {
             let commit = sealer.export_oid(id).map_err(error::op)?;
-            return Err(unsigned_commit(name, id, commit, report.status));
+            return Err(unsigned_commit(name, id, commit, status));
         }
-        gate.judged.borrow_mut().insert(id);
     }
     Ok(admitted)
 }
