@@ -249,6 +249,11 @@ impl Signing {
         self.targets.iter().find(|target| target.names(name))
     }
 
+    /// Whether some `[[target]]` has its `intake` on, so that a move of a ref may be judged.
+    pub fn judges_any(&self) -> bool {
+        self.targets.iter().any(Target::intake)
+    }
+
     /// The keys of `who`: those of every `[[signer]]` whose `who` matches it, in file order.
     pub fn keys_of(&self, who: &Identity) -> Vec<&Key> {
         (self.signers.iter())

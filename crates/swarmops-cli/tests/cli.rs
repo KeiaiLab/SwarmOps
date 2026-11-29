@@ -7000,7 +7000,7 @@ fn signed_refusals_golden() {
     let failed = s.run_env(&env, &land);
     assert_eq!(failed["error"]["details"]["reason"], "signing_failed");
 
-    // 3, 3b. signing_required and unsigned_commit.
+    // 3, 3b, 3c. signing_required, unsigned_commit, and signing_required of an undo.
     unsigned_steps(&mut s, &store, (&base, &head), env);
 
     // 4. signed_land_not_served: wire_land, the server given the tool and the key.
@@ -7049,9 +7049,10 @@ fn signed_refusals_golden() {
     insta::assert_json_snapshot!(s.transcript());
 }
 
-/// Steps 3 and 3b of [`signed_refusals_golden`]: `signing_required` (an advancing commit onto
-/// the marked `main` of the store `store`) and `unsigned_commit` (a ref set of it from `base` to
-/// `head`, which is not signed), each run with `env`.
+/// Steps 3, 3b and 3c of [`signed_refusals_golden`]: `signing_required` (an advancing commit
+/// onto the marked `main` of the store `store`), `unsigned_commit` (a ref set of it from `base`
+/// to `head`, which is not signed) and `signing_required` again (the undo of the operation that
+/// created `main`), each run with `env`.
 fn unsigned_steps(
     s: &mut Session,
     store: &str,
@@ -7085,6 +7086,28 @@ fn unsigned_steps(
     ];
     let unsigned = s.run_env(&env, &set);
     assert_eq!(unsigned["error"]["details"]["reason"], "unsigned_commit");
+
+    // 3c. signing_required: the undo of the operation that created the marked main.
+    let args = ["--repo", store, "op", "log", "-n", "50"];
+    let listed: Value =
+        serde_json::from_str(&Session::run_raw(&[], &args, None).stdout).expect("an envelope");
+    let ops = listed["result"]["ops"].as_array().expect("the operations");
+    let created = (ops.iter())
+        .find(|op| {
+            let Some(moves) = op["ref_moves"].as_array() else {
+                return false;
+            };
+            moves
+                .iter()
+                .any(|m| m["name"] == "main" && m["old"].is_null())
+        })
+        .expect("the creation of main");
+    let id = created["id"].as_str().expect("an op id").to_owned();
+    s.name(&id, "main-created");
+    let undo = ["--repo", store, "--as", AGENT, "op", "undo", &id];
+    let undone = s.run_env(&env, &undo);
+    assert_eq!(undone["error"]["details"]["reason"], "signing_required");
+    assert_eq!(undone["error"]["details"]["op"], "op_undo");
 }
 
 /// The git `server` runs, as an absolute path.

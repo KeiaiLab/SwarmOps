@@ -230,6 +230,37 @@ expression: s.transcript()
     }
   },
   {
+    "args": "--repo [tmp]/root/acme --as agent/worker-17 op undo [main-created]",
+    "env": {
+      "SWARMOPS_SSH_KEYGEN": "[ssh-keygen]",
+      "SWARMOPS_SIGNING_KEY": "[key]"
+    },
+    "exit": 5,
+    "stdout": {
+      "ok": false,
+      "op": "undo",
+      "api": 1,
+      "error": {
+        "code": "E_POLICY_DENIED",
+        "message": "op_undo onto main: signing.toml marks it, and this build does not sign op_undo",
+        "retryable": false,
+        "exit": 5,
+        "details": {
+          "op": "op_undo",
+          "reason": "signing_required",
+          "ref": "main"
+        },
+        "hint": "move the ref back with swarmops ref set, which judges what it brings"
+      },
+      "meta": {
+        "repo": "[tmp]/root/acme",
+        "elapsed_ms": "[elapsed_ms]",
+        "resolved": {},
+        "auth": "trust"
+      }
+    }
+  },
+  {
     "args": "serve --root [tmp]/root --as agent/worker-17",
     "env": {
       "SWARMOPS_SSH_KEYGEN": "[ssh-keygen]",

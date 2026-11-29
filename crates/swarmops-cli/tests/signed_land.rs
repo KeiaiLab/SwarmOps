@@ -401,8 +401,44 @@ fn every_other_writer_onto_a_marked_target_is_signing_required() {
     assert!(s.signer.calls().is_empty(), "no tool ran");
 }
 
-/// `op undo` moves a marked ref back to a head it held, which was signed or judged when it got
-/// there: it brings no commit, so it runs no tool and is not refused.
+/// `op undo` moves a ref back to a value no judge saw for that move, so the undo of an
+/// operation that moved a ref a rule marks with `intake` on is refused before anything is
+/// written: `signing_required` with `details.op` `op_undo`, and a hint to move the ref with
+/// `ref set`, which is judged. The undo of an operation that moved only a ref no rule marks goes
+/// on as without signing.
+#[test]
+fn op_undo_of_a_ref_marked_with_intake_is_refused() {
+    let s = Signed::new("lander");
+    let base = s.main();
+    s.run(&["ref", "set", "release/1", &base, "--create"]).ok();
+    let next = s.change("b.txt");
+    s.run(&["ref", "set", "release/1", &next, "--expect", &base])
+        .ok();
+    s.run(&["ref", "set", "topic", &next, "--create"]).ok();
+    let log = s.store.read(&["op", "log", "-n", "2"]).ok();
+    let op_id = |n: usize| log["ops"][n]["id"].as_str().expect("an op id").to_owned();
+    let (topic, release) = (op_id(0), op_id(1));
+    s.mark("lander", "\"release/*\"");
+
+    // 1. The release's move: refused, nothing written, the ref where it is.
+    let journal = s.store.journal_len();
+    let refused = s.run(&["op", "undo", &release]);
+    let envelope = refused.err("E_POLICY_DENIED");
+    assert_eq!(reason(&envelope), "signing_required", "{refused}");
+    assert_eq!(envelope["details"]["ref"], "release/1");
+    assert_eq!(envelope["details"]["op"], "op_undo");
+    let hint = envelope["hint"].as_str().expect("a hint");
+    assert!(hint.contains("ref set"), "{hint}");
+    assert_eq!(s.store.journal_len(), journal, "no frame");
+    assert_eq!(s.store.show("release/1")["id"], next.as_str());
+
+    // 2. The creation of a ref no rule marks: undone, as without signing.
+    s.run(&["op", "undo", &topic]).ok();
+    assert!(s.signer.calls().is_empty(), "no tool ran");
+}
+
+/// `op undo` moves a marked ref back to a head it held when the ref's rule has `intake` off: no
+/// move of the ref is judged then, so the undo is not either. It runs no tool.
 #[test]
 fn op_undo_moves_a_marked_release_back_without_a_tool() {
     let s = Signed::new("lander");
@@ -414,7 +450,13 @@ fn op_undo_moves_a_marked_release_back_without_a_tool() {
         .ok();
     let log = s.store.read(&["op", "log", "-n", "1"]).ok();
     let op = log["ops"][0]["id"].as_str().expect("an op id").to_owned();
-    s.mark("lander", "\"release/*\"");
+    let text = format!(
+        "version = 1\n\n[[signer]]\nwho = \"{}\"\nformat = \"ssh\"\nkey = \"{}\"\n\n\
+         [[target]]\nref = [\"release/*\"]\nland = \"lander\"\nintake = false\n",
+        s.lander,
+        public_key("lander")
+    );
+    s.write_file(&text);
 
     s.run(&["op", "undo", &op]).ok();
     let shown = s.store.show("release/1");

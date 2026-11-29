@@ -261,8 +261,9 @@ left).
   before `signing.toml` marked it, while its `intake` was off, or by an older build that knows no
   signing file, cannot be signed afterwards. From the build that signs lands on, no writer puts
   one there unasked: a ref move that is no land is refused unless each new commit it brings is
-  `good` (`unsigned_commit`), `commit --advance` and `git import` are `signing_required`, and a
-  fetch, which writes tracking refs (`remote/...`) and host tags (`tags/...`) without judging
+  `good` (`unsigned_commit`), `commit --advance` and `git import` are `signing_required`, so is
+  `op undo` of an operation that moved a ref whose rule has `intake` on (`ref set` moves it back
+  judged), and a fetch, which writes tracking refs (`remote/...`) and host tags (`tags/...`) without judging
   them, writes no target: a target whose pattern can name such a ref makes the file invalid
   (`signing_file_invalid`), so signed tags are not judged yet. While it is unpublished to this
   remote, the git `sync` makes it again, signed by the syncing identity, with

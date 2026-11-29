@@ -7,6 +7,8 @@
 //!   a sync's relocation ──────────── relocate ──► the head it lands onto admitted, each
 //!                                                changeset it makes signed by who syncs
 //!   commit --advance, git import ─── closed ──► signing_required onto a marked ref, for good
+//!   op undo ──────────────────────── rule ──► signing_required when the operation moved a
+//!                                              ref whose rule has intake on
 //!   ref set, ref txn, a push,        admit ──► passes with no rule or intake = false, else
 //!   a sync's move of main                       only when every new commit is good
 //! ```
@@ -118,6 +120,12 @@ impl<'a> Gate<'a> {
     /// An invalid file is `E_POLICY_DENIED` `signing_file_invalid`, whatever ref is asked about.
     pub(crate) fn rule(&self, name: &str) -> Result<Option<Rule>, OpError> {
         Ok(self.reading()?.and_then(|file| file.rule(name).cloned()))
+    }
+
+    /// Whether the file judges a move of some ref: it is there and a `[[target]]` has its
+    /// `intake` on. An invalid file is `signing_file_invalid`.
+    pub(crate) fn judges_any(&self) -> Result<bool, OpError> {
+        Ok(self.reading()?.is_some_and(Signing::judges_any))
     }
 
     /// Refuses a writer this build does not sign or judge, `op`, onto the ref `name` when the
@@ -291,6 +299,7 @@ pub(crate) fn signing_required(name: &str, op: &'static str) -> OpError {
     let hint = match op {
         "git_import" => "import to another ref, then swarmops ref set",
         "clone" => "clone into a store that has no signing.toml, then write the file",
+        "op_undo" => "move the ref back with swarmops ref set, which judges what it brings",
         _ => "swarmops land signs",
     };
     let mut error = refused(

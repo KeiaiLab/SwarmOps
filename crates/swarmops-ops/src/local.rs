@@ -2822,6 +2822,9 @@ impl StoreOps for Recording<'_> {
                 .with_details(error::details([("id", req.id.clone().into())]))
                 .with_hint("swarmops op log")
         })?;
+        // An undo writes ref values no judge saw for this move: refused, before anything is
+        // written, when the operation moved a ref the signing file marks with intake on.
+        undo_judged(self.ops, who, id)?;
         let outcome = self.ops.repo.undo(id, who.agent()).map_err(|e| {
             // An undo refused under the lock (E_CAS_MISMATCH, E_OP_NOT_FOUND,
             // E_NOTHING_TO_UNDO, E_REF_PROTECTED) reports what the write repaired first, as a ref
@@ -3734,6 +3737,49 @@ fn summary(stored: &StoredChangeset) -> ChangesetSummary {
 fn title(message: &[u8]) -> String {
     let first_line = message.split(|&b| b == b'\n').next().unwrap_or_default();
     lossy(first_line.strip_suffix(b"\r").unwrap_or(first_line))
+}
+
+/// Refuses the undo of operation `id` in the store `ops` serves, for `who`, when the operation
+/// moved, created or deleted a ref the signing file marks with `intake` on: `E_POLICY_DENIED`
+/// `signing_required` (`details.ref`, `details.op` `op_undo`), before anything is written. An
+/// undo writes back a value no judge saw for that move; `ref set` moves the ref judged. An
+/// operation the journal does not hold as `id` is left to the undo, which refuses it; one whose
+/// moves end where they began moves nothing. An invalid file refuses as it refuses every writer.
+/// The journal is read only where the file judges some ref, so that in a store without such a
+/// file the undo's own write is the first to read it, and reports what it repaired, as before.
+fn undo_judged(ops: &LocalOps, who: &Identity, id: OpId) -> Result<(), OpError> {
+    let gate = Gate::new(ops, who);
+    if !gate.judges_any()? {
+        return Ok(());
+    }
+    let (listed, _) = (ops.repo.op_log(id.seq.checked_add(1), 1)).map_err(error::op)?;
+    let Some(operation) = listed
+        .into_iter()
+        .find(|op| op.seq == id.seq && op.crc == id.crc)
+    else {
+        return Ok(());
+    };
+
+    // Each ref's net move in the operation, as the undo reads it.
+    let mut moves: Vec<(&str, Option<ChangesetId>, Option<ChangesetId>)> = Vec::new();
+    for record in &operation.records {
+        let OpRecord::RefMove { name, old, new, .. } = record else {
+            continue;
+        };
+        match moves
+            .iter_mut()
+            .find(|(moved, _, _)| *moved == name.as_str())
+        {
+            Some(net) => net.2 = *new,
+            None => moves.push((name.as_str(), *old, *new)),
+        }
+    }
+    for (name, old, new) in moves {
+        if old != new && gate.rule(name)?.is_some_and(|rule| rule.intake()) {
+            return Err(gate::signing_required(name, "op_undo"));
+        }
+    }
+    Ok(())
 }
 
 /// `operation` as `op_log` gives it: its kind ([`operation_kind`]), its first

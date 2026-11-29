@@ -72,7 +72,10 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
   writes only tracking refs (`remote/...`) and host tags (`tags/...`) and is not judged, so a
   `[[target]]` whose `ref` pattern begins with `tags`, `remote`, `*` or `**`, and so can name
   one of them, makes the file invalid (`signing_file_invalid` at its line); a target that means
-  every branch names them. These moves are no longer `signing_required`.
+  every branch names them. These moves are no longer `signing_required`. `op undo` of an
+  operation that moved, created or deleted a ref whose rule has `intake` on is: it would write
+  back a value no judge saw for that move, so it is refused before anything is written
+  (`details.op` `op_undo`; `ref set` moves the ref back, judged).
 - Signed rewriting (M42-4). Onto a target `signing.toml` marks, `revert` and `land-group` (and
   MCP's) sign what they land as `land` does, by the identity that asks, outside the writer lock:
   a group signs each link over the one before, and its store gains no unsigned changeset. A

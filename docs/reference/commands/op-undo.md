@@ -17,8 +17,8 @@ mutates: true
 identity_required: true
 mcp_tool: "undo"
 envelope_op: "undo"
-exit_codes: [0, 1, 2, 6]
-errors: [E_INVALID_ARG, E_NOTHING_TO_UNDO, E_OP_NOT_FOUND, E_REF_PROTECTED]
+exit_codes: [0, 1, 2, 5, 6]
+errors: [E_INVALID_ARG, E_NOTHING_TO_UNDO, E_OP_NOT_FOUND, E_POLICY_DENIED, E_REF_PROTECTED]
 syntax: "swarmops op undo [OPTIONS] <OP>"
 ```
 
@@ -233,6 +233,7 @@ Exit codes:
 - `0`: Success.
 - `1`: The operation failed.
 - `2`: The request or the command line is malformed.
+- `5`: An identity or policy requirement refused the operation.
 - `6`: Something the request names does not exist.
 
 ## Errors
@@ -240,6 +241,7 @@ Exit codes:
 - [`E_INVALID_ARG`](../errors.md#e_invalid_arg) (exit 2): A malformed argument or request, including a command-line usage error.
 - [`E_NOTHING_TO_UNDO`](../errors.md#e_nothing_to_undo) (exit 1): The operation moved no ref, so there is nothing to restore.
 - [`E_OP_NOT_FOUND`](../errors.md#e_op_not_found) (exit 6): The store has no operation with that id.
+- [`E_POLICY_DENIED`](../errors.md#e_policy_denied) (exit 5): The store's access file grants this identity no such action (`details.reason` `not_granted`, with `identity`, `action` and `ref`), or the file is not valid, so that it grants no one anything (`access_file_invalid`, with the `line`, or `bytes` and `limit` for a file past its size limit), or a fetch wants an object that is no commit a served ref reaches (`not_served`).
 - [`E_REF_PROTECTED`](../errors.md#e_ref_protected) (exit 1): `main` was asked to be deleted, or moved off its first-parent history by `ref set` or `op undo`: it is never deleted, and moves only forward (`details.name`).
 
 Any command that opens a store may also fail with a store error, such as [`E_NOT_A_REPO`](../errors.md#e_not_a_repo), [`E_IO`](../errors.md#e_io) or [`E_STORE_CORRUPT`](../errors.md#e_store_corrupt); a command line the grammar refuses is [`E_INVALID_ARG`](../errors.md#e_invalid_arg) (exit 2).
