@@ -42,8 +42,8 @@ use swarmops_ws::check::Edits;
 use swarmops_ws::workspace::Locate;
 
 use super::{
-    CHECK_FILE, Check, LEGACY_FILE, Opened, SWARMOPS_DIR, Sources, Src, host_failed, host_swarmops,
-    inputs, open_bounded, read_dir, read_from,
+    CHECK_FILE, Check, LEGACY_FILE, MAX_CHECK_FILE_BYTES, MAX_LEGACY_BYTES, Opened, SWARMOPS_DIR,
+    Sources, Src, host_failed, host_swarmops, inputs, open_bounded, read_dir, read_from, stored,
 };
 use crate::error;
 
@@ -89,6 +89,16 @@ impl Changed {
         if self.widened.is_none_or(|have| rank(cause) < rank(have)) {
             self.widened = Some(cause);
         }
+    }
+
+    /// Whether a changed path is one of those that hold the tree's check definitions: the check
+    /// file, the legacy file or `.swarmops` itself.
+    pub fn touches_definitions(&self) -> bool {
+        let holds =
+            |path: &String| [SWARMOPS_DIR, CHECK_FILE, LEGACY_FILE].contains(&path.as_str());
+        self.paths
+            .as_ref()
+            .is_some_and(|paths| paths.iter().any(holds))
     }
 
     /// The paths of the directory form, from what the caller gave: `listed`, and the entries of
@@ -477,7 +487,13 @@ pub fn plan_dir(
 ) -> Result<CheckPlanResp, OpError> {
     let (file, version, checks) = read_dir(dir)?;
     check_names(&checks, stage, names, "the directory")?;
-    let decided = decide(Target::Unchecked, &checks, changed, stage, names);
+    // There is no target tree to compare with: a changed definition is every check's.
+    let target = if changed.touches_definitions() {
+        Target::Unreadable
+    } else {
+        Target::Unchecked
+    };
+    let decided = decide(target, &checks, changed, stage, names);
     let mut resp = CheckPlanResp::new(true, decided.checks);
     resp.file = file.map(str::to_owned);
     resp.version = version;
@@ -500,9 +516,13 @@ fn planned(
 ) -> Result<CheckPlanResp, OpError> {
     // 1. The files the checks are read from: those of the tree the change lands, each from where
     //    it is, and an edited one from the workspace.
-    let (sources, merged) = sources(store, item, onto);
+    let (sources, mut merged) = sources(store, item, onto);
     let sources = match edits {
-        Some(edits) => overlay(sources, edits)?,
+        Some(edits) => {
+            let (sources, edited) = overlay(store, onto, sources, edits)?;
+            merged |= edited;
+            sources
+        }
         None => sources,
     };
     let (file, version, checks) = read_from(&sources)?;
@@ -513,9 +533,20 @@ fn planned(
     if merged {
         changed.widen(CheckPlanWidened::DefinitionsMerged);
     }
-    let decided = decide(Target::Unchecked, &checks, &changed, stage, names);
 
-    // 3. The answer: vouched for only when the workspace holds edits no changeset records.
+    // 3. The definitions at the target's head, which each check's is compared with: a file that
+    //    does not read there leaves nothing to compare, and every definition is changed.
+    let at_target = match read_from(&Sources::at(store, onto)) {
+        Ok((_, _, defined)) => Some(defined),
+        Err(e) if e.code == ErrorCode::CheckFile.as_str() => None,
+        Err(e) => return Err(e),
+    };
+    let against = at_target
+        .as_deref()
+        .map_or(Target::Unreadable, Target::Checks);
+    let decided = decide(against, &checks, &changed, stage, names);
+
+    // 4. The answer: vouched for only when the workspace holds edits no changeset records.
     let dirty = edits.is_some_and(|edits| !edits.paths.is_empty() || edits.outside);
     let tree = match item.outcome {
         ItemOutcome::Clean if !dirty => item.root.clone(),
@@ -655,8 +686,16 @@ fn clean_source<'a>(
 }
 
 /// `sources`, with the files a workspace edited read from the workspace's directory instead: the
-/// check file and the legacy file by their own edit, all three by an edit of `.swarmops`.
-fn overlay<'a>(mut sources: Sources<'a>, edits: &'a Edits) -> Result<Sources<'a>, OpError> {
+/// check file and the legacy file by their own edit, all three by an edit of `.swarmops`. The
+/// flag says that the edit and the target's own change would merge into bytes no changeset
+/// holds: the target changed the file since the workspace's base (a read that fails counts as a
+/// change), or `.swarmops` itself was edited.
+fn overlay<'a>(
+    store: &dyn StoreOps,
+    onto: &str,
+    mut sources: Sources<'a>,
+    edits: &'a Edits,
+) -> Result<(Sources<'a>, bool), OpError> {
     let edited = |path: &str| edits.paths.iter().any(|edit| edit == path);
     let dir = edits.dir.as_path();
     if edited(SWARMOPS_DIR) {
@@ -665,19 +704,41 @@ fn overlay<'a>(mut sources: Sources<'a>, edits: &'a Edits) -> Result<Sources<'a>
         } else {
             Src::Absent
         };
-        return Ok(Sources {
+        let sources = Sources {
             dir: Src::Absent,
             file: src,
             legacy: src,
-        });
+        };
+        return Ok((sources, true));
     }
+    let mut merged = false;
     if edited(CHECK_FILE) {
         sources.file = Src::Host(dir);
+        merged |= target_moved(store, onto, &edits.base, CHECK_FILE, MAX_CHECK_FILE_BYTES);
     }
     if edited(LEGACY_FILE) {
         sources.legacy = Src::Host(dir);
+        merged |= target_moved(store, onto, &edits.base, LEGACY_FILE, MAX_LEGACY_BYTES);
     }
-    Ok(sources)
+    Ok((sources, merged))
+}
+
+/// Whether the target's head `onto` holds other bytes at `path` than the workspace's `base`
+/// does, or nothing in one and something in the other; a read that fails counts as other bytes.
+fn target_moved(
+    store: &dyn StoreOps,
+    onto: &str,
+    base: &str,
+    path: &'static str,
+    limit: u64,
+) -> bool {
+    match (
+        stored(store, onto, path, limit),
+        stored(store, base, path, limit),
+    ) {
+        (Ok(at_onto), Ok(at_base)) => at_onto != at_base,
+        _ => true,
+    }
 }
 
 #[cfg(test)]

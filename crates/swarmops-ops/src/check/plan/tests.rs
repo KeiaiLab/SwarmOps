@@ -1,10 +1,12 @@
 //! `check plan`: the decision over checks and changed paths, the lists of changed paths, and the
 //! three forms over a store, a directory and a workspace.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
 use camino::Utf8PathBuf;
+use proptest::prelude::*;
 use swarmops_api::{
     ChangeInput, ChangeOp, CheckPlanReason, CheckPlanReq, CheckPlanResp, CheckPlanState,
     CheckPlanWidened, CheckStage, CommitReq, ContentInput, ErrorCode, Identity, ItemOutcome,
@@ -709,4 +711,387 @@ fn a_file_that_does_not_read_is_an_error_not_an_empty_plan() {
     // An unknown revision is the store's own error.
     let missing = plan(&lab.ops, CheckPlanReq::new("nope")).unwrap_err();
     assert_eq!(missing.code, ErrorCode::RevNotFound.as_str(), "{missing:?}");
+}
+
+/// The fixture's check file with `docs` reading `other/**` in place of `docs/**`.
+fn narrowed() -> String {
+    CHECKS.replace("inputs = [\"docs/**\"]", "inputs = [\"other/**\"]")
+}
+
+/// The word of check `name` of `resp`: `state reason`, as the JSON writes them.
+fn word_of(resp: &CheckPlanResp, name: &str) -> String {
+    let all = words(resp);
+    let found = all
+        .iter()
+        .find(|word| word.starts_with(&format!("{name} ")));
+    found
+        .unwrap_or_else(|| panic!("no check {name}: {all:?}"))
+        .clone()
+}
+
+/// A candidate that narrows a check's inputs so that its own change does not match them is not
+/// `not_applicable`: its definition is not the target's, so it runs.
+#[test]
+fn a_narrowed_input_is_a_changed_definition() {
+    let lab = Lab::new();
+    let base = lab.base();
+    let head = lab.commit(
+        Some(&base),
+        &[(CHECK_FILE, &narrowed()), ("docs/a.md", "edited\n")],
+        &[],
+        false,
+    );
+    let resp = lab.plan(&head);
+    assert_eq!(
+        words(&resp),
+        [
+            "all \"run\" \"whole_tree\"",
+            "docs \"run\" \"definition_changed\"",
+            "rust \"not_applicable\" \"no_input_changed\"",
+        ]
+    );
+    assert!(resp.removed.is_empty(), "{resp:?}");
+}
+
+/// A check moved into the stage asked is a changed definition there, whatever its inputs say;
+/// without a stage the two stage sets differ.
+#[test]
+fn a_check_moved_into_the_stage_is_a_changed_definition() {
+    let site = "[check.site]\nargv = [\"true\"]\ninputs = [\"web/**\"]\n";
+    let manual = format!("{CHECKS}{site}stages = [\"manual\"]\n");
+    let gate = format!("{CHECKS}{site}");
+    let lab = Lab::new();
+    let base = lab.commit(
+        None,
+        &[(CHECK_FILE, &manual), ("web/a.html", "a\n")],
+        &[],
+        true,
+    );
+    let head = lab.commit(Some(&base), &[(CHECK_FILE, &gate)], &[], false);
+
+    // 1. The stage asked: the check was not of it at the target, and its inputs do not cover the
+    //    check file.
+    let mut req = CheckPlanReq::new(head.as_str());
+    req.stage = Some(CheckStage::BeforeLand);
+    let staged = plan(&lab.ops, req).unwrap();
+    assert_eq!(
+        word_of(&staged, "site"),
+        "site \"run\" \"definition_changed\""
+    );
+    assert!(staged.removed.is_empty(), "{staged:?}");
+
+    // 2. No stage: its stage set is not the target's.
+    let all = lab.plan(&head);
+    assert_eq!(word_of(&all, "site"), "site \"run\" \"definition_changed\"");
+
+    // 3. The other way: a check moved out of the stage is no check of the plan, and is named
+    //    removed.
+    let lab = Lab::new();
+    let base = lab.commit(
+        None,
+        &[(CHECK_FILE, &gate), ("web/a.html", "a\n")],
+        &[],
+        true,
+    );
+    let head = lab.commit(Some(&base), &[(CHECK_FILE, &manual)], &[], false);
+    let mut req = CheckPlanReq::new(head.as_str());
+    req.stage = Some(CheckStage::BeforeLand);
+    let out = plan(&lab.ops, req).unwrap();
+    assert!(
+        out.checks.iter().all(|check| check.name != "site"),
+        "{out:?}"
+    );
+    assert_eq!(out.removed, ["site"]);
+}
+
+/// A renamed check runs under its new name, and its old name is removed.
+#[test]
+fn a_renamed_check_runs_and_its_old_name_is_removed() {
+    let lab = Lab::new();
+    let base = lab.base();
+    let renamed = CHECKS.replace("check.docs", "check.documents");
+    let head = lab.commit(Some(&base), &[(CHECK_FILE, &renamed)], &[], false);
+    let resp = lab.plan(&head);
+    assert_eq!(
+        words(&resp),
+        [
+            "all \"run\" \"whole_tree\"",
+            "documents \"run\" \"definition_changed\"",
+            "rust \"not_applicable\" \"no_input_changed\"",
+        ]
+    );
+    assert_eq!(resp.removed, ["docs"]);
+}
+
+/// A check the candidate deletes has none left to widen: the plan names it removed, the others
+/// are planned as ever.
+#[test]
+fn a_deleted_check_is_named_removed() {
+    let lab = Lab::new();
+    let base = lab.base();
+    let fewer = CHECKS.split("[check.rust]").next().unwrap().to_owned();
+    let head = lab.commit(Some(&base), &[(CHECK_FILE, &fewer)], &[], false);
+    let resp = lab.plan(&head);
+    assert_eq!(
+        words(&resp),
+        [
+            "all \"run\" \"whole_tree\"",
+            "docs \"not_applicable\" \"no_input_changed\"",
+        ]
+    );
+    assert_eq!(resp.removed, ["rust"]);
+}
+
+/// A head that is behind the target and changes only the legacy file is planned with the
+/// target's check file: its checks, not the old ones the head's base holds, and a check the
+/// target's file changed since is compared by the target's digest.
+#[test]
+fn a_stale_head_that_changes_the_legacy_file_plans_with_the_target_s_check_file() {
+    // 1. The base holds the check file v1 and a legacy file; the target moves the check file to
+    //    v2, which adds a check and changes `docs`; the head edits the legacy file alone.
+    let lab = Lab::new();
+    let legacy = |argv: &str| format!("{{\"check\": {{\"argv\": [\"{argv}\"]}}}}\n");
+    let w1 = legacy("w1");
+    let puts = [
+        (CHECK_FILE, CHECKS),
+        (".swarmops/workspaces.json", w1.as_str()),
+    ];
+    let base = lab.commit(None, &puts, &[], true);
+    let v2 = CHECKS.replace(
+        "check.docs]\nargv = [\"true\"]",
+        "check.docs]\nargv = [\"false\"]",
+    );
+    let v2 = format!("{v2}[check.fresh]\nargv = [\"true\"]\n");
+    lab.commit(Some(&base), &[(CHECK_FILE, &v2)], &[], true);
+    let head = lab.commit(
+        Some(&base),
+        &[(".swarmops/workspaces.json", legacy("w2").as_str())],
+        &[],
+        false,
+    );
+
+    // 2. The plan lists v2's checks, none removed, and none of them changed.
+    let resp = lab.plan(&head);
+    let names: Vec<&str> = resp
+        .checks
+        .iter()
+        .map(|check| check.name.as_str())
+        .collect();
+    assert_eq!(names, ["all", "docs", "fresh", "rust"]);
+    assert!(resp.removed.is_empty(), "{resp:?}");
+    assert!(
+        resp.checks
+            .iter()
+            .all(|check| check.reason != CheckPlanReason::DefinitionChanged),
+        "{resp:?}"
+    );
+    assert_eq!(resp.changed, Some(1));
+}
+
+/// A head that deletes the check file leaves the legacy file's one check, `default`, which the
+/// target's file does not define; the target's checks are removed.
+#[test]
+fn a_head_that_deletes_the_check_file_plans_the_legacy_check() {
+    let lab = Lab::new();
+    let legacy = "{\"check\": {\"argv\": [\"true\"]}}\n";
+    let puts = [(CHECK_FILE, CHECKS), (".swarmops/workspaces.json", legacy)];
+    let base = lab.commit(None, &puts, &[], true);
+    let head = lab.commit(Some(&base), &[], &[CHECK_FILE], false);
+    let resp = lab.plan(&head);
+    assert_eq!(resp.file.as_deref(), Some(".swarmops/workspaces.json"));
+    assert_eq!(words(&resp), ["default \"run\" \"definition_changed\""]);
+    assert_eq!(resp.removed, ["all", "docs", "rust"]);
+}
+
+/// A target whose check file does not read has no definition to compare with: every check of the
+/// candidate's file is a changed definition, and nothing is removed.
+#[test]
+fn a_target_whose_file_does_not_read_changes_every_definition() {
+    let lab = Lab::new();
+    let base = lab.commit(None, &[(CHECK_FILE, "version = 2\n")], &[], true);
+    let head = lab.commit(Some(&base), &[(CHECK_FILE, CHECKS)], &[], false);
+    let resp = lab.plan(&head);
+    assert_eq!(
+        words(&resp),
+        [
+            "all \"run\" \"definition_changed\"",
+            "docs \"run\" \"definition_changed\"",
+            "rust \"run\" \"definition_changed\"",
+        ]
+    );
+    assert!(resp.removed.is_empty(), "{resp:?}");
+}
+
+/// A check file both the change and the target changed merges into bytes no changeset holds: the
+/// plan reads the head's and widens every check (`definitions_merged`).
+#[test]
+fn a_check_file_merged_from_both_sides_widens() {
+    let lab = Lab::new();
+    let base = lab.commit(
+        None,
+        &[
+            (CHECK_FILE, &format!("{CHECKS}# one\n\n\n\n\n\n# two\n")),
+            ("docs/a.md", "a\n"),
+        ],
+        &[],
+        true,
+    );
+    let target = format!("{CHECKS}# target\n\n\n\n\n\n# two\n");
+    lab.commit(Some(&base), &[(CHECK_FILE, &target)], &[], true);
+    let theirs = format!("{CHECKS}# one\n\n\n\n\n\n# head\n");
+    let head = lab.commit(Some(&base), &[(CHECK_FILE, &theirs)], &[], false);
+    let resp = lab.plan(&head);
+    assert_eq!(resp.outcome, Some(ItemOutcome::Clean));
+    assert_eq!(resp.widened_by, Some(CheckPlanWidened::DefinitionsMerged));
+    assert!(
+        resp.checks
+            .iter()
+            .all(|check| check.state == CheckPlanState::Run),
+        "{resp:?}"
+    );
+}
+
+/// An edit of the check file in a workspace, which the target changed since the workspace's base,
+/// would merge: every check runs (`definitions_merged`). When the target did not change it, the
+/// edit is the file, compared with the target's.
+#[test]
+fn a_workspace_edit_of_a_check_file_the_target_changed_widens() {
+    let lab = Lab::new();
+    lab.base();
+    let dir = lab.workspace("w", &[]);
+    let ctx = lab.ctx();
+    let at = Locate::Name("w".to_owned());
+
+    // 1. The target did not change it: the edited file is read, and `docs` narrowed to what its
+    //    edit does not touch is a changed definition.
+    std::fs::write(dir.join(CHECK_FILE), narrowed()).unwrap();
+    let alone = plan_ws(&ctx, &at, None, &[]).unwrap();
+    assert_eq!(alone.widened_by, None, "{alone:?}");
+    assert_eq!(
+        word_of(&alone, "docs"),
+        "docs \"run\" \"definition_changed\""
+    );
+    assert_eq!(
+        word_of(&alone, "rust"),
+        "rust \"not_applicable\" \"no_input_changed\""
+    );
+
+    // 2. The target changes it too: the two would merge.
+    let head = lab
+        .ops
+        .resolve_rev(swarmops_api::ResolveRevReq::new("main"))
+        .unwrap()
+        .id;
+    let moved = format!("{CHECKS}[check.extra]\nargv = [\"true\"]\n");
+    lab.commit(Some(&head), &[(CHECK_FILE, &moved)], &[], true);
+    let merged = plan_ws(&ctx, &at, None, &[]).unwrap();
+    assert_eq!(
+        merged.widened_by,
+        Some(CheckPlanWidened::DefinitionsMerged),
+        "{merged:?}"
+    );
+    assert!(
+        merged
+            .checks
+            .iter()
+            .all(|check| check.state == CheckPlanState::Run),
+        "{merged:?}"
+    );
+}
+
+/// The directory form has no target to compare with: a changed path of the definitions makes
+/// every check a changed definition.
+#[test]
+fn the_directory_form_with_the_check_file_changed_runs_every_check() {
+    let lab = Lab::new();
+    let dir = lab.beside("tree");
+    std::fs::create_dir_all(dir.join(".swarmops")).unwrap();
+    std::fs::write(dir.join(CHECK_FILE), CHECKS).unwrap();
+    for path in [CHECK_FILE, ".swarmops/workspaces.json", ".swarmops"] {
+        let resp = plan_dir(&dir, &changed(&[path]), None, &[]).unwrap();
+        assert!(
+            resp.checks.iter().all(|check| (check.state, check.reason)
+                == (CheckPlanState::Run, CheckPlanReason::DefinitionChanged)),
+            "{path}: {resp:?}"
+        );
+    }
+    let other = plan_dir(&dir, &changed(&["README.md"]), None, &[]).unwrap();
+    assert!(
+        other
+            .checks
+            .iter()
+            .all(|check| check.reason != CheckPlanReason::DefinitionChanged)
+    );
+}
+
+proptest! {
+    /// Whatever the files and the paths: a check that is `not_applicable` has no changed path
+    /// among its inputs, and the same definition as the target's, with the stage among its
+    /// stages.
+    #[test]
+    fn a_not_applicable_check_has_no_changed_input_and_an_unchanged_definition(
+        old in arb_checks(),
+        new in arb_checks(),
+        paths in proptest::collection::vec(arb_path(), 0..4),
+        stage in proptest::option::of(proptest::sample::select(CheckStage::ALL.to_vec())),
+    ) {
+        let changed = Changed::known(paths.clone());
+        let decided = decide(Target::Checks(&old), &new, &changed, stage, &[]);
+        for out in decided.checks.iter().filter(|c| c.state == CheckPlanState::NotApplicable) {
+            let check = new.iter().find(|c| c.name == out.name).unwrap();
+            let before = old.iter().find(|c| c.name == out.name).expect("a defined check");
+            prop_assert_eq!(check.definition_digest(), before.definition_digest());
+            if let Some(stage) = stage {
+                prop_assert!(before.is_of(stage));
+            } else {
+                prop_assert_eq!(&check.stages, &before.stages);
+            }
+            let reads = inputs::parse(&check.inputs).unwrap();
+            prop_assert!(check.inputs.is_empty() && paths.is_empty()
+                || !check.inputs.is_empty() && !paths.iter().any(|p| reads.matches(p)));
+        }
+        for name in &decided.removed {
+            prop_assert!(!new.iter().any(|c| &c.name == name && stage.is_none_or(|s| c.is_of(s))));
+        }
+    }
+}
+
+/// A file of up to four checks from a small set of names, inputs, stages and commands.
+fn arb_checks() -> impl Strategy<Value = Vec<Check>> {
+    let one = (
+        proptest::sample::select(vec!["a", "b", "c", "d"]),
+        proptest::sample::select(vec!["true", "false"]),
+        proptest::collection::btree_set(
+            proptest::sample::select(vec!["docs/**", "src/*", "Cargo.toml", "**"]),
+            0..3,
+        ),
+        proptest::sample::subsequence(CheckStage::ALL.to_vec(), 1..3),
+    );
+    proptest::collection::vec(one, 0..4).prop_map(|list| {
+        let mut by_name = BTreeMap::new();
+        for (name, argv, inputs, stages) in list {
+            let mut text = format!("version = 1\n[check.{name}]\nargv = [\"{argv}\"]\n");
+            if !inputs.is_empty() {
+                let list: Vec<String> = inputs.iter().map(|p| format!("{p:?}")).collect();
+                writeln!(text, "inputs = [{}]", list.join(", ")).unwrap();
+            }
+            let stages: Vec<String> = stages.iter().map(|s| format!("{:?}", s.as_str())).collect();
+            writeln!(text, "stages = [{}]", stages.join(", ")).unwrap();
+            by_name.insert(name, checks(&text).remove(0));
+        }
+        by_name.into_values().collect()
+    })
+}
+
+/// A changed path of the small tree the inputs above read.
+fn arb_path() -> impl Strategy<Value = String> {
+    proptest::sample::select(vec![
+        "docs/a.md",
+        "docs",
+        "src/lib.rs",
+        "src/x/y.rs",
+        "Cargo.toml",
+        "README.md",
+    ])
+    .prop_map(str::to_owned)
 }
