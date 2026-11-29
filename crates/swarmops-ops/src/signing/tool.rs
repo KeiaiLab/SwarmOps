@@ -23,6 +23,7 @@ use std::ffi::{OsStr, OsString};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -52,6 +53,10 @@ const MAX_PUBLIC_HALF_BYTES: u64 = 16 * 1024;
 
 /// How often a run is looked at to see whether it has ended.
 const POLL: Duration = Duration::from_millis(5);
+
+/// How long what a run printed is waited for once its process group is gone: a helper that left
+/// the group and holds the pipe does not hold the run.
+const GRACE: Duration = Duration::from_secs(2);
 
 /// The namespace a commit's signature is made and checked in.
 const NAMESPACE: &str = "git";
@@ -287,26 +292,27 @@ impl Tool {
             })
         });
         let reader = child.stdout.take().map(|mut stdout| {
+            let (sender, receiver) = mpsc::channel();
             thread::spawn(move || {
                 let mut kept = Vec::new();
                 let most = u64::try_from(MAX_SIGNATURE_BYTES).unwrap_or(u64::MAX);
                 let _ = (&mut stdout).take(most + 1).read_to_end(&mut kept);
+                let _ = sender.send(kept);
                 let _ = io::copy(&mut stdout, &mut io::sink());
-                kept
-            })
+            });
+            receiver
         });
 
         // 2. Until it ends, or its bound does.
         let deadline = Instant::now() + wait;
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break Some(status),
-                Ok(None) if Instant::now() < deadline => thread::sleep(POLL),
-                Ok(None) => {
-                    kill(&mut child);
-                    let _ = child.wait();
-                    break None;
-                }
+        // It is looked at without being reaped, so that its pid, and its group's id, stay its
+        // own while the group is killed: the group goes when the run ends either way, with a
+        // helper that holds a pipe.
+        let ended = loop {
+            match exited(&mut child) {
+                Ok(true) => break Some(true),
+                Ok(false) if Instant::now() < deadline => thread::sleep(POLL),
+                Ok(false) => break Some(false),
                 Err(e) => {
                     kill(&mut child);
                     let _ = child.wait();
@@ -314,16 +320,17 @@ impl Tool {
                 }
             }
         };
+        kill(&mut child);
+        let waited = child.wait().ok();
+        let status = if ended == Some(true) { waited } else { None };
 
-        // 3. What it printed, once its end has closed the pipe.
-        let stdout = reader.map(thread::JoinHandle::join).and_then(Result::ok);
-        if let Some(writer) = writer {
-            let _ = writer.join();
-        }
-        Ok(Run {
-            status,
-            stdout: stdout.unwrap_or_default(),
-        })
+        // 3. What it printed, once the end of the group has closed the pipe; a helper that left
+        // the group and holds it is given a moment and then left, with its thread.
+        drop(writer);
+        let stdout = reader
+            .and_then(|receiver| receiver.recv_timeout(GRACE).ok())
+            .unwrap_or_default();
+        Ok(Run { status, stdout })
     }
 }
 
@@ -378,6 +385,21 @@ struct Run {
     status: Option<ExitStatus>,
     /// What it printed: at most [`MAX_SIGNATURE_BYTES`] and one byte more.
     stdout: Vec<u8>,
+}
+
+/// Whether `child` has exited, looked at without reaping it: its pid, and so its group's id,
+/// stays its own until the caller waits for it.
+#[cfg(unix)]
+fn exited(child: &mut Child) -> io::Result<bool> {
+    use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+    let how = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+    Ok(waitid(WaitId::Pid(Pid::from_child(child)), how)?.is_some())
+}
+
+/// Whether `child` has exited.
+#[cfg(not(unix))]
+fn exited(child: &mut Child) -> io::Result<bool> {
+    Ok(child.try_wait()?.is_some())
 }
 
 /// Starts the command in a process group of its own, so that a kill takes what it started.
@@ -684,6 +706,44 @@ mod tests {
             error.hint.as_deref().unwrap().contains("-Y sign"),
             "{error:?}"
         );
+    }
+
+    /// A tool that exits 0 and leaves a helper holding its pipes is answered when it exits: the
+    /// run does not wait for the helper. The bound here is far above what a run takes, so a hang
+    /// is a failure, not a slow pass.
+    #[test]
+    fn a_helper_left_holding_the_pipes_does_not_hold_the_run() {
+        let signer = FakeSigner::new();
+        let key = signer.key("a");
+        let tool = Tool::find(&env_of(&signer)).unwrap();
+        let (sign_tx, sign_rx) = std::sync::mpsc::channel();
+        let (verify_tx, verify_rx) = std::sync::mpsc::channel();
+        let big = vec![b'p'; 1 << 20];
+
+        // 1. A sign whose helper holds stdout, and a payload larger than a pipe.
+        signer.leak();
+        let (tool, sign_key) = (std::sync::Arc::new(tool), key.clone());
+        let signing = std::sync::Arc::clone(&tool);
+        let payload = big.clone();
+        std::thread::spawn(move || {
+            let _ = sign_tx.send(signing.sign(&sign_key, &payload));
+        });
+        let armor = sign_rx
+            .recv_timeout(Duration::from_secs(60))
+            .expect("the sign returned")
+            .expect("the sign ended 0");
+        assert!(Armor::read(&armor).is_some(), "{armor:?}");
+
+        // 2. The same for a verify.
+        signer.leak();
+        let checking = std::sync::Arc::clone(&tool);
+        std::thread::spawn(move || {
+            let _ = verify_tx.send(checking.verify(&armor, &big));
+        });
+        let good = verify_rx
+            .recv_timeout(Duration::from_secs(60))
+            .expect("the verify returned");
+        assert!(good.is_ok(), "{good:?}");
     }
 
     #[test]

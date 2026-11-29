@@ -68,6 +68,7 @@ for queued in "$dir"/queue/*; do
     *.fail) read -r code < "$queued"; exit "$code" ;;
     *.print) cat "$queued"; exit 0 ;;
     *.hang) exec sleep 3600 ;;
+    *.leak) sleep 600 & ;;
     *.hold) while [ ! -e "$dir/release" ]; do sleep 0.05; done ;;
   esac
   break
@@ -179,6 +180,12 @@ impl FakeSigner {
     /// Queues a run that does not end: it sleeps until it is killed.
     pub fn hang(&self) -> &FakeSigner {
         self.queue("hang", b"")
+    }
+
+    /// Queues a run that leaves a helper behind: it starts a `sleep` that holds the run's stdout
+    /// and stdin, then answers as it would and exits 0 while the helper lives on.
+    pub fn leak(&self) -> &FakeSigner {
+        self.queue("leak", b"")
     }
 
     /// Queues a run that waits, once it has recorded itself, until [`FakeSigner::release`], and
