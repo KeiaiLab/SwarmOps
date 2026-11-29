@@ -719,7 +719,8 @@ for the maintainers ([Risks and open questions](#risks-and-open-questions-3)).
 
 ### What people and agents type
 
-Planned and provisional: none of these commands exists, and each milestone's plan fixes its names.
+`check plan` and `check run` exist. The others are planned and provisional: `check status`, `check wait` and
+`runner run` do not exist yet, and each milestone's plan fixes its names.
 
 ```sh
 so check plan my-change                        # which checks this change needs, and why
