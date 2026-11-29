@@ -29,7 +29,10 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
   `--no-push`) signs each changeset it makes as the syncing identity, under `git/lock`. A git
   `sync` onto a marked `main` whose remote did not move makes the first unpublished changeset
   that is not `good`, and every one above it, again on the one before it, signed; the old ones
-  stay unreferenced. `revert`, `land-group` and a sync's relocation are no longer
+  stay unreferenced. A merge changeset that such a sync would make again (to sign it, or
+  because the remote moved) refuses the sync with `E_POLICY_DENIED` `merge_not_signable`
+  (`details.ref`, `details.changeset`), nothing recorded or pushed; without a signing rule a
+  sync refuses a merge as before. `revert`, `land-group` and a sync's relocation are no longer
   `signing_required`; `commit --advance` and `git import` onto a marked target still are.
 - `show --signed` and `log --signed` (M42-5), and the request field `signed` of `ShowReq` and
   `LogReq` (MCP's `show` and `log` take it): the answer then carries `signed` (`SignatureReport`:

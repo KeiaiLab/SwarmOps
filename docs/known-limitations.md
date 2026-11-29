@@ -258,17 +258,19 @@ left).
 
 - **A published unsigned changeset on a signed target stays unsigned.** A signature exists only
   in a changeset made with it, and `main` moves only forward, so a changeset put on a target
-  before `signing.toml` marked it, while its `intake` was off, or by an older build that knows
-  no signing file, cannot be signed afterwards. From the build that signs lands on, no writer
-  puts one there unasked: the others onto a marked target are `signing_required`. While it is
-  unpublished to this remote, the git `sync` makes it again, signed by the syncing identity,
-  with every changeset above it (the old ones stay unreferenced; one already pushed to another
-  remote or exported is made again under a new commit id). A merge changeset among those is not
-  made again: the sync is refused (`E_POLICY_DENIED` `unsigned_merge`) and pushes nothing, and
-  the merge's changes are landed again with `land`, or the operator sets `since` above it. Once it is published, or in a store with
-  no upstream, it stays, and `log --signed` shows it `none`; another store accepts such a
-  history by naming its newest unsigned commit as the target's `since`. *Unscheduled: no
-  changeset is given a signature after it is made. Found: M42-3.*
+  before `signing.toml` marked it, while its `intake` was off, or by an older build that knows no
+  signing file, cannot be signed afterwards. From the build that signs lands on, no writer puts
+  one there unasked: the others onto a marked target are `signing_required`. While it is
+  unpublished to this remote, the git `sync` makes it again, signed by the syncing identity, with
+  every changeset above it (the old ones stay unreferenced; one already pushed to another remote
+  or exported is made again under a new commit id). A merge changeset that a sync onto a marked
+  `main` would make again (to sign it, or because the remote moved) is not: the sync is refused
+  (`E_POLICY_DENIED` `merge_not_signable`) and records and pushes nothing; the merge's changes
+  are landed again with `land`, or, where the remote did not move, the operator sets `since`
+  above it. Once it is published, or in a store with no upstream, it stays, and `log --signed`
+  shows it `none`; another store accepts such a history by naming its newest unsigned commit as
+  the target's `since`. *Unscheduled: no changeset is given a signature after it is made. Found:
+  M42-3.*
 - **Signing a land without a memo key reads the history below it.** The commit a land signs
   names its parent's git commit id, which is derived from the store's objects; without the
   store's memo key (a host with no state directory) that walk reads the whole history once per
