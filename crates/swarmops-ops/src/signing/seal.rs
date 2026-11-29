@@ -69,10 +69,12 @@ pub(super) fn seal(gate: &Gate<'_>, unsigned: &Changeset) -> Result<Seal, OpErro
         Plan::Openpgp { .. } => Tool::find_gpg(env)?,
     };
 
-    // 3. The payload, from one sealer for the request.
-    let mut slot = gate.sealer.borrow_mut();
-    let sealer = slot.get_or_insert_with(|| Sealer::new(&ops.repo, ops.signing_memo_key()));
-    let payload = sealer.payload(unsigned).map_err(error::op)?;
+    // 3. The payload, from one sealer for the request, which is not held while the tool runs.
+    let payload = {
+        let mut slot = gate.sealer.borrow_mut();
+        let sealer = slot.get_or_insert_with(|| Sealer::new(&ops.repo, ops.signing_memo_key()));
+        sealer.payload(unsigned).map_err(error::op)?
+    };
 
     // 4. The signature: what the tool printed, which is the lander's or a failure.
     let armor = match &plan {
@@ -96,7 +98,10 @@ pub(super) fn seal(gate: &Gate<'_>, unsigned: &Changeset) -> Result<Seal, OpErro
     };
 
     // 5. The seal, kept.
+    let mut slot = gate.sealer.borrow_mut();
+    let sealer = slot.get_or_insert_with(|| Sealer::new(&ops.repo, ops.signing_memo_key()));
     let (seal, oid) = sealer.seal(unsigned, &payload, &armor).map_err(error::op)?;
+    drop(slot);
     let internal = |e: CodecError| OpError::new(ErrorCode::Internal, e.to_string());
     let made = seal.clone().apply(unsigned).map_err(internal)?;
     let id = ChangesetId::new(made.encode_hashed().map_err(internal)?.0.id());
