@@ -303,9 +303,15 @@ fn a_tool_that_fails_moves_nothing() {
     for (what, queue) in answers {
         queue(&s.signer);
         let journal = s.store.journal_len();
+        let changesets = changeset_objects(s.store.path());
         let refused = s.run(&["land", &head]);
         let envelope = refused.err("E_POLICY_DENIED");
         assert_eq!(reason(&envelope), "signing_failed", "{what}: {refused}");
+        assert_eq!(
+            changeset_objects(s.store.path()),
+            changesets,
+            "{what}: no L object, and no unsigned one"
+        );
         assert_eq!(s.store.journal_len(), journal, "{what}: no frame");
         assert_eq!(s.main(), main, "{what}");
     }
@@ -423,4 +429,57 @@ fn op_undo_moves_a_marked_release_back_without_a_tool() {
     let shown = s.store.show("release/1");
     assert_eq!(shown["id"], base.as_str());
     assert!(s.signer.calls().is_empty(), "no tool ran");
+}
+
+/// How many changeset objects the store at `path` holds: every object file read for its kind.
+fn changeset_objects(path: &str) -> usize {
+    let repo = LocalRepo::open(Utf8Path::new(path)).expect("open the store");
+    let mut count = 0;
+    for fanout in std::fs::read_dir(Path::new(path).join("objects")).expect("objects/") {
+        let fanout = fanout.expect("an entry");
+        let prefix = fanout.file_name().into_string().expect("a UTF-8 name");
+        if prefix == "tmp" {
+            continue;
+        }
+        for file in std::fs::read_dir(fanout.path()).expect("a fan-out dir") {
+            let rest = file.expect("an entry").file_name().into_string().expect("UTF-8");
+            let id = ObjectId::from_hex(&format!("{prefix}{rest}")).expect("an object id");
+            let (kind, _) = repo.object(id).unwrap().expect("the object");
+            count += usize::from(kind == swarmops_core::ObjectKind::Changeset);
+        }
+    }
+    count
+}
+
+/// A land whose external id entry cannot be written after its frame warns and stays landed; the
+/// next git export records the entry, so the commit maps to the signed changeset.
+#[test]
+fn the_entry_lost_after_the_frame_is_recorded_by_the_export() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let s = Signed::new("lander");
+    s.mark("lander", "\"main\"");
+    let head = s.change("b.txt");
+
+    // 1. The index's directory read-only while the land runs: its entry is lost.
+    let index = Path::new(s.store.path()).join("meta/external_ids");
+    std::fs::create_dir_all(&index).unwrap();
+    let mode = |m| std::fs::set_permissions(&index, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(0o500);
+    let landed = s.run(&["land", &head]);
+    mode(0o755);
+    let landed = landed.ok();
+    let warnings = landed["warnings"].to_string();
+    assert!(warnings.contains("external id entry"), "{landed}");
+    let id = landed["landed"].as_str().unwrap();
+    let oid = meta(&s.changeset(id), "git.oid").unwrap();
+    let repo = LocalRepo::open(Utf8Path::new(s.store.path())).unwrap();
+    let key = swarmops_git::GitOid::from_hex(oid.as_bytes()).unwrap();
+    assert_eq!(repo.external_id("git", &key.0).unwrap(), None, "the entry was lost");
+
+    // 2. The export records it: the commit maps to the signed changeset.
+    let git = swarmops_testkit::git::empty_repository();
+    s.store.read(&["git", "export", git.dir.to_str().unwrap()]).ok();
+    let entry = repo.external_id("git", &key.0).unwrap().expect("the entry");
+    assert_eq!(entry.changeset, changeset_id(id));
 }
