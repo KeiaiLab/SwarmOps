@@ -1,0 +1,1 @@
+A remote can name its forge (github, forgejo or gitea) and the base of its API, and a bridge command refuses a remote that names none.
