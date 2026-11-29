@@ -167,6 +167,10 @@ const NOT_A_TOOL: &[(&str, &str)] = &[
         "An agent must not point the store at a URL of its choosing",
     ),
     (
+        "remote set",
+        "An agent must not point the store's forge at an address of its choosing",
+    ),
+    (
         "remote remove",
         "A remote is an operator's to add and to remove",
     ),

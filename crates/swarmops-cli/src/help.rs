@@ -134,7 +134,10 @@ pub(crate) const GROUPS: [Group; 8] = [
         title: "Git and remotes",
         commands: &[
             entry("git", "Bring history in from git, or send it back"),
-            entry("remote", "Add, remove or list the store's git remotes"),
+            entry(
+                "remote",
+                "Add, change, remove or list the store's git remotes",
+            ),
             entry("fetch", "Fetch a git remote into the store"),
             entry(
                 "push",
@@ -369,6 +372,7 @@ pub(crate) const FAMILIES: [Family; 9] = [
         name: "remote",
         commands: &[
             entry("add", "Record a git remote in the store"),
+            entry("set", "Name, change or clear the forge a remote lives on"),
             entry("remove", "Forget a git remote, and the mirror's refs of it"),
             entry("list", "List the store's git remotes"),
         ],

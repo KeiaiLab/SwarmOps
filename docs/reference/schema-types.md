@@ -2,7 +2,7 @@
 
 # Schema types
 
-The 246 request, response and value types of the API, as `swarmops schema` prints their JSON Schemas (2020-12); `swarmops schema <TYPE>` prints one. The command line, the MCP tools and the store exchange exactly this JSON.
+The 248 request, response and value types of the API, as `swarmops schema` prints their JSON Schemas (2020-12); `swarmops schema <TYPE>` prints one. The command line, the MCP tools and the store exchange exactly this JSON.
 
 ## Index
 
@@ -84,6 +84,7 @@ The 246 request, response and value types of the API, as `swarmops schema` print
 | [`FileContent`](#filecontent) | object | `read_file` (CLI `cat`): a file's content, or the part of it the request names. |
 | [`FileDiff`](#filediff) | object | One file that differs: a file, an executable or a symlink whose content or kind changed, or that is on one side only. |
 | [`FileKind`](#filekind) | enumeration | What a file is; never a directory. |
+| [`ForgeKind`](#forgekind) | enumeration | The forge a remote lives on (M41): the kind of server whose API a bridge command talks to. |
 | [`GcCount`](#gccount) | object | `gc`: how many leftovers of one kind. |
 | [`GcReq`](#gcreq) | object | `gc`: remove the store's leftovers (temp files past a day, a crashed create's staging, derived values of older versions, what an upgrade left of the format before). |
 | [`GcResp`](#gcresp) | object | `gc`: what it removed, or would remove for a dry run. |
@@ -179,6 +180,7 @@ The 246 request, response and value types of the API, as `swarmops schema` print
 | [`RemoteListReq`](#remotelistreq) | object | `remote list`: the remotes the store records. |
 | [`RemoteRemoveReq`](#remoteremovereq) | object | `remote remove`: forget a remote, and the mirror's refs of it. |
 | [`RemoteRemoveResp`](#remoteremoveresp) | object | `remote remove`: the remote forgotten. |
+| [`RemoteSetReq`](#remotesetreq) | object | `remote set`: change the forge a recorded remote names, or clear it. |
 | [`RemovalReason`](#removalreason) | enumeration | Why an entry was taken out of the queue without landing. |
 | [`RepairAction`](#repairaction) | object | `repair`: one thing it did, or would do. |
 | [`RepairReq`](#repairreq) | object | `repair`: rebuild what the journal can rebuild (`journal.off`, the index, the ref files), quarantine damaged objects and drop damaged cache entries. |
@@ -1419,6 +1421,18 @@ Kind: enumeration. `swarmops schema FileKind` prints its JSON Schema.
 | `"exec"` | An executable file. |
 | `"symlink"` | A symlink. |
 
+## ForgeKind
+
+The forge a remote lives on (M41): the kind of server whose API a bridge command talks to. A remote that names none is a plain git remote.
+
+Kind: enumeration. `swarmops schema ForgeKind` prints its JSON Schema.
+
+| Value | Description |
+| --- | --- |
+| `"github"` | GitHub. |
+| `"forgejo"` | Forgejo. |
+| `"gitea"` | Gitea. |
+
 ## GcCount
 
 `gc`: how many leftovers of one kind.
@@ -2595,7 +2609,9 @@ Kind: object. `swarmops schema RemoteAddReq` prints its JSON Schema.
 
 | Property | Type | Required | Description |
 | --- | --- | --- | --- |
+| `api` | `string` or `null` | no | The base address of the forge's API, such as `https://forge.example/api`: `https://`, or `http://` to a loopback address, with no user part, no `?` and no `#`, at most 255 bytes. It comes with `forge`, and nothing is derived from the remote's URL. |
 | `branch` | `string` or `null` | no | The remote branch `main` follows; by default the remote's default branch, which asks the remote (a network call). |
+| `forge` | [`ForgeKind`](#forgekind) or `null` | no | The forge the remote lives on; it comes with `api`. Absent for a plain git remote. A `so://` remote takes none. |
 | `lossy` | array of [`LossyClass`](#lossyclass) | no | The classes of content the import of this remote's commits may drop or normalize. Default: `[]`. |
 | `name` | `string` | yes | The remote's name: lowercase letters, digits, `.`, `_` and `-`, 1 to 63 of them, starting with a letter or a digit, not ending in `.`, and not `status`. |
 | `token_env` | `string` or `null` | no | The environment variable that holds a token for the remote, by its name. |
@@ -2620,7 +2636,9 @@ Kind: object. `swarmops schema RemoteInfo` prints its JSON Schema.
 
 | Property | Type | Required | Description |
 | --- | --- | --- | --- |
+| `api` | `string` or `null` | no | The base address of the forge's API, as recorded; omitted when the remote names no forge. |
 | `branch` | `string` | yes | The remote branch `main` follows. |
+| `forge` | `string` or `null` | no | The forge the remote names, as written in `remotes.toml`: `github`, `forgejo` or `gitea`, or a word a later build wrote; omitted for a plain git remote. |
 | `lossy` | array of [`LossyClass`](#lossyclass) | yes | The classes of content the import of this remote's commits may drop or normalize. |
 | `name` | `string` | yes | The remote's name. |
 | `token_env` | `string` or `null` | no | The environment variable that holds a token for the remote, by its name; omitted when the remote names none. |
@@ -2665,6 +2683,19 @@ Kind: object. `swarmops schema RemoteRemoveResp` prints its JSON Schema.
 | --- | --- | --- | --- |
 | `name` | `string` | yes | The remote's name. |
 | `removed_refs` | `integer` (uint64) | yes | How many of the mirror's refs of the remote were removed. |
+
+## RemoteSetReq
+
+`remote set`: change the forge a recorded remote names, or clear it. It changes nothing else of the remote: its URL and its branch stay, and are changed by `remote remove` and `remote add`. It needs no identity.
+
+Kind: object. `swarmops schema RemoteSetReq` prints its JSON Schema.
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `api` | `string` or `null` | no | The base address of the forge's API, as `RemoteAddReq`'s `api`. |
+| `forge` | [`ForgeKind`](#forgekind) or `null` | no | The forge to record; it comes with `api`, and not with `no_forge`. |
+| `name` | `string` | yes | The remote's name. |
+| `no_forge` | `boolean` | no | Forget the forge and its API address: the remote is a plain git remote again. Default: `false`. |
 
 ## RemovalReason
 

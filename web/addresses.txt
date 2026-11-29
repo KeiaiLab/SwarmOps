@@ -85,6 +85,7 @@
 /docs/reference/commands/remote-add
 /docs/reference/commands/remote-list
 /docs/reference/commands/remote-remove
+/docs/reference/commands/remote-set
 /docs/reference/commands/repair
 /docs/reference/commands/resolve
 /docs/reference/commands/revert

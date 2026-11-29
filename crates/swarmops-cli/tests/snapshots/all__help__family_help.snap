@@ -210,12 +210,13 @@ Options:
   -h, --help             Print help
 
 $ so remote --help
-Add, remove or list the store's git remotes
+Add, change, remove or list the store's git remotes
 
 Usage: so remote [OPTIONS] <COMMAND>
 
 Commands:
   add     Record a git remote in the store
+  set     Name, change or clear the forge a remote lives on
   remove  Forget a git remote, and the mirror's refs of it
   list    List the store's git remotes
 

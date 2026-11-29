@@ -1381,8 +1381,27 @@ when it fails.
 ### `E_REMOTE_NOT_FOUND`
 
 Exit 6, not retryable. The store records no remote of that name (`details.remote`), named to
-`fetch`, `push`, `sync`, `sync status` or `remote remove`. `swarmops remote list` names the
-remotes, and `swarmops remote add` records one.
+`fetch`, `push`, `sync`, `sync status`, `remote set` or `remote remove`. `swarmops remote list`
+names the remotes, and `swarmops remote add` records one.
+
+### A remote's forge that is refused
+
+A remote may name the forge it lives on, with `remote add --forge KIND --api ADDRESS` or
+`remote set`. These are `E_INVALID_ARG` (exit 2, not retryable); `details.reason` says which, and
+a command that uses the forge names the remote in `details.remote`.
+
+| `details.reason` | Means | What to do |
+| --- | --- | --- |
+| `forge_pair` | A forge without its API address, or the reverse, or either beside `no_forge`. `details.key` names the key that is missing. | Name both, `--forge <github\|forgejo\|gitea> --api <address>`, or neither. |
+| `forge_api` | The API address breaks a rule: `https://` (or `http://` to a loopback address), no user part, `?` or `#`, visible ASCII, no empty, `.` or `..` path segment, at most 255 bytes. | Give the address the forge serves its API under; the message says which rule. |
+| `forge_native` | A forge on a `so://` remote, which is native sync's. | Name the forge on a git remote. |
+| `nothing_to_set` | `remote set` named no change. | Give `--forge` and `--api`, or `--no-forge`. |
+| `forge_unset` | A command that talks to a forge met a remote that names none: a plain git remote. | Run the hint's line: `swarmops remote set <name> --forge <kind> --api <address>`. |
+| `forge_unknown` | The remote names a kind this build does not know (`details.forge`), as a later build may write. | Name a kind this build knows, or use that build. |
+| `forge_unsupported` | A command has no implementation for the remote's kind (`details.forge`, `details.op`). | Use a remote of another kind. |
+
+A file of remotes with only one of the two keys, or a value the rules refuse, still reads: `fetch`,
+`push`, `sync` and `remote list` go on, and only a command that uses the forge refuses the remote.
 
 ## Workspaces
 

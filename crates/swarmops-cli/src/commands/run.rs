@@ -38,7 +38,7 @@ use swarmops_api::{
 };
 use swarmops_api::{
     CloneReq, CloneResp, FetchReq, Identity, PushReq, RemoteAddReq, RemoteListReq, RemoteRemoveReq,
-    SyncMode, SyncReq, SyncStatusReq,
+    RemoteSetReq, SyncMode, SyncReq, SyncStatusReq,
 };
 use swarmops_api::{GcReq, RepairReq, UpgradeReq};
 use swarmops_api::{LandCheckReq, LandGroupReq, LandItemIn};
@@ -50,8 +50,8 @@ use swarmops_ws::workspace::Locate;
 use super::prepare::{self, After};
 use super::{auth, check, queue, serve, update, ws};
 use crate::cli::{
-    self, BlobCommand, Command, DiffArgs, DiffFormatArg, GitCommand, Global, OpCommand, RefCommand,
-    RemoteCommand, SyncCommand,
+    self, BlobCommand, Command, DiffArgs, DiffFormatArg, ForgeArg, GitCommand, Global, OpCommand,
+    RefCommand, RemoteCommand, SyncCommand,
 };
 use crate::context::{self, Env};
 use crate::mcp;
@@ -1287,6 +1287,8 @@ fn run_remote(ctx: &Ctx<'_>, op: &'static str, command: RemoteCommand) -> Printe
             name,
             url,
             branch,
+            forge,
+            api,
             token_env,
             lossy,
         } => ctx.on_local(
@@ -1294,11 +1296,29 @@ fn run_remote(ctx: &Ctx<'_>, op: &'static str, command: RemoteCommand) -> Printe
             || {
                 let mut req = RemoteAddReq::new(name, url);
                 req.branch = branch;
+                req.forge = forge.map(ForgeArg::kind);
+                req.api = api;
                 req.token_env = token_env;
                 req.lossy = cli::lossy_classes(&lossy, None);
                 Ok(req)
             },
             |ops, req| ops.remote_add(req),
+        ),
+        RemoteCommand::Set {
+            name,
+            forge,
+            api,
+            no_forge,
+        } => ctx.on_local(
+            op,
+            || {
+                let mut req = RemoteSetReq::new(name);
+                req.forge = forge.map(ForgeArg::kind);
+                req.api = api;
+                req.no_forge = no_forge;
+                Ok(req)
+            },
+            |ops, req| ops.remote_set(req),
         ),
         RemoteCommand::Remove { name } => ctx.on_local(
             op,

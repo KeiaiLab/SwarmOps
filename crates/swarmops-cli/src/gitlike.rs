@@ -248,13 +248,14 @@ pub(crate) const ROWS: &[Row] = &[
     row!("remote", One, [Same, Alias],
         lines: [
             ["remote", "add", "NAME", "URL"],
+            ["remote", "set", "NAME"],
             ["remote", "remove", "NAME"],
             ["remote", "list"],
             ["remote"]
         ],
         hint: None, op: Some("remote_list"), example: ["remote", "-v"],
         note: "`so remote`, `so remote -v` list; `so remote rm` removes. No `rename`, \
-               `set-url`.",
+               `set-url`: `so remote set` changes the forge, never the URL.",
         later: None),
     row!("tag", One, [Alias, Different],
         lines: [

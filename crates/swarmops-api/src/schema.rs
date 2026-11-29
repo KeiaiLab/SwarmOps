@@ -245,7 +245,9 @@ fn remote_schemas() -> serde_json::Value {
     schemas![
         CloneReq,
         CloneResp,
+        ForgeKind,
         RemoteAddReq,
+        RemoteSetReq,
         RemoteInfo,
         RemoteRemoveReq,
         RemoteRemoveResp,

@@ -66,6 +66,7 @@ Any command that opens a store may also fail with a store error, such as [`E_NOT
 
 - [`swarmops clone`](clone.md)
 - [`swarmops remote add`](remote-add.md)
+- [`swarmops remote set`](remote-set.md)
 - [`swarmops remote remove`](remote-remove.md)
 - [`swarmops fetch`](fetch.md)
 - [`swarmops push`](push.md)

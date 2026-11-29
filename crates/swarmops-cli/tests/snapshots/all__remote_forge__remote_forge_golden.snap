@@ -1,0 +1,232 @@
+---
+source: crates/swarmops-cli/tests/remote_forge.rs
+expression: golden
+---
+[
+  {
+    "exit": 0,
+    "outcome": {
+      "result": {
+        "api": "https://forge.example/api",
+        "branch": "main",
+        "forge": "forgejo",
+        "lossy": [],
+        "name": "origin",
+        "url": "https://forge.example/acme/acme.git"
+      }
+    },
+    "step": "add, a forge named"
+  },
+  {
+    "exit": 0,
+    "outcome": {
+      "result": {
+        "remotes": [
+          {
+            "api": "https://forge.example/api",
+            "branch": "main",
+            "forge": "forgejo",
+            "lossy": [],
+            "name": "origin",
+            "url": "https://forge.example/acme/acme.git"
+          }
+        ]
+      }
+    },
+    "step": "list"
+  },
+  {
+    "exit": 0,
+    "outcome": {
+      "result": {
+        "api": "http://127.0.0.1:3000/api/v1",
+        "branch": "main",
+        "forge": "gitea",
+        "lossy": [],
+        "name": "origin",
+        "url": "https://forge.example/acme/acme.git"
+      }
+    },
+    "step": "set, another kind"
+  },
+  {
+    "exit": 0,
+    "outcome": {
+      "result": {
+        "branch": "main",
+        "lossy": [],
+        "name": "origin",
+        "url": "https://forge.example/acme/acme.git"
+      }
+    },
+    "step": "set, cleared"
+  },
+  {
+    "exit": 0,
+    "outcome": {
+      "result": {
+        "remotes": [
+          {
+            "branch": "main",
+            "lossy": [],
+            "name": "origin",
+            "url": "https://forge.example/acme/acme.git"
+          }
+        ]
+      }
+    },
+    "step": "list, a plain remote"
+  },
+  {
+    "exit": 2,
+    "outcome": {
+      "error": {
+        "code": "E_INVALID_ARG",
+        "details": {
+          "reason": "nothing_to_set",
+          "remote": "origin"
+        },
+        "exit": 2,
+        "hint": "swarmops remote set origin --forge <github|forgejo|gitea> --api <address>, or --no-forge",
+        "message": "remote set names no change: give --forge and --api, or --no-forge",
+        "retryable": false
+      }
+    },
+    "step": "set, nothing named"
+  },
+  {
+    "exit": 2,
+    "outcome": {
+      "error": {
+        "code": "E_INVALID_ARG",
+        "details": {
+          "key": "api",
+          "reason": "forge_api"
+        },
+        "exit": 2,
+        "hint": "give the address of the forge's API, such as https://forge.example/api",
+        "message": "the API base is plain http: use https://, or http:// to a loopback address",
+        "retryable": false
+      }
+    },
+    "step": "set, a base that is plain http"
+  },
+  {
+    "exit": 2,
+    "outcome": {
+      "error": {
+        "code": "E_INVALID_ARG",
+        "details": {
+          "key": "api",
+          "reason": "forge_api"
+        },
+        "exit": 2,
+        "hint": "give the address of the forge's API, such as https://forge.example/api",
+        "message": "the API base holds a . or .. path segment",
+        "retryable": false
+      }
+    },
+    "step": "set, a base with a dot segment"
+  },
+  {
+    "exit": 6,
+    "outcome": {
+      "error": {
+        "code": "E_REMOTE_NOT_FOUND",
+        "details": {
+          "remote": "upstream"
+        },
+        "exit": 6,
+        "hint": "swarmops remote list names the remotes; swarmops remote add records one",
+        "message": "the store records no remote \"upstream\"",
+        "retryable": false
+      }
+    },
+    "step": "set, a remote that is not recorded"
+  },
+  {
+    "exit": 2,
+    "outcome": {
+      "error": {
+        "code": "E_INVALID_ARG",
+        "details": {
+          "key": "api",
+          "reason": "forge_api"
+        },
+        "exit": 2,
+        "hint": "give the address of the forge's API, such as https://forge.example/api",
+        "message": "the API base takes no ? and no #",
+        "retryable": false
+      }
+    },
+    "step": "add, a base with a query"
+  },
+  {
+    "exit": 2,
+    "outcome": {
+      "error": {
+        "code": "E_INVALID_ARG",
+        "details": {
+          "key": "forge",
+          "reason": "forge_native"
+        },
+        "exit": 2,
+        "hint": "name the forge of a git remote: https, ssh or the scp form",
+        "message": "a so:// remote is native sync's and takes no forge",
+        "retryable": false
+      }
+    },
+    "step": "add, a native remote with a forge"
+  },
+  {
+    "exit": 0,
+    "outcome": {
+      "result": {
+        "branch": "main",
+        "lossy": [],
+        "name": "hub",
+        "url": "so://ada@hub.example/acme"
+      }
+    },
+    "step": "add, a native remote"
+  },
+  {
+    "exit": 2,
+    "outcome": {
+      "error": {
+        "code": "E_INVALID_ARG",
+        "details": {
+          "key": "forge",
+          "reason": "forge_native"
+        },
+        "exit": 2,
+        "hint": "name the forge of a git remote: https, ssh or the scp form",
+        "message": "a so:// remote is native sync's and takes no forge",
+        "retryable": false
+      }
+    },
+    "step": "set, a native remote"
+  },
+  {
+    "exit": 0,
+    "outcome": {
+      "result": {
+        "remotes": [
+          {
+            "branch": "main",
+            "lossy": [],
+            "name": "origin",
+            "url": "https://forge.example/acme/acme.git"
+          },
+          {
+            "branch": "main",
+            "lossy": [],
+            "name": "hub",
+            "url": "so://ada@hub.example/acme"
+          }
+        ]
+      }
+    },
+    "step": "list, both remotes"
+  }
+]

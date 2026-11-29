@@ -16,8 +16,8 @@ use swarmops_api::{
 use swarmops_api::{
     DEFAULT_ANCESTRY_LIMIT, DEFAULT_DIFF_CONTEXT, DEFAULT_DIFF_LIMIT, DEFAULT_DIFF_MAX_BYTES,
     DEFAULT_LOG_LIMIT, DEFAULT_MAX_BYTES, DEFAULT_MAX_CHANGES, DEFAULT_MAX_CHANGESETS,
-    DEFAULT_OP_LOG_LIMIT, DEFAULT_PATH_HISTORY_LIMIT, DEFAULT_READ_TREE_LIMIT, LineRange,
-    LossyClass,
+    DEFAULT_OP_LOG_LIMIT, DEFAULT_PATH_HISTORY_LIMIT, DEFAULT_READ_TREE_LIMIT, ForgeKind,
+    LineRange, LossyClass,
 };
 use swarmops_api::{DEFAULT_BLOB_GET_MAX_BYTES, DEFAULT_CHECK_TIMEOUT_S, DEFAULT_WS_STATUS_LIMIT};
 use swarmops_api::{DEFAULT_MAX_ATTEMPTS, DEFAULT_MAX_CONFLICT_BYTES};
@@ -832,7 +832,7 @@ pub enum Command {
         #[arg(long, value_name = "CLASS")]
         lossy: Vec<LossyArg>,
     },
-    /// Add, remove or list the store's git remotes.
+    /// Add, change, remove or list the store's git remotes.
     #[command(subcommand)]
     Remote(RemoteCommand),
     /// Fetch a git remote into the store's mirror, and its followed branch into the store.
@@ -1904,8 +1904,10 @@ pub enum RemoteCommand {
     /// warning. The store holds no credential: --token-env records a variable's name, and an
     /// https remote without one goes with the login kept for its host, if any (auth login). A URL
     /// holding a password is refused, and so is an http or https URL with a user part, whatever
-    /// the user is: a token there cannot be told from a name. An ssh URL keeps its user. It
-    /// needs no identity.
+    /// the user is: a token there cannot be told from a name. An ssh URL keeps its user.
+    /// --forge (github, forgejo or gitea) and --api, which come together, record the forge the
+    /// remote lives on and the base address of its API: nothing is derived from the URL, and no
+    /// request is made. A remote that names none is a plain git remote. It needs no identity.
     Add {
         /// The remote's name.
         name: String,
@@ -1914,12 +1916,51 @@ pub enum RemoteCommand {
         /// The remote branch main follows (default: the remote's default branch).
         #[arg(long)]
         branch: Option<String>,
+        /// The forge the remote lives on: github, forgejo or gitea. Comes with --api.
+        #[arg(long, value_name = "KIND", requires = "api")]
+        forge: Option<ForgeArg>,
+        /// The base address of the forge's API: https, or http to a loopback address, with no
+        /// user part, query or fragment. Comes with --forge.
+        #[arg(long, value_name = "ADDRESS", requires = "forge")]
+        api: Option<String>,
         /// The environment variable that holds a token for the remote, by its name.
         #[arg(long, value_name = "VAR")]
         token_env: Option<String>,
         /// A class of content the import of the remote's commits may drop or normalize.
         #[arg(long, value_name = "CLASS")]
         lossy: Vec<LossyArg>,
+    },
+    /// Name, change or clear the forge a remote lives on.
+    ///
+    /// --forge (github, forgejo or gitea) and --api, which come together, record the forge and
+    /// the base address of its API: https, or http to a loopback address, with no user part,
+    /// query or fragment, and at most 255 bytes. --no-forge forgets both, and the remote is a
+    /// plain git remote again. Nothing else of the remote changes: its URL and its branch are
+    /// changed by remote remove and remote add, which also drop the mirror's refs of it. A
+    /// so:// remote takes no forge. No request is made. It needs no identity.
+    Set {
+        /// The remote's name.
+        name: String,
+        /// The forge the remote lives on: github, forgejo or gitea. Comes with --api.
+        #[arg(
+            long,
+            value_name = "KIND",
+            requires = "api",
+            conflicts_with = "no_forge"
+        )]
+        forge: Option<ForgeArg>,
+        /// The base address of the forge's API: https, or http to a loopback address, with no
+        /// user part, query or fragment. Comes with --forge.
+        #[arg(
+            long,
+            value_name = "ADDRESS",
+            requires = "forge",
+            conflicts_with = "no_forge"
+        )]
+        api: Option<String>,
+        /// Forget the remote's forge and API address.
+        #[arg(long)]
+        no_forge: bool,
     },
     /// Forget a git remote, and the mirror's refs of it; no changeset is removed.
     Remove {
@@ -2048,6 +2089,29 @@ pub enum LossyArg {
     Nonstandard,
     /// Every class.
     All,
+}
+
+/// A kind of forge a remote may live on (`swarmops_api::ForgeKind` gives each its word).
+#[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
+#[value(rename_all = "snake_case")]
+pub enum ForgeArg {
+    /// GitHub.
+    Github,
+    /// Forgejo.
+    Forgejo,
+    /// Gitea.
+    Gitea,
+}
+
+impl ForgeArg {
+    /// The kind it names.
+    pub fn kind(self) -> ForgeKind {
+        match self {
+            ForgeArg::Github => ForgeKind::Github,
+            ForgeArg::Forgejo => ForgeKind::Forgejo,
+            ForgeArg::Gitea => ForgeKind::Gitea,
+        }
+    }
 }
 
 /// What `git import --gitlinks` does with a submodule's entry.
@@ -2308,6 +2372,7 @@ pub fn op_name<S: AsRef<str>>(path: &[S]) -> Option<&'static str> {
         ["git", "export"] => "git_export",
         ["clone"] => "clone_repo",
         ["remote", "add"] => "remote_add",
+        ["remote", "set"] => "remote_set",
         ["remote", "remove"] => "remote_remove",
         ["remote", "list"] => "remote_list",
         ["fetch"] => "fetch",
@@ -2465,10 +2530,11 @@ mod tests {
             .iter()
             .map(|path| op_name(path).unwrap_or_else(|| panic!("{path:?} names no op")))
             .collect();
-        assert_eq!(ops.len(), 74);
+        assert_eq!(ops.len(), 75);
         ops.sort_unstable();
         ops.dedup();
-        assert_eq!(ops.len(), 74, "two subcommands name one op");
+        assert_eq!(ops.len(), 75, "two subcommands name one op");
+        assert_eq!(op_name(&["remote", "set"]), Some("remote_set"));
 
         // Automatic update follows every operation but these, and not `serve --prepare`,
         // which a flag names and no subcommand.
@@ -2705,6 +2771,19 @@ mod tests {
         };
         assert_eq!(error.kind(), ErrorKind::InvalidValue);
         assert_eq!(path, ["git", "import"]);
+    }
+
+    /// Every `--forge` value maps to the kind of its own name, and every kind has one value, in
+    /// the order of [`ForgeKind::ALL`].
+    #[test]
+    fn every_forge_value_maps_to_its_kind() {
+        let mut named = Vec::new();
+        for &arg in ForgeArg::value_variants() {
+            let value = arg.to_possible_value().expect("every value is shown");
+            assert_eq!(arg.kind().as_str(), value.get_name(), "--forge");
+            named.push(arg.kind());
+        }
+        assert_eq!(named, ForgeKind::ALL, "one value per kind, in order");
     }
 
     /// Every `--lossy` value but `all` maps to the class of its own name, and every class has

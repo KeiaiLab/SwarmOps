@@ -5212,9 +5212,23 @@ expression: s.redact(&all)
         "RemoteInfo": {
           "description": "A remote the store records.",
           "properties": {
+            "api": {
+              "description": "The base address of the forge's API, as recorded; omitted when the remote names no forge.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "branch": {
               "description": "The remote branch `main` follows.",
               "type": "string"
+            },
+            "forge": {
+              "description": "The forge the remote names, as written in `remotes.toml`: `github`, `forgejo` or\n`gitea`, or a word a later build wrote; omitted for a plain git remote.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "lossy": {
               "description": "The classes of content the import of this remote's commits may drop or normalize.",
@@ -7950,6 +7964,28 @@ expression: s.redact(&all)
         }
       ],
       "title": "FileKind"
+    },
+    "ForgeKind": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The forge a remote lives on (M41): the kind of server whose API a bridge command talks to.\nA remote that names none is a plain git remote.",
+      "oneOf": [
+        {
+          "const": "github",
+          "description": "GitHub.",
+          "type": "string"
+        },
+        {
+          "const": "forgejo",
+          "description": "Forgejo.",
+          "type": "string"
+        },
+        {
+          "const": "gitea",
+          "description": "Gitea.",
+          "type": "string"
+        }
+      ],
+      "title": "ForgeKind"
     },
     "GcCount": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -15162,6 +15198,26 @@ expression: s.redact(&all)
     },
     "RemoteAddReq": {
       "$defs": {
+        "ForgeKind": {
+          "description": "The forge a remote lives on (M41): the kind of server whose API a bridge command talks to.\nA remote that names none is a plain git remote.",
+          "oneOf": [
+            {
+              "const": "github",
+              "description": "GitHub.",
+              "type": "string"
+            },
+            {
+              "const": "forgejo",
+              "description": "Forgejo.",
+              "type": "string"
+            },
+            {
+              "const": "gitea",
+              "description": "Gitea.",
+              "type": "string"
+            }
+          ]
+        },
         "LossyClass": {
           "description": "A class of git content that a changeset cannot hold as git has it (storage spec §7). A\ncommit holding one is refused unless the import's `lossy` allows its class; an allowed class\nis dropped or normalized, a directory a drop leaves empty is dropped with it, and the\nchangeset's `git.lossy` metadata names the classes, since it no longer renders back to the\ncommit's own git id.",
           "oneOf": [
@@ -15201,12 +15257,30 @@ expression: s.redact(&all)
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "`remote add`: record a git remote in the store. It needs no identity: it writes the store's\nremote configuration and its mirror, no store object.",
       "properties": {
+        "api": {
+          "description": "The base address of the forge's API, such as `https://forge.example/api`: `https://`, or\n`http://` to a loopback address, with no user part, no `?` and no `#`, at most 255 bytes.\nIt comes with `forge`, and nothing is derived from the remote's URL.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "branch": {
           "description": "The remote branch `main` follows; by default the remote's default branch, which asks\nthe remote (a network call).",
           "type": [
             "string",
             "null"
           ]
+        },
+        "forge": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ForgeKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The forge the remote lives on; it comes with `api`. Absent for a plain git remote. A\n`so://` remote takes none."
         },
         "lossy": {
           "default": [],
@@ -15300,9 +15374,23 @@ expression: s.redact(&all)
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "A remote the store records.",
       "properties": {
+        "api": {
+          "description": "The base address of the forge's API, as recorded; omitted when the remote names no forge.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "branch": {
           "description": "The remote branch `main` follows.",
           "type": "string"
+        },
+        "forge": {
+          "description": "The forge the remote names, as written in `remotes.toml`: `github`, `forgejo` or\n`gitea`, or a word a later build wrote; omitted for a plain git remote.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "lossy": {
           "description": "The classes of content the import of this remote's commits may drop or normalize.",
@@ -15386,9 +15474,23 @@ expression: s.redact(&all)
         "RemoteInfo": {
           "description": "A remote the store records.",
           "properties": {
+            "api": {
+              "description": "The base address of the forge's API, as recorded; omitted when the remote names no forge.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "branch": {
               "description": "The remote branch `main` follows.",
               "type": "string"
+            },
+            "forge": {
+              "description": "The forge the remote names, as written in `remotes.toml`: `github`, `forgejo` or\n`gitea`, or a word a later build wrote; omitted for a plain git remote.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "lossy": {
               "description": "The classes of content the import of this remote's commits may drop or normalize.",
@@ -15490,6 +15592,66 @@ expression: s.redact(&all)
         "removed_refs"
       ],
       "title": "RemoteRemoveResp",
+      "type": "object"
+    },
+    "RemoteSetReq": {
+      "$defs": {
+        "ForgeKind": {
+          "description": "The forge a remote lives on (M41): the kind of server whose API a bridge command talks to.\nA remote that names none is a plain git remote.",
+          "oneOf": [
+            {
+              "const": "github",
+              "description": "GitHub.",
+              "type": "string"
+            },
+            {
+              "const": "forgejo",
+              "description": "Forgejo.",
+              "type": "string"
+            },
+            {
+              "const": "gitea",
+              "description": "Gitea.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`remote set`: change the forge a recorded remote names, or clear it. It changes nothing else\nof the remote: its URL and its branch stay, and are changed by `remote remove` and\n`remote add`. It needs no identity.",
+      "properties": {
+        "api": {
+          "description": "The base address of the forge's API, as `RemoteAddReq`'s `api`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "forge": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ForgeKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The forge to record; it comes with `api`, and not with `no_forge`."
+        },
+        "name": {
+          "description": "The remote's name.",
+          "type": "string"
+        },
+        "no_forge": {
+          "default": false,
+          "description": "Forget the forge and its API address: the remote is a plain git remote again.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "RemoteSetReq",
       "type": "object"
     },
     "RemovalReason": {

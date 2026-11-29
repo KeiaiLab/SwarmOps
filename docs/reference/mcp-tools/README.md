@@ -65,6 +65,7 @@ These commands have no tool; an operator or a script runs them as commands.
 | [`swarmops git export`](../commands/git-export.md) | It writes a git repository by its path on the host; `push` sends to a remote. |
 | [`swarmops clone`](../commands/clone.md) | An agent must not point the store at a URL of its choosing. |
 | [`swarmops remote add`](../commands/remote-add.md) | An agent must not point the store at a URL of its choosing. |
+| [`swarmops remote set`](../commands/remote-set.md) | An agent must not point the store's forge at an address of its choosing. |
 | [`swarmops remote remove`](../commands/remote-remove.md) | A remote is an operator's to add and to remove. |
 | [`swarmops mcp`](../commands/mcp.md) | It is the server that serves the tools. |
 | [`swarmops serve`](../commands/serve.md) | It is git's server for the store, a process of its own. |

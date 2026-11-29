@@ -42,6 +42,7 @@ mod queue;
 mod queue_perf;
 mod remote_acceptance;
 mod remote_fetch;
+mod remote_forge;
 mod remote_matrix;
 mod remote_native;
 mod remote_perf;

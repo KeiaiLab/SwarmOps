@@ -314,7 +314,7 @@ reads one check's log of a run, its last lines and how it ended; `check_runs` li
 the workspace's checks left, newest first, a page at a time.
 
 `init`, `whoami` and `schema` live in the CLI, and so do `blob get`, `ws delete`, `ws hook`,
-`git import`, `git export`, `clone` and `remote add|remove`: an agent runs them as commands, not as
+`git import`, `git export`, `clone` and `remote add|set|remove`: an agent runs them as commands, not as
 tools. The server speaks MCP 2026-07-28, and 2025-11-25 and 2025-06-18
 to clients that open with `initialize`.
 

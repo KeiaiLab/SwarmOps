@@ -171,10 +171,10 @@ A store is one directory (storage §2, §3):
   meta/derived/<name>/...    derived values, one file each: a cache beside the journal, never synced (M2)
   meta/derived/tmp/          where new derived values are staged
   meta/external_ids/         the external id index (M3): <system>/<2 hex>/<rest of the hex>, one 44-byte file per id
-  remotes.toml               the git remotes (M13): written whole, under git/lock, by remote add|remove and clone; no credential
+  remotes.toml               the git remotes (M13): written whole, under git/lock, by remote add|set|remove and clone; a remote may name its forge and its API's base (M41); no credential
   authors.toml               optional (M13): an agent family's commit address and name; a person writes it
   git/MIRROR                 "swarmops-git-mirror 1\n" (M13): the mirror's own layout version, apart from FORMAT
-  git/lock                   the mirror's lock (M13): one clone, remote add|remove, fetch, push or sync at a time
+  git/lock                   the mirror's lock (M13): one clone, remote add|set|remove, fetch, push or sync at a time
   git/mirror.git/            the git mirror (M13): a bare git repository, a cache that SwarmOps alone writes
   git/SERVE                  "swarmops-git-serve 1\n" (M14): the serving repository's layout version
   git/serve.lock             serve's lock (M14): held while a ref of serve.git moves, waited for up to 10 s
@@ -983,7 +983,7 @@ envelope a line as a check's log grows, the last the one that holds its end):
 A failure's `code` is one of 57 stable `E_*` codes, from one table that also fixes each code's
 exit code (0 success, 1 error, 2 usage, 3 conflict, 4 retryable, 5 identity or policy, 6 not
 found) and whether retrying can help. `hint` is often the next command to run.
-`swarmops schema` prints the JSON Schema of 246 types, and its snapshot test is where contract
+`swarmops schema` prints the JSON Schema of 248 types, and its snapshot test is where contract
 changes are reviewed ([the versioning policy](policies/versioning-and-stability.md)).
 `meta.recovered`, there only when a command's write repaired what an earlier writer left (a torn
 journal tail cut, frames listed, index records cut, changesets and ref files replayed), says what
@@ -1018,7 +1018,7 @@ pages at the full ids the first page resolved.
 stdio: one tool per `StoreOps` operation but `derive`, which only fills ahead of time a cache
 that each read fills itself, so it changes no result an agent reads, and from M13 the five git
 remote operations that take a remote by its name (`remote_list`, `fetch`, `push`, `sync`,
-`sync_status`; `clone` and `remote add|remove` stay in the CLI); a tool's input schema is the
+`sync_status`; `clone` and `remote add|set|remove` stay in the CLI); a tool's input schema is the
 request type's JSON Schema, kept a plain object (a rule across fields that the type's schema states
 with a top-level `oneOf` goes into the description and the server's own check) and with the
 `expected_old` of `ref_set` and `ref_delete` narrowed to a full changeset id, and its result is the

@@ -3184,6 +3184,7 @@ mod tests {
             "GitExportReq",
             "CloneReq",
             "RemoteAddReq",
+            "RemoteSetReq",
             "RemoteRemoveReq",
         ];
         let no_tool = ["DeriveReq", "BlobGetReq"];

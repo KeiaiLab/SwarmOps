@@ -67,6 +67,10 @@ const REMOTE_COMMANDS: [&str; 8] = [
 ];
 const REMOTE_SINCE: &str = "0.2.0";
 
+/// The forge kind's command (M41), and the release it first ships in: the one after 0.13.0.
+const FORGE_COMMANDS: [&str; 1] = ["remote set"];
+const FORGE_SINCE: &str = "0.14.0";
+
 /// The commands the workspaces brought (M5), and the release they first ship in.
 const WORKSPACE_COMMANDS: [&str; 15] = [
     "rebase",
@@ -147,6 +151,9 @@ fn since(path: &str) -> &'static str {
     }
     if REMOTE_COMMANDS.contains(&path) {
         return REMOTE_SINCE;
+    }
+    if FORGE_COMMANDS.contains(&path) {
+        return FORGE_SINCE;
     }
     if WORKSPACE_COMMANDS.contains(&path) {
         return WORKSPACE_SINCE;
@@ -293,7 +300,7 @@ struct Meta {
 
 /// Every command, in the grammar's order. `meta_matches_the_code` checks each column it can
 /// against the code.
-const META: [Meta; 74] = [
+const META: [Meta; 75] = [
     meta("init", Group::Store, true, false, Returns::Type("RepoInfo")),
     meta(
         "info",
@@ -667,6 +674,13 @@ const META: [Meta; 74] = [
     ),
     meta(
         "remote add",
+        Group::Remotes,
+        true,
+        false,
+        Returns::Type("RemoteInfo"),
+    ),
+    meta(
+        "remote set",
         Group::Remotes,
         true,
         false,
@@ -1562,7 +1576,7 @@ fn source(path: &str) -> String {
 }
 
 /// Where each result type is returned: the file, and the function whose signature names it.
-const RETURN_SITES: [(&str, &str, &str); 69] = [
+const RETURN_SITES: [(&str, &str, &str); 70] = [
     ("init", "src/commands/run.rs", "fn init("),
     ("info", "../swarmops-api/src/ops.rs", "fn repo_info("),
     (
@@ -1690,6 +1704,11 @@ const RETURN_SITES: [(&str, &str, &str); 69] = [
         "fn remote_add(",
     ),
     (
+        "remote set",
+        "../swarmops-ops/src/remote.rs",
+        "fn remote_set(",
+    ),
+    (
         "remote remove",
         "../swarmops-ops/src/remote.rs",
         "fn remote_remove(",
@@ -1754,10 +1773,11 @@ const CACHE_ONLY_SOURCE: &str = "../swarmops-ops/src/local.rs";
 /// The git remotes' commands that change the store's files with no identity (M13): each, the
 /// operation's file, and the phrase of its doc comment that says why it needs none. They are
 /// exceptions to [`CHANGE_RULE`]: a fetch's import moves no ref and records no agent, a push is
-/// an export, and `remote add|remove` write the remote configuration and the mirror. The
+/// an export, `remote add|remove` write the remote configuration and the mirror, and
+/// `remote set` the remote configuration alone. The
 /// maintenance (M6) is too: `gc`, `repair` and `upgrade` record no journal frame; and so is
 /// `queue run` (M22), whose runner acts as the store's own.
-const NO_IDENTITY: [(&str, &str, &str); 9] = [
+const NO_IDENTITY: [(&str, &str, &str); 10] = [
     (
         "check run",
         "../swarmops-ops/src/check/run.rs",
@@ -1777,6 +1797,11 @@ const NO_IDENTITY: [(&str, &str, &str); 9] = [
         "remote add",
         "../swarmops-ops/src/remote.rs",
         "it writes remotes.toml and the mirror",
+    ),
+    (
+        "remote set",
+        "../swarmops-ops/src/remote.rs",
+        "It needs no identity: it writes remotes.toml and nothing else",
     ),
     (
         "remote remove",

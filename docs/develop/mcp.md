@@ -355,7 +355,7 @@ envelope's `op` is, in `tools/list`'s order. Its arguments are the CLI command's
 | `check_runs` | `swarmops check runs` | `CheckRunsReq` | no |
 
 `init`, `whoami`, `schema`, `blob get`, `ws delete`, `ws hook`, `git import`, `git export`, `clone`,
-`remote add|remove`, `derive`, `auth login|status|logout|git-credential`, `update`, `mcp` and
+`remote add|set|remove`, `derive`, `auth login|status|logout|git-credential`, `update`, `mcp` and
 `serve` have no tool: an operator or a script runs them as
 commands. `update` has none because a call would replace the program the server runs from, and
 the server never looks for a newer release itself: it serves with the release it started with

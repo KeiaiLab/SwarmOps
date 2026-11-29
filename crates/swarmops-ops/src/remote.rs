@@ -1,4 +1,4 @@
-//! The git remotes of a store (M13): `remotes.toml`, `remote add`, `remote remove`,
+//! The git remotes of a store (M13): `remotes.toml`, `remote add`, `remote set`, `remote remove`,
 //! `remote list`, `fetch` and `clone` (operations spec §1's `clone_repo`, `remote_*` and
 //! `fetch` rows, §6).
 //!
@@ -36,6 +36,13 @@
 //! ([`swarmops_repo::Repo::store_fs`]), and only under the mirror's lock when written, so two
 //! writers never lose each other's line. A key this build does not know is kept when read and
 //! dropped on the next write; a `version` other than 1 is `E_STORE_CORRUPT`.
+//!
+//! A remote may name its forge (M41): `forge` (`github`, `forgejo` or `gitea`) and `api`, the
+//! base address of the forge's API, set by `remote add` and `remote set`. The file stays at
+//! `version = 1`: a build before M41 reads a file that holds them and ignores them, and drops
+//! them when it next writes the file, after which the remote is a plain git remote. No value of
+//! the two keys is checked where the file is read, so that a mistaken one stops no fetch, push or
+//! sync; [`crate::forge`] checks them where a bridge command opens its remote.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -45,7 +52,7 @@ use swarmops_api::remote::MAX_FETCH_BRANCHES;
 use swarmops_api::{
     BranchUpdate, CloneReq, CloneResp, ErrorCode, FetchReq, FetchResp, Identity, InfoReq,
     LossyClass, OpError, RemoteAddReq, RemoteHead, RemoteInfo, RemoteList, RemoteListReq,
-    RemoteRemoveReq, RemoteRemoveResp, StoreOps,
+    RemoteRemoveReq, RemoteRemoveResp, RemoteSetReq, StoreOps,
 };
 use swarmops_core::ChangesetId;
 use swarmops_git::mirror::{Mirror, MirrorLock, Rebuilt};
@@ -56,6 +63,7 @@ use swarmops_store::{IoFailure, SYSTEM_GIT, StoreError};
 
 use crate::auth;
 use crate::error::{self, Phase};
+use crate::forge;
 use crate::local::{LocalOps, Recording, Resolved};
 use crate::native;
 use crate::signing::gate::Gate;
@@ -67,8 +75,8 @@ const REMOTES_TOML: &str = "remotes.toml";
 const VERSION: u32 = 1;
 
 /// The first line of every `remotes.toml` written.
-const HEADER: &str = "# Written by `so remote add|remove` and `so clone`; read by fetch, push, \
-                      sync and remote list.\n";
+const HEADER: &str = "# Written by `so remote add|set|remove` and `so clone`; read by fetch, \
+                      push, sync and remote list.\n";
 
 /// The mirror as errors name it: relative to the store's root, never a host path.
 const MIRROR_GIT: &str = "git/mirror.git";
@@ -107,6 +115,10 @@ struct Entry {
     url: String,
     branch: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    forge: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    api: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     token_env: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     lossy: Vec<LossyClass>,
@@ -127,6 +139,8 @@ impl Entry {
             self.branch.clone(),
             self.lossy.clone(),
         );
+        out.forge.clone_from(&self.forge);
+        out.api.clone_from(&self.api);
         out.token_env.clone_from(&self.token_env);
         out.warnings = warnings;
         out
@@ -145,6 +159,8 @@ impl Entry {
             name: info.name.clone(),
             url: info.url.clone(),
             branch: info.branch.clone(),
+            forge: info.forge.clone(),
+            api: info.api.clone(),
             token_env: info.token_env.clone(),
             lossy: info.lossy.clone(),
         }
@@ -221,6 +237,11 @@ impl LocalOps {
         self.recording(&Resolved::default()).remote_add(req)
     }
 
+    /// `remote set` as a request of its own ([`Recording::remote_set`]).
+    pub fn remote_set(&self, req: RemoteSetReq) -> Result<RemoteInfo, OpError> {
+        self.recording(&Resolved::default()).remote_set(req)
+    }
+
     /// `remote remove` as a request of its own ([`Recording::remote_remove`]).
     pub fn remote_remove(&self, req: RemoteRemoveReq) -> Result<RemoteRemoveResp, OpError> {
         self.recording(&Resolved::default()).remote_remove(req)
@@ -245,6 +266,64 @@ impl Recording<'_> {
         let mirror = self.mirror()?;
         let lock = mirror.lock().map_err(error::mirror_error)?;
         self.remote_add_locked(&lock, req)
+    }
+
+    /// `remote set`: names `req.name`'s forge and the base of its API, changes them, or clears
+    /// them (`no_forge`), under the mirror's lock, which it takes. It changes nothing else of
+    /// the remote: a URL or a branch is changed by `remote remove` and `remote add`, which
+    /// delete the mirror's refs and the lease the next push reads. The answer is the remote as
+    /// `remote list` shows it.
+    ///
+    /// It needs no identity: it writes remotes.toml and nothing else.
+    pub fn remote_set(&self, req: RemoteSetReq) -> Result<RemoteInfo, OpError> {
+        let RemoteSetReq {
+            name,
+            forge,
+            api,
+            no_forge,
+            ..
+        } = req;
+
+        // 1. The arguments: a pair or `no_forge`, one of the two.
+        let named = if no_forge {
+            if forge.is_some() || api.is_some() {
+                return Err(forge::refused(
+                    "forge_pair",
+                    "forge",
+                    "no_forge clears the forge and its API address: it names neither",
+                ));
+            }
+            None
+        } else {
+            let named = forge::named(forge, api.as_deref())?;
+            if named.is_none() {
+                return Err(nothing_to_set(&name));
+            }
+            named
+        };
+
+        // 2. The remote, which must be there, under the mirror's lock.
+        let mirror = self.mirror()?;
+        let _lock = mirror.lock().map_err(error::mirror_error)?;
+        let mut file = self.read_remotes()?;
+        let Some(entry) = file.remotes.iter_mut().find(|entry| entry.name == name) else {
+            return Err(error::remote_not_found(&name));
+        };
+        if named.is_some() && native::url::is_native(&entry.url) {
+            return Err(forge::native());
+        }
+
+        // 3. Its keys, and its line written.
+        (entry.forge, entry.api) = match named {
+            Some((kind, base)) => (
+                Some(kind.as_str().to_owned()),
+                Some(base.as_str().to_owned()),
+            ),
+            None => (None, None),
+        };
+        let shown = entry.shown();
+        self.write_remotes(&file)?;
+        Ok(shown)
     }
 
     /// `remote remove`: forgets `req.name`, and the mirror's refs of it, under the mirror's
@@ -305,6 +384,8 @@ impl Recording<'_> {
             name,
             url,
             branch,
+            forge,
+            api,
             token_env,
             lossy,
             ..
@@ -316,6 +397,10 @@ impl Recording<'_> {
         check_token_env(token_env.as_deref())?;
         if let Some(branch) = &branch {
             check_branch(branch)?;
+        }
+        let forge = forge::named(forge, api.as_deref())?;
+        if forge.is_some() && matches!(native, Wire::Native) {
+            return Err(forge::native());
         }
         let mut file = self.read_remotes()?;
         if file.remotes.iter().any(|entry| entry.name == name) {
@@ -333,6 +418,10 @@ impl Recording<'_> {
 
         // 3. Recorded.
         let mut info = RemoteInfo::new(name, url, branch, lossy);
+        if let Some((kind, base)) = forge {
+            info.forge = Some(kind.as_str().to_owned());
+            info.api = Some(base.as_str().to_owned());
+        }
         info.token_env = token_env;
         info.warnings = (!warnings.is_empty()).then_some(warnings);
         file.remotes.push(Entry::of(&info));
@@ -549,23 +638,8 @@ impl Recording<'_> {
             });
         };
 
-        // 1. Text, and the version, before the shape this version gives it.
         let text = String::from_utf8(bytes).map_err(|_| corrupt("is not UTF-8"))?;
-        let versioned: Versioned = toml::from_str(&text).map_err(|e| corrupt(e.message()))?;
-        if versioned.version != i64::from(VERSION) {
-            let found = versioned.version;
-            return Err(corrupt(&format!("has version {found}, not {VERSION}")));
-        }
-
-        // 2. The remotes, each name once.
-        let file: RemotesFile = toml::from_str(&text).map_err(|e| corrupt(e.message()))?;
-        let mut names = BTreeSet::new();
-        for entry in &file.remotes {
-            if !names.insert(entry.name.as_str()) {
-                return Err(corrupt(&format!("records {:?} twice", entry.name)));
-            }
-        }
-        Ok(file)
+        parse_remotes(&text)
     }
 
     /// Writes `file` whole, durably, through the store's filesystem seam.
@@ -581,6 +655,29 @@ impl Recording<'_> {
         fs.atomic_replace(fs.root().join(REMOTES_TOML), text.as_bytes())
             .map_err(io)
     }
+}
+
+/// `text` as `remotes.toml`: its version first, then the remotes, each name once. A key this
+/// build does not know is ignored, and no value of a forge key is checked here: a mistaken one
+/// must not stop a fetch, a push or `remote list` for every remote (`forge_remote` checks it
+/// where it is used).
+fn parse_remotes(text: &str) -> Result<RemotesFile, OpError> {
+    // 1. The version, before the shape this version gives it.
+    let versioned: Versioned = toml::from_str(text).map_err(|e| corrupt(e.message()))?;
+    if versioned.version != i64::from(VERSION) {
+        let found = versioned.version;
+        return Err(corrupt(&format!("has version {found}, not {VERSION}")));
+    }
+
+    // 2. The remotes, each name once.
+    let file: RemotesFile = toml::from_str(text).map_err(|e| corrupt(e.message()))?;
+    let mut names = BTreeSet::new();
+    for entry in &file.remotes {
+        if !names.insert(entry.name.as_str()) {
+            return Err(corrupt(&format!("records {:?} twice", entry.name)));
+        }
+    }
+    Ok(file)
 }
 
 /// Which wire a remote's URL is reached by.
@@ -821,6 +918,22 @@ fn check_token_env(var: Option<&str>) -> Result<(), OpError> {
     Err(refused.with_details(error::details([("reason", "token_env".into())])))
 }
 
+/// `E_INVALID_ARG` `nothing_to_set`: a `remote set` of `name` that names no change.
+fn nothing_to_set(name: &str) -> OpError {
+    error::error(
+        ErrorCode::InvalidArg,
+        "remote set names no change: give --forge and --api, or --no-forge",
+    )
+    .with_details(error::details([
+        ("reason", "nothing_to_set".into()),
+        ("remote", name.into()),
+    ]))
+    .with_hint(error::hint(format!(
+        "swarmops remote set {} --forge <github|forgejo|gitea> --api <address>, or --no-forge",
+        error::shell_word(name)
+    )))
+}
+
 /// `E_EXISTS`: the store records a remote named `name` already.
 fn remote_exists(name: &str) -> OpError {
     error::error(
@@ -931,7 +1044,147 @@ fn lossy_set(classes: &[LossyClass]) -> LossySet {
 
 #[cfg(test)]
 mod tests {
-    use super::{check_branch, check_name, masked, repo_name};
+    use super::{check_branch, check_name, masked, parse_remotes, repo_name};
+
+    /// A file holding every key of an entry, the new ones among them.
+    const WITH_FORGE: &str = "version = 1\n\n[[remote]]\nname = \"origin\"\n\
+         url = \"git@forge.example:acme/acme.git\"\nbranch = \"main\"\n\
+         forge = \"forgejo\"\napi = \"https://forge.example/api\"\n\
+         token_env = \"FORGE_TOKEN\"\nlossy = [\"paths\"]\n";
+
+    /// The keys of `text`, one per line that has an `=`, in the order written.
+    fn keys(text: &str) -> Vec<&str> {
+        let lines = text.lines().filter_map(|line| line.split_once(" = "));
+        lines.map(|(key, _)| key).collect()
+    }
+
+    /// An entry's forge and API base are read, and written back after `branch` and before
+    /// `token_env`, in the order the file's format gives.
+    #[test]
+    fn forge_and_api_round_trip() {
+        let file = parse_remotes(WITH_FORGE).expect("the file reads");
+        let entry = &file.remotes[0];
+        assert_eq!(entry.forge.as_deref(), Some("forgejo"));
+        assert_eq!(entry.api.as_deref(), Some("https://forge.example/api"));
+        let info = entry.info(None);
+        assert_eq!(info.forge.as_deref(), Some("forgejo"));
+        assert_eq!(info.api.as_deref(), Some("https://forge.example/api"));
+
+        let written = toml::to_string(&file).expect("the file writes");
+        assert_eq!(
+            keys(&written),
+            [
+                "version",
+                "name",
+                "url",
+                "branch",
+                "forge",
+                "api",
+                "token_env",
+                "lossy"
+            ]
+        );
+        let again = parse_remotes(&written).expect("the written file reads");
+        assert_eq!(again.remotes[0].forge, entry.forge);
+        assert_eq!(again.remotes[0].api, entry.api);
+        assert_eq!(super::Entry::of(&info).forge, entry.forge);
+        assert_eq!(super::Entry::of(&info).api, entry.api);
+    }
+
+    /// A kind this build does not know is read, listed and written back as it is: a later
+    /// build's kind is no corruption.
+    #[test]
+    fn a_kind_this_build_does_not_know_is_kept() {
+        let text = WITH_FORGE.replace("forgejo", "other");
+        let file = parse_remotes(&text).expect("the file reads");
+        assert_eq!(file.remotes[0].forge.as_deref(), Some("other"));
+        assert_eq!(file.remotes[0].info(None).forge.as_deref(), Some("other"));
+        let written = toml::to_string(&file).expect("the file writes");
+        assert!(written.contains("forge = \"other\""), "{written}");
+    }
+
+    /// A forge without its api, and an api without its forge, read: they are refused where they
+    /// are used, not where the file is read.
+    #[test]
+    fn a_forge_without_its_api_still_reads() {
+        let text = WITH_FORGE.replace("api = \"https://forge.example/api\"\n", "");
+        let file = parse_remotes(&text).expect("no E_STORE_CORRUPT");
+        assert_eq!(file.remotes[0].forge.as_deref(), Some("forgejo"));
+        assert_eq!(file.remotes[0].api, None);
+
+        let text = WITH_FORGE.replace("forge = \"forgejo\"\n", "");
+        let file = parse_remotes(&text).expect("no E_STORE_CORRUPT");
+        assert_eq!(file.remotes[0].forge, None);
+        assert_eq!(
+            file.remotes[0].api.as_deref(),
+            Some("https://forge.example/api")
+        );
+    }
+
+    /// A file without the new keys reads as before and is written without them. (A guard.)
+    #[test]
+    fn a_file_without_the_new_keys_reads_as_before() {
+        let text = "version = 1\n\n[[remote]]\nname = \"origin\"\nurl = \"https://h/r.git\"\n\
+                    branch = \"main\"\n";
+        let file = parse_remotes(text).expect("the file reads");
+        let entry = &file.remotes[0];
+        assert_eq!((entry.forge.as_deref(), entry.api.as_deref()), (None, None));
+        let written = toml::to_string(&file).expect("the file writes");
+        assert_eq!(keys(&written), ["version", "name", "url", "branch"]);
+        let shown = entry.info(None);
+        assert_eq!((shown.forge, shown.api), (None, None));
+    }
+
+    /// The file as a build before the forge keys declared it: the same tables, no `forge` and no
+    /// `api`, and no refusal of a key it does not know.
+    #[derive(serde::Deserialize)]
+    struct Older {
+        version: u32,
+        #[serde(default, rename = "remote")]
+        remotes: Vec<OlderEntry>,
+    }
+
+    /// One `[[remote]]` table as that build declared it.
+    #[derive(serde::Deserialize)]
+    struct OlderEntry {
+        name: String,
+        url: String,
+        branch: String,
+        #[serde(default)]
+        token_env: Option<String>,
+    }
+
+    /// A file that names a forge stays `version = 1`, and a build before the keys reads it and
+    /// ignores them: it answers no `E_STORE_CORRUPT` for the version or for a key it does not
+    /// know.
+    #[test]
+    fn a_build_before_the_keys_reads_a_file_that_holds_them() {
+        let file = parse_remotes(WITH_FORGE).expect("the file reads");
+        let written = toml::to_string(&file).expect("the file writes");
+        assert!(written.starts_with("version = 1\n"), "{written}");
+
+        let older: Older = toml::from_str(&written).expect("an older build reads the file");
+        assert_eq!(older.version, 1);
+        let entry = &older.remotes[0];
+        assert_eq!(entry.name, "origin");
+        assert_eq!(entry.url, "git@forge.example:acme/acme.git");
+        assert_eq!(entry.branch, "main");
+        assert_eq!(entry.token_env.as_deref(), Some("FORGE_TOKEN"));
+    }
+
+    /// The three refusals of reading are unchanged, and the new keys add none. (A guard.)
+    #[test]
+    fn reading_refuses_what_it_refused() {
+        for text in [
+            "version = 2\n",
+            "not toml [",
+            "version = 1\n[[remote]]\nname = \"a\"\nurl = \"u\"\nbranch = \"b\"\n\
+             [[remote]]\nname = \"a\"\nurl = \"u\"\nbranch = \"b\"\n",
+        ] {
+            let refused = parse_remotes(text).expect_err(text);
+            assert_eq!(refused.code, "E_STORE_CORRUPT", "{text}");
+        }
+    }
 
     /// A stored URL's credential is masked, its user part whole; a URL without one is as it is.
     #[test]

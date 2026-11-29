@@ -4,7 +4,7 @@
 
 Record a git remote in the store.
 
-The name is 1 to 63 lowercase letters, digits, dots, underscores and dashes, starting with a letter or a digit, not ending in a dot, and not status. Without --branch the remote is asked for its default branch (a network call); an empty remote gives main, with a warning. The store holds no credential: --token-env records a variable's name, and an https remote without one goes with the login kept for its host, if any (auth login). A URL holding a password is refused, and so is an http or https URL with a user part, whatever the user is: a token there cannot be told from a name. An ssh URL keeps its user. It needs no identity.
+The name is 1 to 63 lowercase letters, digits, dots, underscores and dashes, starting with a letter or a digit, not ending in a dot, and not status. Without --branch the remote is asked for its default branch (a network call); an empty remote gives main, with a warning. The store holds no credential: --token-env records a variable's name, and an https remote without one goes with the login kept for its host, if any (auth login). A URL holding a password is refused, and so is an http or https URL with a user part, whatever the user is: a token there cannot be told from a name. An ssh URL keeps its user. --forge (github, forgejo or gitea) and --api, which come together, record the forge the remote lives on and the base address of its API: nothing is derived from the URL, and no request is made. A remote that names none is a plain git remote. It needs no identity.
 
 ```yaml
 title: "swarmops remote add"
@@ -50,6 +50,18 @@ Syntax: `--branch <BRANCH>`.
 
 The remote branch main follows (default: the remote's default branch).
 
+### `--forge`
+
+Syntax: `--forge <KIND>`.
+
+The forge the remote lives on: github, forgejo or gitea. Comes with --api. Values: `github`: GitHub; `forgejo`: Forgejo; `gitea`: Gitea.
+
+### `--api`
+
+Syntax: `--api <ADDRESS>`.
+
+The base address of the forge's API: https, or http to a loopback address, with no user part, query or fragment. Comes with --forge.
+
 ### `--token-env`
 
 Syntax: `--token-env <VAR>`.
@@ -74,7 +86,9 @@ No recorded example yet.
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
+| `api` | `string or null` | no | The base address of the forge's API, as recorded; omitted when the remote names no forge. |
 | `branch` | `string` | yes | The remote branch `main` follows. |
+| `forge` | `string or null` | no | The forge the remote names, as written in `remotes.toml`: `github`, `forgejo` or `gitea`, or a word a later build wrote; omitted for a plain git remote. |
 | `lossy` | `array of LossyClass` | yes | The classes of content the import of this remote's commits may drop or normalize. |
 | `name` | `string` | yes | The remote's name. |
 | `token_env` | `string or null` | no | The environment variable that holds a token for the remote, by its name; omitted when the remote names none. |
@@ -96,6 +110,7 @@ Any command that opens a store may also fail with a store error, such as [`E_NOT
 ## See also
 
 - [`swarmops clone`](clone.md)
+- [`swarmops remote set`](remote-set.md)
 - [`swarmops remote remove`](remote-remove.md)
 - [`swarmops remote list`](remote-list.md)
 - [`swarmops fetch`](fetch.md)

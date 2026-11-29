@@ -85,10 +85,10 @@ pub use queue::{
     QueueWithdrawReq, RemovalReason, VerdictState,
 };
 pub use remote::{
-    BranchUpdate, CloneReq, CloneResp, DropReason, DroppedChange, FetchReq, FetchResp, HeadMove,
-    PublishedChange, PushReq, PushResp, PushStatus, RemoteAddReq, RemoteHead, RemoteInfo,
-    RemoteList, RemoteListReq, RemoteRemoveReq, RemoteRemoveResp, SyncMode, SyncReq, SyncResp,
-    SyncStatus, SyncStatusKind, SyncStatusReq,
+    BranchUpdate, CloneReq, CloneResp, DropReason, DroppedChange, FetchReq, FetchResp, ForgeKind,
+    HeadMove, PublishedChange, PushReq, PushResp, PushStatus, RemoteAddReq, RemoteHead, RemoteInfo,
+    RemoteList, RemoteListReq, RemoteRemoveReq, RemoteRemoveResp, RemoteSetReq, SyncMode, SyncReq,
+    SyncResp, SyncStatus, SyncStatusKind, SyncStatusReq,
 };
 pub use rev::Rev;
 pub use schema::schema_for_all;

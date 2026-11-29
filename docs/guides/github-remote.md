@@ -141,6 +141,8 @@ form, are removed from it.
 ```sh
 so remote list
 so remote add upstream https://github.com/acme/acme.git --branch main --token-env GH_TOKEN
+so remote add forge git@forge.example:acme/acme.git --branch main --forge forgejo --api https://forge.example/api
+so remote set forge --no-forge
 so remote remove upstream
 ```
 
@@ -155,7 +157,7 @@ the remote and the mirror's refs of it, and removes no changeset. The remotes li
 `remotes.toml`, which these commands write:
 
 ```toml
-# Written by `so remote add|remove` and `so clone`; read by fetch, push, sync and remote list.
+# Written by `so remote add|set|remove` and `so clone`; read by fetch, push, sync and remote list.
 version = 1
 
 [[remote]]
@@ -168,7 +170,27 @@ name = "upstream"
 url = "https://github.com/acme/acme.git"
 branch = "main"
 token_env = "GH_TOKEN"
+
+[[remote]]
+name = "forge"
+url = "git@forge.example:acme/acme.git"
+branch = "main"
+forge = "forgejo"
+api = "https://forge.example/api"
 ```
+
+A remote may also name the forge it lives on and the base address of that forge's API:
+`--forge` (`github`, `forgejo` or `gitea`) and `--api`, which come together, on `remote add`, or
+`remote set` on a remote that is recorded already, which changes or clears them
+(`--no-forge`) and nothing else of the remote. The address is `https://`, or `http://` to a
+loopback address, with no user part, `?` or `#`; nothing is derived from the remote's URL, so a
+forge that serves its API elsewhere is named as it is. A remote that names no forge is a plain git
+remote, as every remote was before: `fetch`, `push` and `sync` never read the two keys, and a
+command that talks to a forge refuses such a remote with `E_INVALID_ARG` (`details.reason`
+`forge_unset`; the hint is the `remote set` line to run). A `so://` remote takes no forge. The
+file stays `version = 1`; a build from before the keys reads it and ignores them, and drops them
+the next time it writes the file, so name the forge again after an older build has written it.
+Naming a forge makes no request, and no command uses it yet.
 
 `--lossy` takes the classes of content the import of the remote's commits may drop or normalize,
 as [`git import`](git-round-trip.md#what-import-refuses) does; without it, such content fails
@@ -452,7 +474,7 @@ commit and land are never blocked by a sync: the store's own lock is not held ac
 ## Through MCP
 
 `swarmops mcp` serves five of these commands as tools: `remote_list`, `fetch`, `push`, `sync` and
-`sync_status`. Each takes a remote by its name only. `clone` and `remote add|remove` are CLI only,
+`sync_status`. Each takes a remote by its name only. `clone` and `remote add|set|remove` are CLI only,
 so that an agent cannot point the store at a URL of its choosing. A tool call waits for git, so a
 long fetch holds that agent's session until it ends. The MCP server's environment is the
 credentials' environment: start it with the ssh agent or the token variable the remotes need, or

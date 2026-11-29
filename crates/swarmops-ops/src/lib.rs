@@ -13,9 +13,12 @@
 //! - `git import` ([`LocalOps::git_import`], [`Recording::git_import`]) brings a git
 //!   repository's history into the store, reading the repository on the client's host: a
 //!   client-side operation, as `init` is, and so no `StoreOps` method.
-//! - The git remotes (M13): `clone` ([`LocalOps::clone_repo`]), `remote add|remove|list`,
+//! - The git remotes (M13): `clone` ([`LocalOps::clone_repo`]), `remote add|set|remove|list`,
 //!   `fetch`, `push`, `sync` and `sync status` ([`Recording::fetch`], [`Recording::push`],
 //!   [`Recording::sync`], …), client-side operations that spawn git against the store's mirror.
+//! - [`forge`] (M41): the forge a remote lives on, `github`, `forgejo` or `gitea`, and the base
+//!   address of its API; [`LocalOps::forge_remote`] is the one function every bridge command
+//!   opens its remote through, and it refuses a remote that names no forge.
 //!
 //! - [`serve`] (M14): a directory of stores served to stock git over ssh and smart HTTP, its
 //!   pushes decided by a `proc-receive` hook.
@@ -49,6 +52,7 @@ mod conflict;
 pub mod content;
 mod error;
 pub mod expose;
+pub mod forge;
 mod gc;
 mod git;
 pub mod health;

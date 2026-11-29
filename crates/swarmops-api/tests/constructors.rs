@@ -22,14 +22,14 @@ use swarmops_api::{
     PublishedChange, PushReq, PushResp, PushStatus, ReadFileReq, ReadTreeReq, RebaseReq,
     RebaseResp, RebaseStatus, RefDeleteReq, RefListReq, RefListResp, RefMoveOut, RefOut, RefSetReq,
     RefSetResp, RemoteAddReq, RemoteHead, RemoteInfo, RemoteList, RemoteListReq, RemoteRemoveReq,
-    RemoteRemoveResp, RepoInfo, ResolutionInput, ResolutionsInput, ResolveRevReq, ResolvedRev,
-    RevKind, ServeRecord, ServeService, ShowReq, SignatureFormat, SignatureOut, SignatureReport,
-    SignatureStatus, Signatures, SyncReq, SyncResp, SyncStatus, SyncStatusKind, SyncStatusReq,
-    TreeEntryOut, TreeListing, UndoReq, UndoResp, VerifyFinding, VerifyReport, VerifyReq, WsChange,
-    WsChangeKind, WsCheckInput, WsCommitReq, WsCommitResp, WsCreateReq, WsDeleteReq, WsDeleteResp,
-    WsDiffReq, WsDiscardReq, WsDiscardResp, WsInfo, WsInfoReq, WsLandReq, WsLandResp, WsList,
-    WsListReq, WsMaterializeReq, WsMaterializeResp, WsRebaseReq, WsRebaseResp, WsRebasing,
-    WsResolveReq, WsResolveResp, WsState, WsStatus, WsStatusReq,
+    RemoteRemoveResp, RemoteSetReq, RepoInfo, ResolutionInput, ResolutionsInput, ResolveRevReq,
+    ResolvedRev, RevKind, ServeRecord, ServeService, ShowReq, SignatureFormat, SignatureOut,
+    SignatureReport, SignatureStatus, Signatures, SyncReq, SyncResp, SyncStatus, SyncStatusKind,
+    SyncStatusReq, TreeEntryOut, TreeListing, UndoReq, UndoResp, VerifyFinding, VerifyReport,
+    VerifyReq, WsChange, WsChangeKind, WsCheckInput, WsCommitReq, WsCommitResp, WsCreateReq,
+    WsDeleteReq, WsDeleteResp, WsDiffReq, WsDiscardReq, WsDiscardResp, WsInfo, WsInfoReq,
+    WsLandReq, WsLandResp, WsList, WsListReq, WsMaterializeReq, WsMaterializeResp, WsRebaseReq,
+    WsRebaseResp, WsRebasing, WsResolveReq, WsResolveResp, WsState, WsStatus, WsStatusReq,
 };
 use swarmops_api::{
     CheckFindingLevel, CheckFindingOut, CheckListReq, CheckListResp, CheckLogLineOut, CheckLogReq,
@@ -108,6 +108,7 @@ fn every_request_new_fills_the_serde_defaults() {
     reads_back(&RefSetReq::new("x", "main"));
     reads_back(&RemoteAddReq::new("x", "x"));
     reads_back(&RemoteRemoveReq::new("x"));
+    reads_back(&RemoteSetReq::new("x"));
     reads_back(&ResolutionsInput::new("main", BTreeMap::new()));
     reads_back(&ResolveRevReq::new("main"));
     reads_back(&ShowReq::new("main"));

@@ -1,12 +1,12 @@
 //! The git remotes of a store (M13): the requests and responses of `clone`, `remote add`,
-//! `remote remove`, `remote list`, `fetch`, `push`, `sync` and `sync status`.
+//! `remote set`, `remote remove`, `remote list`, `fetch`, `push`, `sync` and `sync status`.
 //!
 //! These are client-side operations: they spawn git on the caller's host against the store's
 //! own mirror, so no `StoreOps` has them. `remote_list`, `fetch`, `push`, `sync` and
-//! `sync_status` are MCP tools too, and take a remote by its name only. A remote's URL appears
-//! only in the requests that write the store's remote configuration (`CloneReq`,
-//! `RemoteAddReq`) and in [`RemoteInfo`]; a clone's directory is a client path, as `InitReq`'s
-//! is. No credential is ever a field: a remote may name the environment variable that holds a
+//! `sync_status` are MCP tools too, and take a remote by its name only. A remote's URL, and the
+//! base address of its forge's API, appear only in the requests that write the store's remote
+//! configuration (`CloneReq`, `RemoteAddReq`, `RemoteSetReq`) and in [`RemoteInfo`]; a clone's
+//! directory is a client path, as `InitReq`'s is. No credential is ever a field: a remote may name the environment variable that holds a
 //! token (`token_env`), never the token, and the token of a login (`auth login`) is looked up by
 //! the remote's host when a call is made, and recorded nowhere in a store.
 
@@ -122,7 +122,40 @@ impl CloneResp {
     }
 }
 
-// ---- remote add, remove, list ----
+// ---- remote add, set, remove, list ----
+
+/// The forge a remote lives on (M41): the kind of server whose API a bridge command talks to.
+/// A remote that names none is a plain git remote.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ForgeKind {
+    /// GitHub.
+    Github,
+    /// Forgejo.
+    Forgejo,
+    /// Gitea.
+    Gitea,
+}
+
+impl ForgeKind {
+    /// Every kind, in the order the words are listed in.
+    pub const ALL: [ForgeKind; 3] = [ForgeKind::Github, ForgeKind::Forgejo, ForgeKind::Gitea];
+
+    /// The word `remotes.toml`, the command line and the wire write for it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ForgeKind::Github => "github",
+            ForgeKind::Forgejo => "forgejo",
+            ForgeKind::Gitea => "gitea",
+        }
+    }
+
+    /// The kind `word` names, or `None` for a word this build does not know.
+    pub fn named(word: &str) -> Option<ForgeKind> {
+        Self::ALL.into_iter().find(|kind| kind.as_str() == word)
+    }
+}
 
 /// `remote add`: record a git remote in the store. It needs no identity: it writes the store's
 /// remote configuration and its mirror, no store object.
@@ -138,6 +171,15 @@ pub struct RemoteAddReq {
     /// the remote (a network call).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
+    /// The forge the remote lives on; it comes with `api`. Absent for a plain git remote. A
+    /// `so://` remote takes none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub forge: Option<ForgeKind>,
+    /// The base address of the forge's API, such as `https://forge.example/api`: `https://`, or
+    /// `http://` to a loopback address, with no user part, no `?` and no `#`, at most 255 bytes.
+    /// It comes with `forge`, and nothing is derived from the remote's URL.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api: Option<String>,
     /// The environment variable that holds a token for the remote, by its name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub token_env: Option<String>,
@@ -153,8 +195,41 @@ impl RemoteAddReq {
             name: name.into(),
             url: url.into(),
             branch: None,
+            forge: None,
+            api: None,
             token_env: None,
             lossy: Vec::new(),
+        }
+    }
+}
+
+/// `remote set`: change the forge a recorded remote names, or clear it. It changes nothing else
+/// of the remote: its URL and its branch stay, and are changed by `remote remove` and
+/// `remote add`. It needs no identity.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RemoteSetReq {
+    /// The remote's name.
+    pub name: String,
+    /// The forge to record; it comes with `api`, and not with `no_forge`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub forge: Option<ForgeKind>,
+    /// The base address of the forge's API, as `RemoteAddReq`'s `api`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api: Option<String>,
+    /// Forget the forge and its API address: the remote is a plain git remote again.
+    #[serde(default)]
+    pub no_forge: bool,
+}
+
+impl RemoteSetReq {
+    /// Takes the required field; the others get their serde defaults.
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            forge: None,
+            api: None,
+            no_forge: false,
         }
     }
 }
@@ -169,6 +244,13 @@ pub struct RemoteInfo {
     pub url: String,
     /// The remote branch `main` follows.
     pub branch: String,
+    /// The forge the remote names, as written in `remotes.toml`: `github`, `forgejo` or
+    /// `gitea`, or a word a later build wrote; omitted for a plain git remote.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub forge: Option<String>,
+    /// The base address of the forge's API, as recorded; omitted when the remote names no forge.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api: Option<String>,
     /// The environment variable that holds a token for the remote, by its name; omitted when
     /// the remote names none.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -194,6 +276,8 @@ impl RemoteInfo {
             name: name.into(),
             url: url.into(),
             branch: branch.into(),
+            forge: None,
+            api: None,
             token_env: None,
             lossy,
             warnings: None,
@@ -731,6 +815,29 @@ impl SyncStatus {
             behind,
             unpublished,
             truncated,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ForgeKind;
+
+    /// Each kind has one word: it reads back from `as_str`, serde writes the same word, and no
+    /// other word names a kind.
+    #[test]
+    fn forge_kinds_are_named_once() {
+        let mut words = Vec::new();
+        for kind in ForgeKind::ALL {
+            let word = kind.as_str();
+            assert_eq!(ForgeKind::named(word), Some(kind), "{word}");
+            let written = serde_json::to_string(&kind).expect("a kind serializes");
+            assert_eq!(written, format!("\"{word}\""), "{word}");
+            words.push(word);
+        }
+        assert_eq!(words, ["github", "forgejo", "gitea"]);
+        for other in ["", "GitHub", "other", "gitlab", " gitea"] {
+            assert_eq!(ForgeKind::named(other), None, "{other:?}");
         }
     }
 }

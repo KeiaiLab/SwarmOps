@@ -44,7 +44,7 @@ Refs and operations:
 
 Git and remotes:
   git         Bring history in from git, or send it back
-  remote      Add, remove or list the store's git remotes
+  remote      Add, change, remove or list the store's git remotes
   fetch       Fetch a git remote into the store
   push        Send a ref to a git remote's branch, never by force
   sync        Land main's unpublished changes on a remote, and push

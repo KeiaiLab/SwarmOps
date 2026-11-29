@@ -49,7 +49,7 @@ A row can carry two: one form of the verb runs, the others are refused with the 
 | `git fetch` | S, A | `so fetch REMOTE` · `so fetch` | `fetch` | `so fetch` | — |
 | `git pull` | D | `so sync REMOTE --no-push` · `so rebase` | — | `so pull` | `git pull: so sync REMOTE --no-push brings the remote into main; so rebase in a workspace follows it` |
 | `git push` | S, A | `so push REMOTE [REF[:BRANCH]]` · `so push` | `push` | `so push` | — |
-| `git remote` | S, A | `so remote add NAME URL` · `so remote remove NAME` · `so remote list` · `so remote` | `remote_list` | `so remote -v` | — |
+| `git remote` | S, A | `so remote add NAME URL` · `so remote set NAME` · `so remote remove NAME` · `so remote list` · `so remote` | `remote_list` | `so remote -v` | — |
 | `git tag` | A, D | `so tag` · `so ref set tags/NAME REV --create` · `so ref delete tags/NAME --expect ID` | `ref_list` | `so tag` | `git tag: so tag lists; so ref set tags/NAME REV --create makes one; so ref delete tags/NAME --expect ID removes one` |
 | `git stash` | D, L | `so ws snapshot` | — | `so stash` | `git stash: so ws snapshot records the edits and leaves the files; nothing pops` |
 | `git reset` | D | `so ws discard [PATH]...` · `so op undo OP` | — | `so reset` | `git reset: so ws discard [PATH]... drops edits; so op undo OP takes an operation back; so ref set moves a ref` |
@@ -81,7 +81,7 @@ A row can carry two: one form of the verb runs, the others are refused with the 
 - **`git fetch`**: `main` never moves on a fetch. No `--all`, `--prune`.
 - **`git pull`**: `sync` lands onto the remote's head and moves `main`; a workspace follows by its own rebase.
 - **`git push`**: Sends `main` unless REF is named; `main` and `release/*` only. Compare-and-swap, fast-forward only; no `--force`, `-u`, `--tags`.
-- **`git remote`**: `so remote`, `so remote -v` list; `so remote rm` removes. No `rename`, `set-url`.
+- **`git remote`**: `so remote`, `so remote -v` list; `so remote rm` removes. No `rename`, `set-url`: `so remote set` changes the forge, never the URL.
 - **`git tag`**: FORMAT 2 stores. Lightweight only; a tag never moves.
 - **`git stash`**: Records the edits as a changeset and leaves the files; nothing pops. Later: unscheduled.
 - **`git reset`**: `main` moves forward only. A ref: `so ref set NAME REV --expect ID`.

@@ -22,6 +22,26 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
 
 ### Added
 
+- The forge kind of a remote (M41-1). A remote in `remotes.toml` may name the forge it lives on,
+  `forge` (`github`, `forgejo` or `gitea`), and `api`, the base address of that forge's API, both
+  after its `branch`; the two come together, and nothing is derived from the remote's URL. The
+  base is `https://`, or `http://` to a loopback address, with no user part, `?` or `#`, at most
+  255 bytes, and one trailing `/` is cut. `remote add --forge KIND --api ADDRESS` records them;
+  the new `remote set NAME (--forge KIND --api ADDRESS | --no-forge)` changes or clears them and
+  nothing else of the remote (a URL or a branch is still `remote remove` and `remote add`); and
+  `remote list` shows them as `forge` and `api`, omitted for a plain remote. `RemoteAddReq` and
+  `RemoteInfo` gain the two fields, and `RemoteSetReq` and `ForgeKind` are new; `remote set` is no
+  MCP tool, as `remote add` is none. A `so://` remote takes no forge (`E_INVALID_ARG`
+  `forge_native`), and `remote set` that names nothing is `nothing_to_set`. The file stays
+  `version = 1`: a build before this one reads a file that holds the keys and ignores them, and
+  drops them at its next `remote add`, `remote remove` or `clone`, which writes the file whole.
+  The keys are checked where they are used, not where the file is read, so a mistaken one stops no
+  `fetch`, `push`, `sync` or `remote list`. The one function every bridge command opens its remote
+  through, `swarmops_ops::forge`'s `forge_remote`, answers a remote that names no forge with
+  `E_INVALID_ARG` `forge_unset` (`details.remote`, the hint names `remote set`), and a kind this
+  build does not know, a forge without its API or the reverse, or a base the rules refuse with
+  `forge_unknown`, `forge_pair` or `forge_api`. No request is made, and no command reads the
+  forge yet.
 - Intake by signature (M42-6). Onto a target `signing.toml` marks, with its `intake` on (the
   default), a ref move that is no land (`ref set`, each move of `ref txn`, a git push through
   `serve`, the native wire's move, either `sync`'s move of `main`, and the head a sync's
