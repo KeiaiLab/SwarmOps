@@ -55,6 +55,7 @@ use crate::local::{LocalOps, Recording, Resolved};
 use crate::native;
 use crate::phase::{self, Phase, Span};
 use crate::push::mark_published;
+use crate::signing::gate::Gate;
 
 /// The store ref a sync lands onto the remote's head and publishes.
 const MAIN: &str = "main";
@@ -572,7 +573,8 @@ impl Syncing<'_, '_> {
 
         // 2. The rest, landed in order; a change that merges as none is dropped too.
         let span = Span::start(Phase::SyncRelocate);
-        let relocated = engine::relocate(repo, &recognised.to_land, theirs, &self.lander)
+        let gate = Gate::new(self.rec.ops, self.who);
+        let relocated = (gate.relocate(&recognised.to_land, theirs, &self.lander))
             .map_err(|e| self.engine(e))?;
         span.end(relocated.landed.len());
         dropped.extend((relocated.no_ops.iter()).map(|&id| held(id, DropReason::NoOp)));
@@ -587,6 +589,8 @@ impl Syncing<'_, '_> {
     /// recorded in the journal and the op log as `ref set` records it; false when `main` named
     /// something else.
     fn move_main(&mut self, old: Option<ChangesetId>, new: ChangesetId) -> Result<bool, OpError> {
+        // A move of a main the signing file marks, judged before the move, under git/lock only.
+        Gate::new(self.rec.ops, self.who).admit(MAIN, old, new)?;
         let span = Span::start(Phase::SyncMove);
         let outcome = self
             .rec

@@ -456,7 +456,7 @@ fn key_unset() -> OpError {
 /// `E_POLICY_DENIED` `signing_failed`: the tool, in `mode` (`sign` or `verify`), `why`: it ended
 /// with `exit` (`None` when a signal ended it, or it did not end), and `timed_out` says whether
 /// it was killed for its time.
-fn failed(mode: &str, exit: Option<i32>, timed_out: bool, why: &str) -> OpError {
+pub(crate) fn failed(mode: &str, exit: Option<i32>, timed_out: bool, why: &str) -> OpError {
     let mut error = refused(
         ErrorCode::PolicyDenied,
         "signing_failed",

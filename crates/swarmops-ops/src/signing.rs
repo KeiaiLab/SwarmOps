@@ -13,7 +13,7 @@
 //! the intake of signed moves.
 
 pub mod file;
-mod gate;
+pub(crate) mod gate;
 mod intake;
 mod rewrite;
 mod seal;

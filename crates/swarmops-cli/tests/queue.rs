@@ -210,3 +210,161 @@ fn an_enqueued_entry_lands_without_a_driver() {
     }
     lab.store.assert_clean("after the land");
 }
+
+/// The queue's publish onto a target `signing.toml` marks (M42-3): signed by the runner,
+/// `swarmops/queue-runner`, once per link of the green prefix, outside the writer lock.
+mod signed {
+    use std::path::Path;
+
+    use camino::Utf8Path;
+    use swarmops_core::{ChangesetId, ObjectId};
+    use swarmops_repo::LocalRepo;
+    use swarmops_store::LaneLock;
+    use swarmops_testkit::signer::{FakeSigner, public_key};
+
+    use crate::support::queue::{TARGET, checked, enqueued, landed_once, listed};
+    use crate::support::{Store, agent};
+
+    /// The runner's identity.
+    const RUNNER: &str = "swarmops/queue-runner";
+
+    /// A store whose `main` names a check that appends a line to `checks.log` in its temp dir,
+    /// every command run with the stand-in for ssh-keygen and the key `runner`; `main`'s head.
+    fn store(signer: &FakeSigner) -> (Store, String) {
+        let key = signer.key("runner");
+        let tool = signer.path();
+        let env = [
+            ("SWARMOPS_SSH_KEYGEN", tool.to_str().unwrap()),
+            ("SWARMOPS_SIGNING_KEY", key.to_str().unwrap()),
+        ];
+        let store = Store::init().with_env(&env);
+        let log = store.tmp().join("checks.log");
+        let check = format!("echo checked >> '{}'", log.display());
+        let base = checked(&store, &check);
+        (store, base)
+    }
+
+    /// Writes `signing.toml` with `body` after its version.
+    fn file(store: &Store, body: &str) {
+        let text = format!("version = 1\n\n{body}");
+        std::fs::write(Path::new(store.path()).join("signing.toml"), text).unwrap();
+    }
+
+    /// The runner's key listed, and `main` signed by its lander.
+    fn marked(store: &Store) {
+        file(
+            store,
+            &format!(
+                "[[signer]]\nwho = \"{RUNNER}\"\nformat = \"ssh\"\nkey = \"{}\"\n\n\
+                 [[target]]\nref = [\"main\"]\nland = \"lander\"\n",
+                public_key("runner")
+            ),
+        );
+    }
+
+    /// How many checks have run.
+    fn checks(store: &Store) -> usize {
+        let log = store.tmp().join("checks.log");
+        std::fs::read_to_string(log).map_or(0, |text| text.lines().count())
+    }
+
+    /// The stored changeset `hex`.
+    fn changeset(store: &Store, hex: &str) -> swarmops_core::Changeset {
+        let repo = LocalRepo::open(Utf8Path::new(store.path())).unwrap();
+        let id = ChangesetId::new(ObjectId::from_hex(hex).unwrap());
+        repo.changeset(id).unwrap().unwrap().changeset
+    }
+
+    /// The rounds run no tool; the publish runs it once per link, and each entry's Landed names
+    /// a signed changeset, made by the runner.
+    #[test]
+    fn a_queue_publish_signs_the_green_prefix() {
+        let signer = FakeSigner::new();
+        let (store, base) = store(&signer);
+        marked(&store);
+        let entries = enqueued(&store, &base, 2);
+        assert!(signer.calls().is_empty(), "an enqueue runs no tool");
+
+        store.run_as(&agent(2), &["queue", "run", TARGET], &[]).ok();
+        landed_once(&store, &base, &entries, "a signed publish");
+        assert_eq!(signer.calls().len(), entries.len(), "one run per link");
+        for entry in listed(&store) {
+            let cs = changeset(&store, entry["landed"].as_str().unwrap());
+            assert!(cs.extra_headers.iter().any(|(key, _)| key == b"gpgsig"));
+            assert!(cs.metadata.iter().any(|(key, _)| key == "git.oid"));
+        }
+        store.assert_clean("after the signed publish");
+    }
+
+    /// A tool that fails at the publish ends `queue run` with `signing_failed`: the entries stay
+    /// open with their verdicts and `main` where it was; a second run with a working tool lands
+    /// them and runs no check again.
+    #[test]
+    fn a_queue_publish_whose_tool_fails_moves_nothing() {
+        let signer = FakeSigner::new();
+        let (store, base) = store(&signer);
+        marked(&store);
+        let entries = enqueued(&store, &base, 2);
+
+        signer.fail(1);
+        let failed = store.run_as(&agent(2), &["queue", "run", TARGET], &[]);
+        let envelope = failed.err("E_POLICY_DENIED");
+        assert_eq!(envelope["details"]["reason"], "signing_failed", "{failed}");
+        assert_eq!(store.show(TARGET)["id"], base.as_str());
+        // The lane held while the entries are read, so that `queue status` starts no runner.
+        let lane = LaneLock::try_acquire(&store.layout(), TARGET).unwrap();
+        assert!(lane.is_some(), "the failed run ended");
+        let open = |entry: &serde_json::Value| entry["state"] == "waiting";
+        let entries_now = listed(&store);
+        assert!(entries_now.iter().all(open), "{entries_now:?}");
+        drop(lane);
+        let checked = checks(&store);
+        assert!(checked > 0, "the round checked before its publish");
+
+        store.run_as(&agent(2), &["queue", "run", TARGET], &[]).ok();
+        landed_once(&store, &base, &entries, "the second run");
+        assert_eq!(checks(&store), checked, "no check ran again");
+    }
+
+    /// An enqueue onto a marked target whose runner the file lists no key for is refused, and
+    /// nothing waits for a runner that cannot publish.
+    #[test]
+    fn an_enqueue_onto_a_target_the_runner_cannot_sign_is_refused() {
+        let signer = FakeSigner::new();
+        let (store, base) = store(&signer);
+        file(&store, "[[target]]\nref = [\"main\"]\nland = \"lander\"\n");
+        let head = store.commit(&agent(1), "c.txt", "c\n", Some(&base));
+        let args = ["queue", "enqueue", TARGET, "--head", head.as_str()];
+        let refused = store.run_as(&agent(1), &args, &[]);
+        let envelope = refused.err("E_POLICY_DENIED");
+        assert_eq!(
+            envelope["details"]["reason"], "signer_not_listed",
+            "{refused}"
+        );
+        assert_eq!(envelope["details"]["identity"], RUNNER);
+        assert!(listed(&store).is_empty(), "no entry was made");
+    }
+
+    /// A target the store signs is refused at the enqueue until the store can sign.
+    #[test]
+    fn a_queue_on_a_store_signed_target_is_refused_until_m42_7() {
+        let signer = FakeSigner::new();
+        let (store, base) = store(&signer);
+        file(
+            &store,
+            &format!(
+                "[store]\nformat = \"ssh\"\nkey = \"{}\"\n\n\
+                 [[target]]\nref = [\"main\"]\nland = \"store\"\n",
+                public_key("store")
+            ),
+        );
+        let head = store.commit(&agent(1), "c.txt", "c\n", Some(&base));
+        let args = ["queue", "enqueue", TARGET, "--head", head.as_str()];
+        let refused = store.run_as(&agent(1), &args, &[]);
+        let envelope = refused.err("E_POLICY_DENIED");
+        assert_eq!(
+            envelope["details"]["reason"], "store_signer_not_built",
+            "{refused}"
+        );
+    }
+}

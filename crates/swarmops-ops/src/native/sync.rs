@@ -48,6 +48,7 @@ use super::ssh::SshLink;
 use super::url::NativeUrl;
 use crate::error;
 use crate::local::Recording;
+use crate::signing::gate::Gate;
 
 /// The store ref a sync moves.
 const MAIN: &str = "main";
@@ -82,6 +83,9 @@ pub(crate) struct SyncArgs<'a> {
     pub(crate) mode: SyncMode,
     /// How many times a sync starts again when `main` moved under it.
     pub(crate) max_attempts: u32,
+    /// The signing gate of the request, which the relocation and each move of `main` ask; `None`
+    /// for a sync over a bare repository (a test's), which has no signing file.
+    pub(crate) gate: Option<&'a Gate<'a>>,
 }
 
 /// What a sync did.
@@ -211,8 +215,11 @@ fn attempt_once(
 
     // 4. No push asked for: the changes landed onto the upstream's head here.
     if args.mode == SyncMode::Local {
-        let relocated = engine::relocate(repo, &to_land, theirs, args.lander)
-            .map_err(|e| engine_error(e, args))?;
+        let relocated = match args.gate {
+            Some(gate) => gate.relocate(&to_land, theirs, args.lander),
+            None => engine::relocate(repo, &to_land, theirs, args.lander),
+        };
+        let relocated = relocated.map_err(|e| engine_error(e, args))?;
         out.published = relocated.landed;
         let head = relocated.head;
         return moved(
@@ -310,6 +317,9 @@ fn move_main(
     new: ChangesetId,
     out: &mut Synced,
 ) -> Result<bool, OpError> {
+    if let Some(gate) = args.gate {
+        gate.admit(MAIN, old, new)?;
+    }
     let outcome = repo
         .cas_ref(MAIN, old, Some(new), args.actor)
         .map_err(error::op)?;
@@ -735,6 +745,7 @@ impl Recording<'_> {
         let url = NativeUrl::parse(&remote.url)?;
 
         // 2. The sync; a server that answers in git's pkt-lines does not speak it.
+        let gate = Gate::new(self.ops, who);
         let args = SyncArgs {
             remote: name,
             branch: &remote.branch,
@@ -742,6 +753,7 @@ impl Recording<'_> {
             lander,
             mode,
             max_attempts,
+            gate: Some(&gate),
         };
         let mut link = SshLink::connect(&url)?;
         let synced = match sync(repo, &mut link, &args) {
@@ -1085,6 +1097,7 @@ mod tests {
             lander: &lander,
             mode: SyncMode::Publish,
             max_attempts: 3,
+            gate: None,
         };
         fs.mark("sync");
         let synced = up.serve(|link| sync(&host, link, &args)).unwrap();

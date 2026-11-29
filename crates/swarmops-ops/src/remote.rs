@@ -58,6 +58,7 @@ use crate::auth;
 use crate::error::{self, Phase};
 use crate::local::{LocalOps, Recording, Resolved};
 use crate::native;
+use crate::signing::gate::Gate;
 
 /// The store's file of remotes, in its root; the `store_file` its errors name.
 const REMOTES_TOML: &str = "remotes.toml";
@@ -448,6 +449,9 @@ impl Recording<'_> {
     /// clone it resumes recorded it), fetched, and its followed branch imported into `main` by
     /// `who`.
     fn clone_into(&self, add: RemoteAddReq, who: &Identity) -> Result<CloneResp, OpError> {
+        // A clone resumed into a store whose signing file marks main moves it unsigned: refused,
+        // before the mirror is locked.
+        Gate::new(self.ops, who).closed(MAIN, "clone")?;
         let mirror = self.mirror()?;
         let lock = mirror.lock().map_err(error::mirror_error)?;
 

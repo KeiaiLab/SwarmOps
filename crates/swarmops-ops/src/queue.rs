@@ -34,6 +34,7 @@ use swarmops_ws::{LaneGuard, QueueDriver};
 
 use crate::error;
 use crate::local::{LocalOps, Recording, RefUse, check_ref_use};
+use crate::signing::gate::Gate;
 
 /// The identity a queue runner writes its facts and signs its chains as.
 const RUNNER: &str = "swarmops/queue-runner";
@@ -48,8 +49,11 @@ pub(crate) fn enqueue(
     who: &Identity,
     req: QueueEnqueueReq,
 ) -> Result<QueueEnqueueResp, OpError> {
-    // 1. The request's own rules, before anything is read.
+    // 1. The request's own rules, before anything is read; onto a target the signing file
+    //    marks, the runner must be able to sign its publish.
     check_ref_use(&req.target, RefUse::Publish)?;
+    let runner = Identity::parse(RUNNER)?;
+    Gate::new(ops.ops, &runner).ready(&req.target, false)?;
     if let Some(key) = &req.key
         && key.len() > repo_queue::MAX_KEY_BYTES
     {
@@ -165,6 +169,11 @@ impl QueueDriver for LocalOps {
     }
 
     fn plan_round(&self, req: QueueRoundReq) -> Result<QueueRoundResp, OpError> {
+        // 0. Onto a target the signing file marks, a round whose publish the runner cannot sign
+        //    ends the run before any check runs: its key and its tool, checked, and no tool run.
+        let runner = Identity::parse(RUNNER)?;
+        Gate::new(self, &runner).ready(&req.target, true)?;
+
         // 1. The request: its head and probes in the repository's terms.
         let expect = req.expect_head.as_deref().map(changeset_id).transpose()?;
         let probes = (req.probes.iter())
@@ -234,13 +243,27 @@ impl QueueDriver for LocalOps {
             return self.moved(&req.target);
         }
 
-        // 2. The green prefix: the target's move and its Landed facts, in one frame.
+        // 2. The green prefix: the target's move and its Landed facts, in one frame. Onto a
+        //    target the signing file marks, the chain is made again first, each link signed by
+        //    the runner outside the writer lock (the lane held), and that chain is published:
+        //    its entries are recorded only once it is.
+        let runner = Identity::parse(RUNNER)?;
+        let signing = Gate::new(self, &runner);
         let mut op = None;
         if let Some(tip) = &req.tip {
-            let mut exact = ExactPublish::new(&req.target, head, changeset_id(tip)?, RUNNER);
+            let mut tip = changeset_id(tip)?;
+            if let Some(mut seal) = signing.seal_fn(&req.target)? {
+                let count = req.landed.len();
+                tip = (self.repo.seal_chain(head, tip, count, &mut *seal)).map_err(error::op)?;
+            }
+            let mut exact = ExactPublish::new(&req.target, head, tip, RUNNER);
             exact.landed = open[..req.landed.len()].to_vec();
             match self.repo.publish_exact(&exact).map_err(error::op)? {
-                ExactPublished::Published { op: seq, .. } => op = Some(seq),
+                ExactPublished::Published { op: seq, .. } => {
+                    // A failure is no error: the export records a missing entry again.
+                    let _ = signing.landed_every();
+                    op = Some(seq);
+                }
                 ExactPublished::Moved { .. } | ExactPublished::Mismatch { .. } => {
                     return self.moved(&req.target);
                 }

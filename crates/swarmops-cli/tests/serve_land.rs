@@ -458,3 +458,41 @@ fn land_push_concurrent_with_agents() {
     }
     assert_eq!(site.journal_len(), journal, "a replay wrote");
 }
+
+/// A push to `refs/land/main` onto a target whose signing file says the lander signs is refused
+/// (M42-3): the server holds no key of the lander's, and must not sign with one it holds. `ng`
+/// with `signed_land_not_served`; no tool runs, though the server's environment names a key and
+/// a tool; nothing lands (the hook's import of the pushed commit, before the land, stays).
+#[test]
+fn a_land_through_refs_land_onto_a_lander_signed_target_is_refused() {
+    use swarmops_testkit::signer::{FakeSigner, public_key};
+
+    // 1. The site, its server given a tool and a key the file lists for the pusher.
+    let signer = FakeSigner::new();
+    let key = signer.key("ada");
+    let tool = signer.path();
+    let mut site = Site::new();
+    site.served = site.served.with_env(&[
+        ("SWARMOPS_SSH_KEYGEN", tool.to_str().unwrap()),
+        ("SWARMOPS_SIGNING_KEY", key.to_str().unwrap()),
+    ]);
+    let signing = format!(
+        "version = 1\n\n[[signer]]\nwho = \"{AGENT}\"\nformat = \"ssh\"\nkey = \"{}\"\n\n\
+         [[target]]\nref = [\"main\"]\nland = \"lander\"\n",
+        public_key("ada")
+    );
+    fs::write(site.served.store(STORE).join("signing.toml"), signing).unwrap();
+    let work = site.clone("work");
+    site.commit(&work, "signed.txt", "signed\n");
+    let head = site.main_head();
+
+    // 2. The push: refused, nothing run, nothing written.
+    let pushed = site.git_as(AGENT, &work, &["push", "origin", LAND_MAIN]);
+    let stderr = text(&pushed.stderr);
+    assert!(!pushed.status.success(), "{stderr}");
+    assert!(stderr.contains("signed_land_not_served"), "{stderr}");
+    assert!(signer.calls().is_empty(), "no tool ran");
+    assert_eq!(site.main_head(), head);
+    let keys = site.land_keys();
+    assert!(keys.iter().all(Option::is_none), "no land: {keys:?}");
+}

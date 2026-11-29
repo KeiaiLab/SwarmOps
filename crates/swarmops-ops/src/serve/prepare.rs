@@ -43,6 +43,9 @@ use super::refresh::{
 use crate::LocalOps;
 use crate::error;
 
+/// The metadata key of a changeset a land made: its lander.
+const LANDER: &str = "lander";
+
 /// The mark a preparation that found `serve.lock` held leaves for its holder, in `git/`.
 const DIRTY_FILE: &str = "serve.dirty";
 
@@ -273,7 +276,9 @@ fn lock(repo: &ServeRepo, wait: LockWait) -> Result<ServeLock, ServeError> {
     }
 }
 
-/// The commit changeset `id` was imported from, if it was imported from git.
+/// The commit changeset `id` was imported from, if it was imported from git. A signed land
+/// holds the id of the commit it exports to and was made here, not imported (it has a lander,
+/// M42): it counts as native, so that no seed is asked for a commit it never held.
 fn imported_oid(
     read: &RepoRead<'_, FsObjectStore>,
     id: ChangesetId,
@@ -281,6 +286,9 @@ fn imported_oid(
     let Some(stored) = read.changeset(id).map_err(error::op)? else {
         return Ok(None);
     };
+    if (stored.changeset.metadata.iter()).any(|(key, _)| key == LANDER) {
+        return Ok(None);
+    }
     let metadata = stored.changeset.metadata.iter();
     let value = metadata
         .filter(|(key, _)| key == GIT_OID)

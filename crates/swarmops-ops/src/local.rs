@@ -65,6 +65,8 @@ use swarmops_store::{FsObjectStore, LogCut, Recovered, RefKind, StoreError, Stor
 use crate::authors;
 use crate::content;
 use crate::error::{self, During};
+use crate::signing::file::LandBy;
+use crate::signing::gate::{self, Admitted, Gate};
 use crate::signing::tool::SignerEnv;
 
 /// The agent a changeset is attributed to when its metadata names none.
@@ -295,7 +297,8 @@ const MAX_LAND_KEY: usize = 64;
 ///   writes into the git repository at `git_path` on this host (a relative path from the working
 ///   directory; one that exists, which `git init --bare` makes) every commit of `source_ref`'s
 ///   history that the branch `branch`'s last export does not reach, parents first, makes them
-///   durable, records the oids of the commits made in the store in the external id index, then
+///   durable, records in the external id index the oids of the commits made in the store and
+///   of the imported commits it exports unchanged that have no entry yet (a signed land's), then
 ///   moves the branch to the export of the ref's head by compare-and-swap (storage spec §7). It
 ///   reads the head in a committed snapshot, taken under the store's lock after the journal's tail
 ///   check, and records it under the ref's name as a revision it resolved. A changeset imported
@@ -447,6 +450,9 @@ const MAX_LAND_KEY: usize = 64;
 ///   needs, a key or a value that does not encode or decode, a derivation not registered),
 ///   which only a bug of the derivation makes, as its inputs are immutable. And `Internal` and the
 ///   store's `Internal`, a variant of another crate's enum this build does not know, a bug.
+/// - `SealRefused`, a land's seal that refused (M42): the error the seal gave, as it gave it,
+///   such as `E_POLICY_DENIED` `signing_failed` or `signer_not_listed` (below); a seal of this
+///   crate's gives an operations error always, and any other is `E_INTERNAL`, a bug.
 ///
 /// The operations raise their own errors besides:
 ///
@@ -465,6 +471,17 @@ const MAX_LAND_KEY: usize = 64;
 ///   declare (a client file's length) before any is read, and again as each content is
 ///   converted, in list order, for a file that grows meanwhile;
 /// - `E_INVALID_ARG` for limits, cursors and requests that break their own rules.
+/// - The signing file's (`signing.toml`, M42), each `E_POLICY_DENIED` with its `details.reason`:
+///   `signing_file_invalid` `{line}` for a file this build does not read, which refuses every
+///   writer the signing gate is asked about; onto a target the file marks, a land on the store's
+///   host is signed by its lander outside every lock, refused as `signer_not_listed`
+///   `{identity}`, `signing_key_unset`, `signing_failed` `{tool, exit, timed_out}` (an answer
+///   that is no signature of the configured key is one), `store_signer_not_built`, or
+///   `E_INVALID_ARG` `signer_tool_missing` `{tool}`; a land in the serving process is
+///   `signed_land_not_served` `{ref}`; and `commit` with `advance`, `revert`, `land_group`,
+///   `git_import` with a marked target, a clone into a store whose file marks `main`, a sync's
+///   relocation, and `ref_set`, `ref_txn` and a sync's move of `main` onto a target whose
+///   `intake` is on, are `signing_required` `{ref, op}`: this build neither signs nor judges them.
 ///
 /// `git_import`'s failures map as follows, the source repository named by the path the request
 /// gave and its objects by their git ids:
@@ -611,6 +628,9 @@ impl LocalOps {
     /// [`StoreOps::land`], `gate` asked before each of the land's attempts with its number,
     /// counted from 1: a refusal stops the land there, nothing of it recorded, and is its error
     /// as the gate gave it. `serve`'s land judges its caller's grant so (the M15 design §6).
+    /// The land runs in the serving process, which holds no key of the lander's: onto a target
+    /// the signing file marks it is refused before its first attempt, `signed_land_not_served`
+    /// (or `store_signer_not_built` where the store signs), and no tool runs.
     pub(crate) fn land_gated(
         &self,
         who: &Identity,
@@ -618,7 +638,21 @@ impl LocalOps {
         gate: impl FnMut(u32) -> Result<(), OpError>,
     ) -> Result<LandResp, OpError> {
         self.recording(&Resolved::default())
-            .land_with(who, req, gate)
+            .land_with(who, req, gate, Served::Yes)
+    }
+
+    /// [`StoreOps::ref_set`] of a move the signing gate judged already, `admitted` its answer
+    /// ([`Gate::admit`]): a push judged in its hook moves the ref so, and the commits are not
+    /// judged twice. An answer for another move than `req`'s is `E_INTERNAL`.
+    #[expect(dead_code, reason = "a served push moves a ref so (M42-6)")]
+    pub(crate) fn ref_set_admitted(
+        &self,
+        who: &Identity,
+        req: RefSetReq,
+        admitted: &Admitted,
+    ) -> Result<RefSetResp, OpError> {
+        self.recording(&Resolved::default())
+            .ref_set_body(who, req, Some(admitted))
     }
 
     /// The operations over the store at `path`, its every filesystem call going through `fs`: a
@@ -714,6 +748,15 @@ impl LocalOps {
             signer_env: SignerEnv::process(),
         }
     }
+}
+
+/// Whether a land runs in the serving process, which holds no key of a lander's.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Served {
+    /// On the store's host: a land onto a marked target is signed.
+    No,
+    /// In the serving process: a land onto a marked target is refused.
+    Yes,
 }
 
 /// Changeset `id`, which a revision has just named in `read`.
@@ -1482,12 +1525,15 @@ impl<'a> Recording<'a> {
 
     /// [`StoreOps::land`], `gate` asked before each of the land's attempts with its number,
     /// counted from 1 ([`swarmops_repo::Repo::land_gated`]): a refusal is the land's error, as
-    /// the gate gave it.
+    /// the gate gave it. Onto a target the signing file marks, each attempt's changeset is
+    /// signed by `who` outside every lock ([`Gate::seal_fn`]), and a land `served` in the serving
+    /// process is refused before its first attempt.
     fn land_with(
         &self,
         who: &Identity,
         req: LandReq,
         gate: impl FnMut(u32) -> Result<(), OpError>,
+        served: Served,
     ) -> Result<LandResp, OpError> {
         let LandReq {
             head,
@@ -1516,6 +1562,20 @@ impl<'a> Recording<'a> {
         }
         attempts_in_range(max_attempts)?;
         let resolutions = resolutions.map(shaped_resolutions).transpose()?;
+
+        // 0. The target's signing rule: a land onto a marked target is signed, or refused here
+        //    when it runs in the serving process.
+        let signing = Gate::new(self.ops, who);
+        let mut seal = match (signing.rule(&target)?, served) {
+            (None, _) => None,
+            (Some(rule), Served::Yes) => {
+                return Err(match rule.land() {
+                    LandBy::Lander => gate::signed_land_not_served(&target),
+                    _ => gate::store_signer_not_built(&target),
+                });
+            }
+            (Some(_), Served::No) => signing.seal_fn(&target)?,
+        };
 
         // 1. The change and the head it expects the target to name, resolved in one snapshot.
         let ResolvedChange {
@@ -1553,7 +1613,7 @@ impl<'a> Recording<'a> {
         land.max_attempts = max_attempts;
         land.expect_target = expected;
         land.resolutions = resolutions;
-        let outcome = match self.ops.repo.land_gated(land, gate) {
+        let outcome = match self.ops.repo.land_sealed(land, gate, seal.as_deref_mut()) {
             Ok(outcome) => outcome,
             // The gate's refusal, as it gave it.
             Err(Gated::Refused(e)) => return Err(e),
@@ -1566,7 +1626,10 @@ impl<'a> Recording<'a> {
             }
             Err(_) => return Err(error::unknown_variant("Gated")),
         };
-        land_resp(outcome, target)
+        let mut warnings = signing.landed(outcome.landed);
+        let mut out = land_resp(outcome, target)?;
+        out.warnings.append(&mut warnings);
+        Ok(out)
     }
 
     /// [`StoreOps::revert`] (the M18 design §4): the request's own rules, its revisions resolved
@@ -1600,6 +1663,8 @@ impl<'a> Recording<'a> {
             )
             .with_details(error::details([("max_attempts", max_attempts.into())])));
         }
+        // A revert onto a target the signing file marks is not signed by this build.
+        Gate::new(self.ops, who).closed(&target, "revert")?;
 
         // 2. The range's ends and the expected target, resolved in one snapshot.
         let ResolvedChange {
@@ -1683,8 +1748,10 @@ impl Recording<'_> {
             ..
         } = req;
 
-        // 1. The request's own rules, then every head and base resolved in one snapshot.
+        // 1. The request's own rules, then every head and base resolved in one snapshot. A group
+        //    land onto a target the signing file marks is not signed by this build.
         attempts_in_range(max_attempts)?;
+        Gate::new(self.ops, who).closed(&target, "land_group")?;
         let items = self.group_items(&target, changes, Group::Land)?;
 
         // 2. The group land, signed and attributed as a land.
@@ -1794,6 +1861,16 @@ impl Recording<'_> {
                 return Err(txn_refused(&spec.name, "would be left where it is"));
             }
             resolved.push((spec.name, expected, to));
+        }
+        drop(read);
+
+        // 2b. Each move to a changeset judged by the signing gate, outside every lock; a
+        //     deletion brings no commit.
+        let signing = Gate::new(self.ops, who);
+        for (name, expected, to) in &resolved {
+            if let Some(to) = *to {
+                signing.admit(name, *expected, to)?;
+            }
         }
 
         // 3. The transaction: every expectation, then every move, under one lock.
@@ -2013,6 +2090,95 @@ fn revert_reason(reason: &str) -> Result<(), OpError> {
     )])))
 }
 
+impl Recording<'_> {
+    /// [`StoreOps::ref_set`], the move judged by the signing gate ([`Gate::admit`]) unless
+    /// `admitted` is given: the gate's answer for this move, which a caller that judged it
+    /// before (a push) shows. An answer for another move is `E_INTERNAL`.
+    pub(crate) fn ref_set_body(
+        &self,
+        who: &Identity,
+        req: RefSetReq,
+        admitted: Option<&Admitted>,
+    ) -> Result<RefSetResp, OpError> {
+        let RefSetReq {
+            name,
+            new,
+            expected_old,
+            create,
+            ..
+        } = req;
+        check_ref_use(&name, RefUse::Move)?;
+        if create == expected_old.is_some() {
+            return Err(error::error(
+                ErrorCode::InvalidArg,
+                format!("ref set {name}: give exactly one of expected_old and create"),
+            )
+            .with_details(error::details([("name", name.into())]))
+            .with_hint(
+                "move a ref with --expect <its target now>, or make a new one with --create",
+            ));
+        }
+        // Both revisions resolve in one snapshot, which is not read after the move.
+        let read = self.snapshot()?;
+        let new = self.resolve(&read, &new)?;
+        let expected = match &expected_old {
+            Some(rev) => Some(self.resolve(&read, rev)?),
+            None => None,
+        };
+        // main moves only forward: the pair the request names, judged on its snapshot. Ancestry
+        // never changes, so a move of main since is the compare-and-swap's to catch.
+        read.check_forward(&name, expected, Some(new))
+            .map_err(error::op)?;
+        // A move onto a ref the signing file marks, judged before the move, outside every lock.
+        let judged = match admitted {
+            Some(admitted) => admitted.clone(),
+            None => Gate::new(self.ops, who).admit(&name, expected, new)?,
+        };
+        if judged.name != name || judged.old != expected || judged.new != new {
+            let why = format!("ref set {name}: the move judged is another one");
+            return Err(error::error(ErrorCode::Internal, why));
+        }
+
+        // Every move is compared under the lock, after the write's tail check, never on a reader's
+        // snapshot, which can show another writer's frame before its sync. A ref that holds `new`
+        // already is a replay, whatever `expected` says: a mismatch whose actual target is `new`,
+        // or, for a move to the target it expects, the match itself, which the repository does
+        // not record.
+        let outcome = self
+            .ops
+            .repo
+            .cas_ref(&name, expected, Some(new), who.agent())
+            .map_err(error::op)?;
+        self.resolved.record_recovered(outcome.recovered);
+        let replay = match outcome.result {
+            CasResult::Applied { old } => old == Some(new),
+            CasResult::Mismatch { actual } if actual == Some(new) => true,
+            CasResult::Mismatch { actual } => {
+                let message = match (expected, actual) {
+                    (Some(_), Some(actual)) => {
+                        retry_on(&format!("ref {name} moved to {actual}"), actual)
+                    }
+                    (None, Some(actual)) => retry_on(
+                        &format!("ref {name} exists already and points at {actual}"),
+                        actual,
+                    ),
+                    (Some(expected), None) => {
+                        format!("ref {name} does not exist, so it does not point at {expected}")
+                    }
+                    (None, None) => format!("ref {name} does not exist"),
+                };
+                return Err(cas_mismatch(&name, actual, message));
+            }
+            _ => return Err(error::unknown_variant("CasResult")),
+        };
+        let mut out = RefSetResp::new(name, replay);
+        out.old = expected.map(|id| id.to_string());
+        out.new = Some(new.to_string());
+        out.warnings = outcome.warnings;
+        Ok(out)
+    }
+}
+
 impl StoreOps for Recording<'_> {
     fn repo_info(&self, _req: InfoReq) -> Result<RepoInfo, OpError> {
         let info = self.ops.repo.info().map_err(error::op)?;
@@ -2041,6 +2207,9 @@ impl StoreOps for Recording<'_> {
         // anything is resolved or read.
         if let Some(name) = &advance {
             check_ref_use(name, RefUse::Publish)?;
+            // A commit that advances a ref the signing file marks makes no signed changeset:
+            // `land` with changes does.
+            Gate::new(self.ops, who).closed(name, "commit_advance")?;
         }
         let key = idempotency_key
             .as_deref()
@@ -2108,7 +2277,7 @@ impl StoreOps for Recording<'_> {
 
     fn land(&self, who: &Identity, req: LandReq) -> Result<LandResp, OpError> {
         // No gate: every attempt goes ahead.
-        self.land_with(who, req, |_| Ok(()))
+        self.land_with(who, req, |_| Ok(()), Served::No)
     }
 
     fn blob_put(&self, _who: &Identity, req: BlobPutReq) -> Result<BlobPutResp, OpError> {
@@ -2505,73 +2674,7 @@ impl StoreOps for Recording<'_> {
     }
 
     fn ref_set(&self, who: &Identity, req: RefSetReq) -> Result<RefSetResp, OpError> {
-        let RefSetReq {
-            name,
-            new,
-            expected_old,
-            create,
-            ..
-        } = req;
-        check_ref_use(&name, RefUse::Move)?;
-        if create == expected_old.is_some() {
-            return Err(error::error(
-                ErrorCode::InvalidArg,
-                format!("ref set {name}: give exactly one of expected_old and create"),
-            )
-            .with_details(error::details([("name", name.into())]))
-            .with_hint(
-                "move a ref with --expect <its target now>, or make a new one with --create",
-            ));
-        }
-        // Both revisions resolve in one snapshot, which is not read after the move.
-        let read = self.snapshot()?;
-        let new = self.resolve(&read, &new)?;
-        let expected = match &expected_old {
-            Some(rev) => Some(self.resolve(&read, rev)?),
-            None => None,
-        };
-        // main moves only forward: the pair the request names, judged on its snapshot. Ancestry
-        // never changes, so a move of main since is the compare-and-swap's to catch.
-        read.check_forward(&name, expected, Some(new))
-            .map_err(error::op)?;
-
-        // Every move is compared under the lock, after the write's tail check, never on a reader's
-        // snapshot, which can show another writer's frame before its sync. A ref that holds `new`
-        // already is a replay, whatever `expected` says: a mismatch whose actual target is `new`,
-        // or, for a move to the target it expects, the match itself, which the repository does
-        // not record.
-        let outcome = self
-            .ops
-            .repo
-            .cas_ref(&name, expected, Some(new), who.agent())
-            .map_err(error::op)?;
-        self.resolved.record_recovered(outcome.recovered);
-        let replay = match outcome.result {
-            CasResult::Applied { old } => old == Some(new),
-            CasResult::Mismatch { actual } if actual == Some(new) => true,
-            CasResult::Mismatch { actual } => {
-                let message = match (expected, actual) {
-                    (Some(_), Some(actual)) => {
-                        retry_on(&format!("ref {name} moved to {actual}"), actual)
-                    }
-                    (None, Some(actual)) => retry_on(
-                        &format!("ref {name} exists already and points at {actual}"),
-                        actual,
-                    ),
-                    (Some(expected), None) => {
-                        format!("ref {name} does not exist, so it does not point at {expected}")
-                    }
-                    (None, None) => format!("ref {name} does not exist"),
-                };
-                return Err(cas_mismatch(&name, actual, message));
-            }
-            _ => return Err(error::unknown_variant("CasResult")),
-        };
-        let mut out = RefSetResp::new(name, replay);
-        out.old = expected.map(|id| id.to_string());
-        out.new = Some(new.to_string());
-        out.warnings = outcome.warnings;
-        Ok(out)
+        self.ref_set_body(who, req, None)
     }
 
     fn ref_delete(&self, who: &Identity, req: RefDeleteReq) -> Result<RefSetResp, OpError> {
