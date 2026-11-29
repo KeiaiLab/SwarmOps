@@ -1697,6 +1697,7 @@ dependencies = [
  "swarmops-repo",
  "swarmops-store",
  "swarmops-ws",
+ "tempfile",
  "toml",
  "uuid",
 ]

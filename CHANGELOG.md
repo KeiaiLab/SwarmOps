@@ -31,6 +31,19 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
   build that knows nothing of signing. `swarmops-repo` gains the seal a land takes for it
   (`land::Seal`, `land::SealFn`) and `RepoError::SealRefused`. No record kind, no feature and no
   derived name is added: the changeset's layout and the hash contract are as they were.
+- The signing file (M42-1), in the libraries alone: no command reads it yet. `signing.toml` in
+  the store's root, beside `access.toml`, `version = 1`, names per identity or pattern of
+  identities (`claude/*`) the format (`ssh` or `openpgp`) and the key's public half (an OpenPGP key
+  by its fingerprint), the store's own key, and per target pattern whether a land is signed by the
+  lander or by the store, whether other moves must bring good commits, and optionally the commit
+  above which signatures are required. It is read as `access.toml` is (at most 1 MiB, unknown keys
+  refused); an invalid one is `E_POLICY_DENIED` `signing_file_invalid` with its line and no path.
+  `swarmops-ops` gains `signing::file::Signing`, the reader of an ssh signature's armor
+  (`signing::sshsig`), and the runner of the user's `ssh-keygen` (`signing::tool`): a cleared
+  environment, `SWARMOPS_SSH_KEYGEN` and `SWARMOPS_SIGNING_KEY` for the program and the key,
+  a run bounded to 120 s to sign and 10 s to check and killed past it, `signer_tool_missing`,
+  `signing_key_unset` and `signing_failed` for what goes wrong. `tempfile` is now a dependency of
+  `swarmops-ops`, which it already was of its tests.
 - A check's `inputs` in `.swarmops/checks.toml` (M30-3): the paths it reads, as 1 to 256 path
   patterns in the grammar `access.toml` names refs in (`*` is one whole path segment, a last `**`
   every depth below), which `check list` gives sorted; a check without the key reads the whole

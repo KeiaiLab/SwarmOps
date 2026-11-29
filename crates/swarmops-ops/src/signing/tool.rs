@@ -1,0 +1,739 @@
+//! The user's `ssh-keygen`, run to sign a payload and to check a signature (M42-1), after the
+//! curl runner of `auth login`: the binary by an absolute path in a variable, else the first on
+//! `PATH`; a cleared environment and a short kept list; the input on stdin; a bounded read of
+//! stdout; stderr dropped; the working directory the temp directory.
+//!
+//! ```text
+//!   sign    ssh-keygen -Y sign   -n git -f <key file>                       payload on stdin, armor on stdout
+//!   verify  ssh-keygen -Y verify -n git -f <allowed> -I swarmops -s <sig>   payload on stdin, exit 0 is good
+//! ```
+//!
+//! SwarmOps reads no private key. The public half of the configured key is the file
+//! `SWARMOPS_SIGNING_KEY` names when it is one line `<type> <base64> [comment]`, else the file of
+//! the same path with `.pub` added ([`public_half`]); the tool is given the path as it stands,
+//! so a private key file works, and so does a public one whose private half an agent holds. No
+//! prompt is supported: a key that needs a passphrase is used through an agent.
+//!
+//! A run is bounded: it is polled and killed past `sign_wait` or `verify_wait` of the
+//! [`SignerEnv`], with its process group, and what it printed is read to at most
+//! [`MAX_SIGNATURE_BYTES`] and one byte more, which is a failure.
+
+use std::collections::BTreeMap;
+use std::ffi::{OsStr, OsString};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use swarmops_api::{ErrorCode, OpError};
+
+use super::sshsig::{Armor, PublicKey};
+use crate::serve::refused;
+
+/// The variable that names the `ssh-keygen` to run, by an absolute path; else the first on
+/// `PATH`.
+pub const SSH_KEYGEN_ENV: &str = "SWARMOPS_SSH_KEYGEN";
+
+/// The variable that names the key to sign with, by an absolute path.
+pub const SIGNING_KEY_ENV: &str = "SWARMOPS_SIGNING_KEY";
+
+/// The most bytes read of what a run prints: one more is a failure.
+pub const MAX_SIGNATURE_BYTES: usize = 64 * 1024;
+
+/// How long a sign runs before it is killed, by default.
+pub const SIGN_WAIT: Duration = Duration::from_secs(120);
+
+/// How long a verify runs before it is killed, by default.
+pub const VERIFY_WAIT: Duration = Duration::from_secs(10);
+
+/// The most bytes read of a public half, either file.
+const MAX_PUBLIC_HALF_BYTES: u64 = 16 * 1024;
+
+/// How often a run is looked at to see whether it has ended.
+const POLL: Duration = Duration::from_millis(5);
+
+/// The namespace a commit's signature is made and checked in.
+const NAMESPACE: &str = "git";
+
+/// The signer the allowed signers' line names, which a verify asks for.
+const PRINCIPAL: &str = "swarmops";
+
+/// The program's name on `PATH`.
+const SSH_KEYGEN: &str = "ssh-keygen";
+
+/// The variable an agent's socket is named in, which a run of `ssh-keygen` keeps.
+const SSH_AUTH_SOCK: &str = "SSH_AUTH_SOCK";
+
+/// The variables [`SignerEnv`] reads.
+const READ: [&str; 4] = [SSH_KEYGEN_ENV, SIGNING_KEY_ENV, "PATH", SSH_AUTH_SOCK];
+
+/// The variables a run of `ssh-keygen` keeps, of those it reads: the agent's socket alone.
+const KEPT: [&str; 1] = [SSH_AUTH_SOCK];
+
+/// The variables the signer reads, once, when the operations are built.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct SignerEnv {
+    /// The variables it read: [`SSH_KEYGEN_ENV`], [`SIGNING_KEY_ENV`], `PATH`, `SSH_AUTH_SOCK`.
+    vars: BTreeMap<String, OsString>,
+    /// How long a sign runs before it is killed.
+    pub sign_wait: Duration,
+    /// How long a verify runs before it is killed.
+    pub verify_wait: Duration,
+}
+
+impl SignerEnv {
+    /// The variables `get` gives.
+    pub fn read(get: impl Fn(&str) -> Option<OsString>) -> SignerEnv {
+        let vars = READ
+            .iter()
+            .filter_map(|name| get(name).map(|value| ((*name).to_owned(), value)))
+            .collect();
+        SignerEnv {
+            vars,
+            sign_wait: SIGN_WAIT,
+            verify_wait: VERIFY_WAIT,
+        }
+    }
+
+    /// The variables of this process.
+    pub fn process() -> SignerEnv {
+        SignerEnv::read(crate::auth::process_env)
+    }
+
+    /// The same with the variable `name` set to `value`.
+    #[must_use]
+    pub fn with_var(mut self, name: &str, value: impl Into<OsString>) -> SignerEnv {
+        self.vars.insert(name.to_owned(), value.into());
+        self
+    }
+
+    /// The same with another bound for a sign.
+    #[must_use]
+    pub fn with_sign_wait(mut self, wait: Duration) -> SignerEnv {
+        self.sign_wait = wait;
+        self
+    }
+
+    /// The same with another bound for a verify.
+    #[must_use]
+    pub fn with_verify_wait(mut self, wait: Duration) -> SignerEnv {
+        self.verify_wait = wait;
+        self
+    }
+
+    /// The variable `name`, as read.
+    pub fn var(&self, name: &str) -> Option<&OsStr> {
+        self.vars.get(name).map(OsString::as_os_str)
+    }
+}
+
+/// The host's `ssh-keygen`, and the environment its runs get.
+#[derive(Debug)]
+pub struct Tool {
+    /// The program.
+    binary: PathBuf,
+    /// The kept variables the caller has set.
+    env: Vec<(&'static str, OsString)>,
+    /// How long a sign runs.
+    sign_wait: Duration,
+    /// How long a verify runs.
+    verify_wait: Duration,
+}
+
+impl Tool {
+    /// The `ssh-keygen` `env` names: [`SSH_KEYGEN_ENV`]'s absolute path when set, else the first
+    /// one on `PATH`. `E_INVALID_ARG` (`details.reason` `signer_tool_missing`) when there is
+    /// none.
+    pub fn find(env: &SignerEnv) -> Result<Tool, OpError> {
+        let binary = match env.var(SSH_KEYGEN_ENV).filter(|named| !named.is_empty()) {
+            Some(named) => {
+                let named = PathBuf::from(named);
+                (named.is_absolute() && named.is_file()).then_some(named)
+            }
+            None => env.var("PATH").and_then(|path| {
+                std::env::split_paths(path)
+                    .map(|dir| dir.join(SSH_KEYGEN))
+                    .find(|candidate| candidate.is_file())
+            }),
+        };
+        let Some(binary) = binary else {
+            return Err(missing(&format!(
+                "signing runs {SSH_KEYGEN}, and there is none: {SSH_KEYGEN_ENV} names no file by \
+                 an absolute path, or no directory of PATH holds one"
+            )));
+        };
+        let kept = KEPT
+            .iter()
+            .filter_map(|name| env.var(name).map(|value| (*name, value.to_owned())));
+        Ok(Tool {
+            binary,
+            env: kept.collect(),
+            sign_wait: env.sign_wait,
+            verify_wait: env.verify_wait,
+        })
+    }
+
+    /// The program's path.
+    pub fn binary(&self) -> &Path {
+        &self.binary
+    }
+
+    /// The armor `ssh-keygen -Y sign` prints for `payload`, signed with the key file `key`:
+    /// `E_POLICY_DENIED` `signing_failed` for an exit other than 0, a run past its bound, or
+    /// more than [`MAX_SIGNATURE_BYTES`] printed.
+    pub fn sign(&self, key: &Path, payload: &[u8]) -> Result<Vec<u8>, OpError> {
+        let args = [
+            OsStr::new("-Y"),
+            OsStr::new("sign"),
+            OsStr::new("-n"),
+            OsStr::new(NAMESPACE),
+            OsStr::new("-f"),
+            key.as_os_str(),
+        ];
+        let run = self.run(&args, payload, self.sign_wait)?;
+        let Some(status) = run.status else {
+            return Err(failed(
+                "sign",
+                None,
+                true,
+                "ran past its bound and was killed",
+            ));
+        };
+        if !status.success() {
+            return Err(failed("sign", status.code(), false, "did not sign"));
+        }
+        if run.stdout.len() > MAX_SIGNATURE_BYTES {
+            let why = "printed more than a signature may hold";
+            return Err(failed("sign", status.code(), false, why));
+        }
+        Ok(run.stdout)
+    }
+
+    /// Whether `ssh-keygen -Y verify` says `armor` is a good signature of `payload` by the key
+    /// the armor names, namespace `git`. An armor that names no key is not good. `E_POLICY_DENIED`
+    /// `signing_failed` for a run past its bound.
+    pub fn verify(&self, armor: &[u8], payload: &[u8]) -> Result<bool, OpError> {
+        // 1. The one key the signature names is the one allowed; an armor that names none is
+        // no signature, and no tool is run for it.
+        let Some(read) = Armor::read(armor) else {
+            return Ok(false);
+        };
+
+        // 2. The tool takes the signature and the allowed signers as files, in a directory of
+        // this run's own, which goes with it.
+        let not_written = |e: io::Error| {
+            let why = format!("cannot write the files {SSH_KEYGEN} checks a signature with: {e}");
+            OpError::new(ErrorCode::Io, why)
+        };
+        let dir = tempfile::Builder::new()
+            .prefix("swarmops-verify-")
+            .tempdir()
+            .map_err(not_written)?;
+        let (allowed, signature) = (dir.path().join("allowed"), dir.path().join("sig"));
+        let line = format!("{PRINCIPAL} namespaces=\"{NAMESPACE}\" {}\n", read.key);
+        std::fs::write(&allowed, line).map_err(not_written)?;
+        std::fs::write(&signature, armor).map_err(not_written)?;
+
+        // 3. Exit 0 is good; another end is not, and a run past its bound is a failure.
+        let args = [
+            OsStr::new("-Y"),
+            OsStr::new("verify"),
+            OsStr::new("-n"),
+            OsStr::new(NAMESPACE),
+            OsStr::new("-f"),
+            allowed.as_os_str(),
+            OsStr::new("-I"),
+            OsStr::new(PRINCIPAL),
+            OsStr::new("-s"),
+            signature.as_os_str(),
+        ];
+        match self.run(&args, payload, self.verify_wait)?.status {
+            Some(status) => Ok(status.success()),
+            None => Err(failed(
+                "verify",
+                None,
+                true,
+                "ran past its bound and was killed",
+            )),
+        }
+    }
+
+    /// One run of the tool with `args`, `payload` on its stdin and no more than `wait` to end:
+    /// how it ended (`None` when it was killed for its time), and what it printed, of which no
+    /// more than one byte over [`MAX_SIGNATURE_BYTES`] is kept.
+    fn run(&self, args: &[&OsStr], payload: &[u8], wait: Duration) -> Result<Run, OpError> {
+        let mut command = Command::new(&self.binary);
+        command
+            .args(args)
+            .env_clear()
+            .envs(self.env.iter().map(|(name, value)| (name, value)))
+            .current_dir(std::env::temp_dir())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        own_group(&mut command);
+        let mut child = command
+            .spawn()
+            .map_err(|e| missing(&format!("cannot run {SSH_KEYGEN}: {e}")))?;
+
+        // 1. The payload goes in, and the answer comes out, on threads of their own: a tool
+        // that reads none of it, or prints without end, is still looked at on time.
+        let writer = child.stdin.take().map(|mut stdin| {
+            let payload = payload.to_vec();
+            thread::spawn(move || {
+                let _ = stdin.write_all(&payload);
+            })
+        });
+        let reader = child.stdout.take().map(|mut stdout| {
+            thread::spawn(move || {
+                let mut kept = Vec::new();
+                let most = u64::try_from(MAX_SIGNATURE_BYTES).unwrap_or(u64::MAX);
+                let _ = (&mut stdout).take(most + 1).read_to_end(&mut kept);
+                let _ = io::copy(&mut stdout, &mut io::sink());
+                kept
+            })
+        });
+
+        // 2. Until it ends, or its bound does.
+        let deadline = Instant::now() + wait;
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break Some(status),
+                Ok(None) if Instant::now() < deadline => thread::sleep(POLL),
+                Ok(None) => {
+                    kill(&mut child);
+                    let _ = child.wait();
+                    break None;
+                }
+                Err(e) => {
+                    kill(&mut child);
+                    let _ = child.wait();
+                    return Err(missing(&format!("cannot wait for {SSH_KEYGEN}: {e}")));
+                }
+            }
+        };
+
+        // 3. What it printed, once its end has closed the pipe.
+        let stdout = reader.map(thread::JoinHandle::join).and_then(Result::ok);
+        if let Some(writer) = writer {
+            let _ = writer.join();
+        }
+        Ok(Run {
+            status,
+            stdout: stdout.unwrap_or_default(),
+        })
+    }
+}
+
+/// The key `env` names to sign with and its public half: the file when it is one line
+/// `<type> <base64> [comment]`, else the file beside it with `.pub` added, at most 16 KiB
+/// either. `E_POLICY_DENIED` `signing_key_unset` when the variable names no key file by an
+/// absolute path, or no public half is there.
+pub fn public_half(env: &SignerEnv) -> Result<(PathBuf, PublicKey), OpError> {
+    let Some(named) = env.var(SIGNING_KEY_ENV).filter(|named| !named.is_empty()) else {
+        return Err(key_unset());
+    };
+    let path = PathBuf::from(named);
+    if !path.is_absolute() {
+        return Err(key_unset());
+    }
+    let mut beside = path.clone().into_os_string();
+    beside.push(".pub");
+    for candidate in [path.clone(), PathBuf::from(beside)] {
+        if let Some(key) = read_public(&candidate) {
+            return Ok((path, key));
+        }
+    }
+    Err(key_unset())
+}
+
+/// The public key the file `path` holds as its one line, or `None` if it is no regular file,
+/// is over 16 KiB, or holds anything else.
+fn read_public(path: &Path) -> Option<PublicKey> {
+    if !std::fs::metadata(path).ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    let file = std::fs::File::open(path).ok()?;
+    file.take(MAX_PUBLIC_HALF_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if u64::try_from(bytes.len()).ok()? > MAX_PUBLIC_HALF_BYTES {
+        return None;
+    }
+    let text = String::from_utf8(bytes).ok()?;
+    let line = text.strip_suffix('\n').unwrap_or(&text);
+    let line = line.strip_suffix('\r').unwrap_or(line);
+    if line.contains(['\n', '\r']) {
+        return None;
+    }
+    PublicKey::parse_line(line)
+}
+
+/// How a run of the tool ended.
+struct Run {
+    /// Its exit status, or `None` if it was killed for running past its bound.
+    status: Option<ExitStatus>,
+    /// What it printed: at most [`MAX_SIGNATURE_BYTES`] and one byte more.
+    stdout: Vec<u8>,
+}
+
+/// Starts the command in a process group of its own, so that a kill takes what it started.
+#[cfg(unix)]
+fn own_group(command: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    command.process_group(0);
+}
+
+/// Windows: no process group; only the child is killed.
+#[cfg(not(unix))]
+fn own_group(_command: &mut Command) {}
+
+/// Kills `child`'s process group, which it leads, with every process in it, and `child` itself
+/// should it have left the group. `child` has not been waited for, so its pid is its own still.
+#[cfg(unix)]
+fn kill(child: &mut Child) {
+    use rustix::process::{Pid, Signal};
+    let _ = rustix::process::kill_process_group(Pid::from_child(child), Signal::KILL);
+    let _ = child.kill();
+}
+
+/// Kills `child` alone: Windows has no process group to kill.
+#[cfg(not(unix))]
+fn kill(child: &mut Child) {
+    let _ = child.kill();
+}
+
+/// `E_INVALID_ARG` `signer_tool_missing`: `why`.
+fn missing(why: &str) -> OpError {
+    let mut error = refused(ErrorCode::InvalidArg, "signer_tool_missing", why).with_hint(format!(
+        "install OpenSSH's {SSH_KEYGEN}, or name it by an absolute path in {SSH_KEYGEN_ENV}"
+    ));
+    error.details.insert("tool".to_owned(), SSH_KEYGEN.into());
+    error
+}
+
+/// `E_POLICY_DENIED` `signing_key_unset`: no key to sign with is named, or no public half of it
+/// is there.
+fn key_unset() -> OpError {
+    refused(
+        ErrorCode::PolicyDenied,
+        "signing_key_unset",
+        format!(
+            "{SIGNING_KEY_ENV} names no key file by an absolute path, or no public half is in \
+             it or beside it as <file>.pub"
+        ),
+    )
+    .with_hint(format!(
+        "set {SIGNING_KEY_ENV} to the absolute path of your key file"
+    ))
+}
+
+/// `E_POLICY_DENIED` `signing_failed`: the tool, in `mode` (`sign` or `verify`), `why`: it ended
+/// with `exit` (`None` when a signal ended it, or it did not end), and `timed_out` says whether
+/// it was killed for its time.
+fn failed(mode: &str, exit: Option<i32>, timed_out: bool, why: &str) -> OpError {
+    let mut error = refused(
+        ErrorCode::PolicyDenied,
+        "signing_failed",
+        format!("{SSH_KEYGEN} -Y {mode} {why}"),
+    )
+    .with_hint(format!(
+        "run {SSH_KEYGEN} -Y {mode} by hand with the same key; a key with a passphrase needs an \
+         agent"
+    ));
+    error.details.insert("tool".to_owned(), SSH_KEYGEN.into());
+    error.details.insert("exit".to_owned(), exit.into());
+    error
+        .details
+        .insert("timed_out".to_owned(), timed_out.into());
+    error
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsString;
+    use std::path::Path;
+    use std::time::Duration;
+
+    use swarmops_api::{ErrorCode, OpError};
+    use swarmops_testkit::signer::{FakeSigner, public_key};
+
+    use super::{
+        MAX_SIGNATURE_BYTES, SIGNING_KEY_ENV, SSH_KEYGEN_ENV, SignerEnv, Tool, public_half,
+    };
+    use crate::signing::sshsig::{Armor, PublicKey};
+
+    /// The environment that names the stand-in.
+    fn env_of(signer: &FakeSigner) -> SignerEnv {
+        SignerEnv::read(|_| None).with_var(SSH_KEYGEN_ENV, signer.path())
+    }
+
+    /// `error` has code `code` and `details.reason` `reason`.
+    fn assert_reason(error: &OpError, code: ErrorCode, reason: &str) {
+        assert_eq!(error.code, code.as_str(), "{error:?}");
+        assert_eq!(error.details["reason"], reason, "{error:?}");
+    }
+
+    /// A file at `dir/name` with `text`, made executable.
+    fn program(dir: &Path, name: &str) -> std::path::PathBuf {
+        let path = dir.join(name);
+        std::fs::write(&path, "#!/bin/sh\n").unwrap();
+        path
+    }
+
+    #[test]
+    fn the_tool_is_the_one_named_else_the_first_on_the_path() {
+        let (first, second, named) = (
+            tempfile::tempdir().unwrap(),
+            tempfile::tempdir().unwrap(),
+            tempfile::tempdir().unwrap(),
+        );
+        let on_path = program(first.path(), "ssh-keygen");
+        program(second.path(), "ssh-keygen");
+        let other = program(named.path(), "mine");
+        let path = std::env::join_paths([first.path(), second.path()]).unwrap();
+        let env = SignerEnv::read(|_| None).with_var("PATH", path);
+
+        // 1. No variable: the first on PATH, a directory without one skipped.
+        assert_eq!(Tool::find(&env).unwrap().binary(), on_path);
+        let empty = tempfile::tempdir().unwrap();
+        let path = std::env::join_paths([empty.path(), second.path()]).unwrap();
+        let skipped = Tool::find(&SignerEnv::read(|_| None).with_var("PATH", path)).unwrap();
+        assert_eq!(skipped.binary(), second.path().join("ssh-keygen"));
+
+        // 2. The variable, by an absolute path: that file, whatever PATH holds.
+        let named_env = env.clone().with_var(SSH_KEYGEN_ENV, &other);
+        assert_eq!(Tool::find(&named_env).unwrap().binary(), other);
+
+        // 3. A variable that names no file, or one by a relative path, or one that is empty:
+        // not the first on PATH, which is not what was asked for; empty is not set.
+        for value in [named.path().join("none"), "mine".into()] {
+            let bad = env.clone().with_var(SSH_KEYGEN_ENV, value);
+            let error = Tool::find(&bad).unwrap_err();
+            assert_reason(&error, ErrorCode::InvalidArg, "signer_tool_missing");
+        }
+        let empty = env.clone().with_var(SSH_KEYGEN_ENV, "");
+        assert_eq!(Tool::find(&empty).unwrap().binary(), on_path);
+
+        // 4. Neither: missing, naming the tool and the variable.
+        let none = SignerEnv::read(|_| None);
+        let error = Tool::find(&none).unwrap_err();
+        assert_reason(&error, ErrorCode::InvalidArg, "signer_tool_missing");
+        assert_eq!(error.details["tool"], "ssh-keygen", "{error:?}");
+        assert!(
+            error.hint.as_deref().unwrap().contains(SSH_KEYGEN_ENV),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn a_run_gets_only_the_kept_variables_and_the_payload_on_stdin() {
+        let signer = FakeSigner::new();
+        let key = signer.key("a");
+        let env = SignerEnv::read(|name| Some(OsString::from(format!("<{name}>"))))
+            .with_var(SSH_KEYGEN_ENV, signer.path())
+            .with_var("SSH_AUTH_SOCK", "/run/agent");
+        let tool = Tool::find(&env).unwrap();
+
+        // 1. A sign: its arguments, its stdin, its variables.
+        let armor = tool.sign(&key, b"the payload\n\0bytes").unwrap();
+        assert!(Armor::read(&armor).is_some(), "{armor:?}");
+        let calls = signer.calls();
+        assert_eq!(calls.len(), 1);
+        let args = ["-Y", "sign", "-n", "git", "-f", key.to_str().unwrap()];
+        assert_eq!(calls[0].args, args);
+        assert_eq!(calls[0].stdin, b"the payload\n\0bytes");
+        let mut names = calls[0].env.clone();
+        names.retain(|name| !["PWD", "SHLVL", "_", "OLDPWD"].contains(&name.as_str()));
+        assert_eq!(names, ["SSH_AUTH_SOCK"], "only the kept variable");
+
+        // 2. A verify: the same environment, and the payload on stdin.
+        assert!(tool.verify(&armor, b"the payload\n\0bytes").unwrap());
+        let calls = signer.calls();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[1].stdin, b"the payload\n\0bytes");
+        assert_eq!(calls[1].args[..4], ["-Y", "verify", "-n", "git"]);
+        assert_eq!(calls[1].args[6..8], ["-I", "swarmops"]);
+        assert_eq!(calls[1].args[4], "-f");
+        assert_eq!(calls[1].args[8], "-s");
+        let mut names = calls[1].env.clone();
+        names.retain(|name| !["PWD", "SHLVL", "_", "OLDPWD"].contains(&name.as_str()));
+        assert_eq!(names, ["SSH_AUTH_SOCK"], "only the kept variable");
+
+        // 3. A changed payload, and a signature of another key, are not good.
+        assert!(!tool.verify(&armor, b"another payload").unwrap());
+        let forged = signer.sign(&signer.key("b"), b"the payload\n\0bytes");
+        assert!(
+            tool.verify(&forged, b"the payload\n\0bytes").unwrap(),
+            "its own key's"
+        );
+        assert!(!tool.verify(b"not an armor", b"x").unwrap());
+
+        // 4. The tool sees the one key the signature names: `b`'s allowed line is not `a`'s.
+        let key_a = Armor::read(&armor).unwrap().key;
+        let key_b = Armor::read(&forged).unwrap().key;
+        assert_ne!(key_a, key_b);
+    }
+
+    #[test]
+    fn the_public_half_is_the_file_s_or_its_pub_s() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = |path: &Path| SignerEnv::read(|_| None).with_var(SIGNING_KEY_ENV, path);
+        let public = public_key("a");
+        let unset = |env: &SignerEnv| {
+            let error = public_half(env).unwrap_err();
+            assert_reason(&error, ErrorCode::PolicyDenied, "signing_key_unset");
+            assert!(
+                error.hint.as_deref().unwrap().contains(SIGNING_KEY_ENV),
+                "{error:?}"
+            );
+        };
+
+        // 1. A file of one line: it is the public half, a comment after it allowed.
+        let direct = dir.path().join("direct");
+        std::fs::write(&direct, format!("{public} ada@host\n")).unwrap();
+        let (path, key) = public_half(&env(&direct)).unwrap();
+        assert_eq!(
+            (path.as_path(), key.to_string()),
+            (direct.as_path(), public.clone())
+        );
+
+        // 2. A private key, which is no such line: the file beside it, `.pub` added; the
+        // private file is given to the tool as it stands.
+        let private = dir.path().join("id");
+        std::fs::write(
+            &private,
+            "-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----\n",
+        )
+        .unwrap();
+        unset(&env(&private));
+        std::fs::write(dir.path().join("id.pub"), format!("{public}\n")).unwrap();
+        let (path, key) = public_half(&env(&private)).unwrap();
+        assert_eq!(
+            (path.as_path(), key.to_string()),
+            (private.as_path(), public.clone())
+        );
+
+        // 3. The file itself wins over a `.pub` beside it.
+        std::fs::write(
+            dir.path().join("direct.pub"),
+            format!("{}\n", public_key("b")),
+        )
+        .unwrap();
+        assert_eq!(public_half(&env(&direct)).unwrap().1.to_string(), public);
+
+        // 4. Neither: no file, a line that is no key, two lines, a file over 16 KiB.
+        unset(&env(&dir.path().join("none")));
+        let bad = dir.path().join("bad");
+        std::fs::write(&bad, "ssh-ed25519\n").unwrap();
+        unset(&env(&bad));
+        std::fs::write(&bad, format!("{public}\n{public}\n")).unwrap();
+        unset(&env(&bad));
+        std::fs::write(&bad, format!("{public} {}\n", "c".repeat(16 * 1024))).unwrap();
+        unset(&env(&bad));
+        std::fs::write(
+            dir.path().join("bad.pub"),
+            format!("{public} {}\n", "c".repeat(16 * 1024)),
+        )
+        .unwrap();
+        unset(&env(&bad));
+        let fits = dir.path().join("fits");
+        std::fs::write(
+            &fits,
+            format!("{public} {}\n", "c".repeat(16 * 1024 - public.len() - 2)),
+        )
+        .unwrap();
+        assert!(
+            public_half(&env(&fits)).is_ok(),
+            "16 KiB, with its line break, is read"
+        );
+
+        // 5. The variable: unset, empty, a relative path, a directory.
+        unset(&SignerEnv::read(|_| None));
+        unset(&env(Path::new("")));
+        unset(&env(Path::new("direct")));
+        unset(&env(dir.path()));
+        PublicKey::parse(&public).unwrap();
+    }
+
+    #[test]
+    fn an_answer_over_the_bound_is_a_failure() {
+        let signer = FakeSigner::new();
+        let key = signer.key("a");
+        let tool = Tool::find(&env_of(&signer)).unwrap();
+
+        // 1. Exactly the bound is read whole; one byte more is a failure.
+        signer.print(&vec![b'x'; MAX_SIGNATURE_BYTES]);
+        assert_eq!(tool.sign(&key, b"p").unwrap().len(), MAX_SIGNATURE_BYTES);
+        signer.print(&vec![b'x'; MAX_SIGNATURE_BYTES + 1]);
+        let error = tool.sign(&key, b"p").unwrap_err();
+        assert_reason(&error, ErrorCode::PolicyDenied, "signing_failed");
+        assert_eq!(error.details["tool"], "ssh-keygen", "{error:?}");
+        assert_eq!(error.details["timed_out"], false, "{error:?}");
+
+        // 2. A tool that ends with another code than 0 is a failure, with its code.
+        signer.fail(3);
+        let error = tool.sign(&key, b"p").unwrap_err();
+        assert_reason(&error, ErrorCode::PolicyDenied, "signing_failed");
+        assert_eq!(error.details["exit"], 3, "{error:?}");
+        assert!(!error.retryable, "{error:?}");
+        assert!(
+            error.hint.as_deref().unwrap().contains("-Y sign"),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn a_run_that_does_not_end_is_killed_and_refused() {
+        let signer = FakeSigner::new();
+        let key = signer.key("a");
+        let short = env_of(&signer)
+            .with_sign_wait(Duration::from_millis(300))
+            .with_verify_wait(Duration::from_millis(300));
+        let short = Tool::find(&short).unwrap();
+        let tool = Tool::find(&env_of(&signer)).unwrap();
+        let armor = tool.sign(&key, b"p").unwrap();
+
+        // 1. A sign that hangs.
+        signer.hang();
+        let error = short.sign(&key, b"p").unwrap_err();
+        assert_reason(&error, ErrorCode::PolicyDenied, "signing_failed");
+        assert_eq!(error.details["timed_out"], true, "{error:?}");
+
+        // 2. A verify that hangs, with a good armor.
+        signer.hang();
+        let error = short.verify(&armor, b"p").unwrap_err();
+        assert_reason(&error, ErrorCode::PolicyDenied, "signing_failed");
+        assert_eq!(error.details["timed_out"], true, "{error:?}");
+
+        // 3. The tool runs again after a kill.
+        assert!(tool.verify(&armor, b"p").unwrap());
+    }
+
+    #[test]
+    fn a_missing_tool_is_signer_tool_missing() {
+        // 1. No file by the name.
+        let dir = tempfile::tempdir().unwrap();
+        let env = SignerEnv::read(|_| None).with_var(SSH_KEYGEN_ENV, dir.path().join("none"));
+        let error = Tool::find(&env).unwrap_err();
+        assert_reason(&error, ErrorCode::InvalidArg, "signer_tool_missing");
+
+        // 2. A file that cannot be run: found, then missing at its first run.
+        let not_run = program(dir.path(), "ssh-keygen");
+        let mut permissions = std::fs::metadata(&not_run).unwrap().permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o644);
+        std::fs::set_permissions(&not_run, permissions).unwrap();
+        let env = SignerEnv::read(|_| None).with_var(SSH_KEYGEN_ENV, &not_run);
+        let tool = Tool::find(&env).unwrap();
+        let error = tool.sign(Path::new("/key"), b"p").unwrap_err();
+        assert_reason(&error, ErrorCode::InvalidArg, "signer_tool_missing");
+        let error = tool.verify(&swarmops_testkit::signer::armor_head("a"), b"p");
+        assert!(
+            error.is_ok_and(|good| !good),
+            "an armor that names no key runs nothing"
+        );
+    }
+}

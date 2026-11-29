@@ -64,6 +64,7 @@ mod records;
 mod remote;
 mod repair;
 pub mod serve;
+pub mod signing;
 mod sync;
 pub mod update;
 mod upgrade;

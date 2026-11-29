@@ -65,6 +65,7 @@ use swarmops_store::{FsObjectStore, LogCut, Recovered, RefKind, StoreError, Stor
 use crate::authors;
 use crate::content;
 use crate::error::{self, During};
+use crate::signing::tool::SignerEnv;
 
 /// The agent a changeset is attributed to when its metadata names none.
 pub(crate) const UNKNOWN_AGENT: &str = "unknown/unknown";
@@ -558,6 +559,9 @@ pub struct LocalOps {
     /// The key the git export and import trust export oid memos under, if the caller gave one
     /// ([`LocalOps::with_memo_key`]).
     pub(crate) memo_key: Option<MemoKey>,
+    /// The variables the signing tool is found and run by, read once when the operations were
+    /// built ([`LocalOps::with_signer_env`]).
+    signer_env: SignerEnv,
 }
 
 impl fmt::Debug for LocalOps {
@@ -648,6 +652,19 @@ impl LocalOps {
         self
     }
 
+    /// These operations with `env` for the variables and bounds the signing tool is found and
+    /// run by, in place of the process's own: for a test, which cannot set a variable.
+    #[must_use]
+    pub fn with_signer_env(mut self, env: SignerEnv) -> LocalOps {
+        self.signer_env = env;
+        self
+    }
+
+    /// The variables and bounds the signing tool is found and run by.
+    pub fn signer_env(&self) -> &SignerEnv {
+        &self.signer_env
+    }
+
     /// The signature of a changeset that `who` records: the name and email `<store>/authors.toml`
     /// gives `who`'s family (read now, every time: operations spec §5), else the agent name and
     /// `<instance>@<family>.swarmops.local`, and `secs`, a keyed commit's key's time, or else the
@@ -694,6 +711,7 @@ impl LocalOps {
             repo,
             store_path: path.to_owned(),
             memo_key: None,
+            signer_env: SignerEnv::process(),
         }
     }
 }

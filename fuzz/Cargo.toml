@@ -32,7 +32,8 @@ swarmops-git = { path = "../crates/swarmops-git", version = "0.13.0" }
 # (`check_file`); a check's log, its writer and its reader (`check_log`); a check's report file
 # of findings (`check_findings`); the JUnit and SARIF reports a check declares (`check_junit`,
 # `check_sarif`); the run lines' reader, its page and its cursor (`check_runs`); the patterns of
-# a check's inputs and their matcher (`check_inputs`).
+# a check's inputs and their matcher (`check_inputs`); the signing file's reader and an ssh
+# signature's armor (`signing_file`, `sshsig_armor`).
 swarmops-ops = { path = "../crates/swarmops-ops", version = "0.13.0", features = ["fuzzing"] }
 swarmops-store = { path = "../crates/swarmops-store", version = "0.13.0" }
 # The filesystem doubles only (`NoSyncFs`): without its default features, which hold the CLI
@@ -192,6 +193,22 @@ bench = false
 [[bin]]
 name = "check_inputs"
 path = "fuzz_targets/check_inputs.rs"
+test = false
+doc = false
+bench = false
+
+# The signing file (M42-1): text a store's operator writes and another account may change.
+[[bin]]
+name = "signing_file"
+path = "fuzz_targets/signing_file.rs"
+test = false
+doc = false
+bench = false
+
+# An ssh signature's armor and a public key's line (M42-1): what a tool prints and a commit holds.
+[[bin]]
+name = "sshsig_armor"
+path = "fuzz_targets/sshsig_armor.rs"
 test = false
 doc = false
 bench = false

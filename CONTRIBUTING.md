@@ -239,6 +239,8 @@ and binary code, and the page lists what review reads for and the recorded devia
   The remote suites (M13) are the exception: the remote suites run git ≥ 2.39 in `just check`, as
   the product does, against the test kit's loopback `git http-backend` and its stand-in for ssh,
   never the network; git's `http-backend` must be installed with it (`git --exec-path`).
+  `just check` runs the host's `ssh-keygen`, as it runs git: the signing interop tests (M42) put
+  a commit to the real tool; every other signing test runs the test kit's stand-in for it.
 - **Test-only code stays out of release builds.** Test doubles live in test code or behind the
   `test-hooks` cargo feature (the store's `CrashAtFs`, `FailAtFs` and `OrderCheckFs`, which no
   build without the feature can name), and a release build honours no test hook. The hooks are
