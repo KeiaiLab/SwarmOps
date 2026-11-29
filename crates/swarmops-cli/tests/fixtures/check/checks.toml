@@ -14,3 +14,4 @@ timeout_s = 600
 argv = ["python3", "-I", "scripts/check-docs.py"]
 timeout_s = 900
 stages = ["before-land", "after-land"]
+inputs = ["scripts/check-docs.py", "docs/**"]

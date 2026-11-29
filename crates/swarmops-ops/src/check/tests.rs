@@ -725,7 +725,8 @@ fn a_definition_digest_ignores_names_and_written_defaults() {
     let docs = &read.checks[0];
     let unwritten = one(
         "x",
-        "argv = [\"python3\", \"-I\", \"scripts/check-docs.py\"]",
+        "argv = [\"python3\", \"-I\", \"scripts/check-docs.py\"]\n\
+         inputs = [\"scripts/check-docs.py\", \"docs/**\"]",
     );
     assert_eq!(
         docs.definition_digest(),

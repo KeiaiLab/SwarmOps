@@ -30,6 +30,10 @@ expression: s.transcript()
               "before-land",
               "after-land"
             ],
+            "inputs": [
+              "docs/**",
+              "scripts/check-docs.py"
+            ],
             "line": 13
           },
           {
@@ -109,6 +113,10 @@ expression: s.transcript()
               "before-land",
               "after-land"
             ],
+            "inputs": [
+              "docs/**",
+              "scripts/check-docs.py"
+            ],
             "line": 13
           },
           {
@@ -186,6 +194,10 @@ expression: s.transcript()
               "before-land",
               "after-land"
             ],
+            "inputs": [
+              "docs/**",
+              "scripts/check-docs.py"
+            ],
             "line": 13
           }
         ]
@@ -227,6 +239,10 @@ expression: s.transcript()
             "stages": [
               "before-land",
               "after-land"
+            ],
+            "inputs": [
+              "docs/**",
+              "scripts/check-docs.py"
             ],
             "line": 13
           }
