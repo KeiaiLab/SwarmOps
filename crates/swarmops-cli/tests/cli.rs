@@ -189,7 +189,9 @@ fn auth_login_status_logout_golden() {
     );
     let mode = |path: &Path| fs::metadata(path).expect("stat").permissions().mode() & 0o7777;
     assert_eq!(mode(Path::new(&file)), 0o600);
-    assert_eq!(mode(Path::new(&file).parent().expect("a directory")), 0o700);
+    // A setgid parent hands its bit to the new directory: only the permission bits count here.
+    let dir_mode = mode(Path::new(&file).parent().expect("a directory")) & 0o777;
+    assert_eq!(dir_mode, 0o700);
     let kept = fs::read_to_string(&file).expect("read the login file");
     assert!(
         kept.contains(&format!("token = \"{LOGIN_TOKEN}\"")),
