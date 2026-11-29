@@ -442,7 +442,11 @@ fn changeset_objects(path: &str) -> usize {
             continue;
         }
         for file in std::fs::read_dir(fanout.path()).expect("a fan-out dir") {
-            let rest = file.expect("an entry").file_name().into_string().expect("UTF-8");
+            let rest = file
+                .expect("an entry")
+                .file_name()
+                .into_string()
+                .expect("UTF-8");
             let id = ObjectId::from_hex(&format!("{prefix}{rest}")).expect("an object id");
             let (kind, _) = repo.object(id).unwrap().expect("the object");
             count += usize::from(kind == swarmops_core::ObjectKind::Changeset);
@@ -475,11 +479,17 @@ fn the_entry_lost_after_the_frame_is_recorded_by_the_export() {
     let oid = meta(&s.changeset(id), "git.oid").unwrap();
     let repo = LocalRepo::open(Utf8Path::new(s.store.path())).unwrap();
     let key = swarmops_git::GitOid::from_hex(oid.as_bytes()).unwrap();
-    assert_eq!(repo.external_id("git", &key.0).unwrap(), None, "the entry was lost");
+    assert_eq!(
+        repo.external_id("git", &key.0).unwrap(),
+        None,
+        "the entry was lost"
+    );
 
     // 2. The export records it: the commit maps to the signed changeset.
     let git = swarmops_testkit::git::empty_repository();
-    s.store.read(&["git", "export", git.dir.to_str().unwrap()]).ok();
+    s.store
+        .read(&["git", "export", git.dir.to_str().unwrap()])
+        .ok();
     let entry = repo.external_id("git", &key.0).unwrap().expect("the entry");
     assert_eq!(entry.changeset, changeset_id(id));
 }
