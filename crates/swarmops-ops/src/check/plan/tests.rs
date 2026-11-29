@@ -1305,3 +1305,78 @@ fn a_named_check_s_plan_brings_what_it_needs() {
     assert_eq!(plan.len(), 1, "{plan:?}");
     assert_eq!(plan[0].2, CheckPlanReason::Widened);
 }
+
+/// `count` checks named `{prefix}0000` and on, `not_applicable`, none needing another.
+fn idle(prefix: &str, count: usize) -> Vec<CheckPlanCheckOut> {
+    (0..count)
+        .map(|n| {
+            let name = format!("{prefix}{n:04}");
+            let state = CheckPlanState::NotApplicable;
+            CheckPlanCheckOut::new(name, state, CheckPlanReason::NoInputChanged, "d")
+        })
+        .collect()
+}
+
+/// [`bring_needed`] of `checks`, and the steps it took.
+fn brought(checks: &mut [CheckPlanCheckOut]) -> u64 {
+    STEPS.with(|steps| steps.set(0));
+    bring_needed(checks);
+    STEPS.with(std::cell::Cell::get)
+}
+
+/// A chain of checks, each needing the next, the first run: every other is `needed`, by the one
+/// before it. A fan, one check needed by every other, all run: it is `needed`, by the smallest
+/// name. At every size the work is a small multiple of the checks times their needs, never the
+/// checks squared.
+#[test]
+fn needs_are_brought_in_linear_work() {
+    for count in [10, 100, 1_000] {
+        let bound = 4 * u64::try_from(count).unwrap();
+
+        // 1. The chain.
+        let mut chain = idle("c", count);
+        for (n, check) in chain.iter_mut().enumerate().take(count - 1) {
+            check.needs = vec![format!("c{:04}", n + 1)];
+        }
+        chain[0].state = CheckPlanState::Run;
+        chain[0].reason = CheckPlanReason::InputChanged;
+        let steps = brought(&mut chain);
+        for (n, check) in chain.iter().enumerate().skip(1) {
+            assert_eq!(check.state, CheckPlanState::Run, "{count}: {n}");
+            assert_eq!(check.reason, CheckPlanReason::Needed, "{count}: {n}");
+            let by = format!("c{:04}", n - 1);
+            assert_eq!(
+                check.needed_by.as_deref(),
+                Some(by.as_str()),
+                "{count}: {n}"
+            );
+        }
+        assert_eq!(chain[0].reason, CheckPlanReason::InputChanged);
+        assert_eq!(chain[0].needed_by, None);
+        assert!(
+            steps <= bound,
+            "a chain of {count}: {steps} steps, more than {bound}"
+        );
+
+        // 2. The fan: `a0000` needed by each `b`, which all run.
+        let mut fan = idle("a", 1);
+        fan.extend(idle("b", count - 1));
+        for check in &mut fan[1..] {
+            check.needs = vec!["a0000".to_owned()];
+            check.state = CheckPlanState::Run;
+            check.reason = CheckPlanReason::InputChanged;
+        }
+        let steps = brought(&mut fan);
+        assert_eq!(fan[0].state, CheckPlanState::Run, "{count}");
+        assert_eq!(fan[0].reason, CheckPlanReason::Needed, "{count}");
+        assert_eq!(fan[0].needed_by.as_deref(), Some("b0000"), "{count}");
+        let own = fan[1..]
+            .iter()
+            .all(|c| c.reason == CheckPlanReason::InputChanged);
+        assert!(own, "{count}");
+        assert!(
+            steps <= bound,
+            "a fan of {count}: {steps} steps, more than {bound}"
+        );
+    }
+}

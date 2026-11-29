@@ -33,7 +33,7 @@
 //! The directory form's changed paths come from the caller, as [`Changed::from_parts`] reads
 //! them: given as arguments, and read from a file of lines or of NUL-separated entries.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use camino::Utf8Path;
 use serde_json::json;
@@ -341,42 +341,71 @@ fn with_needs<'c>(
 
 /// Makes `run` for `needed` each `not_applicable` check of `checks` that a check that runs needs,
 /// transitively (a check made to run counts), with `needed_by` the first by name of the checks
-/// that run and need it directly.
+/// that run and need it directly. Each need of each check that runs is followed once, from where
+/// each name stands, read once: the work is the checks times their needs, whatever the file.
 fn bring_needed(checks: &mut [CheckPlanCheckOut]) {
-    // 1. Until no check is left that a check that runs needs.
-    loop {
-        let brought: Vec<usize> = (checks.iter().enumerate())
-            .filter(|(_, check)| check.state == CheckPlanState::NotApplicable)
-            .filter(|(_, check)| {
-                (checks.iter())
-                    .any(|d| d.state == CheckPlanState::Run && d.needs.contains(&check.name))
+    let mut at: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (n, check) in checks.iter().enumerate() {
+        at.entry(check.name.clone()).or_default().push(n);
+    }
+    let needed = |checks: &[CheckPlanCheckOut], d: usize| -> Vec<usize> {
+        (checks[d].needs.iter())
+            .flat_map(|need| {
+                tally(1);
+                at.get(need).into_iter().flatten().copied()
             })
-            .map(|(at, _)| at)
-            .collect();
-        if brought.is_empty() {
-            break;
-        }
-        for at in brought {
-            checks[at].state = CheckPlanState::Run;
-            checks[at].reason = CheckPlanReason::Needed;
+            .collect()
+    };
+
+    // 1. From each check that runs, what it needs, each check made to run followed in turn.
+    let mut todo: Vec<usize> = (0..checks.len())
+        .filter(|&n| checks[n].state == CheckPlanState::Run)
+        .collect();
+    while let Some(d) = todo.pop() {
+        for n in needed(checks, d) {
+            if checks[n].state == CheckPlanState::NotApplicable {
+                checks[n].state = CheckPlanState::Run;
+                checks[n].reason = CheckPlanReason::Needed;
+                todo.push(n);
+            }
         }
     }
 
-    // 2. Who needs each, by name.
-    let needed_by: Vec<(usize, Option<String>)> = (checks.iter().enumerate())
-        .filter(|(_, check)| check.reason == CheckPlanReason::Needed)
-        .map(|(at, check)| {
-            let first = (checks.iter())
-                .filter(|d| d.state == CheckPlanState::Run && d.needs.contains(&check.name))
-                .map(|d| d.name.clone())
-                .min();
-            (at, first)
-        })
-        .collect();
-    for (at, first) in needed_by {
-        checks[at].needed_by = first;
+    // 2. Who needs each, by name: the smallest of the checks that run and need it directly.
+    let mut first: Vec<Option<usize>> = vec![None; checks.len()];
+    for d in 0..checks.len() {
+        if checks[d].state != CheckPlanState::Run {
+            continue;
+        }
+        for n in needed(checks, d) {
+            let smaller = first[n].is_none_or(|by| checks[d].name < checks[by].name);
+            if checks[n].reason == CheckPlanReason::Needed && smaller {
+                first[n] = Some(d);
+            }
+        }
+    }
+    for (n, by) in first.into_iter().enumerate() {
+        if let Some(by) = by {
+            checks[n].needed_by = Some(checks[by].name.clone());
+        }
     }
 }
+
+#[cfg(test)]
+thread_local! {
+    /// The steps [`bring_needed`] took on this thread: its tests bound its work by them.
+    static STEPS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts `n` steps of [`bring_needed`], which its tests read.
+#[cfg(test)]
+fn tally(n: u64) {
+    STEPS.with(|steps| steps.set(steps.get() + n));
+}
+
+/// Nothing: steps are counted in tests only.
+#[cfg(not(test))]
+fn tally(_: u64) {}
 
 /// The state and the reason of `check`: the first rule that holds.
 fn judge(
