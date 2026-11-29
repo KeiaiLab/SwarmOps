@@ -24,6 +24,9 @@
 //! work: a need that names no check, an input pattern that matches no path, a directory the
 //! tree lacks. It runs nothing.
 //!
+//! `check run --shadow` (M31-20, [`mod@selection`]) makes a plan, runs every check whatever it says,
+//! and records beside each what the plan said and whether it was wrong.
+//!
 //! A check may name a group ([`mod@group`], M31-8): only one check of a group runs on a host at a
 //! time. `check run` takes the group's lock, a file in the directory the operator names, before
 //! the check starts and holds it until the check has ended; the check's processes hold it too.
@@ -54,6 +57,7 @@ pub mod plan;
 pub mod run;
 pub mod runs;
 pub mod sarif;
+pub mod selection;
 
 use std::fs::OpenOptions;
 use std::io::{ErrorKind, Read as _};

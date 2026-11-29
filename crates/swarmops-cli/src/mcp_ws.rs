@@ -163,7 +163,11 @@ pub(super) static WS_TOOLS: [WsSpec; 15] = [
                       the directory the server's SWARMOPS_CHECK_GROUP_LOCKS_DIR names (without \
                       it the run is E_INVALID_ARG), and waits for it up to the group's wait_s \
                       inside the workspace's lock: a wait that runs out is not_started, reason \
-                      group.",
+                      group. With shadow true, every check runs as usual and records what a \
+                      plan of the workspace's change says of it (plan, plan_reason): the \
+                      answer's would_skip names the checks the plan would have skipped and \
+                      misses those of them that failed; no outcome changes, and a plan that \
+                      cannot be made is plan_error.",
     },
     WsSpec {
         tool: WsTool::CheckLog,
@@ -188,8 +192,10 @@ pub(super) static WS_TOOLS: [WsSpec; 15] = [
                       waited and ran, how it ended and, on Linux, its sampled peak memory. \
                       Filters by checks, tree (12 to 64 hex digits), outcomes, run, since and \
                       until (Unix milliseconds); pass a limit of 100 or less, and the cursor a \
-                      page returns, with the same filters, for the page after. Diagnostics: \
-                      nothing decides from a run line.",
+                      page returns, with the same filters, for the page after. With selection \
+                      (all, would_skip or misses) only the lines of shadow runs are listed, and \
+                      the answer's selection counts every shadow line the other filters take, \
+                      per check. Diagnostics: nothing decides from a run line.",
     },
 ];
 

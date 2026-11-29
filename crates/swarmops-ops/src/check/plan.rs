@@ -518,7 +518,8 @@ pub fn plan(store: &dyn StoreOps, req: CheckPlanReq) -> Result<CheckPlanResp, Op
     };
 
     // 2. The plan of what it lands.
-    planned(store, &landed.onto, &target, item, None, stage, &checks)
+    let (resp, _) = planned(store, &landed.onto, &target, item, None, stage, &checks)?;
+    Ok(resp)
 }
 
 /// `check plan --ws`: the plan of the workspace `at` names: landing its chain onto its target,
@@ -531,6 +532,19 @@ pub fn plan_ws(
     stage: Option<CheckStage>,
     names: &[String],
 ) -> Result<CheckPlanResp, OpError> {
+    let (resp, _) = planned_ws(ctx, at, stage, names)?;
+    Ok(resp)
+}
+
+/// [`plan_ws`], and the changed paths the plan was made from, which its answer holds only the
+/// count of: what `check run --shadow` gives each check. The workspace is read as `plan_ws` reads
+/// it, and no lock is taken.
+pub fn planned_ws(
+    ctx: &swarmops_ws::Ctx<'_>,
+    at: &Locate,
+    stage: Option<CheckStage>,
+    names: &[String],
+) -> Result<(CheckPlanResp, Changed), OpError> {
     // 1. Its chain and its edits.
     let edits = swarmops_ws::check::edits(ctx, at, MAX_PLAN_CHANGED_PATHS)?;
 
@@ -593,7 +607,7 @@ fn planned(
     edits: Option<&Edits>,
     stage: Option<CheckStage>,
     names: &[String],
-) -> Result<CheckPlanResp, OpError> {
+) -> Result<(CheckPlanResp, Changed), OpError> {
     // 1. The files the checks are read from: those of the tree the change lands, each from where
     //    it is, and an edited one from the workspace.
     let (sources, mut merged) = sources(store, item, onto);
@@ -650,7 +664,7 @@ fn planned(
     resp.changed = count(&changed);
     resp.widened_by = changed.widened;
     resp.removed = decided.removed;
-    Ok(resp)
+    Ok((resp, changed))
 }
 
 /// How many paths `changed` holds, if they are known.

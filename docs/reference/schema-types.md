@@ -2,7 +2,7 @@
 
 # Schema types
 
-The 260 request, response and value types of the API, as `swarmops schema` prints their JSON Schemas (2020-12); `swarmops schema <TYPE>` prints one. The command line, the MCP tools and the store exchange exactly this JSON.
+The 264 request, response and value types of the API, as `swarmops schema` prints their JSON Schemas (2020-12); `swarmops schema <TYPE>` prints one. The command line, the MCP tools and the store exchange exactly this JSON.
 
 ## Index
 
@@ -50,6 +50,7 @@ The 260 request, response and value types of the API, as `swarmops schema` print
 | [`CheckOut`](#checkout) | object | One check: a command run with no shell, in a directory of the tree, for at most its time. |
 | [`CheckOutcome`](#checkoutcome) | enumeration | How a check of a run ended. |
 | [`CheckPlanCheckOut`](#checkplancheckout) | object | One check of a plan: whether it is to run, and the one reason. |
+| [`CheckPlanErrorOut`](#checkplanerrorout) | object | Why a shadow run's plan could not be made. |
 | [`CheckPlanReason`](#checkplanreason) | enumeration | Why a plan makes a check `run` or `not_applicable`: the first rule that holds. |
 | [`CheckPlanReq`](#checkplanreq) | object | `check_plan` (CLI `check plan HEAD`): which of the checks of the tree that landing `head` onto `target` would make a change needs, and why. |
 | [`CheckPlanResp`](#checkplanresp) | object | `check_plan`: each check of the tree the change would land, `run` or `not_applicable`, with its one reason. |
@@ -68,6 +69,9 @@ The 260 request, response and value types of the API, as `swarmops schema` print
 | [`CheckRunsResp`](#checkrunsresp) | object | `check_runs`: one page of run lines, newest first. |
 | [`CheckRunsSource`](#checkrunssource) | enumeration | What a page of `check_runs` was read from. |
 | [`CheckSectionOut`](#checksectionout) | object | A section a check opened with a marker line: from its marker to the next one, or to the end of the check's output. |
+| [`CheckSelection`](#checkselection) | enumeration | Which shadow lines `check runs --selection` lists. |
+| [`CheckSelectionCheckOut`](#checkselectioncheckout) | object | One check's counts in a selection. |
+| [`CheckSelectionOut`](#checkselectionout) | object | The counts `check runs --selection` gives: every shadow line the other filters take, by check. |
 | [`CheckStage`](#checkstage) | enumeration | When a check's answer is wanted. |
 | [`CloneReq`](#clonereq) | object | `clone`: a new store in a directory of the caller's host, holding a git remote's history, with the remote recorded and its followed branch imported into `main`. |
 | [`CloneResp`](#cloneresp) | object | `clone`: the store made, the remote recorded, its fetch, and where `main` stands. |
@@ -848,6 +852,17 @@ Kind: object. `swarmops schema CheckPlanCheckOut` prints its JSON Schema.
 | `stages` | array of [`CheckStage`](#checkstage) | no | When its answer is wanted, as `check list` gives them. Default: `["before-land"]`. |
 | `state` | [`CheckPlanState`](#checkplanstate) | yes | Whether it is to run. |
 
+## CheckPlanErrorOut
+
+Why a shadow run's plan could not be made.
+
+Kind: object. `swarmops schema CheckPlanErrorOut` prints its JSON Schema.
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `code` | `string` | yes | The error's `E_*` code. |
+| `message` | `string` | yes | The error's message, one line. |
+
 ## CheckPlanReason
 
 Why a plan makes a check `run` or `not_applicable`: the first rule that holds.
@@ -1019,10 +1034,14 @@ Kind: object. `swarmops schema CheckRunLine` prints its JSON Schema.
 | `group` | `string` or `null` | no | The name of the group the check names. Omitted when it names none. |
 | `group_wait_ms` | `integer` (uint64) or `null` | no | The milliseconds the check waited for its group (a whole number of 250 ms pauses). Omitted without `group`. |
 | `labels` | array of `string` | no | The runner labels the check requires. Omitted when it requires none. |
+| `not_started` | `string` or `null` | no | Why it did not start, for `not_started`: the word of `CheckNotStarted` as the build that ran it wrote it (`dir`, `program`, `log`, `group`, or one a later release adds). A string, so that a word this build does not know still reads. Omitted otherwise. |
 | `outcome` | [`CheckOutcome`](#checkoutcome) | yes | How it ended; never `not_run` or `skipped`, which leave no line. |
 | `peak_rss_kib` | `integer` (uint64) or `null` | no | The most resident memory the check's process group held at once, in KiB, as the runner sampled it: the sum over the group's processes, about once a second, on Linux. A spike between two samples is not seen. Omitted on other hosts, and for a check no sample saw. |
+| `plan` | `string` or `null` | no | What the plan said of the check in a shadow run: `run` or `not_applicable`, or a word a later release adds. A string, so that a word this build does not know still reads, and is counted in `check runs --selection` as a line that skipped nothing. Omitted outside a shadow run. |
+| `plan_reason` | `string` or `null` | no | The plan's reason, with `plan`: a word of `CheckPlanReason`, or one a later release adds. Omitted outside a shadow run. |
 | `run` | `string` | yes | The run's id: a UUID v7. |
 | `run_dir` | `string` or `null` | no | The run's directory on the host it ran on, absolute: where its record and logs are while the host keeps the run. Omitted when longer than 1,024 bytes. |
+| `shadow` | `boolean` | no | Whether the run was in shadow mode (`check run --shadow`): `plan` says what the plan said. Omitted when `false`. |
 | `stage` | [`CheckStage`](#checkstage) | yes | The stage run. |
 | `tree` | `string` or `null` | no | The root tree the check ran on: 64 hex digits. Omitted in the directory form, which knows no tree. |
 | `vouched` | `boolean` | yes | Whether only the caller stands behind the files the check ran on: `true` in the directory form. |
@@ -1051,6 +1070,8 @@ Kind: object. `swarmops schema CheckRunOut` prints its JSON Schema.
 | `need` | `string` or `null` | no | The check that kept it from starting, for `skipped`: the first by name of the checks it needs that did not pass (or were skipped themselves). Omitted otherwise. |
 | `not_started` | [`CheckNotStarted`](#checknotstarted) or `null` | no | Why it did not start, for `not_started`. |
 | `outcome` | [`CheckOutcome`](#checkoutcome) | yes | How it ended; only `passed` passes. |
+| `plan` | [`CheckPlanState`](#checkplanstate) or `null` | no | What the plan of a shadow run said of it: `run` or `not_applicable`. Omitted outside a shadow run. |
+| `plan_reason` | [`CheckPlanReason`](#checkplanreason) or `null` | no | The plan's reason, with `plan`. Omitted outside a shadow run. |
 | `reports` | array of [`CheckReportReadOut`](#checkreportreadout) | no | The reports its findings were read from, as this run read them: its report file first, when it wrote one. Omitted when there is none. |
 | `sections` | array of [`CheckSectionOut`](#checksectionout) | no | The sections it opened with a marker line, in order. Omitted when it opened none. |
 | `signal` | `integer` (int32) or `null` | no | The signal that ended it, for a check `failed` by a signal the runner did not send. |
@@ -1067,6 +1088,7 @@ Kind: object. `swarmops schema CheckRunReq` prints its JSON Schema.
 | Property | Type | Required | Description |
 | --- | --- | --- | --- |
 | `checks` | array of `string` | no | The checks to run, each of the stage, and the checks they need, transitively; empty (the default): every check of the stage. A name given twice runs once. |
+| `shadow` | `boolean` | no | Run in shadow mode: every check runs as it would, and the run records beside each what a plan of the workspace's change said of it (`plan`, `plan_reason`), names the checks the plan would have skipped (`would_skip`) and those of them that showed the plan wrong (`misses`). Nothing is skipped because of a plan, and no outcome or exit status changes. A plan that cannot be made stops nothing: it is recorded (`plan_error`) and every check runs. A check's `SWARMOPS_CHECK_CHANGED` names the plan's changed paths. `false` by default. |
 | `stage` | [`CheckStage`](#checkstage) | no | The stage whose checks to run; `before-land` when omitted. Default: `"before-land"`. |
 | `workspace` | `string` | yes | The workspace, by its name in the store's registry. |
 
@@ -1088,12 +1110,16 @@ Kind: object. `swarmops schema CheckRunResp` prints its JSON Schema.
 | `findings_omitted` | `integer` (uint64) | no | The findings of the run that were counted and not returned: past the run's bound of 10,000 findings and 4 MiB of their text, every later finding is counted in its check's `findings_total` and here, and none is returned. Omitted when 0. |
 | `inherited_all` | `boolean` | yes | Whether the checks got the caller's whole environment: only the check `default` of `.swarmops/workspaces.json`, which keeps what `ws land --check` gives it. |
 | `inherited_env` | array of `string` | yes | The names of the caller's variables the checks got besides the pinned ones, sorted; no values. Empty when `inherited_all`. |
+| `misses` | array of `string` | no | Those of `would_skip` that showed the plan wrong: a check that `failed` or `timed_out`, or did not start because its program or its directory is missing. A held group, a log that could not be written, a stop and a need that failed are none. Omitted when none. |
+| `plan_error` | [`CheckPlanErrorOut`](#checkplanerrorout) or `null` | no | Why a shadow run's plan could not be made: the error's code and one line. Every check then ran, `run` with the reason `widened`. Omitted when the plan was made. |
 | `run` | `string` | yes | The run's id: a UUID v7, so that runs sort by their start. |
+| `shadow` | `boolean` | no | Whether the run was in shadow mode (`check run --shadow`): every check ran, and each records what the plan said of it. Omitted when `false`. |
 | `stage` | [`CheckStage`](#checkstage) | yes | The stage run. |
 | `tree` | `string` or `null` | no | That changeset's root tree, 64 hex digits: the tree every check ran on. Omitted in the directory form, which knows no tree. |
 | `version` | `integer` (uint32) or `null` | no | The check file's `version`, 1. Omitted unless `file` is `.swarmops/checks.toml`. |
 | `vouched` | `boolean` | yes | Whether only the caller stands behind the files the checks ran on: `true` in the directory form (`check run --dir`), which no gate accepts; `false` in a workspace, whose files were checked against `tree` first. |
 | `workspace` | `string` or `null` | no | The workspace's name. Omitted in the directory form. |
+| `would_skip` | array of `string` | no | In a shadow run, the checks the plan marked `not_applicable`, in run order, whatever became of them (a check `skipped` or `not_run` among them). Omitted when none. |
 
 ## CheckRunsReq
 
@@ -1108,6 +1134,7 @@ Kind: object. `swarmops schema CheckRunsReq` prints its JSON Schema.
 | `limit` | `integer` (uint) | no | The most lines of a page: 1 to 1,000; 100 when omitted. Default: `100`. At least 1. At most 1000. |
 | `outcomes` | array of [`CheckOutcome`](#checkoutcome) | no | Only the lines that ended as one of these: `passed`, `failed`, `timed_out`, `cancelled` or `not_started` (`not_run` and `skipped` leave no line, and are refused); every outcome when empty. |
 | `run` | `string` or `null` | no | Only the lines of this run, by its id. |
+| `selection` | [`CheckSelection`](#checkselection) or `null` | no | Read the lines of shadow runs only (`check run --shadow`), and count them: `all` lists each of them, `would_skip` those whose plan would have skipped the check, `misses` those that showed the plan wrong. The answer's `selection` counts every shadow line the other filters take, whatever this value, the cursor and the limit are. Omitted: every line, and no count. |
 | `since` | `integer` (uint64) or `null` | no | Only the lines of checks that started at or after this time, in Unix milliseconds. |
 | `tree` | `string` or `null` | no | Only the lines whose tree starts with these 12 to 64 lowercase hex digits. A line with no tree (a run of the directory form) never matches. |
 | `until` | `integer` (uint64) or `null` | no | Only the lines of checks that started before this time, in Unix milliseconds. |
@@ -1125,6 +1152,7 @@ Kind: object. `swarmops schema CheckRunsResp` prints its JSON Schema.
 | `dir` | `string` | yes | The directory the lines were read from, on this host, absolute. |
 | `runs` | array of [`CheckRunLine`](#checkrunline) | yes | The page: the lines that match, newest first, by the time each check started. |
 | `scanned` | `integer` (uint64) | yes | The lines read from the files, matching or not. |
+| `selection` | [`CheckSelectionOut`](#checkselectionout) or `null` | no | The counts of the shadow lines, when `selection` was asked. Omitted otherwise. |
 | `skipped` | `integer` (uint64) | no | The lines among them that did not read as a run line, each passed over. Omitted when 0. |
 | `source` | [`CheckRunsSource`](#checkrunssource) | yes | What the lines were read from. |
 | `vouched` | `boolean` | yes | Whether only the caller stands behind where the lines were read from: `true` for a directory's lines (`check runs --dir`) and for a directory the caller named; `false` for a workspace's own state. |
@@ -1150,6 +1178,45 @@ Kind: object. `swarmops schema CheckSectionOut` prints its JSON Schema.
 | `duration_ms` | `integer` (uint64) | yes | How long it lasted, in milliseconds. |
 | `start_ms` | `integer` (uint64) | yes | When it opened: milliseconds since the check's start. |
 | `title` | `string` | yes | Its title, as the marker gave it (at most 200 bytes, cut with `…`). |
+
+## CheckSelection
+
+Which shadow lines `check runs --selection` lists.
+
+Kind: enumeration. `swarmops schema CheckSelection` prints its JSON Schema.
+
+| Value | Description |
+| --- | --- |
+| `"all"` | Every line of a shadow run. |
+| `"would_skip"` | The lines whose plan would have skipped the check. |
+| `"misses"` | The lines that showed the plan wrong: a check the plan would have skipped that `failed` or `timed_out`, or did not start because its program or its directory is missing. |
+
+## CheckSelectionCheckOut
+
+One check's counts in a selection.
+
+Kind: object. `swarmops schema CheckSelectionCheckOut` prints its JSON Schema.
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `check` | `string` | yes | The check's name. |
+| `lines` | `integer` (uint64) | yes | Its shadow lines counted. |
+| `misses` | `integer` (uint64) | yes | Those that were misses. |
+| `would_skip` | `integer` (uint64) | yes | Those whose plan would have skipped it. |
+
+## CheckSelectionOut
+
+The counts `check runs --selection` gives: every shadow line the other filters take, by check. They count lines read, not distinct keys: a line the files hold twice counts twice, so `lines` can exceed the lines the pages list.
+
+Kind: object. `swarmops schema CheckSelectionOut` prints its JSON Schema.
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `checks` | array of [`CheckSelectionCheckOut`](#checkselectioncheckout) | yes | The counts of each check, sorted by name bytewise: the 1,000 smallest names. |
+| `checks_omitted` | `integer` (uint64) | no | The lines of the checks `checks` does not list. Omitted when 0. |
+| `lines` | `integer` (uint64) | yes | The shadow lines counted. |
+| `misses` | `integer` (uint64) | yes | Those that were misses (a would-be skip that failed, timed out, or could not start for its program or its directory). |
+| `would_skip` | `integer` (uint64) | yes | Those whose plan would have skipped the check. |
 
 ## CheckStage
 

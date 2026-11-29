@@ -210,6 +210,62 @@ it lets the lock go itself once the check's group is killed and its line appende
 has the descriptor open: a process the check left behind on purpose does not hold the group.
 The check sees one more open descriptor, whose number is not promised.
 
+### Shadow selection
+
+`--shadow` runs every check of the stage as a run without it does, and records what a plan of the
+change would have done to each, so that the plan's misses can be counted before one is ever
+honoured. Nothing is skipped because of a plan: no outcome, no exit status and no check that
+starts changes. Without `--shadow` `check run` makes no plan and its answer, its record and its
+lines carry none of the keys below.
+
+The plan is made once, after the checks are selected and before the first starts, as
+[`check plan`](../../commands/check-plan.md) makes it for the same change and stage: in the workspace form for
+the change the workspace's chain makes and the edits in its files (under the workspace's lock,
+which the planner does not take); in the directory form for the changed paths `--changed PATH`
+(repeatable) and `--changed-from FILE` (`-` is standard input; `--nul` for NUL-separated
+entries) give, which are refused without `--shadow` (`E_INVALID_ARG`, `details.reason: shadow`).
+A directory form with none given has no list of paths, so its plan is widened and every check is
+`run`, `widened`.
+
+**A plan never stops a run.** A plan that cannot be made (a target that does not resolve, a file
+that reads at one tree and not at the other) and a `--changed-from` file that cannot be read are
+recorded and the checks run: every check gets `plan: run`, `plan_reason: widened`; the answer
+gets `plan_error` with the error's `code` and one line of its `message`; stderr gets one line,
+`warning: shadow plan: …`. Only the errors `check run` has without `--shadow`, and the two
+argument errors above, refuse a run before it starts.
+
+What is recorded:
+
+- Each check of the result has `plan` (`run` or `not_applicable`) and `plan_reason` (the plan's
+  reason, as `check plan` words it).
+- The answer has `shadow: true`, `would_skip` (the checks the plan marked `not_applicable`, in
+  run order, whatever became of them: a check `skipped` or `not_run` is among them), `misses`
+  (those of them that showed the plan wrong) and `plan_error`, each omitted when empty or false.
+  They are in `details.run` of an `E_CHECK_FAILED` too.
+- Each run line has `shadow: true`, `plan` and `plan_reason`, and, for every line of a check that
+  did not start, shadow or not, `not_started`, the reason's word.
+- The run's directory has `changed` when the plan knows the changed paths: one path a line, `\n`
+  ended, sorted bytewise, written once before the first check, which every check's
+  `SWARMOPS_CHECK_CHANGED` names. When it does not (the list is unknown, unreadable or truncated,
+  or the plan failed) there is no file and the variable is empty.
+
+**A miss.** A check the plan marked `not_applicable` counts as:
+
+| It ended | Counted as |
+| --- | --- |
+| `passed` | a would-be skip |
+| `failed`, `timed_out` | a would-be skip and a miss |
+| `not_started`, reason `program` or `dir` | a would-be skip and a miss |
+| `not_started`, reason `group`, `log` or one this build does not know | a would-be skip |
+| `cancelled` | a would-be skip |
+| `skipped`, `not_run` | a would-be skip in the answer; no line |
+
+A held host lock, a full disk, a stop and a need that failed say nothing about whether the plan
+was right, so none counts as a miss. A plan word other than `not_applicable` is neither. A
+sparse workspace that lacks a check's directory counts a miss it did not earn: the count that
+matters is that of the gate's own runs, which are not sparse.
+[`check runs --selection`](../../commands/check-runs.md#shadow-lines) counts the same on the lines.
+
 ### Signals
 
 SIGINT, SIGTERM and SIGHUP stop the run: the running check's process group is killed, that check
@@ -237,7 +293,7 @@ their values.
 | `SWARMOPS_CHECK_OUTPUTS` | A path for the check's outputs, not made; nothing reads it yet (M31-6). |
 | `SWARMOPS_CHECK_SUMMARY` | A path for the check's summary, not made; nothing reads it yet (M31-18). |
 | `SWARMOPS_CHECK_ARTIFACTS` | A directory for the check's artifacts, made empty; nothing reads it yet (M36-3). |
-| `SWARMOPS_CHECK_CHANGED` | Empty: `check run` takes no plan yet (M31-20), so a check takes the whole tree as changed. `check plan` computes the changed paths of a change, but nothing passes them on. |
+| `SWARMOPS_CHECK_CHANGED` | In a shadow run (see Shadow selection) whose plan knows the changed paths, the path of the run's `changed` file: one path a line, sorted bytewise; otherwise empty, and a check takes the whole tree as changed. A run without `--shadow` makes no plan, so the variable is empty. |
 | `SWARMOPS_WS` | The workspace's name, in the workspace form. |
 
 A `--pass` name is 1 to 128 bytes of `[A-Za-z_][A-Za-z0-9_]*`, not a `SWARMOPS_CHECK_` name nor
@@ -294,6 +350,10 @@ ended. A run of three checks adds three lines.
 | `group_wait_ms` | integer | with `group` | The milliseconds it waited for the group: a whole number of 250 ms pauses; 0 when the group was free. |
 | `duration_ms` | integer | always | The check's, as in the result; 0 for `not_started`. |
 | `outcome` | string | always | As in the result; never `not_run` or `skipped`. |
+| `not_started` | string | for a check that did not start | The reason's word: `dir`, `program`, `log`, `group`, or one a later release adds. |
+| `shadow` | bool | in a shadow run | `true`. |
+| `plan` | string | in a shadow run | What the plan said: `run`, `not_applicable`, or a word a later release adds. |
+| `plan_reason` | string | with `plan` | The plan's reason: a word of `check plan`'s, or one a later release adds. |
 | `exit_code` | integer | when it exited | |
 | `findings` | integer | when not 0 | The check's `findings_total`. |
 | `labels` | array of strings | when not empty | The runner labels the check requires: none yet. |

@@ -10,6 +10,8 @@
 //!                            ▼
 //!   CheckRunsResp {runs: the first limit of them, newest first; cursor: r1.<at>.<run>.<attempt>
 //!                  .<check> of the last, when one more matched; scanned; skipped}
+//!   --selection: the lines of shadow runs only, and a Tally of every shadow line the other
+//!                filters take, before the cursor and the limit (selection::Tally)
 //! ```
 //!
 //! The order is the key's, not the files': lines appended by several runs at once, a rotation
@@ -28,8 +30,8 @@ use std::os::unix::fs::OpenOptionsExt as _;
 
 use camino::Utf8Path;
 use swarmops_api::{
-    CheckOutcome, CheckRunLine, CheckRunsReq, CheckRunsResp, ErrorCode, MAX_CHECK_RUNS_LIMIT,
-    OpError,
+    CheckOutcome, CheckRunLine, CheckRunsReq, CheckRunsResp, CheckSelection, ErrorCode,
+    MAX_CHECK_RUNS_LIMIT, OpError,
 };
 use swarmops_ws::registry::Registry;
 use swarmops_ws::workspace::{self, Locate};
@@ -38,6 +40,7 @@ use super::file::is_check_name;
 use super::follow::dir_runs;
 use super::lines::{self, MAX_RUN_LINE_BYTES, RUN_LINES, Sink};
 use super::run::WS_RUNS_DIR;
+use super::selection::{self, Tally};
 use crate::error;
 
 #[cfg(test)]
@@ -162,6 +165,8 @@ pub struct Filter {
     since: Option<u64>,
     /// Only lines before this time.
     until: Option<u64>,
+    /// The shadow lines to list and count (M31-20): none lists every line and counts nothing.
+    selection: Option<CheckSelection>,
     /// Only lines whose key is below this one: the cursor's.
     below: Option<Key>,
 }
@@ -224,9 +229,28 @@ impl Filter {
             run: req.run.clone(),
             since: req.since,
             until: req.until,
+            selection: req.selection,
             below: cursor.as_ref().map(Cursor::key),
         };
         Ok((filter, req.limit))
+    }
+
+    /// Whether `line` is one the selection lists: any line when none is asked; else a line of a
+    /// shadow run, and for `would_skip` one the plan would have skipped, for `misses` one that
+    /// showed the plan wrong. The counts are of every shadow line `takes` lets through, whichever
+    /// is listed.
+    fn lists(&self, line: &CheckRunLine) -> bool {
+        let plan = line.plan.as_deref();
+        match self.selection {
+            None => true,
+            Some(CheckSelection::WouldSkip) => line.shadow && selection::would_skip(plan),
+            Some(CheckSelection::Misses) => {
+                let why = line.not_started.as_deref();
+                line.shadow && selection::is_miss(plan, line.outcome, why)
+            }
+            // `All`, and a value a later release adds: every shadow line.
+            Some(_) => line.shadow,
+        }
     }
 
     /// Whether `line` matches every filter given.
@@ -253,6 +277,8 @@ pub struct Page {
     pub scanned: u64,
     /// Those of them that did not read as a run line.
     pub skipped: u64,
+    /// The counts of the shadow lines the other filters take, when a selection was asked.
+    pub selection: Option<Tally>,
 }
 
 /// The page of at most `limit` lines that `filter` takes from the lines of `older`, then of
@@ -265,6 +291,7 @@ pub fn page(older: impl BufRead, current: impl BufRead, filter: &Filter, limit: 
     // 1. One pass over each file: the limit + 1 greatest keys that match.
     let mut kept: BTreeMap<Key, CheckRunLine> = BTreeMap::new();
     let (mut scanned, mut skipped) = (0_u64, 0_u64);
+    let mut tally = filter.selection.map(|_| Tally::new());
     let mut take = |read: Option<&[u8]>| {
         scanned += 1;
         let line = read
@@ -276,7 +303,16 @@ pub fn page(older: impl BufRead, current: impl BufRead, filter: &Filter, limit: 
             return;
         };
         let key = key_of(&line);
-        if !filter.takes(&line) || filter.below.as_ref().is_some_and(|below| key >= *below) {
+        if !filter.takes(&line) {
+            return;
+        }
+        // Counted before the cursor and the listing, and once for each line read, not for each
+        // key: the same figures on every page.
+        if let (Some(tally), true) = (tally.as_mut(), line.shadow) {
+            let (plan, why) = (line.plan.as_deref(), line.not_started.as_deref());
+            tally.add(&line.check, plan, line.outcome, why);
+        }
+        if !filter.lists(&line) || filter.below.as_ref().is_some_and(|below| key >= *below) {
             return;
         }
         kept.entry(key).or_insert(line);
@@ -296,6 +332,7 @@ pub fn page(older: impl BufRead, current: impl BufRead, filter: &Filter, limit: 
         cursor,
         scanned,
         skipped,
+        selection: tally,
     }
 }
 
@@ -416,6 +453,7 @@ pub fn runs_at(
     resp.cursor = read.cursor;
     resp.scanned = read.scanned;
     resp.skipped = read.skipped;
+    resp.selection = read.selection.map(|tally| tally.out());
     Ok(resp)
 }
 

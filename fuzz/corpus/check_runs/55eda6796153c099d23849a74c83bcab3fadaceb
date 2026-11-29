@@ -1,0 +1,5 @@
+
+{"at":1,"run":"0193f1e2-0000-7000-8000-0000000000a1","check":"a","attempt":1,"stage":"before-land","vouched":true,"definition_digest":"ab","wait_ms":0,"duration_ms":1,"outcome":"passed","shadow":true,"plan":"not_applicable","plan_reason":"no_input_changed"}
+{"at":2,"run":"0193f1e2-0000-7000-8000-0000000000a1","check":"b","attempt":1,"stage":"before-land","vouched":true,"definition_digest":"ab","wait_ms":0,"duration_ms":1,"outcome":"failed","shadow":true,"plan":"not_applicable","plan_reason":"no_input_changed"}
+{"at":3,"run":"0193f1e2-0000-7000-8000-0000000000a1","check":"c","attempt":1,"stage":"before-land","vouched":true,"definition_digest":"ab","wait_ms":0,"duration_ms":1,"outcome":"not_started","shadow":true,"plan":"not_applicable","plan_reason":"no_input_changed","not_started":"dir"}
+{"at":4,"run":"0193f1e2-0000-7000-8000-0000000000a1","check":"d","attempt":1,"stage":"before-land","vouched":true,"definition_digest":"ab","wait_ms":0,"duration_ms":1,"outcome":"failed","shadow":true,"plan":"run","plan_reason":"no_input_changed"}

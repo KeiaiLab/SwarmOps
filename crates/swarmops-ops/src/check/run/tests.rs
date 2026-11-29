@@ -1206,3 +1206,259 @@ fn the_group_is_let_go_on_every_kind_of_end() {
     assert_eq!(run_of(&error).checks[0].outcome, CheckOutcome::Cancelled);
     assert!(!heavy_is_held(&locks));
 }
+
+// Shadow selection (M31-20).
+
+/// Three checks and a change to `docs/x.md`: `a` reads `src/**` (the plan marks it
+/// `not_applicable`), `b` reads `docs/**` (`input_changed`) and `c` declares no input
+/// (`whole_tree`). Each runs `script`.
+fn shadow_tree(script: &str) -> (tempfile::TempDir, Utf8PathBuf, Utf8PathBuf) {
+    let table = |name: &str, inputs: &str| {
+        format!("[check.{name}]\nargv = [\"/bin/sh\", \"-c\", {script:?}]\n{inputs}")
+    };
+    tree(&format!(
+        "{}{}{}",
+        table("a", "inputs = [\"src/**\"]\n"),
+        table("b", "inputs = [\"docs/**\"]\n"),
+        table("c", "")
+    ))
+}
+
+/// Options for a shadow run of the change to `docs/x.md`.
+fn shadowing<'a>(runs: &Utf8Path, paths: &[&str]) -> RunOpts<'a> {
+    let mut opts = RunOpts::new(&caller);
+    opts.runs_root = Some(runs.to_owned());
+    opts.shadow = true;
+    let paths: Vec<String> = paths.iter().map(|p| (*p).to_owned()).collect();
+    opts.changed = plan::Changed::known(paths);
+    opts
+}
+
+/// `(plan, reason)` of each check of `resp`, by name.
+fn plans_of(resp: &CheckRunResp) -> Vec<(&str, Option<(&str, &str)>)> {
+    (resp.checks.iter())
+        .map(|c| {
+            let plan = c
+                .plan
+                .zip(c.plan_reason)
+                .map(|(p, r)| (p.as_str(), r.as_str()));
+            (c.name.as_str(), plan)
+        })
+        .collect()
+}
+
+/// A shadow run runs every check, as without it, and records beside each what the plan said: one
+/// of three is `not_applicable`, all three ran and passed, each has its `plan` and `plan_reason`,
+/// `would_skip` names the one, `misses` is empty, the run passes, and three lines carry
+/// `shadow` and the plan's words.
+#[test]
+fn a_shadow_run_runs_every_check_and_records_its_plan() {
+    let (_tmp, dir, runs) = shadow_tree("true");
+    let resp = run_dir(
+        &dir,
+        CheckStage::BeforeLand,
+        &[],
+        &shadowing(&runs, &["docs/x.md"]),
+    )
+    .unwrap();
+    assert!(resp.shadow && resp.plan_error.is_none(), "{resp:?}");
+    assert!(
+        resp.checks
+            .iter()
+            .all(|c| c.outcome == CheckOutcome::Passed)
+    );
+    assert_eq!(
+        plans_of(&resp),
+        [
+            ("a", Some(("not_applicable", "no_input_changed"))),
+            ("b", Some(("run", "input_changed"))),
+            ("c", Some(("run", "whole_tree"))),
+        ]
+    );
+    assert_eq!(
+        (resp.would_skip.as_slice(), resp.misses.as_slice()),
+        (&["a".to_owned()][..], &[][..])
+    );
+    let lines = run_lines(&resp);
+    assert_eq!(lines.len(), 3);
+    assert!(
+        lines.iter().all(|line| line.shadow && lines::valid(line)),
+        "{lines:?}"
+    );
+    assert_eq!(lines[0].plan.as_deref(), Some("not_applicable"));
+    assert_eq!(lines[0].plan_reason.as_deref(), Some("no_input_changed"));
+    assert_eq!(lines[2].plan_reason.as_deref(), Some("whole_tree"));
+}
+
+/// A check the plan would have skipped that exits 1 is a miss: the run is `E_CHECK_FAILED` for
+/// the check's own failure, and `details.run.misses` names it.
+#[test]
+fn a_would_be_skip_that_fails_is_a_miss() {
+    let (_tmp, dir, runs) = tree(
+        "[check.a]\nargv = [\"/bin/sh\", \"-c\", \"exit 1\"]\ninputs = [\"src/**\"]\n\
+         [check.b]\nargv = [\"/usr/bin/true\"]\ninputs = [\"docs/**\"]\n",
+    );
+    let opts = shadowing(&runs, &["docs/x.md"]);
+    let error = run_dir(&dir, CheckStage::BeforeLand, &[], &opts).unwrap_err();
+    assert_eq!(error.code, "E_CHECK_FAILED");
+    assert_eq!(
+        error.message,
+        "1 of 2 checks did not pass: a failed (exit 1)"
+    );
+    let resp = run_of(&error);
+    assert_eq!(resp.would_skip, ["a"]);
+    assert_eq!(resp.misses, ["a"]);
+    assert_eq!(error.details["run"]["misses"], serde_json::json!(["a"]));
+}
+
+/// A would-be skip whose group stayed held is no miss: it is in `would_skip`, not in `misses`,
+/// and its line holds `not_started: "group"`.
+#[test]
+fn a_would_be_skip_whose_group_stayed_held_is_no_miss() {
+    let (_tmp, dir, runs) = tree(
+        "[check.a]\nargv = [\"/usr/bin/true\"]\ninputs = [\"src/**\"]\n\
+         group = { name = \"heavy\", scope = \"host\", wait_s = 0 }\n",
+    );
+    let locks = locks_beside(&runs);
+    let _holder = held_by_test(&locks);
+    let mut opts = shadowing(&runs, &["docs/x.md"]);
+    opts.group_locks = Some(locks);
+    let resp = run_of(&run_dir(&dir, CheckStage::BeforeLand, &[], &opts).unwrap_err());
+    assert_eq!(resp.checks[0].not_started, Some(CheckNotStarted::Group));
+    assert_eq!(
+        (resp.would_skip.as_slice(), resp.misses.as_slice()),
+        (&["a".to_owned()][..], &[][..])
+    );
+    let lines = run_lines(&resp);
+    assert_eq!(lines[0].not_started.as_deref(), Some("group"));
+    assert!(lines[0].shadow);
+}
+
+/// A would-be skip whose program is not there is a miss, and so is one whose directory is: the
+/// plan would have hidden a check that cannot start on this tree.
+#[test]
+fn a_would_be_skip_that_cannot_start_is_a_miss() {
+    let (_tmp, dir, runs) = tree(
+        "[check.a]\nargv = [\"swarmops-no-such-program\"]\ninputs = [\"src/**\"]\n\
+         [check.b]\nargv = [\"/usr/bin/true\"]\ndir = \"missing\"\ninputs = [\"src/**\"]\n",
+    );
+    let opts = shadowing(&runs, &["docs/x.md"]);
+    let resp = run_of(&run_dir(&dir, CheckStage::BeforeLand, &[], &opts).unwrap_err());
+    assert_eq!(resp.would_skip, ["a", "b"]);
+    assert_eq!(resp.misses, ["a", "b"]);
+    let lines = run_lines(&resp);
+    assert_eq!(lines[0].not_started.as_deref(), Some("program"));
+    assert_eq!(lines[1].not_started.as_deref(), Some("dir"));
+}
+
+/// A plan that cannot be made stops no check: every check ran, each `run` with the reason
+/// `widened`, `plan_error` holds the error's code and its line, stderr's warning is not asserted
+/// here, and the outcome is the checks' own.
+#[test]
+fn a_shadow_run_whose_plan_fails_still_runs_every_check() {
+    let (_tmp, dir, runs) = shadow_tree("true");
+    let mut opts = shadowing(&runs, &["docs/x.md"]);
+    opts.changed_error = Some(crate::error::error(
+        swarmops_api::ErrorCode::InvalidArg,
+        "--changed-from \"x\" is no file to read",
+    ));
+    let resp = run_dir(&dir, CheckStage::BeforeLand, &[], &opts).unwrap();
+    assert!(
+        resp.checks
+            .iter()
+            .all(|c| c.outcome == CheckOutcome::Passed)
+    );
+    assert!(resp.shadow);
+    assert!(
+        plans_of(&resp)
+            .iter()
+            .all(|(_, plan)| *plan == Some(("run", "widened"))),
+        "{:?}",
+        plans_of(&resp)
+    );
+    let error = resp
+        .plan_error
+        .as_ref()
+        .expect("the plan error is recorded");
+    assert_eq!(error.code, "E_INVALID_ARG");
+    assert_eq!(error.message, "--changed-from \"x\" is no file to read");
+    assert!(resp.would_skip.is_empty() && resp.misses.is_empty());
+    assert!(!Utf8Path::new(&resp.dir).join("changed").exists());
+}
+
+/// A shadow run writes the plan's changed paths once, sorted, one a line, to `<run dir>/changed`
+/// and every check's `SWARMOPS_CHECK_CHANGED` names that file; with an unknown list the variable
+/// is empty and no file is made.
+#[test]
+fn a_shadow_run_gives_each_check_its_changed_paths() {
+    let script = "echo \"$SWARMOPS_CHECK_CHANGED\" > var.out; \
+                  if [ -n \"$SWARMOPS_CHECK_CHANGED\" ]; then cat \"$SWARMOPS_CHECK_CHANGED\" > paths.out; fi";
+    let (_tmp, dir, runs) = tree(&format!(
+        "[check.a]\nargv = [\"/bin/sh\", \"-c\", {script:?}]\n"
+    ));
+    let opts = shadowing(&runs, &["src/z.rs", "docs/x.md", "docs/x.md", "a.md"]);
+    let resp = run_dir(&dir, CheckStage::BeforeLand, &[], &opts).unwrap();
+    let file = Utf8Path::new(&resp.dir).join("changed");
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "a.md\ndocs/x.md\nsrc/z.rs\n"
+    );
+    let named = std::fs::read_to_string(dir.join("var.out")).unwrap();
+    assert_eq!(named.trim_end(), file.as_str());
+    assert_eq!(
+        std::fs::read_to_string(dir.join("paths.out")).unwrap(),
+        "a.md\ndocs/x.md\nsrc/z.rs\n"
+    );
+
+    // An unknown list: no file, and the variable is empty.
+    let mut opts = shadowing(&runs, &[]);
+    opts.changed = plan::Changed::unknown();
+    let resp = run_dir(&dir, CheckStage::BeforeLand, &[], &opts).unwrap();
+    assert!(!Utf8Path::new(&resp.dir).join("changed").exists());
+    assert_eq!(std::fs::read_to_string(dir.join("var.out")).unwrap(), "\n");
+    assert_eq!(
+        resp.checks[0].plan_reason,
+        Some(swarmops_api::CheckPlanReason::Widened)
+    );
+}
+
+/// Without shadow no plan is made and none recorded: no new key in the answer, in `run.json` or
+/// in the lines but `not_started`, which every line of a check that did not start now carries;
+/// no `changed` file; the variable empty.
+#[test]
+fn a_run_without_shadow_records_no_plan() {
+    let script = "echo \"$SWARMOPS_CHECK_CHANGED\" > var.out";
+    let (_tmp, dir, runs) = tree(&format!(
+        "[check.a]\nargv = [\"/bin/sh\", \"-c\", {script:?}]\ninputs = [\"src/**\"]\n\
+         [check.gone]\nargv = [\"swarmops-no-such-program\"]\n"
+    ));
+    let error = run(&dir, &runs, &[], &[]).unwrap_err();
+    let resp = run_of(&error);
+    let text = serde_json::to_string(&resp).unwrap();
+    for key in [
+        "shadow",
+        "would_skip",
+        "misses",
+        "plan_error",
+        "plan_reason",
+        "\"plan\"",
+    ] {
+        assert!(!text.contains(key), "{key} in {text}");
+    }
+    let record = std::fs::read_to_string(Utf8Path::new(&resp.dir).join(RUN_FILE)).unwrap();
+    assert!(
+        !record.contains("\"plan") && !record.contains("shadow"),
+        "{record}"
+    );
+    assert!(!Utf8Path::new(&resp.dir).join("changed").exists());
+    assert_eq!(std::fs::read_to_string(dir.join("var.out")).unwrap(), "\n");
+    let lines = run_lines(&resp);
+    for line in &lines {
+        let text = serde_json::to_string(line).unwrap();
+        assert!(!text.contains("shadow") && !text.contains("plan"), "{text}");
+    }
+    let gone = lines.iter().find(|line| line.check == "gone").unwrap();
+    assert_eq!(gone.not_started.as_deref(), Some("program"));
+    let ran = lines.iter().find(|line| line.check == "a").unwrap();
+    assert!(ran.not_started.is_none());
+}

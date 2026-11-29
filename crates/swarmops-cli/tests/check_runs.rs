@@ -871,3 +871,115 @@ fn a_run_s_logs_are_found_through_its_lines() {
         "{gone}"
     );
 }
+
+// Shadow selection (M31-20).
+
+/// A shadow line of `check` of `R1` at `at`, as the file holds it.
+fn shadow_line(
+    at: u64,
+    check: &str,
+    plan: &str,
+    outcome: &str,
+    not_started: Option<&str>,
+) -> String {
+    let mut line = json!({
+        "at": at, "run": R1, "check": check, "attempt": 1, "stage": "before-land",
+        "vouched": true, "definition_digest": "ab", "wait_ms": 0, "duration_ms": 1,
+        "outcome": outcome, "shadow": true, "plan": plan, "plan_reason": "no_input_changed",
+    });
+    if let Some(why) = not_started {
+        line["not_started"] = json!(why);
+    }
+    line.to_string() + "\n"
+}
+
+/// `--selection`, `--selection misses` and `--selection would_skip` over a file of shadow lines
+/// and one plain line: the counts are of the shadow lines whichever is listed, the plain line is
+/// neither listed nor counted, and the command and the filters shape the counts.
+#[test]
+fn selection_over_a_file_of_shadow_lines_counts_and_lists() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("lines");
+    fs::create_dir(&dir).unwrap();
+    let mut text = String::new();
+    text += &shadow_line(1, "a", "not_applicable", "passed", None);
+    text += &shadow_line(2, "b", "not_applicable", "failed", None);
+    text += &shadow_line(3, "c", "not_applicable", "not_started", Some("group"));
+    text += &shadow_line(4, "d", "run", "failed", None);
+    text += &shadow_line(5, "e", "not_applicable", "not_started", Some("dir"));
+    let plain = json!({
+        "at": 6, "run": R1, "check": "f", "attempt": 1, "stage": "before-land",
+        "vouched": true, "definition_digest": "ab", "wait_ms": 0, "duration_ms": 1,
+        "outcome": "passed",
+    });
+    text += &(plain.to_string() + "\n");
+    fs::write(dir.join(RUN_LINES_FILE), text).unwrap();
+
+    let checks = |page: &Value| -> Vec<String> {
+        (page["runs"].as_array().unwrap().iter())
+            .map(|line| line["check"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let all = runs(tmp.path(), &dir, &["--selection"]).ok();
+    assert_eq!(checks(&all), ["e", "d", "c", "b", "a"], "{all}");
+    let counts = &all["selection"];
+    assert_eq!(
+        (&counts["lines"], &counts["would_skip"], &counts["misses"]),
+        (&json!(5), &json!(4), &json!(2)),
+        "{counts}"
+    );
+    assert_eq!(counts["checks"][1]["check"], "b");
+    assert_eq!(counts["checks"][1]["misses"], 1);
+    assert!(counts.get("checks_omitted").is_none(), "{counts}");
+
+    let misses = runs(tmp.path(), &dir, &["--selection", "misses"]).ok();
+    assert_eq!(checks(&misses), ["e", "b"]);
+    assert_eq!(misses["selection"], all["selection"]);
+    let skips = runs(tmp.path(), &dir, &["--selection=would_skip"]).ok();
+    assert_eq!(checks(&skips), ["e", "c", "b", "a"]);
+    assert_eq!(skips["selection"], all["selection"]);
+
+    // A filter shapes the counts; a page does not.
+    let one = runs(tmp.path(), &dir, &["--selection", "--check", "b"]).ok();
+    assert_eq!(one["selection"]["lines"], 1);
+    let paged = runs(tmp.path(), &dir, &["--selection", "-n", "2"]).ok();
+    assert_eq!(paged["selection"], all["selection"]);
+    assert!(paged["cursor"].is_string());
+
+    // Without the flag no count is made.
+    let plain = runs(tmp.path(), &dir, &[]).ok();
+    assert!(plain.get("selection").is_none(), "{plain}");
+    assert_eq!(plain["runs"].as_array().unwrap().len(), 6);
+
+    // A value that is none is a usage error.
+    let bad = runs(tmp.path(), &dir, &["--selection", "most"]);
+    assert_eq!(bad.exit, 2, "{bad}");
+}
+
+/// A shadow run of a workspace's checks and the lines it left: `check runs --selection` by the
+/// command and by the tool agree, and the tool takes `shadow` in `check_run`.
+#[test]
+fn the_tool_and_the_command_agree_on_a_shadow_run_and_its_selection() {
+    let (lab, _ws) = checked_lab();
+    let mut server = crate::mcp::Server::start(&["--repo", lab.path(), "--as", AGENT], &[]);
+    server.initialize();
+    let shadowed = lab.so(&["check", "run", "--ws", "w1", "--shadow"]).ok();
+    assert_eq!(shadowed["shadow"], true, "{shadowed}");
+    let by_tool = server.ok("check_run", json!({"workspace": "w1", "shadow": true}));
+    assert_eq!(by_tool["result"]["shadow"], true, "{by_tool}");
+    let page = lab.so(&["check", "runs", "--ws", "w1", "--selection"]).ok();
+    assert_eq!(
+        page["selection"]["lines"],
+        2 * shadowed["checks"].as_array().unwrap().len()
+    );
+    let tool = server.ok("check_runs", json!({"workspace": "w1", "selection": "all"}));
+    assert_eq!(tool["result"], page);
+    let skips = lab
+        .so(&["check", "runs", "--ws", "w1", "--selection", "would_skip"])
+        .ok();
+    let tool = server.ok(
+        "check_runs",
+        json!({"workspace": "w1", "selection": "would_skip"}),
+    );
+    assert_eq!(tool["result"], skips);
+}

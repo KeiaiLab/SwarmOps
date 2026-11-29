@@ -3387,6 +3387,26 @@ expression: s.redact(&all)
       "title": "CheckPlanCheckOut",
       "type": "object"
     },
+    "CheckPlanErrorOut": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Why a shadow run's plan could not be made.",
+      "properties": {
+        "code": {
+          "description": "The error's `E_*` code.",
+          "type": "string"
+        },
+        "message": {
+          "description": "The error's message, one line.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "title": "CheckPlanErrorOut",
+      "type": "object"
+    },
     "CheckPlanReason": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "Why a plan makes a check `run` or `not_applicable`: the first rule that holds.",
@@ -4369,6 +4389,13 @@ expression: s.redact(&all)
           },
           "type": "array"
         },
+        "not_started": {
+          "description": "Why it did not start, for `not_started`: the word of `CheckNotStarted` as the build that\nran it wrote it (`dir`, `program`, `log`, `group`, or one a later release adds). A string,\nso that a word this build does not know still reads. Omitted otherwise.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "outcome": {
           "$ref": "#/$defs/CheckOutcome",
           "description": "How it ended; never `not_run` or `skipped`, which leave no line."
@@ -4382,6 +4409,20 @@ expression: s.redact(&all)
             "null"
           ]
         },
+        "plan": {
+          "description": "What the plan said of the check in a shadow run: `run` or `not_applicable`, or a word a\nlater release adds. A string, so that a word this build does not know still reads, and is\ncounted in `check runs --selection` as a line that skipped nothing. Omitted outside a\nshadow run.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "plan_reason": {
+          "description": "The plan's reason, with `plan`: a word of `CheckPlanReason`, or one a later release adds.\nOmitted outside a shadow run.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "run": {
           "description": "The run's id: a UUID v7.",
           "type": "string"
@@ -4392,6 +4433,10 @@ expression: s.redact(&all)
             "string",
             "null"
           ]
+        },
+        "shadow": {
+          "description": "Whether the run was in shadow mode (`check run --shadow`): `plan` says what the plan said.\nOmitted when `false`.",
+          "type": "boolean"
         },
         "stage": {
           "$ref": "#/$defs/CheckStage",
@@ -4584,6 +4629,56 @@ expression: s.redact(&all)
             {
               "const": "skipped",
               "description": "A check it needs did not pass, and it is not `always`: no process, no log, no run line.\n`need` of the check's result names the check.",
+              "type": "string"
+            }
+          ]
+        },
+        "CheckPlanReason": {
+          "description": "Why a plan makes a check `run` or `not_applicable`: the first rule that holds.",
+          "oneOf": [
+            {
+              "const": "input_changed",
+              "description": "A changed path matches one of the check's `inputs` (`run`).",
+              "type": "string"
+            },
+            {
+              "const": "whole_tree",
+              "description": "The check declares no `inputs` and a path changed (`run`).",
+              "type": "string"
+            },
+            {
+              "const": "definition_changed",
+              "description": "The check's definition or its stages differ from the target's, or the target has no such\ncheck (`run`).",
+              "type": "string"
+            },
+            {
+              "const": "widened",
+              "description": "The plan could not tell, so the check runs (`run`): the plan's `widened_by` says why when\nthe whole plan could not, and a check that needs one the file does not define, or one not\nof the stage asked, runs for that.",
+              "type": "string"
+            },
+            {
+              "const": "needed",
+              "description": "A check that runs needs it: it would not be `run`, but what needs it is, so it runs for\nit (`run`). `needed_by` names the check.",
+              "type": "string"
+            },
+            {
+              "const": "no_input_changed",
+              "description": "No changed path matches the check's `inputs`, or no path changed (`not_applicable`).",
+              "type": "string"
+            }
+          ]
+        },
+        "CheckPlanState": {
+          "description": "What a plan makes of one check.",
+          "oneOf": [
+            {
+              "const": "run",
+              "description": "The check is to run.",
+              "type": "string"
+            },
+            {
+              "const": "not_applicable",
+              "description": "The change touches nothing the check reads, and its definition is the target's: its answer\nat the target holds.",
               "type": "string"
             }
           ]
@@ -4898,6 +4993,28 @@ expression: s.redact(&all)
           "$ref": "#/$defs/CheckOutcome",
           "description": "How it ended; only `passed` passes."
         },
+        "plan": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckPlanState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the plan of a shadow run said of it: `run` or `not_applicable`. Omitted outside a\nshadow run."
+        },
+        "plan_reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckPlanReason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The plan's reason, with `plan`. Omitted outside a shadow run."
+        },
         "reports": {
           "description": "The reports its findings were read from, as this run read them: its report file first,\nwhen it wrote one. Omitted when there is none.",
           "items": {
@@ -4998,6 +5115,10 @@ expression: s.redact(&all)
             "type": "string"
           },
           "type": "array"
+        },
+        "shadow": {
+          "description": "Run in shadow mode: every check runs as it would, and the run records beside each what a\nplan of the workspace's change said of it (`plan`, `plan_reason`), names the checks the\nplan would have skipped (`would_skip`) and those of them that showed the plan wrong\n(`misses`). Nothing is skipped because of a plan, and no outcome or exit status changes.\nA plan that cannot be made stops nothing: it is recorded (`plan_error`) and every check\nruns. A check's `SWARMOPS_CHECK_CHANGED` names the plan's changed paths. `false` by\ndefault.",
+          "type": "boolean"
         },
         "stage": {
           "$ref": "#/$defs/CheckStage",
@@ -5162,6 +5283,74 @@ expression: s.redact(&all)
             {
               "const": "skipped",
               "description": "A check it needs did not pass, and it is not `always`: no process, no log, no run line.\n`need` of the check's result names the check.",
+              "type": "string"
+            }
+          ]
+        },
+        "CheckPlanErrorOut": {
+          "description": "Why a shadow run's plan could not be made.",
+          "properties": {
+            "code": {
+              "description": "The error's `E_*` code.",
+              "type": "string"
+            },
+            "message": {
+              "description": "The error's message, one line.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "code",
+            "message"
+          ],
+          "type": "object"
+        },
+        "CheckPlanReason": {
+          "description": "Why a plan makes a check `run` or `not_applicable`: the first rule that holds.",
+          "oneOf": [
+            {
+              "const": "input_changed",
+              "description": "A changed path matches one of the check's `inputs` (`run`).",
+              "type": "string"
+            },
+            {
+              "const": "whole_tree",
+              "description": "The check declares no `inputs` and a path changed (`run`).",
+              "type": "string"
+            },
+            {
+              "const": "definition_changed",
+              "description": "The check's definition or its stages differ from the target's, or the target has no such\ncheck (`run`).",
+              "type": "string"
+            },
+            {
+              "const": "widened",
+              "description": "The plan could not tell, so the check runs (`run`): the plan's `widened_by` says why when\nthe whole plan could not, and a check that needs one the file does not define, or one not\nof the stage asked, runs for that.",
+              "type": "string"
+            },
+            {
+              "const": "needed",
+              "description": "A check that runs needs it: it would not be `run`, but what needs it is, so it runs for\nit (`run`). `needed_by` names the check.",
+              "type": "string"
+            },
+            {
+              "const": "no_input_changed",
+              "description": "No changed path matches the check's `inputs`, or no path changed (`not_applicable`).",
+              "type": "string"
+            }
+          ]
+        },
+        "CheckPlanState": {
+          "description": "What a plan makes of one check.",
+          "oneOf": [
+            {
+              "const": "run",
+              "description": "The check is to run.",
+              "type": "string"
+            },
+            {
+              "const": "not_applicable",
+              "description": "The change touches nothing the check reads, and its definition is the target's: its answer\nat the target holds.",
               "type": "string"
             }
           ]
@@ -5448,6 +5637,28 @@ expression: s.redact(&all)
               "$ref": "#/$defs/CheckOutcome",
               "description": "How it ended; only `passed` passes."
             },
+            "plan": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CheckPlanState"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What the plan of a shadow run said of it: `run` or `not_applicable`. Omitted outside a\nshadow run."
+            },
+            "plan_reason": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CheckPlanReason"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The plan's reason, with `plan`. Omitted outside a shadow run."
+            },
             "reports": {
               "description": "The reports its findings were read from, as this run read them: its report file first,\nwhen it wrote one. Omitted when there is none.",
               "items": {
@@ -5622,9 +5833,31 @@ expression: s.redact(&all)
           },
           "type": "array"
         },
+        "misses": {
+          "description": "Those of `would_skip` that showed the plan wrong: a check that `failed` or `timed_out`, or\ndid not start because its program or its directory is missing. A held group, a log that\ncould not be written, a stop and a need that failed are none. Omitted when none.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "plan_error": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckPlanErrorOut"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why a shadow run's plan could not be made: the error's code and one line. Every check then\nran, `run` with the reason `widened`. Omitted when the plan was made."
+        },
         "run": {
           "description": "The run's id: a UUID v7, so that runs sort by their start.",
           "type": "string"
+        },
+        "shadow": {
+          "description": "Whether the run was in shadow mode (`check run --shadow`): every check ran, and each\nrecords what the plan said of it. Omitted when `false`.",
+          "type": "boolean"
         },
         "stage": {
           "$ref": "#/$defs/CheckStage",
@@ -5656,6 +5889,13 @@ expression: s.redact(&all)
             "string",
             "null"
           ]
+        },
+        "would_skip": {
+          "description": "In a shadow run, the checks the plan marked `not_applicable`, in run order, whatever\nbecame of them (a check `skipped` or `not_run` among them). Omitted when none.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -5715,6 +5955,26 @@ expression: s.redact(&all)
               "type": "string"
             }
           ]
+        },
+        "CheckSelection": {
+          "description": "Which shadow lines `check runs --selection` lists.",
+          "oneOf": [
+            {
+              "const": "all",
+              "description": "Every line of a shadow run.",
+              "type": "string"
+            },
+            {
+              "const": "would_skip",
+              "description": "The lines whose plan would have skipped the check.",
+              "type": "string"
+            },
+            {
+              "const": "misses",
+              "description": "The lines that showed the plan wrong: a check the plan would have skipped that `failed` or\n`timed_out`, or did not start because its program or its directory is missing.",
+              "type": "string"
+            }
+          ]
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -5755,6 +6015,17 @@ expression: s.redact(&all)
             "string",
             "null"
           ]
+        },
+        "selection": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckSelection"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Read the lines of shadow runs only (`check run --shadow`), and count them: `all` lists\neach of them, `would_skip` those whose plan would have skipped the check, `misses` those\nthat showed the plan wrong. The answer's `selection` counts every shadow line the other\nfilters take, whatever this value, the cursor and the limit are. Omitted: every line, and\nno count."
         },
         "since": {
           "description": "Only the lines of checks that started at or after this time, in Unix milliseconds.",
@@ -5900,6 +6171,13 @@ expression: s.redact(&all)
               },
               "type": "array"
             },
+            "not_started": {
+              "description": "Why it did not start, for `not_started`: the word of `CheckNotStarted` as the build that\nran it wrote it (`dir`, `program`, `log`, `group`, or one a later release adds). A string,\nso that a word this build does not know still reads. Omitted otherwise.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "outcome": {
               "$ref": "#/$defs/CheckOutcome",
               "description": "How it ended; never `not_run` or `skipped`, which leave no line."
@@ -5913,6 +6191,20 @@ expression: s.redact(&all)
                 "null"
               ]
             },
+            "plan": {
+              "description": "What the plan said of the check in a shadow run: `run` or `not_applicable`, or a word a\nlater release adds. A string, so that a word this build does not know still reads, and is\ncounted in `check runs --selection` as a line that skipped nothing. Omitted outside a\nshadow run.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "plan_reason": {
+              "description": "The plan's reason, with `plan`: a word of `CheckPlanReason`, or one a later release adds.\nOmitted outside a shadow run.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "run": {
               "description": "The run's id: a UUID v7.",
               "type": "string"
@@ -5923,6 +6215,10 @@ expression: s.redact(&all)
                 "string",
                 "null"
               ]
+            },
+            "shadow": {
+              "description": "Whether the run was in shadow mode (`check run --shadow`): `plan` says what the plan said.\nOmitted when `false`.",
+              "type": "boolean"
             },
             "stage": {
               "$ref": "#/$defs/CheckStage",
@@ -5976,6 +6272,83 @@ expression: s.redact(&all)
               "type": "string"
             }
           ]
+        },
+        "CheckSelectionCheckOut": {
+          "description": "One check's counts in a selection.",
+          "properties": {
+            "check": {
+              "description": "The check's name.",
+              "type": "string"
+            },
+            "lines": {
+              "description": "Its shadow lines counted.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "misses": {
+              "description": "Those that were misses.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "would_skip": {
+              "description": "Those whose plan would have skipped it.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "check",
+            "lines",
+            "would_skip",
+            "misses"
+          ],
+          "type": "object"
+        },
+        "CheckSelectionOut": {
+          "description": "The counts `check runs --selection` gives: every shadow line the other filters take, by check.\nThey count lines read, not distinct keys: a line the files hold twice counts twice, so `lines`\ncan exceed the lines the pages list.",
+          "properties": {
+            "checks": {
+              "description": "The counts of each check, sorted by name bytewise: the 1,000 smallest names.",
+              "items": {
+                "$ref": "#/$defs/CheckSelectionCheckOut"
+              },
+              "type": "array"
+            },
+            "checks_omitted": {
+              "description": "The lines of the checks `checks` does not list. Omitted when 0.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "lines": {
+              "description": "The shadow lines counted.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "misses": {
+              "description": "Those that were misses (a would-be skip that failed, timed out, or could not start for its\nprogram or its directory).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "would_skip": {
+              "description": "Those whose plan would have skipped the check.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "lines",
+            "would_skip",
+            "misses",
+            "checks"
+          ],
+          "type": "object"
         },
         "CheckStage": {
           "description": "When a check's answer is wanted. A check names one or more; `check run` runs one stage's\nchecks.",
@@ -6039,6 +6412,17 @@ expression: s.redact(&all)
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "selection": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckSelectionOut"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The counts of the shadow lines, when `selection` was asked. Omitted otherwise."
         },
         "skipped": {
           "description": "The lines among them that did not read as a run line, each passed over. Omitted when 0.",
@@ -6104,6 +6488,145 @@ expression: s.redact(&all)
         "duration_ms"
       ],
       "title": "CheckSectionOut",
+      "type": "object"
+    },
+    "CheckSelection": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Which shadow lines `check runs --selection` lists.",
+      "oneOf": [
+        {
+          "const": "all",
+          "description": "Every line of a shadow run.",
+          "type": "string"
+        },
+        {
+          "const": "would_skip",
+          "description": "The lines whose plan would have skipped the check.",
+          "type": "string"
+        },
+        {
+          "const": "misses",
+          "description": "The lines that showed the plan wrong: a check the plan would have skipped that `failed` or\n`timed_out`, or did not start because its program or its directory is missing.",
+          "type": "string"
+        }
+      ],
+      "title": "CheckSelection"
+    },
+    "CheckSelectionCheckOut": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One check's counts in a selection.",
+      "properties": {
+        "check": {
+          "description": "The check's name.",
+          "type": "string"
+        },
+        "lines": {
+          "description": "Its shadow lines counted.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "misses": {
+          "description": "Those that were misses.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "would_skip": {
+          "description": "Those whose plan would have skipped it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "check",
+        "lines",
+        "would_skip",
+        "misses"
+      ],
+      "title": "CheckSelectionCheckOut",
+      "type": "object"
+    },
+    "CheckSelectionOut": {
+      "$defs": {
+        "CheckSelectionCheckOut": {
+          "description": "One check's counts in a selection.",
+          "properties": {
+            "check": {
+              "description": "The check's name.",
+              "type": "string"
+            },
+            "lines": {
+              "description": "Its shadow lines counted.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "misses": {
+              "description": "Those that were misses.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "would_skip": {
+              "description": "Those whose plan would have skipped it.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "check",
+            "lines",
+            "would_skip",
+            "misses"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The counts `check runs --selection` gives: every shadow line the other filters take, by check.\nThey count lines read, not distinct keys: a line the files hold twice counts twice, so `lines`\ncan exceed the lines the pages list.",
+      "properties": {
+        "checks": {
+          "description": "The counts of each check, sorted by name bytewise: the 1,000 smallest names.",
+          "items": {
+            "$ref": "#/$defs/CheckSelectionCheckOut"
+          },
+          "type": "array"
+        },
+        "checks_omitted": {
+          "description": "The lines of the checks `checks` does not list. Omitted when 0.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "lines": {
+          "description": "The shadow lines counted.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "misses": {
+          "description": "Those that were misses (a would-be skip that failed, timed out, or could not start for its\nprogram or its directory).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "would_skip": {
+          "description": "Those whose plan would have skipped the check.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "lines",
+        "would_skip",
+        "misses",
+        "checks"
+      ],
+      "title": "CheckSelectionOut",
       "type": "object"
     },
     "CheckStage": {

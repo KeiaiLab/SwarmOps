@@ -10,6 +10,9 @@
 //!                                               ▼
 //!   select the stage's (or the named, and what they need) ─▶ a need that names no check of
 //!                         the stage refuses the run (E_CHECK_FILE, `need`) ─▶ the run order
+//!                         ─▶ with --shadow, the plan, once (check::plan): each check's state and
+//!                         reason, kept beside it; a plan that cannot be made is recorded and
+//!                         every check runs, `run` and `widened`
 //!                       ─▶ the run's directory, its lock, run.json (running),
 //!                                        runs past the 20 kept removed
 //!   each check, needs first: one whose need did not pass is `skipped`, not started, unless it
@@ -37,7 +40,10 @@
 //! are diagnostics, which nothing decides from. A set stop flag (a signal, in the CLI) kills the
 //! running check's group: that check is `cancelled`, the ones after it `not_run`. A check
 //! `skipped` has no process, no log and no run line, and counts among the checks that did not
-//! pass. A check whose group stayed held for the whole of its wait is `not_started`, reason
+//! pass. A shadow run (M31-20) runs every check as any run does: the plan changes no outcome,
+//! no exit status and no check that starts; it is recorded in each check's result and line, the
+//! checks it would have skipped are `would_skip`, those among them that failed are `misses`, and
+//! the changed paths it knows are in `changed` in the run's directory. A check whose group stayed held for the whole of its wait is `not_started`, reason
 //! `group`: no process and no log, a run line; the run goes on with the next check. A stop that
 //! comes while a check waits leaves it and the later ones `not_run`.
 
@@ -53,8 +59,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use camino::{Utf8Path, Utf8PathBuf};
 use serde_json::{Value, json};
 use swarmops_api::{
-    CheckListReq, CheckListResp, CheckNotStarted, CheckOut, CheckOutcome, CheckRunOut, CheckRunReq,
-    CheckRunResp, CheckStage, ErrorCode, OpError,
+    CheckListReq, CheckListResp, CheckNotStarted, CheckOut, CheckOutcome, CheckPlanState,
+    CheckRunOut, CheckRunReq, CheckRunResp, CheckStage, ErrorCode, OpError,
 };
 use swarmops_ws::run::{self, Env, Measure, Output, Spec, Stream};
 use swarmops_ws::workspace::Locate;
@@ -65,6 +71,8 @@ use super::group::{self, Guard, Taken};
 use super::intake;
 use super::lines::{self, Sink};
 use super::log::{End, LineLog, Start, dir_key};
+use super::plan::{self, Changed};
+use super::selection::{self, Shadow};
 use super::{CHECK_FILE, LEGACY_FILE, Reason, Refusal, list, list_dir};
 use crate::error;
 
@@ -94,6 +102,9 @@ pub const RUNS_DIR_MODE: u32 = 0o700;
 /// The file below a directory's runs that names the directory they are of.
 const DIR_FILE: &str = "dir";
 
+/// The file in a shadow run's directory that holds the changed paths its plan knows.
+pub const CHANGED_FILE: &str = "changed";
+
 /// What a run takes from its host, which no API type carries: the variables to pass, the stop
 /// flag, the caller's environment, where a directory's runs go, and where the run lines go.
 #[non_exhaustive]
@@ -114,6 +125,15 @@ pub struct RunOpts<'a> {
     pub group_locks: Option<Utf8PathBuf>,
     /// How a wait for a group pauses: `thread::sleep`; a seam, so that no test sleeps.
     pub(crate) pause: &'a dyn Fn(Duration),
+    /// Run in shadow mode (`--shadow`), in the directory form: the workspace form's is
+    /// `CheckRunReq::shadow`.
+    pub shadow: bool,
+    /// The changed paths the plan of a shadow run is made from, in the directory form: unknown
+    /// unless the caller gave them.
+    pub changed: Changed,
+    /// Why the caller's changed paths could not be read, in the directory form: a shadow run
+    /// records it as its plan's error and runs every check.
+    pub changed_error: Option<OpError>,
 }
 
 impl<'a> RunOpts<'a> {
@@ -129,6 +149,9 @@ impl<'a> RunOpts<'a> {
             lines: None,
             group_locks: None,
             pause: &thread::sleep,
+            shadow: false,
+            changed: Changed::unknown(),
+            changed_error: None,
         }
     }
 
@@ -153,6 +176,14 @@ pub fn run_dir(
     let selected = select(&listed, stage, names, dir.as_str(), &format!("--dir {dir}"))?;
     group::preflight(opts.group_locks.as_deref(), &selected)?;
     let root = canonical(dir)?;
+    let shadow = opts.shadow.then(|| {
+        let planned = match &opts.changed_error {
+            Some(e) => Err(e.clone()),
+            None => plan::plan_dir(dir, &opts.changed, Some(stage), names)
+                .map(|resp| (resp, opts.changed.clone())),
+        };
+        selection::shadow_of(planned, &names_of(&selected))
+    });
 
     // 2. Where its runs go: below the runs root, by the directory's key.
     let Some(runs_root) = &opts.runs_root else {
@@ -176,6 +207,7 @@ pub fn run_dir(
     // 3. The runs of directories that are gone, then the run.
     forget_gone(runs_root, &runs);
     let mut subject = Subject::new(true, root, stage, runs);
+    subject.shadow = shadow;
     subject.hint_at = format!("--dir {dir}");
     run_checks(&subject, &listed, &selected, opts)
 }
@@ -195,13 +227,21 @@ pub fn run_ws(
         workspace,
         stage,
         checks,
+        shadow,
         ..
     } = req;
     env::check_pass(&opts.pass)?;
-    let held = swarmops_ws::check::hold_for_run(ctx, &Locate::Name(workspace))?;
+    let at = Locate::Name(workspace);
+    let held = swarmops_ws::check::hold_for_run(ctx, &at)?;
     let listed = list(ctx.store, CheckListReq::new(held.changeset.as_str()))?;
     let selected = select(&listed, stage, &checks, &held.name, &held.changeset)?;
     group::preflight(opts.group_locks.as_deref(), &selected)?;
+    // The plan of a shadow run, made under the workspace's lock (the planner takes none), and
+    // never stopping the run.
+    let shadow = shadow.then(|| {
+        let planned = plan::planned_ws(ctx, &at, Some(stage), &checks);
+        selection::shadow_of(planned, &names_of(&selected))
+    });
 
     // 2. The run, in the workspace's private state, the lock held throughout.
     let runs = held.dir.join(WS_RUNS_DIR);
@@ -210,6 +250,7 @@ pub fn run_ws(
     subject.workspace = Some(held.name.clone());
     subject.changeset = Some(held.changeset.clone());
     subject.tree = Some(held.tree.clone());
+    subject.shadow = shadow;
     subject.hint_at = format!("--ws {}", held.name);
     let ran = run_checks(&subject, &listed, &selected, opts);
     drop(held);
@@ -234,6 +275,8 @@ struct Subject {
     tree: Option<String>,
     /// How a hint names this form: `--dir DIR` or `--ws NAME`.
     hint_at: String,
+    /// What the plan said, in a shadow run.
+    shadow: Option<Shadow>,
 }
 
 impl Subject {
@@ -248,8 +291,24 @@ impl Subject {
             changeset: None,
             tree: None,
             hint_at: String::new(),
+            shadow: None,
         }
     }
+}
+
+/// The names of `checks`, in their order.
+fn names_of(checks: &[CheckOut]) -> Vec<String> {
+    checks.iter().map(|check| check.name.clone()).collect()
+}
+
+/// `out`, with what the plan of a shadow run said of it (none outside one).
+fn planned(mut out: CheckRunOut, shadow: Option<&Shadow>) -> CheckRunOut {
+    if let Some(shadow) = shadow {
+        let (state, reason) = shadow.of(&out.name);
+        out.plan = Some(state);
+        out.plan_reason = Some(reason);
+    }
+    out
 }
 
 /// The checks of `listed` to run, in the order to run them: those of `stage`, or of them those
@@ -444,21 +503,8 @@ fn run_checks(
         .map_err(|e| io_failed(&lock_path, &e))?;
     lock.lock().map_err(|e| io_failed(&lock_path, &e))?;
     let file = listed.file.clone().unwrap_or_default();
-    let mut resp = CheckRunResp::new(subject.vouched, &id, subject.stage, &file, dir.as_str());
-    resp.workspace.clone_from(&subject.workspace);
-    resp.changeset.clone_from(&subject.changeset);
-    resp.tree.clone_from(&subject.tree);
-    resp.version = listed.version;
-    resp.checks = (selected.iter())
-        .map(|c| {
-            CheckRunOut::new(
-                &c.name,
-                CheckOutcome::NotRun,
-                &c.definition_digest,
-                c.timeout_s,
-            )
-        })
-        .collect();
+    let mut resp = new_resp(subject, listed, selected, (id.as_str(), dir.as_path()));
+    let shadow = subject.shadow.as_ref();
 
     // 2. What the checks inherit: the legacy check its caller's whole environment.
     let legacy = file == LEGACY_FILE;
@@ -471,6 +517,9 @@ fn run_checks(
     resp.inherited_env = inherited.iter().map(|(name, _)| name.clone()).collect();
     write_record(&dir, "running", &resp).map_err(|e| record_failed(e, &resp))?;
     prune(&subject.runs, &id);
+    if let Some(shadow) = shadow {
+        start_shadow(shadow, &dir);
+    }
 
     // 3. Each check in turn, until the run is stopped. It was stopped only if that cancelled a
     //    check or left one not run: a stop once the last check has exited changes nothing. A
@@ -483,6 +532,7 @@ fn run_checks(
         run: &id,
         stage: subject.stage,
         vouched: subject.vouched,
+        shadow: shadow.is_some(),
         tree: subject.tree.as_deref(),
         workspace: subject.workspace.as_deref(),
         run_dir: &dir,
@@ -496,7 +546,7 @@ fn run_checks(
         if !check.always
             && let Some(need) = unmet(check, selected, &resp.checks)
         {
-            resp.checks[at] = skipped(check, need);
+            resp.checks[at] = planned(skipped(check, need), shadow);
             let _ = write_record(&dir, "running", &resp);
             continue;
         }
@@ -511,7 +561,7 @@ fn run_checks(
         else {
             break;
         };
-        let mut out = ran.out;
+        let mut out = planned(ran.out, shadow);
         take_findings(&mut out, &dir, check, (&cwd, &before), &mut budget);
         let times = lines::Times {
             at_ms: ran.at_ms,
@@ -543,10 +593,70 @@ fn run_checks(
     Err(failed(&resp, &subject.hint_at))
 }
 
+/// The result of the run `id` in `dir` before any check has run: every check `not_run`, and in a
+/// shadow run what the plan said of each, and the error that kept a plan from being made.
+fn new_resp(
+    subject: &Subject,
+    listed: &CheckListResp,
+    selected: &[CheckOut],
+    (id, dir): (&str, &Utf8Path),
+) -> CheckRunResp {
+    let file = listed.file.clone().unwrap_or_default();
+    let mut resp = CheckRunResp::new(subject.vouched, id, subject.stage, &file, dir.as_str());
+    resp.workspace.clone_from(&subject.workspace);
+    resp.changeset.clone_from(&subject.changeset);
+    resp.tree.clone_from(&subject.tree);
+    resp.version = listed.version;
+    let shadow = subject.shadow.as_ref();
+    resp.shadow = shadow.is_some();
+    resp.plan_error = shadow.and_then(|shadow| shadow.error.clone());
+    resp.checks = (selected.iter())
+        .map(|c| {
+            let out = CheckRunOut::new(
+                &c.name,
+                CheckOutcome::NotRun,
+                &c.definition_digest,
+                c.timeout_s,
+            );
+            planned(out, shadow)
+        })
+        .collect();
+    resp
+}
+
+/// What a shadow run does before its first check: the warning that its plan could not be made,
+/// on stderr, once, and the changed paths the plan knows written to `changed` in the run's `dir`,
+/// sorted, one a line, which each check's `SWARMOPS_CHECK_CHANGED` names. A file that cannot be
+/// written is left out, and the variable stays empty: a diagnostic, as the run lines.
+fn start_shadow(shadow: &Shadow, dir: &Utf8Path) {
+    if let Some(error) = &shadow.error {
+        let _ = writeln!(io::stderr(), "warning: shadow plan: {}", error.message);
+    }
+    let Some(paths) = &shadow.changed.paths else {
+        return;
+    };
+    let mut text = String::new();
+    for path in paths {
+        text.push_str(path);
+        text.push('\n');
+    }
+    let _ = std::fs::write(dir.join(CHANGED_FILE), text);
+}
+
 /// The totals of the run `resp`, whose checks have all been reached or left: whether a stop cut
 /// it short, its duration since `started`, the findings its `budget` left out, and the checks
 /// that did not pass.
 fn conclude(resp: &mut CheckRunResp, started: Instant, budget: &Budget) {
+    for check in &resp.checks {
+        let plan = check.plan.map(CheckPlanState::as_str);
+        let not_started = check.not_started.map(CheckNotStarted::as_str);
+        if selection::would_skip(plan) {
+            resp.would_skip.push(check.name.clone());
+        }
+        if selection::is_miss(plan, check.outcome, not_started) {
+            resp.misses.push(check.name.clone());
+        }
+    }
     resp.cancelled = (resp.checks.iter())
         .any(|c| matches!(c.outcome, CheckOutcome::Cancelled | CheckOutcome::NotRun));
     resp.duration_ms = millis(started.elapsed());
@@ -763,13 +873,16 @@ fn run_one(
             return ran(out, None);
         }
     };
+    let changed = (subject.shadow.as_ref())
+        .map(|_| dir.join(CHANGED_FILE))
+        .filter(|path| path.is_file());
     let pinned = Pinned::new(
         &check.name,
         subject.stage.as_str(),
         subject.tree.as_deref(),
         id,
         &own,
-        subject.workspace.as_deref(),
+        (subject.workspace.as_deref(), changed.as_deref()),
     );
 
     // 2. Its directory, which must be one.

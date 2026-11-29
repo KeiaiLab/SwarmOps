@@ -42,6 +42,33 @@ A line is listed when it matches every filter given.
 | `--run RUN` | `run` | The lines of that run. | `run`: not a run's id. |
 | `--since MS`, `--until MS` | `since`, `until` | A line whose check started at or after `since` and before `until`, in Unix milliseconds. | `time`: `since` after `until`. |
 
+### Shadow lines
+
+`--selection[=WHICH]` keeps only the lines of shadow runs (`check run --shadow`) and counts them.
+`WHICH` is `all` (the default when the flag has no value), `would_skip` (the lines whose plan
+would have skipped the check) or `misses` (those that showed the plan wrong: the check failed or
+timed out, or did not start for its program or its directory; the rule is
+[`check run`'s](../../commands/check-run.md#shadow-selection)). The answer gains `selection`:
+
+```json
+{"lines": 412, "would_skip": 96, "misses": 1,
+ "checks": [{"check": "site-check", "lines": 103, "would_skip": 80, "misses": 1}],
+ "checks_omitted": 0}
+```
+
+- The counts are over every shadow line the other filters take (`--check`, `--tree`,
+  `--outcome`, `--run`, `--since`, `--until`), whatever `WHICH`, the cursor and the limit are, so
+  every page of one listing gives the same counts.
+- They count lines read, not distinct keys: a key the two files both hold counts twice, so `lines`
+  can exceed what the pages list.
+- `checks` holds the 1,000 bytewise smallest names, sorted; the lines of the others are counted
+  in `checks_omitted`. The answer is the same in any order of the lines. Memory stays the page
+  and that map.
+- `plan`, `plan_reason` and `not_started` of a line are the words its writer wrote: a word a later
+  release added (`reused`, a new reason) still reads, counts in `lines`, and is no would-be skip.
+- The lines are diagnostics, unsynced: nothing decides from them. The number of lands with no
+  miss is not read from them; the run records of M33-1 are to carry it.
+
 ### Order, pages and the cursor
 
 Lines come newest first by when each check started (`at`), then by run, check and attempt: the
@@ -73,7 +100,7 @@ page, never a file. How long a page takes on full files is not measured.
 ### The MCP tool
 
 `swarmops mcp` serves the workspace form as the tool `check_runs`, whose arguments are
-`CheckRunsReq` (`workspace`, `checks`, `tree`, `outcomes`, `run`, `since`, `until`, `limit`,
-`cursor`) and whose result is the command's. It reads the directory the server's
+`CheckRunsReq` (`workspace`, `checks`, `tree`, `outcomes`, `run`, `since`, `until`,
+`selection`, `limit`, `cursor`) and whose result is the command's. It reads the directory the server's
 `SWARMOPS_CHECK_RUN_LINES_DIR` names, else the workspace's own state; there is no directory form
 there.

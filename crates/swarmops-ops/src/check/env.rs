@@ -50,8 +50,9 @@ pub const ENV_SUMMARY: &str = "SWARMOPS_CHECK_SUMMARY";
 /// The check's artifacts directory, made empty: M36-3's.
 pub const ENV_ARTIFACTS: &str = "SWARMOPS_CHECK_ARTIFACTS";
 
-/// The path of a file of the changed paths, one a line: empty until `check run` takes a plan
-/// (M31-20), and a check then takes the whole tree as changed.
+/// The path of a file of the changed paths, one a line, sorted: in a shadow run (M31-20) whose
+/// plan knows them, the run's `changed` file; else empty, and a check takes the whole tree as
+/// changed.
 pub const ENV_CHANGED: &str = "SWARMOPS_CHECK_CHANGED";
 
 /// The workspace's name, in the workspace form, as `ws land --check` gives it.
@@ -81,14 +82,16 @@ pub struct Pinned {
 
 impl Pinned {
     /// The pinned variables of check `name` of run `run` at `stage`, on `tree` (none in the
-    /// directory form), its own directory `own` (absolute), in workspace `workspace` if any.
+    /// directory form), its own directory `own` (absolute), in workspace `workspace` if any, with
+    /// `changed` the file of the changed paths if the run has one (a shadow run whose plan knows
+    /// them: the variable is empty otherwise).
     pub fn new(
         name: &str,
         stage: &str,
         tree: Option<&str>,
         run: &str,
         own: &camino::Utf8Path,
-        workspace: Option<&str>,
+        (workspace, changed): (Option<&str>, Option<&camino::Utf8Path>),
     ) -> Pinned {
         let mut vars = vec![
             (ENV_NAME, name.to_owned()),
@@ -100,7 +103,10 @@ impl Pinned {
             (ENV_OUTPUTS, own.join("outputs").into_string()),
             (ENV_SUMMARY, own.join("summary.md").into_string()),
             (ENV_ARTIFACTS, format!("{}/", own.join("artifacts"))),
-            (ENV_CHANGED, String::new()),
+            (
+                ENV_CHANGED,
+                changed.map_or_else(String::new, camino::Utf8Path::to_string),
+            ),
         ];
         if let Some(workspace) = workspace {
             vars.push((ENV_WS, workspace.to_owned()));

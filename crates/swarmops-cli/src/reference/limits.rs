@@ -163,6 +163,9 @@ const CHECK_FOLLOW: &str = "crates/swarmops-ops/src/check/follow.rs";
 /// The file that declares the run lines' limits (M31-11).
 const CHECK_LINES: &str = "crates/swarmops-ops/src/check/lines.rs";
 
+/// The file that declares shadow selection's bound (M31-20).
+const CHECK_SELECTION: &str = "crates/swarmops-ops/src/check/selection.rs";
+
 /// The file that declares the process runner's values.
 const WS_RUN: &str = "crates/swarmops-ws/src/run.rs";
 
@@ -205,7 +208,7 @@ const fn internal_value(
 // ---- The tables ----
 
 /// The limits a request is refused past, with the error it gets.
-static CONTRACT: [Limit; 37] = [
+static CONTRACT: [Limit; 38] = [
     Limit {
         name: "Request text",
         constant: code(
@@ -711,6 +714,21 @@ static CONTRACT: [Limit; 37] = [
         what: "The list of changed paths `--changed-from` reads, from a file or standard input: \
                    more is not read, and every check of the plan runs, `widened_by` \
                    `changes_truncated`.",
+    },
+    Limit {
+        name: "Selection checks listed",
+        constant: code(
+            "swarmops_ops::check::selection::MAX_SELECTION_CHECKS",
+            CHECK_SELECTION,
+            "pub const MAX_SELECTION_CHECKS: usize = 1_000;",
+            || bytes::to_u64(swarmops_ops::check::selection::MAX_SELECTION_CHECKS),
+        ),
+        unit: Unit::Count("checks"),
+        commands: &["check runs"],
+        errors: &[],
+        what: "The checks `check runs --selection` counts one by one: the 1,000 smallest names, \
+                   sorted bytewise; the shadow lines of the others are counted in \
+                   `checks_omitted`.",
     },
     Limit {
         name: "Variables passed",

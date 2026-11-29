@@ -27,12 +27,12 @@ pub use check::{
     CheckFindingLevel, CheckFindingOut, CheckGroupOut, CheckGroupScope, CheckLintFaultOut,
     CheckLintKind, CheckLintReq, CheckLintResp, CheckListReq, CheckListResp, CheckLogEnd,
     CheckLogLineOut, CheckLogMoreOut, CheckLogReq, CheckLogResp, CheckLogStream, CheckNotStarted,
-    CheckOut, CheckOutcome, CheckPlanCheckOut, CheckPlanReason, CheckPlanReq, CheckPlanResp,
-    CheckPlanState, CheckPlanWidened, CheckReportFault, CheckReportFormat, CheckReportOut,
-    CheckReportReadOut, CheckReportState, CheckRunLine, CheckRunOut, CheckRunReq, CheckRunResp,
-    CheckRunsReq, CheckRunsResp, CheckRunsSource, CheckSectionOut, CheckStage,
-    DEFAULT_CHECK_LOG_TAIL, DEFAULT_CHECK_RUNS_LIMIT, MAX_CHECK_LOG_TAIL, MAX_CHECK_RUNS_LIMIT,
-    MAX_FAILED_LOGS,
+    CheckOut, CheckOutcome, CheckPlanCheckOut, CheckPlanErrorOut, CheckPlanReason, CheckPlanReq,
+    CheckPlanResp, CheckPlanState, CheckPlanWidened, CheckReportFault, CheckReportFormat,
+    CheckReportOut, CheckReportReadOut, CheckReportState, CheckRunLine, CheckRunOut, CheckRunReq,
+    CheckRunResp, CheckRunsReq, CheckRunsResp, CheckRunsSource, CheckSectionOut, CheckSelection,
+    CheckSelectionCheckOut, CheckSelectionOut, CheckStage, DEFAULT_CHECK_LOG_TAIL,
+    DEFAULT_CHECK_RUNS_LIMIT, MAX_CHECK_LOG_TAIL, MAX_CHECK_RUNS_LIMIT, MAX_FAILED_LOGS,
 };
 pub use envelope::{API_VERSION, Envelope, LogCutOut, Meta, RecoveredOut};
 pub use error::{ErrorCode, OpError};

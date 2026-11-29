@@ -239,6 +239,29 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
   the wait. A group is no part of `definition_digest`: it says when a check may run, as `stages`
   does, and a group renamed ends no reuse. A build up to 0.13.0 refuses a file that names
   `group` (`unknown_key`). `swarmops_ws::run::Spec` gains `inherit`.
+- Shadow selection (M31-20). `check run --shadow` makes a plan of the change, as `check plan`
+  does, runs every check as a run without it does, and records beside each what the plan said:
+  skipping nothing and changing no outcome and no exit status. Each check's result and run line
+  say `plan` and `plan_reason`, the answer says `shadow`, `would_skip` (the checks the plan
+  marked `not_applicable`, in run order) and `misses` (those of them that failed or timed out, or
+  did not start for their program or directory; a held group, a full disk, a stop and a failed
+  need are none), and a plan that cannot be made, or a `--changed-from` file that cannot be
+  read, stops no check: it is `plan_error` (and `warning: shadow plan: …` on stderr) and every
+  check runs, `widened`. In the workspace form the plan is of the workspace's chain and its
+  edits; in the directory form of the paths `--changed PATH` and `--changed-from FILE [--nul]`
+  give, which `check run` takes only with `--shadow` (`E_INVALID_ARG` `reason` `shadow`). A plan
+  that knows the changed paths writes them, sorted, to `changed` in the run's directory, and each
+  check's `SWARMOPS_CHECK_CHANGED` names that file; otherwise the variable stays empty. Every run
+  line of a check that did not start now carries `not_started`, the reason's word. `check runs
+  --selection[=all|would_skip|misses]` lists the lines of shadow runs and gives `selection`: the
+  counts of shadow lines, would-be skips and misses, in total and for each of the 1,000 smallest
+  check names, over every line the other filters take, whatever the page. `CheckRunReq.shadow`,
+  `CheckRunsReq.selection`, `CheckRunResp` (`shadow`, `would_skip`, `misses`, `plan_error`),
+  `CheckRunOut` and `CheckRunLine` (`plan`, `plan_reason`; the line also `shadow`,
+  `not_started`), `CheckRunsResp.selection` and the types `CheckSelection`,
+  `CheckSelectionOut`, `CheckSelectionCheckOut` and `CheckPlanErrorOut` are new. Older builds
+  ignore the new keys of a line. The tool `check_run` takes `shadow`, and `check_runs` takes
+  `selection`.
 
 ### Changed
 

@@ -1661,3 +1661,150 @@ fn a_group_lock_made_under_umask_077_is_open_to_other_accounts() {
         .mode();
     assert_eq!(mode & 0o777, 0o644, "{mode:o}");
 }
+
+// Shadow selection (M31-20).
+
+/// Three checks and a change to `docs/x.md`: `a` reads `src/**` (not applicable), `b` reads
+/// `docs/**`, `c` declares no input. Each writes `SWARMOPS_CHECK_CHANGED` and what it names into
+/// its own files.
+fn shadow_tree() -> Tree {
+    let script = "echo \"$SWARMOPS_CHECK_NAME ${SWARMOPS_CHECK_CHANGED:-none}\" >> seen.out; \
+                  if [ -n \"$SWARMOPS_CHECK_CHANGED\" ]; then cat \"$SWARMOPS_CHECK_CHANGED\" >> paths.out; fi";
+    let table = |name: &str, inputs: &str| {
+        format!("[check.{name}]\nargv = [\"sh\", \"-c\", {script:?}]\n{inputs}")
+    };
+    Tree::new(&format!(
+        "{}{}{}",
+        table("a", "inputs = [\"src/**\"]\n"),
+        table("b", "inputs = [\"docs/**\"]\n"),
+        table("c", "")
+    ))
+}
+
+/// `check run --dir --shadow --changed PATH` end to end: every check ran, each has the plan's
+/// state and reason, `would_skip` names the one the plan would have skipped, `misses` is empty,
+/// the answer says `vouched`, the changed paths reached each check as a file, and the exit is 0.
+#[test]
+fn shadow_in_a_directory_takes_the_changed_paths() {
+    let tree = shadow_tree();
+    let out = tree.run(&["--shadow", "--changed", "docs/x.md"], &[]);
+    let run = out.ok();
+    assert_eq!(run["shadow"], true, "{run}");
+    assert_eq!(run["vouched"], true);
+    assert_eq!(run["would_skip"], json!(["a"]));
+    assert!(
+        run.get("misses").is_none() && run.get("plan_error").is_none(),
+        "{run}"
+    );
+    let a = check(&run, "a");
+    assert_eq!(
+        (&a["plan"], &a["plan_reason"]),
+        (&json!("not_applicable"), &json!("no_input_changed"))
+    );
+    assert_eq!(a["outcome"], "passed", "every check ran: {a}");
+    let b = check(&run, "b");
+    assert_eq!(
+        (&b["plan"], &b["plan_reason"]),
+        (&json!("run"), &json!("input_changed"))
+    );
+
+    // The changed paths: one file of the run, which every check names.
+    let seen = fs::read_to_string(tree.dir().join("seen.out")).unwrap();
+    let changed = format!("{}/changed", run["dir"].as_str().unwrap());
+    for name in ["a", "b", "c"] {
+        assert!(seen.contains(&format!("{name} {changed}")), "{seen}");
+    }
+    assert_eq!(fs::read_to_string(&changed).unwrap(), "docs/x.md\n");
+
+    // The lines say the same, and `check runs --selection` counts them.
+    let dir = tree.dir();
+    let runs = tree.runs();
+    let page = run_in(
+        tree.tmp(),
+        &[("SWARMOPS_CHECK_RUNS_DIR", runs.to_str().unwrap())],
+        &[
+            "check",
+            "runs",
+            "--dir",
+            dir.to_str().unwrap(),
+            "--selection",
+        ],
+        None,
+    )
+    .ok();
+    let selection = &page["selection"];
+    assert_eq!(
+        (
+            &selection["lines"],
+            &selection["would_skip"],
+            &selection["misses"]
+        ),
+        (&json!(3), &json!(1), &json!(0)),
+        "{page}"
+    );
+    assert_eq!(page["runs"].as_array().unwrap().len(), 3);
+}
+
+/// A `--changed-from` file that is missing records the error and runs every check: each check
+/// ran, `plan_error` holds the code and message, stderr has the warning, and the exit is the
+/// checks' own (0 here).
+#[test]
+fn a_shadow_run_with_an_unreadable_changed_file_still_runs_every_check() {
+    let tree = shadow_tree();
+    let missing = tree.tmp().join("nope.txt");
+    let out = tree.run(
+        &["--shadow", "--changed-from", missing.to_str().unwrap()],
+        &[],
+    );
+    assert_eq!(out.exit, 0, "{out}");
+    let run = out.ok();
+    for name in ["a", "b", "c"] {
+        let c = check(&run, name);
+        assert_eq!(c["outcome"], "passed", "{c}");
+        assert_eq!(
+            (&c["plan"], &c["plan_reason"]),
+            (&json!("run"), &json!("widened"))
+        );
+    }
+    assert_eq!(run["plan_error"]["code"], "E_INVALID_ARG", "{run}");
+    assert!(
+        run["plan_error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("nope.txt")
+    );
+    assert!(run.get("would_skip").is_none(), "{run}");
+    assert!(
+        out.stderr.contains("warning: shadow plan: "),
+        "{}",
+        out.stderr
+    );
+    assert!(
+        !Path::new(run["dir"].as_str().unwrap())
+            .join("changed")
+            .exists()
+    );
+}
+
+/// `--changed`, `--changed-from` and `--nul` without `--shadow` are `E_INVALID_ARG` with
+/// `reason: shadow`; nothing ran.
+#[test]
+fn changed_paths_without_shadow_are_refused() {
+    let tree = shadow_tree();
+    for args in [
+        &["--changed", "docs/x.md"][..],
+        &["--changed-from", "-"][..],
+    ] {
+        let out = tree.run(args, &[]);
+        let error = out.err("E_INVALID_ARG", 2);
+        assert_eq!(error["details"]["reason"], "shadow", "{error}");
+        assert!(!tree.runs().exists(), "nothing ran");
+        assert!(!tree.dir().join("seen.out").exists());
+    }
+    // A plain run still has no plan and no shadow key.
+    let run = tree.run(&[], &[]).ok();
+    assert!(
+        run.get("shadow").is_none() && check(&run, "a").get("plan").is_none(),
+        "{run}"
+    );
+}

@@ -179,6 +179,8 @@ pub(crate) struct Of<'a> {
     pub(crate) stage: CheckStage,
     /// Whether only the caller stands behind the files.
     pub(crate) vouched: bool,
+    /// Whether the run is a shadow run (M31-20): each line then holds the plan's words.
+    pub(crate) shadow: bool,
     /// The tree, in the workspace form.
     pub(crate) tree: Option<&'a str>,
     /// The workspace's name, in the workspace form.
@@ -205,6 +207,12 @@ pub(crate) fn line_of(of: &Of<'_>, out: &CheckRunOut, times: &Times) -> CheckRun
     line.tree = of.tree.map(str::to_owned);
     line.vouched = of.vouched;
     line.workspace = of.workspace.map(str::to_owned);
+    line.not_started = out.not_started.map(|why| why.as_str().to_owned());
+    if of.shadow {
+        line.shadow = true;
+        line.plan = out.plan.map(|plan| plan.as_str().to_owned());
+        line.plan_reason = out.plan_reason.map(|reason| reason.as_str().to_owned());
+    }
     line.definition_digest.clone_from(&out.definition_digest);
     line.wait_ms = times.wait_ms;
     line.group.clone_from(&out.group);
@@ -222,8 +230,10 @@ pub(crate) fn line_of(of: &Of<'_>, out: &CheckRunOut, times: &Times) -> CheckRun
 /// check's name, a tree of 64 lowercase hex digits if any, an outcome other than `not_run` and
 /// `skipped`, which leave no line, a
 /// run directory that is absolute and within [`MAX_RUN_LINE_DIR_BYTES`] if any, and no control
-/// character in the workspace's name, and a group, if any, that is a check name. A reader skips a
-/// line that fails it: the file may be another account's.
+/// character in the workspace's name, a group, if any, that is a check name, `shadow` only with a
+/// `plan`, a `plan_reason` only with a `plan`, a `not_started` only with that outcome, and each of
+/// the three words of a check name's grammar (not held to an enum: a word a later release adds
+/// must still read). A reader skips a line that fails it: the file may be another account's.
 pub fn valid(line: &CheckRunLine) -> bool {
     let hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
     let tree = |tree: &String| tree.len() == TREE_HEX && tree.bytes().all(hex);
@@ -235,6 +245,17 @@ pub fn valid(line: &CheckRunLine) -> bool {
         && !matches!(line.outcome, CheckOutcome::NotRun | CheckOutcome::Skipped)
         && line.run_dir.as_ref().is_none_or(dir)
         && line.group.as_ref().is_none_or(|group| is_check_name(group))
+        && line.plan.as_ref().is_none_or(|plan| is_check_name(plan))
+        && line
+            .plan_reason
+            .as_ref()
+            .is_none_or(|why| is_check_name(why))
+        && (line.plan.is_some() || !line.shadow)
+        && (line.plan.is_some() || line.plan_reason.is_none())
+        && line
+            .not_started
+            .as_ref()
+            .is_none_or(|why| line.outcome == CheckOutcome::NotStarted && is_check_name(why))
         && (line.workspace.as_ref()).is_none_or(|name| !name.contains(char::is_control))
 }
 

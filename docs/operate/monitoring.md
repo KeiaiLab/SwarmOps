@@ -143,6 +143,13 @@ swarmops check runs --run-lines "$DIR" --since "$FROM_MS" --until "$TO_MS" --lim
   jq '.result.runs | {runs: (map(.run) | unique | length), seconds: ((map(.duration_ms) | add // 0) / 1000)}'
 ```
 
+To count what a plan would have skipped before one is honoured, start the gate with `check run
+--shadow` (and, in the directory form, the changed paths with `--changed-from`): every check
+still runs, and `swarmops check runs --run-lines "$DIR" --selection` gives the shadow lines'
+counts of would-be skips and misses, per check ([`check runs`](../reference/commands/check-runs.md#shadow-lines)).
+A miss is a check the plan would have skipped that failed, timed out, or could not start for its
+program or directory; a held group lock or a stop is none.
+
 No figure for a host's check runs is recorded yet: [the measurements](../perf.md) hold none.
 `peak_rss_kib` is a sample of the check's process group taken once a second on Linux, not the
 kernel's high-water mark ([`check run`](../reference/commands/check-run.md#run-lines)).

@@ -35,9 +35,10 @@ use swarmops_api::{
     CheckFindingLevel, CheckFindingOut, CheckGroupOut, CheckGroupScope, CheckLintFaultOut,
     CheckLintKind, CheckLintReq, CheckLintResp, CheckListReq, CheckListResp, CheckLogLineOut,
     CheckLogReq, CheckLogResp, CheckLogStream, CheckOut, CheckOutcome, CheckPlanCheckOut,
-    CheckPlanReason, CheckPlanReq, CheckPlanResp, CheckPlanState, CheckReportFormat,
-    CheckReportOut, CheckReportReadOut, CheckReportState, CheckRunLine, CheckRunOut, CheckRunReq,
-    CheckRunResp, CheckRunsReq, CheckRunsResp, CheckSectionOut, CheckStage,
+    CheckPlanErrorOut, CheckPlanReason, CheckPlanReq, CheckPlanResp, CheckPlanState,
+    CheckReportFormat, CheckReportOut, CheckReportReadOut, CheckReportState, CheckRunLine,
+    CheckRunOut, CheckRunReq, CheckRunResp, CheckRunsReq, CheckRunsResp, CheckSectionOut,
+    CheckSelectionCheckOut, CheckSelectionOut, CheckStage,
 };
 use swarmops_api::{SnapshotWrite, WsSnapshotReq, WsSnapshotResp};
 use swarmops_api::{UpdateOut, UpdatePending, UpdatePendingKind};
@@ -187,6 +188,7 @@ fn every_response_new_fills_the_serde_defaults() {
     reads_back(&CheckListResp::new(true, Vec::new()));
     reads_back(&CheckPlanResp::new(true, Vec::new()));
     reads_back(&CheckLintResp::new(true, 7));
+    reads_back(&CheckSelectionOut::new(1, 2, 3));
     reads_back(&CheckRunResp::new(true, "x", CheckStage::Manual, "x", "x"));
     reads_back(&CheckLogResp::new(true, "x", "x"));
     reads_back(&CheckRunsResp::new(true, "x"));
@@ -232,6 +234,8 @@ fn every_item_new_fills_the_serde_defaults() {
     reads_back(&ChangeOut::new("x", ChangeOp::Put));
     reads_back(&CheckOut::new("x", Vec::new(), "x", 7, "x"));
     reads_back(&CheckGroupOut::new("x", CheckGroupScope::Host, 7));
+    reads_back(&CheckSelectionCheckOut::new("x", 1, 2, 3));
+    reads_back(&CheckPlanErrorOut::new("x", "x"));
     reads_back(&CheckLintFaultOut::new(
         "x",
         CheckLintKind::DirMissing,

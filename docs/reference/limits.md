@@ -41,6 +41,7 @@ The limits of the SwarmOps contract: what a request may hold, with the error a r
 | [Lint faults](#lint-faults) | 1,000 faults | `swarmops_ops::check::lint::MAX_LINT_FAULTS` | [`E_CHECK_FILE`](errors.md#e_check_file) |
 | [Changed paths of a plan](#changed-paths-of-a-plan) | 100,000 paths | `swarmops_ops::check::plan::MAX_PLAN_CHANGED_PATHS` | git's own |
 | [Changed paths file](#changed-paths-file) | 16,777,216 bytes (16 MiB) | `swarmops_ops::check::plan::MAX_PLAN_CHANGED_BYTES` | git's own |
+| [Selection checks listed](#selection-checks-listed) | 1,000 checks | `swarmops_ops::check::selection::MAX_SELECTION_CHECKS` | git's own |
 | [Variables passed](#variables-passed) | 64 names | `swarmops_ops::check::env::MAX_PASS` | [`E_INVALID_ARG`](errors.md#e_invalid_arg) |
 | [Variable name passed](#variable-name-passed) | 128 bytes | `swarmops_ops::check::env::MAX_PASS_NAME_BYTES` | [`E_INVALID_ARG`](errors.md#e_invalid_arg) |
 | [Check log tail](#check-log-tail) | 100,000 lines | `swarmops_api::MAX_CHECK_LOG_TAIL` | [`E_INVALID_ARG`](errors.md#e_invalid_arg) |
@@ -338,6 +339,14 @@ The list of changed paths `--changed-from` reads, from a file or standard input:
 - Value: 16,777,216 bytes (16 MiB).
 - Constant: `swarmops_ops::check::plan::MAX_PLAN_CHANGED_BYTES`, in `crates/swarmops-ops/src/check/plan.rs`.
 - Commands: [`check plan`](commands/check-plan.md).
+
+### Selection checks listed
+
+The checks `check runs --selection` counts one by one: the 1,000 smallest names, sorted bytewise; the shadow lines of the others are counted in `checks_omitted`.
+
+- Value: 1,000 checks.
+- Constant: `swarmops_ops::check::selection::MAX_SELECTION_CHECKS`, in `crates/swarmops-ops/src/check/selection.rs`.
+- Commands: [`check runs`](commands/check-runs.md).
 
 ### Variables passed
 

@@ -63,7 +63,9 @@ use swarmops_ws::registry::Registry;
 use swarmops_ws::workspace::{self, Locate};
 
 use super::{Ctx, run as commands_run, ws};
-use crate::cli::{CheckCommand, OutcomeArg, PlanArgs, RunsArgs, StageArg, WsAt};
+use crate::cli::{
+    ChangedArgs, CheckCommand, OutcomeArg, PlanArgs, RunsArgs, SelectionArg, StageArg, WsAt,
+};
 use crate::context;
 use crate::output::{self, Format, Printed};
 
@@ -130,15 +132,22 @@ fn plan_checks(ctx: &Ctx<'_>, op: &'static str, command: CheckCommand) -> Printe
         stage,
         checks,
         changed,
-        changed_from,
-        nul,
     } = *args;
     let stage = stage.map(StageArg::stage);
+    if dir.is_none() && changed.given() {
+        let what = "--changed, --changed-from and --nul name the changed paths of a directory: \
+                    give --dir";
+        let mut error = OpError::new(ErrorCode::InvalidArg, what);
+        error
+            .details
+            .insert("reason".to_owned(), Value::from("dir"));
+        return ctx.finish(op, ctx.used.meta(), Err::<(), _>(error));
+    }
 
     // 1. A directory: no store, and the changed paths from the caller.
     if let Some(dir) = dir {
-        let planned = read_changed(&changed, changed_from.as_deref(), nul)
-            .and_then(|changed| plan::plan_dir(&dir, &changed, stage, &checks));
+        let planned =
+            changed_of(&changed).and_then(|changed| plan::plan_dir(&dir, &changed, stage, &checks));
         return ctx.finish(op, (None, BTreeMap::new(), None), planned);
     }
 
@@ -171,9 +180,10 @@ fn plan_checks(ctx: &Ctx<'_>, op: &'static str, command: CheckCommand) -> Printe
     )
 }
 
-/// The changed paths of the directory form: `listed`, and the file `from` names, `-` being
-/// standard input, read as `nul` says. `E_INVALID_ARG` for a file that is none.
-fn read_changed(listed: &[String], from: Option<&str>, nul: bool) -> Result<Changed, OpError> {
+/// The changed paths `args` gives: those listed, and the file `--changed-from` names, `-` being
+/// standard input, read as `--nul` says. `E_INVALID_ARG` for a file that is none.
+fn changed_of(args: &ChangedArgs) -> Result<Changed, OpError> {
+    let (listed, from, nul) = (&args.changed, args.changed_from.as_deref(), args.nul);
     let Some(from) = from else {
         return Ok(Changed::from_parts(listed, None));
     };
@@ -220,11 +230,16 @@ fn run_checks(ctx: &Ctx<'_>, op: &'static str, command: CheckCommand) -> Printed
         pass,
         run_lines,
         group_locks,
+        shadow,
+        changed,
         names,
     } = command
     else {
         unreachable!("run passes check run its own command alone");
     };
+    if !shadow && changed.given() {
+        return ctx.finish(op, ctx.used.meta(), Err::<(), _>(changed_without_shadow()));
+    }
 
     // 1. Where the run lines go, if the caller says; then the flag the signals set, before any
     //    check starts.
@@ -245,6 +260,13 @@ fn run_checks(ctx: &Ctx<'_>, op: &'static str, command: CheckCommand) -> Printed
             opts.runs_root = runs_root;
             opts.lines = lines;
             opts.group_locks = group_locks;
+            opts.shadow = shadow;
+            if shadow {
+                match changed_of(&changed) {
+                    Ok(changed) => opts.changed = changed,
+                    Err(e) => opts.changed_error = Some(e),
+                }
+            }
             check_run::run_dir(&dir, stage, &names, &opts)
         });
         return ctx.finish(op, (None, BTreeMap::new(), None), ran);
@@ -259,6 +281,7 @@ fn run_checks(ctx: &Ctx<'_>, op: &'static str, command: CheckCommand) -> Printed
             let mut req = CheckRunReq::new(workspace);
             req.stage = stage;
             req.checks = names;
+            req.shadow = shadow;
             req
         },
         |wctx, req| {
@@ -270,6 +293,21 @@ fn run_checks(ctx: &Ctx<'_>, op: &'static str, command: CheckCommand) -> Printed
             check_run::run_ws(wctx, req, &opts)
         },
     )
+}
+
+/// `E_INVALID_ARG`, `reason` `shadow`: `check run` was given changed paths and no `--shadow`, and
+/// plans nothing without it.
+fn changed_without_shadow() -> OpError {
+    let mut error = OpError::new(
+        ErrorCode::InvalidArg,
+        "--changed, --changed-from and --nul take effect only with --shadow: check run makes no \
+         plan without it",
+    )
+    .with_hint("add --shadow, or leave the changed paths out");
+    error
+        .details
+        .insert("reason".to_owned(), Value::from("shadow"));
+    error
 }
 
 /// `check runs`, which names operation `op`: a page of the run lines of a directory, of a
@@ -288,6 +326,7 @@ fn list_runs(ctx: &Ctx<'_>, op: &'static str, command: CheckCommand) -> Printed 
         run,
         since,
         until,
+        selection,
         limit,
         cursor,
     } = *args;
@@ -301,6 +340,7 @@ fn list_runs(ctx: &Ctx<'_>, op: &'static str, command: CheckCommand) -> Printed 
     req.run = run;
     req.since = since;
     req.until = until;
+    req.selection = selection.map(SelectionArg::selection);
     req.limit = limit;
     req.cursor = cursor;
 

@@ -3327,7 +3327,7 @@ expression: golden.transcript()
                 "openWorldHint": false,
                 "readOnlyHint": false
               },
-              "description": "Runs the checks of one stage (before-land by default) of a clean workspace, one at a time, each after the checks it needs and otherwise in name order, each in its own process group under its timeout, reading .swarmops/checks.toml from the store at the changeset the files stand for: a check whose need did not pass is skipped unless it says always, a passing run gives every check's outcome, and a check that did not pass makes it E_CHECK_FAILED with the whole run in details.run. Each check's findings, from the JSON lines it writes to SWARMOPS_CHECK_REPORT and the JUnit and SARIF reports its definition declares, come with its outcome, at most 10,000 a run, the rest counted. Holds the workspace's lock while it runs; never writes the store. Each check reached leaves one run line of diagnostics in the workspace's state (or the directory the server's SWARMOPS_CHECK_RUN_LINES_DIR names). A check that names a group takes its lock on the host before it starts, in the directory the server's SWARMOPS_CHECK_GROUP_LOCKS_DIR names (without it the run is E_INVALID_ARG), and waits for it up to the group's wait_s inside the workspace's lock: a wait that runs out is not_started, reason group.",
+              "description": "Runs the checks of one stage (before-land by default) of a clean workspace, one at a time, each after the checks it needs and otherwise in name order, each in its own process group under its timeout, reading .swarmops/checks.toml from the store at the changeset the files stand for: a check whose need did not pass is skipped unless it says always, a passing run gives every check's outcome, and a check that did not pass makes it E_CHECK_FAILED with the whole run in details.run. Each check's findings, from the JSON lines it writes to SWARMOPS_CHECK_REPORT and the JUnit and SARIF reports its definition declares, come with its outcome, at most 10,000 a run, the rest counted. Holds the workspace's lock while it runs; never writes the store. Each check reached leaves one run line of diagnostics in the workspace's state (or the directory the server's SWARMOPS_CHECK_RUN_LINES_DIR names). A check that names a group takes its lock on the host before it starts, in the directory the server's SWARMOPS_CHECK_GROUP_LOCKS_DIR names (without it the run is E_INVALID_ARG), and waits for it up to the group's wait_s inside the workspace's lock: a wait that runs out is not_started, reason group. With shadow true, every check runs as usual and records what a plan of the workspace's change says of it (plan, plan_reason): the answer's would_skip names the checks the plan would have skipped and misses those of them that failed; no outcome changes, and a plan that cannot be made is plan_error.",
               "inputSchema": {
                 "$schema": "https://json-schema.org/draft/2020-12/schema",
                 "description": "`check_run` (CLI `check run`): run the checks of one stage of a workspace's tree, one at a\ntime, each after the checks it needs and otherwise in name order; a check whose need did not\npass is skipped, unless it is `always`. The workspace must be clean (no edits, not rebasing,\nnot stale); its lock is held while the checks run, and the store is never written.",
@@ -3338,6 +3338,10 @@ expression: golden.transcript()
                       "type": "string"
                     },
                     "type": "array"
+                  },
+                  "shadow": {
+                    "description": "Run in shadow mode: every check runs as it would, and the run records beside each what a\nplan of the workspace's change said of it (`plan`, `plan_reason`), names the checks the\nplan would have skipped (`would_skip`) and those of them that showed the plan wrong\n(`misses`). Nothing is skipped because of a plan, and no outcome or exit status changes.\nA plan that cannot be made stops nothing: it is recorded (`plan_error`) and every check\nruns. A check's `SWARMOPS_CHECK_CHANGED` names the plan's changed paths. `false` by\ndefault.",
+                    "type": "boolean"
                   },
                   "stage": {
                     "default": "before-land",
@@ -3447,7 +3451,7 @@ expression: golden.transcript()
                 "openWorldHint": false,
                 "readOnlyHint": true
               },
-              "description": "Lists the run lines of a workspace's checks, newest first: one line for each check a run reached, with its run, name, stage and tree, how long it waited and ran, how it ended and, on Linux, its sampled peak memory. Filters by checks, tree (12 to 64 hex digits), outcomes, run, since and until (Unix milliseconds); pass a limit of 100 or less, and the cursor a page returns, with the same filters, for the page after. Diagnostics: nothing decides from a run line.",
+              "description": "Lists the run lines of a workspace's checks, newest first: one line for each check a run reached, with its run, name, stage and tree, how long it waited and ran, how it ended and, on Linux, its sampled peak memory. Filters by checks, tree (12 to 64 hex digits), outcomes, run, since and until (Unix milliseconds); pass a limit of 100 or less, and the cursor a page returns, with the same filters, for the page after. With selection (all, would_skip or misses) only the lines of shadow runs are listed, and the answer's selection counts every shadow line the other filters take, per check. Diagnostics: nothing decides from a run line.",
               "inputSchema": {
                 "$schema": "https://json-schema.org/draft/2020-12/schema",
                 "description": "`check_runs` (CLI `check runs`): the run lines of a workspace's checks, newest first, those\nthat match every filter given, a page at a time. Reads only: no lock, no identity, nothing\nwritten. Diagnostics: nothing decides from a run line.",
@@ -3524,6 +3528,34 @@ expression: golden.transcript()
                       "string",
                       "null"
                     ]
+                  },
+                  "selection": {
+                    "anyOf": [
+                      {
+                        "description": "Which shadow lines `check runs --selection` lists.",
+                        "oneOf": [
+                          {
+                            "const": "all",
+                            "description": "Every line of a shadow run.",
+                            "type": "string"
+                          },
+                          {
+                            "const": "would_skip",
+                            "description": "The lines whose plan would have skipped the check.",
+                            "type": "string"
+                          },
+                          {
+                            "const": "misses",
+                            "description": "The lines that showed the plan wrong: a check the plan would have skipped that `failed` or\n`timed_out`, or did not start because its program or its directory is missing.",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Read the lines of shadow runs only (`check run --shadow`), and count them: `all` lists\neach of them, `would_skip` those whose plan would have skipped the check, `misses` those\nthat showed the plan wrong. The answer's `selection` counts every shadow line the other\nfilters take, whatever this value, the cursor and the limit are. Omitted: every line, and\nno count."
                   },
                   "since": {
                     "description": "Only the lines of checks that started at or after this time, in Unix milliseconds.",

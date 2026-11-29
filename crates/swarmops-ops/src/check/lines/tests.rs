@@ -25,6 +25,7 @@ fn dir_form(dir: &Utf8Path) -> Of<'_> {
         run: RUN,
         stage: CheckStage::BeforeLand,
         vouched: true,
+        shadow: false,
         tree: None,
         workspace: None,
         run_dir: dir,
@@ -85,6 +86,7 @@ fn a_line_holds_its_check_s_run_in_both_forms() {
         run: RUN,
         stage: CheckStage::Manual,
         vouched: false,
+        shadow: false,
         tree: Some(&tree),
         workspace: Some("agent-1"),
         run_dir: dir,
@@ -125,6 +127,7 @@ fn the_longest_line_fits() {
         run: RUN,
         stage: CheckStage::BeforeLand,
         vouched: false,
+        shadow: false,
         tree: Some(&tree),
         workspace: Some(&workspace),
         run_dir: Utf8Path::new(&dir),
@@ -360,4 +363,92 @@ fn a_line_s_values_are_checked() {
     let mut long = good();
     long.run_dir = Some(format!("/{}", "d".repeat(MAX_RUN_LINE_DIR_BYTES)));
     assert!(!valid(&long), "a run directory past its bound");
+}
+
+/// What a shadow line must hold (M31-20): `shadow` only with a `plan`, `plan_reason` only with a
+/// `plan`, `not_started` only with that outcome, each of them a check name's grammar (a word a
+/// later release adds must still read, so none is held to an enum).
+#[test]
+fn a_shadow_line_without_a_plan_is_not_valid() {
+    let base = || CheckRunLine::new(1, RUN, "unit", CheckStage::BeforeLand, CheckOutcome::Passed);
+    let mut good = base();
+    good.shadow = true;
+    good.plan = Some("not_applicable".to_owned());
+    good.plan_reason = Some("no_input_changed".to_owned());
+    assert!(valid(&good), "{good:?}");
+
+    // A later release's words read.
+    let mut later = good.clone();
+    later.plan = Some("reused".to_owned());
+    later.plan_reason = Some("a_later_reason".to_owned());
+    assert!(valid(&later), "{later:?}");
+
+    let broken: [fn(&mut CheckRunLine); 6] = [
+        |line| line.plan = None,
+        |line| {
+            line.plan = None;
+            line.plan_reason = None;
+        },
+        |line| line.plan_reason = Some("Not A Word".to_owned()),
+        |line| line.plan = Some(String::new()),
+        |line| line.not_started = Some("dir".to_owned()),
+        |line| {
+            line.outcome = CheckOutcome::NotStarted;
+            line.not_started = Some("Dir".to_owned());
+        },
+    ];
+    for (i, change) in broken.iter().enumerate() {
+        let mut line = good.clone();
+        change(&mut line);
+        assert!(!valid(&line), "case {i}: {line:?}");
+    }
+
+    // A plan word without `shadow` is a line of a plan that was not asked for: no line has it.
+    let mut loose = base();
+    loose.plan_reason = Some("no_input_changed".to_owned());
+    assert!(!valid(&loose), "a reason with no plan");
+
+    // `not_started` with its outcome reads, shadow or not.
+    let mut missing = base();
+    missing.outcome = CheckOutcome::NotStarted;
+    missing.not_started = Some("program".to_owned());
+    assert!(valid(&missing), "{missing:?}");
+}
+
+/// A line is written with `shadow`, the plan's words and, for any `not_started` line, the
+/// reason's word, from the result of its check; a run that was not in shadow mode writes none of
+/// the plan's keys.
+#[test]
+fn a_line_carries_the_plan_and_the_reason_a_check_did_not_start() {
+    let dir = Utf8Path::new("/runs/key/0193a5b0-0000-7000-8000-000000000001");
+    let times = Times {
+        at_ms: 5,
+        wait_ms: 6,
+        peak_rss_kib: None,
+    };
+    let mut out = CheckRunOut::new("unit", CheckOutcome::NotStarted, "ab", 900);
+    out.not_started = Some(swarmops_api::CheckNotStarted::Program);
+    let plain = line_of(&dir_form(dir), &out, &times);
+    assert_eq!(plain.not_started.as_deref(), Some("program"));
+    assert!(!plain.shadow && plain.plan.is_none() && plain.plan_reason.is_none());
+    let text = serde_json::to_string(&plain).unwrap();
+    assert!(!text.contains("shadow") && !text.contains("plan"), "{text}");
+
+    out.plan = Some(swarmops_api::CheckPlanState::NotApplicable);
+    out.plan_reason = Some(swarmops_api::CheckPlanReason::NoInputChanged);
+    let mut of = dir_form(dir);
+    of.shadow = true;
+    let shadowed = line_of(&of, &out, &times);
+    assert!(shadowed.shadow, "{shadowed:?}");
+    assert_eq!(shadowed.plan.as_deref(), Some("not_applicable"));
+    assert_eq!(shadowed.plan_reason.as_deref(), Some("no_input_changed"));
+    assert!(valid(&shadowed), "{shadowed:?}");
+
+    // A check that passed has no reason of not starting.
+    let passed = CheckRunOut::new("unit", CheckOutcome::Passed, "ab", 900);
+    assert!(
+        line_of(&dir_form(dir), &passed, &times)
+            .not_started
+            .is_none()
+    );
 }

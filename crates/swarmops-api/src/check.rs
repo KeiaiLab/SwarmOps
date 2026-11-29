@@ -34,10 +34,10 @@
 //! tails of its output.
 //!
 //! ```text
-//!   CheckRunReq {workspace, stage, checks} ──▶ the workspace held clean and locked
+//!   CheckRunReq {workspace, stage, checks, shadow?} ──▶ the workspace held clean and locked
 //!   CheckRunResp {vouched, run, stage, workspace?, changeset?, tree?, file, version, dir,
-//!                 inherited_env, inherited_all, cancelled, failed, findings_omitted?,
-//!                 duration_ms,
+//!                 inherited_env, inherited_all, cancelled, failed, shadow?, would_skip?,
+//!                 misses?, plan_error?, findings_omitted?, duration_ms,
 //!                 checks: [CheckRunOut {name, outcome, …, findings, findings_total, reports, …}
 //!                          in run order]}
 //! ```
@@ -62,16 +62,18 @@
 //! ```text
 //!   run-lines.jsonl:  {at, run, check, attempt, stage, tree?, vouched, workspace?,
 //!                      definition_digest, wait_ms, group?, group_wait_ms?, duration_ms, outcome,
-//!                      exit_code?, findings?,
+//!                      not_started?, shadow?, plan?, plan_reason?, exit_code?, findings?,
 //!                      labels?, peak_rss_kib?, run_dir?}      one JSON object a line
 //! ```
 //!
 //! `check runs` reads those lines, newest first, filtered, a page at a time:
 //!
 //! ```text
-//!   CheckRunsReq {workspace, checks, tree?, outcomes, run?, since?, until?, limit, cursor?}
+//!   CheckRunsReq {workspace, checks, tree?, outcomes, run?, since?, until?, selection?, limit,
+//!                 cursor?}
 //!   CheckRunsResp {vouched, source: run_lines, dir, runs: [CheckRunLine newest first],
-//!                  cursor?, scanned, skipped?}
+//!                  cursor?, scanned, skipped?, selection?: {lines, would_skip, misses,
+//!                  checks: [{check, lines, would_skip, misses}], checks_omitted}}
 //! ```
 //!
 //! No request carries a path of the caller's host: a directory the caller names is read and
@@ -557,6 +559,16 @@ pub enum CheckPlanState {
     NotApplicable,
 }
 
+impl CheckPlanState {
+    /// Its word on the wire and in a run line.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CheckPlanState::Run => "run",
+            CheckPlanState::NotApplicable => "not_applicable",
+        }
+    }
+}
+
 /// Why a plan makes a check `run` or `not_applicable`: the first rule that holds.
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
@@ -578,6 +590,20 @@ pub enum CheckPlanReason {
     Needed,
     /// No changed path matches the check's `inputs`, or no path changed (`not_applicable`).
     NoInputChanged,
+}
+
+impl CheckPlanReason {
+    /// Its word on the wire and in a run line.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CheckPlanReason::InputChanged => "input_changed",
+            CheckPlanReason::WholeTree => "whole_tree",
+            CheckPlanReason::DefinitionChanged => "definition_changed",
+            CheckPlanReason::Widened => "widened",
+            CheckPlanReason::Needed => "needed",
+            CheckPlanReason::NoInputChanged => "no_input_changed",
+        }
+    }
 }
 
 /// Why a whole plan widened every check to `run`.
@@ -742,15 +768,25 @@ pub struct CheckRunReq {
     /// default): every check of the stage. A name given twice runs once.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checks: Vec<String>,
+    /// Run in shadow mode: every check runs as it would, and the run records beside each what a
+    /// plan of the workspace's change said of it (`plan`, `plan_reason`), names the checks the
+    /// plan would have skipped (`would_skip`) and those of them that showed the plan wrong
+    /// (`misses`). Nothing is skipped because of a plan, and no outcome or exit status changes.
+    /// A plan that cannot be made stops nothing: it is recorded (`plan_error`) and every check
+    /// runs. A check's `SWARMOPS_CHECK_CHANGED` names the plan's changed paths. `false` by
+    /// default.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shadow: bool,
 }
 
 impl CheckRunReq {
-    /// Every `before-land` check of `workspace`.
+    /// Every `before-land` check of `workspace`, not in shadow mode.
     pub fn new(workspace: impl Into<String>) -> Self {
         Self {
             workspace: workspace.into(),
             stage: CheckStage::BeforeLand,
             checks: Vec::new(),
+            shadow: false,
         }
     }
 }
@@ -758,6 +794,10 @@ impl CheckRunReq {
 /// `check_run`: every selected check's outcome, in the order they ran. A run where any check
 /// did not pass is `E_CHECK_FAILED`, whose `details.run` is this whole result.
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "four independent facts of a run, each a key of the wire type"
+)]
 #[non_exhaustive]
 pub struct CheckRunResp {
     /// Whether only the caller stands behind the files the checks ran on: `true` in the
@@ -801,6 +841,23 @@ pub struct CheckRunResp {
     /// The checks that did not pass, in run order; empty when every one passed. A `skipped`
     /// check did not pass.
     pub failed: Vec<String>,
+    /// Whether the run was in shadow mode (`check run --shadow`): every check ran, and each
+    /// records what the plan said of it. Omitted when `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shadow: bool,
+    /// In a shadow run, the checks the plan marked `not_applicable`, in run order, whatever
+    /// became of them (a check `skipped` or `not_run` among them). Omitted when none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub would_skip: Vec<String>,
+    /// Those of `would_skip` that showed the plan wrong: a check that `failed` or `timed_out`, or
+    /// did not start because its program or its directory is missing. A held group, a log that
+    /// could not be written, a stop and a need that failed are none. Omitted when none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub misses: Vec<String>,
+    /// Why a shadow run's plan could not be made: the error's code and one line. Every check then
+    /// ran, `run` with the reason `widened`. Omitted when the plan was made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_error: Option<CheckPlanErrorOut>,
     /// The findings of the run that were counted and not returned: past the run's bound of
     /// 10,000 findings and 4 MiB of their text, every later finding is counted in its check's
     /// `findings_total` and here, and none is returned. Omitted when 0.
@@ -837,6 +894,10 @@ impl CheckRunResp {
             inherited_all: false,
             cancelled: false,
             failed: Vec::new(),
+            shadow: false,
+            would_skip: Vec::new(),
+            misses: Vec::new(),
+            plan_error: None,
             findings_omitted: 0,
             duration_ms: 0,
             checks: Vec::new(),
@@ -884,6 +945,13 @@ pub struct CheckRunOut {
     /// it is included in the check's wait on the run's clock. Omitted without `group`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_wait_ms: Option<u64>,
+    /// What the plan of a shadow run said of it: `run` or `not_applicable`. Omitted outside a
+    /// shadow run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<CheckPlanState>,
+    /// The plan's reason, with `plan`. Omitted outside a shadow run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_reason: Option<CheckPlanReason>,
     /// Its log's path on the host it ran on, absolute. Omitted for `not_run`, `skipped` and a
     /// check `not_started` because its group stayed held, which have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -937,6 +1005,8 @@ impl CheckRunOut {
             need: None,
             group: None,
             group_wait_ms: None,
+            plan: None,
+            plan_reason: None,
             log: None,
             sections: Vec::new(),
             dropped_bytes: 0,
@@ -1001,6 +1071,18 @@ pub enum CheckNotStarted {
     /// Its group, which only one check of at a time runs on the host, stayed held by another
     /// for the whole of the group's `wait_s`: no process, no log. The next check goes on.
     Group,
+}
+
+impl CheckNotStarted {
+    /// Its word on the wire and in a run line.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CheckNotStarted::Dir => "dir",
+            CheckNotStarted::Program => "program",
+            CheckNotStarted::Log => "log",
+            CheckNotStarted::Group => "group",
+        }
+    }
 }
 
 /// A section a check opened with a marker line: from its marker to the next one, or to the end
@@ -1294,6 +1376,25 @@ pub struct CheckRunLine {
     pub duration_ms: u64,
     /// How it ended; never `not_run` or `skipped`, which leave no line.
     pub outcome: CheckOutcome,
+    /// Why it did not start, for `not_started`: the word of `CheckNotStarted` as the build that
+    /// ran it wrote it (`dir`, `program`, `log`, `group`, or one a later release adds). A string,
+    /// so that a word this build does not know still reads. Omitted otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_started: Option<String>,
+    /// Whether the run was in shadow mode (`check run --shadow`): `plan` says what the plan said.
+    /// Omitted when `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shadow: bool,
+    /// What the plan said of the check in a shadow run: `run` or `not_applicable`, or a word a
+    /// later release adds. A string, so that a word this build does not know still reads, and is
+    /// counted in `check runs --selection` as a line that skipped nothing. Omitted outside a
+    /// shadow run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<String>,
+    /// The plan's reason, with `plan`: a word of `CheckPlanReason`, or one a later release adds.
+    /// Omitted outside a shadow run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_reason: Option<String>,
     /// Its exit code, when it exited.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<i32>,
@@ -1339,6 +1440,10 @@ impl CheckRunLine {
             group_wait_ms: None,
             duration_ms: 0,
             outcome,
+            not_started: None,
+            shadow: false,
+            plan: None,
+            plan_reason: None,
             exit_code: None,
             findings: 0,
             labels: Vec::new(),
@@ -1377,6 +1482,13 @@ pub struct CheckRunsReq {
     /// Only the lines of checks that started before this time, in Unix milliseconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until: Option<u64>,
+    /// Read the lines of shadow runs only (`check run --shadow`), and count them: `all` lists
+    /// each of them, `would_skip` those whose plan would have skipped the check, `misses` those
+    /// that showed the plan wrong. The answer's `selection` counts every shadow line the other
+    /// filters take, whatever this value, the cursor and the limit are. Omitted: every line, and
+    /// no count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection: Option<CheckSelection>,
     /// The most lines of a page: 1 to 1,000; 100 when omitted.
     #[serde(default = "default_runs_limit")]
     #[schemars(range(min = 1, max = MAX_CHECK_RUNS_LIMIT))]
@@ -1398,6 +1510,7 @@ impl CheckRunsReq {
             run: None,
             since: None,
             until: None,
+            selection: None,
             limit: DEFAULT_CHECK_RUNS_LIMIT,
             cursor: None,
         }
@@ -1433,6 +1546,9 @@ pub struct CheckRunsResp {
     /// The lines among them that did not read as a run line, each passed over. Omitted when 0.
     #[serde(default, skip_serializing_if = "crate::ops::is_zero")]
     pub skipped: u64,
+    /// The counts of the shadow lines, when `selection` was asked. Omitted otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection: Option<CheckSelectionOut>,
 }
 
 impl CheckRunsResp {
@@ -1446,6 +1562,100 @@ impl CheckRunsResp {
             cursor: None,
             scanned: 0,
             skipped: 0,
+            selection: None,
+        }
+    }
+}
+
+/// Which shadow lines `check runs --selection` lists.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum CheckSelection {
+    /// Every line of a shadow run.
+    All,
+    /// The lines whose plan would have skipped the check.
+    WouldSkip,
+    /// The lines that showed the plan wrong: a check the plan would have skipped that `failed` or
+    /// `timed_out`, or did not start because its program or its directory is missing.
+    Misses,
+}
+
+/// The counts `check runs --selection` gives: every shadow line the other filters take, by check.
+/// They count lines read, not distinct keys: a line the files hold twice counts twice, so `lines`
+/// can exceed the lines the pages list.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CheckSelectionOut {
+    /// The shadow lines counted.
+    pub lines: u64,
+    /// Those whose plan would have skipped the check.
+    pub would_skip: u64,
+    /// Those that were misses (a would-be skip that failed, timed out, or could not start for its
+    /// program or its directory).
+    pub misses: u64,
+    /// The counts of each check, sorted by name bytewise: the 1,000 smallest names.
+    pub checks: Vec<CheckSelectionCheckOut>,
+    /// The lines of the checks `checks` does not list. Omitted when 0.
+    #[serde(default, skip_serializing_if = "crate::ops::is_zero")]
+    pub checks_omitted: u64,
+}
+
+impl CheckSelectionOut {
+    /// The counts `lines`, `would_skip` and `misses`, no check listed.
+    pub fn new(lines: u64, would_skip: u64, misses: u64) -> Self {
+        Self {
+            lines,
+            would_skip,
+            misses,
+            checks: Vec::new(),
+            checks_omitted: 0,
+        }
+    }
+}
+
+/// One check's counts in a selection.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CheckSelectionCheckOut {
+    /// The check's name.
+    pub check: String,
+    /// Its shadow lines counted.
+    pub lines: u64,
+    /// Those whose plan would have skipped it.
+    pub would_skip: u64,
+    /// Those that were misses.
+    pub misses: u64,
+}
+
+impl CheckSelectionCheckOut {
+    /// The counts of `check`.
+    pub fn new(check: impl Into<String>, lines: u64, would_skip: u64, misses: u64) -> Self {
+        Self {
+            check: check.into(),
+            lines,
+            would_skip,
+            misses,
+        }
+    }
+}
+
+/// Why a shadow run's plan could not be made.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CheckPlanErrorOut {
+    /// The error's `E_*` code.
+    pub code: String,
+    /// The error's message, one line.
+    pub message: String,
+}
+
+impl CheckPlanErrorOut {
+    /// The error `code` with its `message`.
+    pub fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            code: code.into(),
+            message: message.into(),
         }
     }
 }
@@ -1739,6 +1949,10 @@ mod tests {
         line.wait_ms = 3;
         line.group = Some("heavy".to_owned());
         line.group_wait_ms = Some(250);
+        line.not_started = Some("dir".to_owned());
+        line.shadow = true;
+        line.plan = Some("not_applicable".to_owned());
+        line.plan_reason = Some("no_input_changed".to_owned());
         line.duration_ms = 4;
         line.exit_code = Some(5);
         line.findings = 6;

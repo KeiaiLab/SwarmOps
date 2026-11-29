@@ -11,7 +11,8 @@ use clap::{
 };
 use swarmops_api::remote::{DEFAULT_REMOTE, DEFAULT_SYNC_STATUS_LIMIT};
 use swarmops_api::{
-    CheckOutcome, CheckStage, DEFAULT_CHECK_LOG_TAIL, DEFAULT_CHECK_RUNS_LIMIT, RefTxnMoveIn, Rev,
+    CheckOutcome, CheckSelection, CheckStage, DEFAULT_CHECK_LOG_TAIL, DEFAULT_CHECK_RUNS_LIMIT,
+    RefTxnMoveIn, Rev,
 };
 use swarmops_api::{
     DEFAULT_ANCESTRY_LIMIT, DEFAULT_DIFF_CONTEXT, DEFAULT_DIFF_LIMIT, DEFAULT_DIFF_MAX_BYTES,
@@ -1422,6 +1423,29 @@ impl OutcomeArg {
     }
 }
 
+/// Which shadow lines `check runs --selection` lists.
+#[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelectionArg {
+    /// Every line of a shadow run.
+    All,
+    /// The lines whose plan would have skipped the check.
+    #[value(name = "would_skip")]
+    WouldSkip,
+    /// The lines that showed the plan wrong.
+    Misses,
+}
+
+impl SelectionArg {
+    /// The API's selection.
+    pub fn selection(self) -> CheckSelection {
+        match self {
+            SelectionArg::All => CheckSelection::All,
+            SelectionArg::WouldSkip => CheckSelection::WouldSkip,
+            SelectionArg::Misses => CheckSelection::Misses,
+        }
+    }
+}
+
 /// A kind of file, as `ws commit --mode` gives it.
 #[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModeArg {
@@ -1823,6 +1847,21 @@ pub enum CheckCommand {
     /// waits for nothing. In a workspace the wait is inside the workspace's lock, which a signal
     /// ends.
     ///
+    /// --shadow runs every check as it would be run and makes a plan of the change first, as check
+    /// plan does, so that misses can be counted before a plan is ever honoured: nothing is skipped
+    /// because of it, and no outcome and no exit status changes. Each check's result and run line
+    /// say what the plan said of it (plan, plan_reason), the answer's would_skip names the checks
+    /// the plan would have skipped in run order and misses those of them that failed, timed out,
+    /// or could not start for their program or their directory; a held group, a full disk, a stop
+    /// and a failed need are no misses. A workspace plans the change its chain makes and its
+    /// edits; --dir DIR takes the changed paths from --changed PATH and --changed-from FILE (-
+    /// is stdin; --nul for NUL-separated entries), which need --shadow, and with none given the
+    /// plan is widened and every check is run. A plan that cannot be made, or a file of paths that
+    /// cannot be read, stops no check: it is in the answer's plan_error and on stderr, and every
+    /// check is run (plan_reason widened). A plan that knows the changed paths writes them, sorted,
+    /// to the file changed in the run's directory, and each check's SWARMOPS_CHECK_CHANGED names
+    /// it; otherwise the variable is empty and a check takes the whole tree as changed.
+    ///
     /// Each check the run reaches appends one run line, a JSON object of diagnostics (its name,
     /// run, stage, tree, wait, duration, outcome and, on Linux, sampled peak memory), to
     /// run-lines.jsonl in the directory --run-lines names, else SWARMOPS_CHECK_RUN_LINES_DIR,
@@ -1846,6 +1885,11 @@ pub enum CheckCommand {
         /// Take the locks of the checks' groups in DIR, which the host's operator makes.
         #[arg(long = "group-locks", value_name = "DIR")]
         group_locks: Option<Utf8PathBuf>,
+        /// Run every check as usual and record beside each what a plan of the change says.
+        #[arg(long)]
+        shadow: bool,
+        #[command(flatten)]
+        changed: ChangedArgs,
         /// Only these checks, each of the stage.
         #[arg(value_name = "NAME")]
         names: Vec<String>,
@@ -1863,6 +1907,13 @@ pub enum CheckCommand {
     /// back as --cursor, with the same filters, for the page after. A line that does not read is
     /// passed over and counted in skipped. The lines are diagnostics, appended unsynced: nothing
     /// decides from them. Reads only: no identity, no lock, nothing written, no store operation.
+    ///
+    /// --selection[=WHICH] keeps the lines of shadow runs (check run --shadow) and counts them:
+    /// WHICH is all (the default), would_skip (those the plan would have skipped) or misses
+    /// (those of them that failed, timed out, or could not start for their program or directory).
+    /// The answer's selection holds the counts of every shadow line the other filters take,
+    /// whatever WHICH, the cursor and the limit are, in total and for each check (the 1,000
+    /// smallest names, the rest counted in checks_omitted): lines read, not distinct keys.
     Runs(Box<RunsArgs>),
     /// Read a check's log of a run, or with --failed the logs of its checks that did not pass.
     ///
@@ -1965,6 +2016,15 @@ pub struct RunsArgs {
     /// Only the checks that started before this time, in Unix milliseconds.
     #[arg(long, value_name = "MS")]
     pub until: Option<u64>,
+    /// List the lines of shadow runs only and count them: all (the default), would_skip, misses.
+    #[arg(
+        long,
+        value_enum,
+        value_name = "WHICH",
+        num_args = 0..=1,
+        default_missing_value = "all"
+    )]
+    pub selection: Option<SelectionArg>,
     /// The most lines to list, 1 to 1,000.
     #[arg(short = 'n', long, value_name = "N", default_value_t = DEFAULT_CHECK_RUNS_LIMIT)]
     pub limit: usize,
@@ -1978,7 +2038,10 @@ pub struct RunsArgs {
 #[derive(Args, Debug)]
 pub struct PlanArgs {
     /// The changeset to plan landing: the change's head. Without it, the workspace or --dir.
-    #[arg(value_name = "HEAD", conflicts_with_all = ["dir", "name", "ws_path"])]
+    #[arg(
+        value_name = "HEAD",
+        conflicts_with_all = ["dir", "name", "ws_path", "changed", "changed_from"]
+    )]
     pub head: Option<String>,
     #[command(flatten)]
     pub at: WsAt,
@@ -2018,27 +2081,32 @@ pub struct PlanArgs {
     /// Only this check, which must be of the stage; repeatable.
     #[arg(long = "check", value_name = "NAME")]
     pub checks: Vec<String>,
+    #[command(flatten)]
+    pub changed: ChangedArgs,
+}
+
+/// The changed paths of a directory, as `check plan --dir` and `check run --dir --shadow` take
+/// them: given one by one and read from a file of lines or of NUL-separated entries.
+#[derive(Args, Debug, Clone, Default)]
+pub struct ChangedArgs {
     /// A changed path; repeatable. With --dir. List both the old and the new name of a renamed
     /// path (git diff --name-only --no-renames does): a check that reads the old name would
     /// otherwise be not applicable.
-    #[arg(
-        long = "changed",
-        value_name = "PATH",
-        requires = "dir",
-        conflicts_with_all = ["head", "name", "ws_path"]
-    )]
+    #[arg(long = "changed", value_name = "PATH", requires = "dir")]
     pub changed: Vec<String>,
     /// A file of changed paths, one a line; - is stdin. With --dir.
-    #[arg(
-        long,
-        value_name = "FILE",
-        requires = "dir",
-        conflicts_with_all = ["head", "name", "ws_path"]
-    )]
+    #[arg(long, value_name = "FILE", requires = "dir")]
     pub changed_from: Option<String>,
     /// The entries of --changed-from are separated by NUL, not by a newline.
     #[arg(long, requires = "changed_from")]
     pub nul: bool,
+}
+
+impl ChangedArgs {
+    /// Whether any of the three was given.
+    pub fn given(&self) -> bool {
+        !self.changed.is_empty() || self.changed_from.is_some() || self.nul
+    }
 }
 
 /// `remote`'s operations.
