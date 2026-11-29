@@ -1,1 +1,1 @@
-A check names the checks that go first as needs and may say always: check run runs it after them and skips it when one of them did not pass unless it says always, a need that is not of the stage refuses the run, a cycle is refused at parse, and check plan runs what a check that runs needs, with the reason needed.
+A check names the checks it needs: check run runs them first and skips it when one did not pass, unless it says always, and check plan brings what it needs.

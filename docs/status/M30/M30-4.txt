@@ -1,1 +1,1 @@
-check plan marks each check of the tree a change would land run or not_applicable with one reason, for a change in the store, a workspace's edits or a directory with a list of changed paths, and check plan --stage and --check keep one stage's checks or the named ones.
+check plan marks each check a change would land run or not_applicable with a reason, for a change in the store, a workspace's edits or a directory.
