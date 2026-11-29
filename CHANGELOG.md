@@ -29,11 +29,23 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
   key `signing.toml` lists (`signer` is that table's `who` as written, or `store`), `bad` when the
   key is listed and the signature does not cover the commit the changeset exports to (a changeset
   imported from git with a loss, or above one, is `bad`) or the header is no signature,
-  `unknown_key` when no table lists the key or the signature is OpenPGP or X.509, which this
-  build does not check, and `none` when there is no `gpgsig` header. The tool runs only for a
+  `unknown_key` when no table lists the key or the signature is X.509, which this build does not
+  check, and `none` when there is no `gpgsig` header. An ssh signature's tool runs only for a
   listed key; a missing one is `signer_tool_missing`. Without the flag the answers are as they
   were and no program runs. The schema gains `SignatureReport`, `SignatureStatus` and
   `SignatureFormat`.
+- OpenPGP signing and reading (M42-3, M42-5), behind the same tool and the same file. A lander
+  whose first `[[signer]]` key in `signing.toml` has `format = "openpgp"` signs a land (and the
+  queue's runner its publish) with the user's `gpg` (`SWARMOPS_GPG`, else the first on `PATH`;
+  `HOME` and `GNUPGHOME` are kept for the keyring) by the listed fingerprint, outside the writer
+  lock; SwarmOps reads no OpenPGP packet, so the land then checks what `gpg` printed with one more
+  run, and a signature that is not one good signature by the listed primary key (a subkey of it
+  may sign) is `signing_failed`. `show --signed` and `log --signed` read an OpenPGP signature by
+  `gpg --verify`'s status lines against the host's keyring: `good` for one good signature by a
+  listed primary key, `bad` for a listed key whose signature does not check, or has expired or
+  been revoked, `unknown_key` for a key no table lists or the keyring lacks (the fingerprint is
+  named when it is known), and the tool runs for every OpenPGP signature, since its armor names no
+  key. An OpenPGP signature used to read `unknown_key` with no run.
 - Signed lands (M42-3). Onto a target `signing.toml` marks, `land` (and `ws land`, and MCP's
   land) on the store's host signs its changeset with the lander's key, through the user's
   `ssh-keygen` (`SWARMOPS_SIGNING_KEY`, `SWARMOPS_SSH_KEYGEN`), outside the writer lock, and

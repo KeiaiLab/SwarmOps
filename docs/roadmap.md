@@ -1591,8 +1591,8 @@ the tree its checks ran on, and verifies there.
 - **A key in a pod.** M42-7's store key is a mounted file that the signer's tool reads. Whether a
   key held outside the pod, behind an agent's socket or a signing service, is in scope is open.
 - **OpenPGP or ssh first.** Settled: ssh first. Both formats are named in the signing file, and a
-  forge verifies either; M42-1 runs `ssh-keygen`, and OpenPGP follows behind the same tool and the
-  same file.
+  forge verifies either; M42-1 runs `ssh-keygen`, and OpenPGP followed behind the same tool and
+  the same file, signed by M42-3's land and read by M42-5.
 - **Signing and the commit's time.** A signature covers the commit's bytes, the committer's time
   among them. A land prepared again after its target moved is signed again; how often that
   happens under G4's load is not measured.
