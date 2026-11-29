@@ -1,8 +1,15 @@
 //! A signed land against the host's real tools (M42-3): a key made by the host's `ssh-keygen` in
 //! the test's directory, a land signed with it, the export, and git's own `verify-commit`
 //! accepting the commit; and the same with a key the host's `gpg` made in a keyring of the test's
-//! own. `just check` needs `ssh-keygen` and `gpg`, as it needs git: without one the test that
-//! uses it fails, naming the program.
+//! own. `just check` needs `ssh-keygen`, as it needs git: without it the ssh test fails, naming
+//! the program.
+//!
+//! The `gpg` test runs only with `SWARMOPS_HOST_GPG=1` (the repository rules: a test that needs a
+//! tool the check image may lack runs only then); without it the test says so and passes. With it,
+//! a host with no `gpg` on `PATH` fails the test, naming the program. It needs GnuPG 2.2 or later
+//! (`--quick-generate-key`, `--pinentry-mode loopback`); it makes its keyring in a temporary
+//! directory and stops the agent it started. Run it with
+//! `SWARMOPS_HOST_GPG=1 cargo nextest run -p swarmops-cli signed_interop`. No network.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -18,6 +25,9 @@ fn ssh_keygen() -> PathBuf {
         .find(|candidate| candidate.is_file())
         .unwrap_or_else(|| panic!("ssh-keygen is not on PATH: this test needs OpenSSH's client"))
 }
+
+/// Set to `1`, the `gpg` test runs against the host's `gpg`.
+const GPG_ENABLE_ENV: &str = "SWARMOPS_HOST_GPG";
 
 /// The first `gpg` on `PATH`; the test fails, naming it, when there is none.
 fn gpg() -> PathBuf {
@@ -152,6 +162,11 @@ fn a_land_signed_by_the_host_s_ssh_keygen_verifies_with_git() {
 /// the same `gpg`; a keyring that does not hold the key reads `unknown_key`.
 #[test]
 fn a_land_signed_by_the_host_s_gpg_verifies_with_git() {
+    if std::env::var_os(GPG_ENABLE_ENV).is_none_or(|value| value != "1") {
+        eprintln!("skipped: {GPG_ENABLE_ENV}=1 runs the test against the host's gpg");
+        return;
+    }
+
     // 1. The key, made in a keyring of the test's own, with no passphrase.
     let keyring = Keyring::new();
     keyring.run(&[

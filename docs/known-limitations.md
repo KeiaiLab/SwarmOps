@@ -1586,6 +1586,13 @@ These do not change what SwarmOps does, only how well the tests can see it.
   the library crates it builds; the other targets (unit tests, binaries, benches, the other test
   files) are linted only with the features on. *Unscheduled. Found: M1 final fix pass; narrowed by
   the M1.5 final review.*
+- **The OpenPGP path has run only against a stand-in.** Signing a land with `gpg`, the check of
+  what it printed, and `show --signed` on an OpenPGP signature are tested against the test kit's
+  stand-in for `gpg`, which prints the documented status lines; no test has run the real `gpg`
+  yet. The interop test that does (a key in a keyring of its own, a signed land, `git
+  verify-commit`, `show --signed`) runs only with `SWARMOPS_HOST_GPG=1`, on a host that has
+  GnuPG; without the variable it says so and passes. *Target: the check image gains GnuPG and
+  the test runs there. Found: M42 Task 3b.*
 - **Coverage is not measured by the gate.** It was measured once, part-way through M1, for core
   and store only: 94.61 % of lines. *Unscheduled.*
 - **No test watches what a `RealFs` call does inside.** The order checker judges the order of

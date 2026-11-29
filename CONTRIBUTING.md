@@ -31,7 +31,8 @@ SwarmOps is pre-release. This page is how changes get made, for people and agent
 - `unsafe` is forbidden workspace-wide.
 - `just check` is the definition of done for every change.
 - Tests never need the network (tests that read real repositories on this host run only when
-  `SWARMOPS_HOST_REPOS=1`).
+  `SWARMOPS_HOST_REPOS=1`, and the one that signs with the host's `gpg` only when
+  `SWARMOPS_HOST_GPG=1`).
 - The durability default is full fsync (the `--durability fast` flag exists only if
   `docs/perf.md` records the measurement that justifies it).
 - The canonical byte layouts and the hash recipe are the hash contract and are never changed in
@@ -239,9 +240,9 @@ and binary code, and the page lists what review reads for and the recorded devia
   The remote suites (M13) are the exception: the remote suites run git ≥ 2.39 in `just check`, as
   the product does, against the test kit's loopback `git http-backend` and its stand-in for ssh,
   never the network; git's `http-backend` must be installed with it (`git --exec-path`).
-  `just check` runs the host's `ssh-keygen` and `gpg`, as it runs git: the signing interop tests
-  (M42) put a commit to the real tools; every other signing test runs the test kit's stand-ins
-  for them.
+  `just check` runs the host's `ssh-keygen`, as it runs git: the signing interop test (M42) puts
+  a commit to the real tool; every other signing test runs the test kit's stand-ins. The
+  OpenPGP interop test needs the host's `gpg` and runs only with `SWARMOPS_HOST_GPG=1`.
 - **Test-only code stays out of release builds.** Test doubles live in test code or behind the
   `test-hooks` cargo feature (the store's `CrashAtFs`, `FailAtFs` and `OrderCheckFs`, which no
   build without the feature can name), and a release build honours no test hook. The hooks are
