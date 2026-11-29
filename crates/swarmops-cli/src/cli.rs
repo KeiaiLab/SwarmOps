@@ -1725,10 +1725,11 @@ pub enum CheckCommand {
     /// Say which checks a change needs, and why: a change in the store, a workspace or a directory.
     ///
     /// Each check of the tree the change lands comes with one state, run or not_applicable, and
-    /// the one reason, the first rule that holds: its inputs match a changed path
-    /// (input_changed), it declares no inputs and a path changed (whole_tree), the plan could not
-    /// tell (widened), or no changed path is one of its inputs (no_input_changed). Nothing is
-    /// run. HEAD plans landing the changeset HEAD onto --target (default main) as land --dry-run
+    /// the one reason, the first rule that holds: its definition or its stages are not those of
+    /// the check of the same name in the target's file (definition_changed), the plan could not
+    /// tell (widened), it declares no inputs and a path changed (whole_tree), a changed path is
+    /// one of its inputs (input_changed), or none is (no_input_changed). Nothing is run. HEAD
+    /// plans landing the changeset HEAD onto --target (default main) as land --dry-run
     /// plans it, with --base and --key as land takes them: the tree it lands, the paths it
     /// changes, and the checks of that tree's .swarmops/checks.toml, read as check list reads
     /// them; a change that is already on the target, or whose --key landed, has no changed path.
@@ -1743,10 +1744,16 @@ pub enum CheckCommand {
     /// A plan fails closed: what it cannot read or tell makes the checks run, never skip. With
     /// no list of changed paths, an entry that is no repository path, a list cut at 16 MiB or
     /// past 100,000 paths, more than 1,000 changed paths in a land check, a change that
-    /// conflicts, or a sparse workspace's edits off its prefixes, every check runs (widened) and
-    /// widened_by says why. A file that does not read is E_CHECK_FILE, never an empty plan.
-    /// --stage keeps the checks of one stage, --check only the named ones, each of the stage. It
-    /// exits 0 whatever the plan says. Reads only: no identity, no store lock.
+    /// conflicts, a check file that both the change and the target changed, or a sparse
+    /// workspace's edits off its prefixes, every check runs (widened) and widened_by says why. A
+    /// check whose definition is not the target's runs whatever its inputs say, so a change that
+    /// narrows its own inputs cannot skip itself; a target whose file does not read, and a
+    /// directory with a changed check file, change every definition. removed names the checks
+    /// the target's file defines that the tree planned for does not: a deleted check, a renamed
+    /// check's old name, a check moved out of the stage. A file that does not read is
+    /// E_CHECK_FILE, never an empty plan. --stage keeps the checks of one stage, --check only
+    /// the named ones, each of the stage. It exits 0 whatever the plan says. Reads only: no
+    /// identity, no store lock.
     Plan(Box<PlanArgs>),
     /// Run the checks of one stage of a clean workspace, or of a directory with --dir.
     ///

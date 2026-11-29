@@ -170,6 +170,18 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
   `CheckPlanReq`, `CheckPlanCheckOut`, `CheckPlanState`, `CheckPlanReason` and
   `CheckPlanWidened` are new, and the MCP tool has the store form only. The doc of
   `CheckOut.inputs` is reworded; nothing on the wire changes.
+- A plan compares each check with the target's (M30-5). A check whose definition (its digest) or
+  stages are not those of the check of its name in the target's file runs, `definition_changed`,
+  whatever its inputs say, so a change cannot narrow its own check's inputs to skip it; a target
+  whose file does not read, and a directory form told a changed `.swarmops/checks.toml`,
+  `.swarmops/workspaces.json` or `.swarmops`, change every definition. `removed` lists the
+  checks the target defines (of the stage) that the tree planned for does not: a deleted check,
+  a renamed check's old name, a check moved out of the stage. The plan reads each of the check
+  file, the legacy file and `.swarmops` from the changeset that holds what the landed tree holds
+  there, so a head behind the target that changes only `workspaces.json` is planned with the
+  target's check file. A check file that the change and the target both changed, or that a
+  workspace edited and the target changed since its base, widens every check
+  (`definitions_merged`).
 
 ### Changed
 

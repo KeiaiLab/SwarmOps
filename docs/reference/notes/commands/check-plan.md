@@ -24,7 +24,8 @@ A step of a workflow that cannot read the answer treats any non-zero exit as "ru
   paths you give. It opens no store, and the answer is `vouched: true`.
 
 The three forms answer the same type. The store form reads the check file of the tree the
-landing makes, as `check list` reads it; the directory form reads `DIR`'s own.
+landing makes, as `check list` reads it, and the directory form reads `DIR`'s own. Where a form has
+the target's check file to compare with, a check whose definition changed runs (below).
 
 ### The changed paths of the directory form
 
@@ -43,6 +44,7 @@ The first rule that holds decides each check:
 
 | Rule | State | Reason |
 | --- | --- | --- |
+| The check's definition, or its stages, are not those of the check of its name in the target's file | `run` | `definition_changed` |
 | The plan is widened (below) | `run` | `widened` |
 | The check declares no `inputs`, and a path changed | `run` | `whole_tree` |
 | The check declares no `inputs`, and no path changed | `not_applicable` | `no_input_changed` |
@@ -57,6 +59,37 @@ rather than marking them; `--check NAME`, repeatable, keeps the named checks, ea
 A name the file does not define is `E_INVALID_ARG` with `details.reason` `check`, one not of the
 stage `stage`. `checks` is empty only when the file defines no check, or none of the stage.
 
+### A definition that changed
+
+A plan compares each check with the one the target's file defines under its name, at the target's
+head (`onto`). The check runs, `definition_changed`, whatever its inputs say, when the target's
+file defines no check of that name, when the digest of its definition differs (which covers the
+command, the directory, the timeout, the reports and the inputs), or when its stages differ: with
+`--stage`, the stage asked is not among the target's stages for that check, and without it the two
+stage sets are not equal. So a change that narrows a check's own inputs, so that nothing it
+changes matches them, still runs that check, a check moved into the stage runs there, and a
+renamed check runs under its new name. When the target's file does not read, every check is a
+changed definition.
+
+`removed` lists, sorted, the checks the target's file defines (of the stage asked) that the tree
+planned for does not: a deleted check, a renamed check's old name, a check moved out of the stage.
+A deleted check has none left to widen, so the list is what says it is gone. Where a file is read
+from a changeset though its landed bytes are not known (a merged or conflicting change, a list of
+paths cut), `removed` can name a check the target added since the change's base: it over-reports,
+never under-reports, and the same change rebased onto the target gives the exact list.
+
+The files are those of the tree the landing makes, each from where it comes from: the check file,
+the legacy file and `.swarmops` itself are read from the target when the change does not list them,
+from the head when it adds or modifies them, as absent when it deletes them. A head behind the
+target that changes only `workspaces.json` is planned with the target's check file, and a head and
+the same head rebased onto the target, landing one tree, get one plan. A check file that both the
+change and the target changed merges into bytes no changeset holds: the head's file is read, and
+the plan is widened (`definitions_merged`). In the workspace form an edited definition file is read from the
+workspace's directory, unless the target changed it since the workspace's base, which would
+merge: then it is widened the same way, as is an edit of `.swarmops` itself. In the directory
+form there is no target tree, so a changed path of `.swarmops`, `.swarmops/checks.toml` or
+`.swarmops/workspaces.json` makes every check `definition_changed`.
+
 ### Failing closed
 
 What a plan cannot read or tell makes the checks run, never skip, and the plan says why in
@@ -65,8 +98,9 @@ What a plan cannot read or tell makes the checks run, never skip, and the plan s
 | `widened_by` | When |
 | --- | --- |
 | `conflict` | The change conflicts with the target: nothing says what it would land. |
+| `definitions_merged` | A check file the change and the target both changed would merge into bytes no changeset holds, or the same holds of a workspace's edit of it. |
 | `changes_unknown` | The directory form was given no changed paths. |
-| `changes_truncated` | The land check lists more than 1,000 paths, the plan reads more than 100,000, or a file of paths is cut at 16 MiB. |
+| `changes_truncated` | The land check lists more than 1,000 paths (the check file is then read from the target for a path before the last one it lists, and from the head after it), the plan reads more than 100,000, or a file of paths is cut at 16 MiB. |
 | `path_unreadable` | An entry is no repository path, holds a control character, is not UTF-8, or, in a list of lines, starts with a quote, as git quotes a path it cannot print: use `-z`. The entry is left out of the list. |
 | `edits_outside` | A sparse workspace holds edits off its prefixes, which no path names. |
 
