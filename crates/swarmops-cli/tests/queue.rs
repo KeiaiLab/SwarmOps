@@ -321,6 +321,15 @@ mod signed {
         let checked = checks(&store);
         assert!(checked > 0, "the round checked before its publish");
 
+        // A second failing run finds the verdicts and checks nothing: its publish writes no
+        // frame.
+        signer.fail(1);
+        let journal = store.journal_len();
+        let again = store.run_as(&agent(2), &["queue", "run", TARGET], &[]);
+        let envelope = again.err("E_POLICY_DENIED");
+        assert_eq!(envelope["details"]["reason"], "signing_failed", "{again}");
+        assert_eq!(store.journal_len(), journal, "no frame");
+
         store.run_as(&agent(2), &["queue", "run", TARGET], &[]).ok();
         landed_once(&store, &base, &entries, "the second run");
         assert_eq!(checks(&store), checked, "no check ran again");
@@ -366,5 +375,114 @@ mod signed {
             envelope["details"]["reason"], "store_signer_not_built",
             "{refused}"
         );
+    }
+
+    /// The runner's key and a lander's (`agent(1)`, key `lander`) listed, `main` marked.
+    fn marked_with_lander(store: &Store) {
+        file(
+            store,
+            &format!(
+                "[[signer]]\nwho = \"{RUNNER}\"\nformat = \"ssh\"\nkey = \"{}\"\n\n\
+                 [[signer]]\nwho = \"{}\"\nformat = \"ssh\"\nkey = \"{}\"\n\n\
+                 [[target]]\nref = [\"main\"]\nland = \"lander\"\n",
+                public_key("runner"),
+                agent(1),
+                public_key("lander")
+            ),
+        );
+    }
+
+    /// The git commit ids the store's external id index holds.
+    fn entries_of(store: &Store) -> usize {
+        let repo = LocalRepo::open(Utf8Path::new(store.path())).unwrap();
+        repo.list_external_ids("git").unwrap().len()
+    }
+
+    /// A publish whose target moves while its tool runs finds it moved: the sealed chain stays
+    /// unreferenced, with no external id entry, and the next round builds on the new head and
+    /// signs again; each entry lands once, on the new head.
+    #[test]
+    fn a_publish_that_finds_the_target_moved_signs_again_next_round() {
+        let signer = FakeSigner::new();
+        let (store, base) = store(&signer);
+        marked_with_lander(&store);
+        let entries = enqueued(&store, &base, 1);
+
+        // 1. The publish's sign held; a signed land moves main meanwhile.
+        signer.hold();
+        let lander_key = signer.key("lander");
+        let lander_env = [("SWARMOPS_SIGNING_KEY", lander_key.to_str().unwrap())];
+        let other = store.commit(&agent(1), "other.txt", "other\n", Some(&base));
+        let (ran, moved) = std::thread::scope(|scope| {
+            let run = scope.spawn(|| store.run_as(&agent(2), &["queue", "run", TARGET], &[]));
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+            while signer.calls().is_empty() {
+                assert!(std::time::Instant::now() < deadline, "the publish never signed");
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let moved = store.run_as(&agent(1), &["land", &other], &lander_env).ok();
+            signer.release();
+            (run.join().unwrap(), moved)
+        });
+        ran.ok();
+
+        // 2. Landed once, on the land's changeset, signed again over it.
+        let new_head = moved["landed"].as_str().unwrap().to_owned();
+        let listed_now = listed(&store);
+        let landed = listed_now[0]["landed"].as_str().unwrap();
+        assert_eq!(listed_now[0]["state"], "landed", "{listed_now:?}");
+        assert_eq!(changeset(&store, landed).parents[0].to_string(), new_head);
+        assert!(signer.calls().len() >= 3, "held, the land's, and the second publish's");
+        assert_eq!(entries.len(), 1);
+        // One entry for the land, one for the published link; none for the lost chain.
+        assert_eq!(entries_of(&store), 2, "no entry for the chain that did not publish");
+    }
+
+    /// Each link of a published chain has its commit's external id entry, naming it.
+    #[test]
+    fn a_chain_s_entries_are_recorded_after_its_publish() {
+        let signer = FakeSigner::new();
+        let (store, base) = store(&signer);
+        marked(&store);
+        let entries = enqueued(&store, &base, 2);
+        assert_eq!(entries_of(&store), 0);
+        store.run_as(&agent(2), &["queue", "run", TARGET], &[]).ok();
+        landed_once(&store, &base, &entries, "the publish");
+        let repo = LocalRepo::open(Utf8Path::new(store.path())).unwrap();
+        for entry in listed(&store) {
+            let id = entry["landed"].as_str().unwrap();
+            let cs = changeset(&store, id);
+            let (_, oid) = cs.metadata.iter().find(|(k, _)| k == "git.oid").unwrap();
+            let oid = swarmops_git::GitOid::from_hex(oid).unwrap();
+            let found = repo.external_id("git", &oid.0).unwrap().expect("an entry");
+            assert_eq!(found.changeset.to_string(), id);
+        }
+    }
+
+    /// A green prefix that holds an entry making no change (its change on the target already,
+    /// through the entry before it) publishes signed: such an entry lands in the round's own
+    /// frame and is no link, so the chain the publish seals has one link per entry it names.
+    #[test]
+    fn a_signed_publish_passes_over_an_entry_that_makes_no_change() {
+        use swarmops_store::LaneLock as Lane;
+
+        let signer = FakeSigner::new();
+        let (store, base) = store(&signer);
+        marked(&store);
+        let lane = Lane::try_acquire(&store.layout(), TARGET).unwrap();
+        let mut entries = Vec::new();
+        for path in ["same.txt", "same.txt", "other.txt"] {
+            let head = store.commit(&agent(1), path, "same\n", Some(&base));
+            let args = ["queue", "enqueue", TARGET, "--head", head.as_str()];
+            let queued = store.run_as(&agent(1), &args, &[]).ok();
+            entries.push(queued["entry"]["id"].as_str().unwrap().to_owned());
+        }
+        drop(lane);
+        store.run_as(&agent(2), &["queue", "run", TARGET], &[]).ok();
+        let all = listed(&store);
+        assert!(all.iter().all(|e| e["state"] == "landed"), "{all:?}");
+        let main = store.show(TARGET)["id"].as_str().unwrap().to_owned();
+        let cs = changeset(&store, &main);
+        assert!(cs.extra_headers.iter().any(|(key, _)| key == b"gpgsig"));
     }
 }
