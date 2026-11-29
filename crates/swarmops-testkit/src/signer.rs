@@ -50,9 +50,9 @@ pub const END: &str = "-----END SSH SIGNATURE-----";
 /// The width of the signature field the stand-in makes: three numbers of ten digits.
 pub const SIGNATURE_BYTES: usize = 30;
 
-/// The stand-in: records a run, takes the instruction queued for it if there is one, then signs
-/// or verifies.
-const SCRIPT: &str = r#"#!/bin/sh
+/// The part of every stand-in that comes first: it records a run, then takes the instruction
+/// queued for it if there is one ([`crate::gpg`] shares it).
+pub(crate) const PROLOGUE: &str = r#"#!/bin/sh
 dir=@DIR@
 n=1
 while ! /bin/mkdir "$dir/calls/$n" 2>/dev/null; do n=$((n + 1)); done
@@ -73,7 +73,10 @@ for queued in "$dir"/queue/*; do
   esac
   break
 done
+"#;
 
+/// The part of the `ssh-keygen` stand-in that signs or verifies.
+const SSH_BODY: &str = r#"
 mode= file= sigfile=
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -110,9 +113,12 @@ esac
 /// record of each run.
 #[derive(Debug)]
 pub struct FakeSigner {
-    /// The stand-in (`ssh-keygen`), its keys (`keys/`), its queue (`queue/`, `claimed/`), its
-    /// runs (`calls/`), and the files a [`FakeSigner::verify`] writes (`work/`).
+    /// The stand-in (`ssh-keygen`, or the program of [`FakeSigner::build`]), its keys (`keys/`),
+    /// its queue (`queue/`, `claimed/`), its runs (`calls/`), and the files a
+    /// [`FakeSigner::verify`] writes (`work/`).
     dir: TempDir,
+    /// The stand-in's file name.
+    program: &'static str,
 }
 
 /// One run of the stand-in.
@@ -135,19 +141,30 @@ impl Default for FakeSigner {
 impl FakeSigner {
     /// A stand-in with no key and no instruction queued.
     pub fn new() -> FakeSigner {
-        let dir = tempfile::tempdir().expect("a temp dir for the ssh-keygen stand-in");
+        let script = format!("{PROLOGUE}{SSH_BODY}");
+        FakeSigner::build("ssh-keygen", &script)
+    }
+
+    /// A stand-in named `program` whose script is `script`, whose `@DIR@` is its directory.
+    pub(crate) fn build(program: &'static str, script: &str) -> FakeSigner {
+        let dir = tempfile::tempdir().expect("a temp dir for the signer stand-in");
         for sub in ["keys", "queue", "claimed", "calls", "work"] {
             fs::create_dir(dir.path().join(sub)).expect("make the stand-in's directory");
         }
         let at = dir.path().to_str().expect("a UTF-8 temp dir");
-        let script = SCRIPT.replace("@DIR@", &remote::sh_quote(at));
-        remote::write_script(&dir.path().join("ssh-keygen"), &script);
-        FakeSigner { dir }
+        let script = script.replace("@DIR@", &remote::sh_quote(at));
+        remote::write_script(&dir.path().join(program), &script);
+        FakeSigner { dir, program }
+    }
+
+    /// The directory the stand-in lives in.
+    pub(crate) fn dir_path(&self) -> &Path {
+        self.dir.path()
     }
 
     /// The stand-in's path: the value for [`SSH_KEYGEN_ENV`].
     pub fn path(&self) -> PathBuf {
-        self.dir.path().join("ssh-keygen")
+        self.dir.path().join(self.program)
     }
 
     /// The directory the stand-in lives in, which holds no other `ssh-keygen`: the value for a

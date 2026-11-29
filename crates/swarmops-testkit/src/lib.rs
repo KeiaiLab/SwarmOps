@@ -86,6 +86,7 @@ pub mod formats;
 pub mod fs;
 #[cfg(feature = "git")]
 pub mod git;
+pub mod gpg;
 #[cfg(feature = "repo")]
 pub mod landing;
 pub mod measure;
