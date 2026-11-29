@@ -99,17 +99,33 @@ fn paths(tree: &dyn Tree, patterns: &[&str]) -> Vec<String> {
 }
 
 /// A directory read through several pages lists every entry once, in the store's order, the
-/// same as one read in a single page, below the root as at it.
+/// same as one read in a single page, below the root as at it, and the pages were read: more
+/// than one when the page is smaller than the directory, one when it is not.
 #[test]
 fn a_store_directory_is_listed_across_pages() {
     let (_dir, ops, id) = store_with(&FILES);
-    let whole = StoreTree::new(&ops, id.as_str());
     for dir in [None, Some("docs")] {
+        let whole = StoreTree::new(&ops, id.as_str());
         let one_page = whole.list(dir).unwrap();
         assert!(one_page.len() > 2, "{dir:?}: {one_page:?}");
+        assert_eq!(
+            whole.pages_read(),
+            1,
+            "{dir:?}: the whole directory in one page"
+        );
         for page in [1, 2, one_page.len() - 1, one_page.len()] {
             let paged = StoreTree::new(&ops, id.as_str()).with_page(page);
             assert_eq!(paged.list(dir).unwrap(), one_page, "{dir:?}, {page} a page");
+            let read = paged.pages_read();
+            if page < one_page.len() {
+                assert!(read > 1, "{dir:?}, {page} a page: {read} pages read");
+                assert!(
+                    read >= one_page.len().div_ceil(page),
+                    "{dir:?}, {page}: {read}"
+                );
+            } else {
+                assert_eq!(read, 1, "{dir:?}, {page} a page");
+            }
         }
     }
 }

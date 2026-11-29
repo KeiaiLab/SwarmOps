@@ -171,6 +171,9 @@ pub struct StoreTree<'s> {
     id: String,
     /// The entries asked for at a time.
     page: usize,
+    /// The pages read from the store so far, which a test counts.
+    #[cfg(test)]
+    pages: std::sync::atomic::AtomicUsize,
 }
 
 impl<'s> StoreTree<'s> {
@@ -180,7 +183,15 @@ impl<'s> StoreTree<'s> {
             store,
             id: id.into(),
             page: STORE_PAGE,
+            #[cfg(test)]
+            pages: std::sync::atomic::AtomicUsize::new(0),
         }
+    }
+
+    /// How many pages this tree has read from the store.
+    #[cfg(test)]
+    pub(crate) fn pages_read(&self) -> usize {
+        self.pages.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// The same tree, read `page` entries at a time, so that a test pages through a small one.
@@ -210,6 +221,9 @@ impl Tree for StoreTree<'_> {
                 }
                 Err(e) => return Err(e),
             };
+            #[cfg(test)]
+            self.pages
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 
             // 2. Each with its path from the root; then the next page, if one follows.
             let more = page.truncated && !page.entries.is_empty();
