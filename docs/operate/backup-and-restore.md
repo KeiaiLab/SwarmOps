@@ -79,7 +79,9 @@ A store with a git remote holds three more things in its directory
 - **`remotes.toml`** names each remote, its URL and the branch `main` follows, and
   **`authors.toml`** the address each agent family signs new commits with. Both are small files
   that SwarmOps or a person writes whole; back them up with the store, as the copies above do.
-  Neither holds a credential.
+  Neither holds a credential. A forge remote's token file (`token_file`) is named there by its
+  path alone: the file is outside the store and outside its backup, and a restored host needs its
+  own copy at that path (or `remote set --token-file` to another).
 - **`git/mirror.git`** is a cache: the remotes' commits as git fetched them, and the exports a push
   sent. It needs no backup. A copy may leave it out (`--exclude=/git/mirror.git/` in both `rsync`
   commands): a store without it, or with one that a fetch was writing while it was copied, makes it

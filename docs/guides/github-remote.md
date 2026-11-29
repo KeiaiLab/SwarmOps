@@ -117,6 +117,25 @@ A remote that names a variable goes with the variable alone, set or not. Otherwi
 the remote's host is used, if there is one: the host and port must be equal, so a login for
 `github.com` is not sent to `gist.github.com`. Otherwise git's own credentials apply.
 
+**A forge's token.** A remote that names its forge (`--forge` and `--api`) has one credential for
+the forge's API, from one of two sources:
+
+- `--token-env VAR`, the same variable as above: it serves git's transfers to the remote's URL
+  and, once the remote names a forge, the requests under its `--api` address. Adding `--forge
+  --api` to a remote with a `--token-env` sends its token to that second address too.
+- `--token-file PATH`, an absolute path on the host that runs the command, such as a mounted
+  secret (`so remote set origin --token-file /run/secrets/forge`). It serves the forge's API
+  alone: no git transfer reads it, so such a remote goes to git as a remote that names no
+  variable does. The file is read at each request, not when the remote is recorded; one trailing
+  line break is cut, and nothing else. It may be a symbolic link; the file itself must be a
+  regular file that others cannot read or write and its group cannot write
+  (`chmod o-rwx,g-w PATH`), so 0400, 0600, 0440 and 0640 are taken.
+
+A login (`auth login`) is never sent to a forge's API: its token was obtained for git. A request
+to the API carries a token or is not made (`E_INVALID_ARG` `token_unset`), and goes only to an
+address under the remote's own `--api` base, following no redirect. `so remote set NAME
+--no-token` forgets either source.
+
 git never prompts: SwarmOps sets `GIT_TERMINAL_PROMPT=0`, so a missing credential fails at once
 with `E_REMOTE_REJECTED` (`details.reason` `auth`, exit 5). A credential helper that opens a
 window of its own ignores that setting and can wait for a person; under an MCP server nobody is

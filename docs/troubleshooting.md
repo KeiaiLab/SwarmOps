@@ -1395,13 +1395,37 @@ a command that uses the forge names the remote in `details.remote`.
 | `forge_pair` | A forge without its API address, or the reverse, or either beside `no_forge`. `details.key` names the key that is missing. | Name both, `--forge <github\|forgejo\|gitea> --api <address>`, or neither. |
 | `forge_api` | The API address breaks a rule: `https://` (or `http://` to a loopback address), no user part, `?` or `#`, visible ASCII, no empty, `.` or `..` path segment, at most 255 bytes. | Give the address the forge serves its API under; the message says which rule. |
 | `forge_native` | A forge on a `so://` remote, which is native sync's. | Name the forge on a git remote. |
-| `nothing_to_set` | `remote set` named no change. | Give `--forge` and `--api`, or `--no-forge`. |
+| `nothing_to_set` | `remote set` named no change. | Give `--forge` and `--api`, `--no-forge`, or a token's source (`--token-env`, `--token-file`, `--no-token`). |
+| `token_source` | Two sources of the token: a variable and a file, or either beside `no_token`; or, in a file of remotes written by hand, both `token_env` and `token_file`. | Name one: `remote set <name> --token-env VAR` or `--token-file PATH`. |
+| `token_file_path` | The token file's path is not absolute, holds a control character, or is over 4096 bytes. | Name it by an absolute path on the host that runs the command. |
+| `token_file_without_forge` | A token file on a remote that would name no forge: only a forge's API reads one. | Name the forge (`--forge`, `--api`), or the token by `--token-env`, or `--no-token`. |
 | `forge_unset` | A command that talks to a forge met a remote that names none: a plain git remote. | Run the hint's line: `swarmops remote set <name> --forge <kind> --api <address>`. |
 | `forge_unknown` | The remote names a kind this build does not know (`details.forge`), as a later build may write. | Name a kind this build knows, or use that build. |
 | `forge_unsupported` | A command has no implementation for the remote's kind (`details.forge`, `details.op`). | Use a remote of another kind. |
 
 A file of remotes with only one of the two keys, or a value the rules refuse, still reads: `fetch`,
 `push`, `sync` and `remote list` go on, and only a command that uses the forge refuses the remote.
+
+### A forge's token that is refused
+
+A request to a forge's API reads the remote's token first, each time, and is not made when that
+fails. These are `E_INVALID_ARG` (exit 2) with `details.remote`, and the variable's name
+(`details.token_env`) or the file's path (`details.token_file`); no message quotes a value.
+
+| `details.reason` | Means | What to do |
+| --- | --- | --- |
+| `token_unset` | The remote names no source: a login (`auth login`) is never sent to a forge's API. | `swarmops remote set <name> --token-env VAR`, or `--token-file PATH`. |
+| `token_env_unset` | The variable is unset or empty in the command's environment. | Set it where the command runs. |
+| `token_env_value` | The variable's value is not 1 to 1024 visible ASCII characters after one trailing line break, or not UTF-8. | Put the token alone in it, with no space around it. |
+| `token_file_missing` | No file at the path (a link to nothing counts). | Put the file there, or name another path. |
+| `token_file_kind` | What is at the path is no regular file. | Name the file itself, or a link to it. |
+| `token_file_mode` | Others can read or write the file, or its group can write it. | Run the hint's `chmod o-rwx,g-w <path>`. |
+| `token_file` | The content is not 1 to 1024 visible ASCII characters after one trailing line break, or not UTF-8. | Put the token alone in the file, with at most one line break after it. |
+
+A token file that cannot be read for another cause (its directory's permissions) is `E_IO`. When
+the forge answers, a 401 or 403 is `E_REMOTE_REJECTED` `auth`, a 404 `not_found`, another 4xx
+`declined`; a 408, a 429, a 5xx or no answer is `E_REMOTE_UNREACHABLE` (`details.phase` `forge`,
+retryable).
 
 ## Workspaces
 
