@@ -45,7 +45,7 @@ use super::refresh::serve_error;
 use super::{ServeInvocation, Served, land, packcache, push, refused};
 use crate::LocalOps;
 use crate::error;
-use crate::signing::gate::Admitted;
+use crate::signing::gate::{Admitted, Gate};
 
 /// The most commands one push may hold: past it, every command is refused.
 pub const MAX_PUSH_COMMANDS: usize = 1_000;
@@ -164,6 +164,9 @@ pub struct HookCtx<'a> {
     pub who: &'a Identity,
     /// The store's grants.
     pub access: &'a Access,
+    /// The signing gate of this hook's run, shared by the push's commands: a commit judged good
+    /// for one is not checked again for another.
+    pub(crate) gate: Gate<'a>,
 }
 
 impl<'a> HookCtx<'a> {
@@ -179,6 +182,7 @@ impl<'a> HookCtx<'a> {
             repo,
             who,
             access,
+            gate: Gate::new(ops, who),
         }
     }
 }

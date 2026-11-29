@@ -61,7 +61,7 @@ use super::refresh::{
     SERVE_LOCK_WAIT, StateUpdates, export_one, serve_error, short_name, write_state,
 };
 use crate::error;
-use crate::signing::gate::{Admitted, Gate};
+use crate::signing::gate::Admitted;
 
 /// The name the texts give the serving repository: never its host path.
 const SERVE_GIT: &str = "serve.git";
@@ -208,7 +208,7 @@ fn judged(ctx: &HookCtx<'_>, command: &Command, objects: Objects<'_>) -> Result<
 
     // 3d. The signing gate: onto a marked ref, the commits the move brings judged from the head
     //     now, outside serve.lock.
-    let admitted = Gate::new(ctx.ops, ctx.who).admit(&store, now, tip)?;
+    let admitted = ctx.gate.admit(&store, now, tip)?;
     Ok(Judged::Move {
         store,
         kind,

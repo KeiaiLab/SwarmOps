@@ -923,6 +923,36 @@ fn a_push_s_tool_never_runs_under_serve_lock() {
     assert_eq!(shown["metadata"]["git.oid"], feature.as_str());
 }
 
+/// One push of two marked refs to the same two new signed commits checks each commit once per
+/// hook: the hook's gate keeps what it judged good across the push's commands.
+#[test]
+fn a_push_of_two_refs_checks_their_shared_commits_once_per_hook() {
+    let p = Pushed::new();
+    let signing = marking(ADA, "ada", "\"main\", \"feature/*\"", "");
+    fs::write(p.served.store(SERVED).join("signing.toml"), signing).expect("signing");
+    let work = p.clone("work");
+    let (_, first) = p.commit(&work, "one", Sign::By("ada"));
+    let (_, two) = p.commit(&work, "two", Sign::By("ada"));
+    let line = [
+        "push",
+        "--quiet",
+        "origin",
+        "main",
+        "HEAD:refs/heads/feature/x",
+    ];
+    p.git(&work, &line);
+    let stdins: Vec<Vec<u8>> = verifies(&p.signer)
+        .into_iter()
+        .map(|run| run.stdin)
+        .collect();
+    let once = [two.into_bytes(), first.into_bytes()];
+    assert_eq!(
+        stdins,
+        [once.clone(), once].concat(),
+        "each commit once in pre-receive, once in proc-receive"
+    );
+}
+
 /// An invalid signing file refuses a push too, whatever it brings: the push is declined in
 /// `pre-receive`, and no tool runs.
 #[test]

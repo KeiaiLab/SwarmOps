@@ -282,12 +282,16 @@ left).
   no land checks each new first-parent commit with the user's `ssh-keygen` or `gpg`, one run
   each, at most 1,000 (`signature_chain_too_long` past it, before any run), each run killed at
   its bound (10 s): a move of 1,000 commits whose tool answers slowly can take 1,000 such runs.
-  `ref set`, `ref txn`, the native wire's move and a push hold no lock meanwhile; a push is
-  judged in each of its two hooks, so its commits are checked twice; a sync holds `git/lock`,
-  as it does over git's own network work, and checks each remote commit once. The walk that
-  finds what the old head reaches over a merge's other parents reads at most 10,000 changesets;
-  past that a commit it did not come to is judged, and may refuse a move that brings nothing
-  new by those parents. *Unscheduled. Found: M42-6.*
+  `ref set`, `ref txn`, the native wire's move and a push hold no lock meanwhile. A push is
+  judged in each of its two hooks; within one hook its commands share what was found good, so a
+  commit is checked at most once per hook, and a push of N commands costs at most N × 1,000
+  runs per hook (each command's own new commits, those shared with an earlier command not
+  again), twice that for the push. A command's judging ends at its first commit that is not
+  good. A sync holds `git/lock`, as it does over git's own network work, and checks each remote
+  commit once. The walk that finds what the old head reaches over a merge's other parents reads
+  at most 10,000 changesets and fails closed: past that a commit it did not come to is judged,
+  so it may refuse a move that brings nothing new by those parents, never admit one it did not
+  judge. *Unscheduled. Found: M42-6.*
 
 - **A retried commit that omits its parent can record a second changeset.** `commit --key` (a
   uuid v7) makes a retry of the same request replay the first attempt: the commit signs at the
