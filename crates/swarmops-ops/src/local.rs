@@ -19,8 +19,8 @@ use swarmops_api::{
     LogCutOut, LogPage, LogReq, MAX_TREE_DEPTH, OpChangesetOut, OpError, OpLogPage, OpLogReq,
     OperationKind, OperationOut, PathHistoryEntry, PathHistoryPage, PathHistoryReq, ReadFileReq,
     ReadTreeReq, RecoveredOut, RefDeleteReq, RefListReq, RefListResp, RefMoveOut, RefOut,
-    RefSetReq, RefSetResp, RepoInfo, Rev, ShowReq, SignatureOut, Signatures, StoreOps,
-    TreeEntryOut, TreeListing, UndoReq, UndoResp, VerifyFinding, VerifyReport, VerifyReq,
+    RefSetReq, RefSetResp, RepoInfo, Rev, ShowReq, SignatureOut, SignatureReport, Signatures,
+    StoreOps, TreeEntryOut, TreeListing, UndoReq, UndoResp, VerifyFinding, VerifyReport, VerifyReq,
 };
 use swarmops_api::{BlobGetReq, BlobGetResp, RebaseReq, RebaseResp};
 use swarmops_api::{BlobHasReq, BlobHasResp, BlobPutReq, BlobPutResp};
@@ -43,6 +43,7 @@ use swarmops_core::{
     ChangesetId, DeltaEntry, DeltaOp, EntryKind, EntryTarget, LeafKind, ObjectId, RepoPath,
     Signature,
 };
+use swarmops_git::sign::Sealer;
 use swarmops_git::{GitOid, MemoKey};
 use swarmops_repo::LandRequest;
 use swarmops_repo::TxnResult;
@@ -68,6 +69,7 @@ use crate::error::{self, During};
 use crate::signing::file::LandBy;
 use crate::signing::gate::{self, Admitted, Gate};
 use crate::signing::tool::SignerEnv;
+use crate::signing::verify;
 
 /// The agent a changeset is attributed to when its metadata names none.
 pub(crate) const UNKNOWN_AGENT: &str = "unknown/unknown";
@@ -714,6 +716,31 @@ impl LocalOps {
             keys(&repo_id).ok().flatten()
         });
         found.clone()
+    }
+
+    /// The signature of changeset `id` as `show --signed` reports it, checked against the
+    /// signing file with the tool ([`verify::status`]).
+    fn signature_of(&self, id: ChangesetId) -> Result<SignatureReport, OpError> {
+        let reader = verify::reader()?;
+        let gate = Gate::new(self, &reader);
+        let mut sealer = Sealer::new(&self.repo, self.signing_memo_key());
+        verify::status(&gate, &mut sealer, id)
+    }
+
+    /// Gives each of `entries`, the summaries of `changesets` in their order, its `signed`: one
+    /// gate and one sealer for the page, so that the file is read once.
+    fn sign_entries(
+        &self,
+        changesets: &[StoredChangeset],
+        entries: &mut [ChangesetSummary],
+    ) -> Result<(), OpError> {
+        let reader = verify::reader()?;
+        let gate = Gate::new(self, &reader);
+        let mut sealer = Sealer::new(&self.repo, self.signing_memo_key());
+        for (stored, entry) in changesets.iter().zip(entries) {
+            entry.signed = Some(verify::status(&gate, &mut sealer, stored.id)?);
+        }
+        Ok(())
     }
 
     /// These operations with `env` for the variables and bounds the signing tool is found and
@@ -2455,7 +2482,10 @@ impl StoreOps for Recording<'_> {
 
     fn show(&self, req: ShowReq) -> Result<ChangesetDetail, OpError> {
         let ShowReq {
-            rev, max_changes, ..
+            rev,
+            max_changes,
+            signed,
+            ..
         } = req;
         at_least_one("max_changes", max_changes)?;
         let read = self.snapshot()?;
@@ -2494,6 +2524,11 @@ impl StoreOps for Recording<'_> {
         out.reverts = (metadata_text(&changeset.metadata, REVERTS))
             .map_or_default(|ids| ids.split_whitespace().map(str::to_owned).collect());
         out.revert_reason = metadata_text(&changeset.metadata, REVERT_REASON);
+        if signed {
+            // The snapshot is let go first: the tool may run for as long as its bound.
+            drop(read);
+            out.signed = Some(self.ops.signature_of(id)?);
+        }
         Ok(out)
     }
 
@@ -2503,6 +2538,7 @@ impl StoreOps for Recording<'_> {
             limit,
             cursor,
             paths,
+            signed,
             ..
         } = req;
         at_least_one("limit", limit)?;
@@ -2517,26 +2553,34 @@ impl StoreOps for Recording<'_> {
             },
             None => self.resolve(&read, &rev.unwrap_or_else(|| Rev::from("main")))?,
         };
-        if let Some(filter) = filter {
+        let (changesets, truncated, cursor) = if let Some(filter) = filter {
             // One changeset more than the page: whether another that changes the paths follows.
             let mut changesets = read
                 .log_paths(from, &filter, limit.saturating_add(1))
                 .map_err(error::op)?;
             let truncated = changesets.len() > limit;
             changesets.truncate(limit);
-            let mut out = LogPage::new(changesets.iter().map(summary).collect(), truncated);
-            out.cursor = (changesets.last())
+            let cursor = (changesets.last())
                 .filter(|_| truncated)
                 .map(|last| last.id.to_string());
-            return Ok(out);
+            (changesets, truncated, cursor)
+        } else {
+            let changesets = read.log_first_parent(from, limit).map_err(error::op)?;
+            // A full page whose last changeset has a parent has older history after it.
+            let last = changesets
+                .last()
+                .filter(|last| changesets.len() == limit && !last.changeset.parents.is_empty());
+            let (truncated, cursor) = (last.is_some(), last.map(|last| last.id.to_string()));
+            (changesets, truncated, cursor)
+        };
+        let mut out = LogPage::new(changesets.iter().map(summary).collect(), truncated);
+        out.cursor = cursor;
+        if signed {
+            // The snapshot is let go first: the tool may run for as long as its bound, for each
+            // entry whose key the file lists.
+            drop(read);
+            self.ops.sign_entries(&changesets, &mut out.entries)?;
         }
-        let changesets = read.log_first_parent(from, limit).map_err(error::op)?;
-        // A full page whose last changeset has a parent has older history after it.
-        let last = changesets
-            .last()
-            .filter(|last| changesets.len() == limit && !last.changeset.parents.is_empty());
-        let mut out = LogPage::new(changesets.iter().map(summary).collect(), last.is_some());
-        out.cursor = last.map(|last| last.id.to_string());
         Ok(out)
     }
 

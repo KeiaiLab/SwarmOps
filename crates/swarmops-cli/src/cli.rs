@@ -701,6 +701,10 @@ pub enum Command {
         /// The most changes to list.
         #[arg(long, value_name = "N", default_value_t = DEFAULT_MAX_CHANGES)]
         max_changes: usize,
+        /// Also check the changeset's signature against signing.toml, with the user's
+        /// ssh-keygen, and give the result as signed.
+        #[arg(long)]
+        signed: bool,
     },
     /// List history along first parents, newest first.
     Log {
@@ -715,6 +719,10 @@ pub enum Command {
         /// Only the changesets that change PATH, or anything below it; give it again for more.
         #[arg(long = "path", value_name = "PATH")]
         paths: Vec<String>,
+        /// Also check each changeset's signature against signing.toml, with the user's
+        /// ssh-keygen, and give the result as signed.
+        #[arg(long)]
+        signed: bool,
     },
     /// Compare two revisions' ancestry along every parent: whether FROM is an ancestor of TO,
     /// their merge bases, and a page of the changesets TO reaches and FROM does not.

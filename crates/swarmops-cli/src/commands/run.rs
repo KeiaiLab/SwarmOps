@@ -298,13 +298,8 @@ fn dispatch(ctx: &Ctx<'_>, op: &'static str, command: Command) -> Printed {
             },
             |ops, req| ops.read_tree(req),
         ),
-        Command::Show { rev, max_changes } => show(ctx, op, rev, max_changes),
-        Command::Log {
-            rev,
-            limit,
-            cursor,
-            paths,
-        } => log(ctx, op, rev, limit, cursor, paths),
+        show @ Command::Show { .. } => show_changeset(ctx, op, show),
+        log @ Command::Log { .. } => log_history(ctx, op, log),
         Command::Ancestry {
             from,
             to,
@@ -395,28 +390,42 @@ fn whoami(ctx: &Ctx<'_>, op: &'static str) -> Printed {
 }
 
 /// Runs `show`, which names operation `op`: the changeset `rev` names, with at most
-/// `max_changes` of its changes.
-fn show(ctx: &Ctx<'_>, op: &'static str, rev: String, max_changes: usize) -> Printed {
+/// `max_changes` of its changes, and with `signed` its signature checked.
+fn show_changeset(ctx: &Ctx<'_>, op: &'static str, command: Command) -> Printed {
+    let Command::Show {
+        rev,
+        max_changes,
+        signed,
+    } = command
+    else {
+        unreachable!("dispatch passes show its own command alone");
+    };
     let mut req = ShowReq::new(rev);
     req.max_changes = max_changes;
+    req.signed = signed;
     ctx.on_store(op, || Ok(req), |ops, req| ops.show(req))
 }
 
 /// Runs `log`, which names operation `op`: `limit` changesets from `rev` (`main` by default) or
-/// after `cursor`, only those that change `paths` if it names any.
-fn log(
-    ctx: &Ctx<'_>,
-    op: &'static str,
-    rev: Option<String>,
-    limit: usize,
-    cursor: Option<String>,
-    paths: Vec<String>,
-) -> Printed {
+/// after `cursor`, only those that change `paths` if it names any, with `signed` each one's
+/// signature checked.
+fn log_history(ctx: &Ctx<'_>, op: &'static str, command: Command) -> Printed {
+    let Command::Log {
+        rev,
+        limit,
+        cursor,
+        paths,
+        signed,
+    } = command
+    else {
+        unreachable!("dispatch passes log its own command alone");
+    };
     let mut req = LogReq::default();
     req.rev = rev.map(Rev::from);
     req.limit = limit;
     req.cursor = cursor;
     req.paths = paths;
+    req.signed = signed;
     ctx.on_store(op, || Ok(req), |ops, req| ops.log(req))
 }
 

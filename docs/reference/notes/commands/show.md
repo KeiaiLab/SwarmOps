@@ -36,6 +36,25 @@ the diff. A changeset made with `commit --allow-empty` has `changes: []` and `fi
 `commit_key`, `land_key`, `lander` and `squashed_from`; a value that is not UTF-8 comes in base64
 under its key with `:b64` appended.
 
+### Signatures
+
+With `--signed`, `show` also checks the changeset's `gpgsig` signature and gives the result as
+`signed`: a `status` of `good`, `bad`, `unknown_key` or `none`. The check reads `signing.toml` and
+runs the user's `ssh-keygen` over the commit the changeset exports to, so a changeset imported
+from git reads as a land's does. Without the flag `signed` is left out and no program runs.
+
+| `status` | Holds |
+| --- | --- |
+| `none` | The changeset has no `gpgsig` header. `format`, `signer` and `key` are left out. |
+| `unknown_key` | The signature's key is in no table of the file (or there is no file), or the signature is OpenPGP or X.509, which this build does not check. The key is named when it is an ssh key; `signer` is left out. No program runs. |
+| `bad` | The key is listed and the signature does not cover the commit the changeset exports to, or the header is no signature. An import that exports to a new commit (one made with `--lossy`, or above one) is `bad`. |
+| `good` | `ssh-keygen` accepts the signature for a listed key. `signer` is the `who` of the key's table as written, or `store`. |
+
+`ssh-keygen` is `SWARMOPS_SSH_KEYGEN` or the first on `PATH`. One that is not there is
+`E_INVALID_ARG` (`signer_tool_missing`), asked for only when a listed key needs it; a
+`signing.toml` this build does not read is `E_POLICY_DENIED` (`signing_file_invalid`), and a check
+that does not end within 10 seconds `E_POLICY_DENIED` (`signing_failed`).
+
 ### Patterns
 
 - **Review before landing.** `show <changeset>` of a commit an agent reports gives its files and
@@ -45,7 +64,7 @@ under its key with `:b64` appended.
   `squashed_from`; `show` of each id in `squashed_from` gives the original commits.
 - **Check a retry.** After an `E_CAS_MISMATCH`, `show <actual>` gives the winner's `agent` and
   `run_id` metadata: the way to tell another agent's change from your own earlier attempt.
-- **Through MCP**, the tool is `show`, with `rev` and `max_changes`. Ask for 100 changes or fewer
+- **Through MCP**, the tool is `show`, with `rev`, `max_changes` and `signed`. Ask for 100 changes or fewer
   a call: see [Result size limits](../../../develop/mcp.md#result-size-limits).
 
 ### Caveats

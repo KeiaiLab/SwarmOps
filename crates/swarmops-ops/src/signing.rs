@@ -19,7 +19,7 @@ mod rewrite;
 mod seal;
 pub mod sshsig;
 pub mod tool;
-mod verify;
+pub(crate) mod verify;
 
 /// The signing file's reader for the fuzz targets: the rules `bytes` give, or the refusal.
 #[cfg(feature = "fuzzing")]

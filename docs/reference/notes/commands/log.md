@@ -39,6 +39,14 @@ continues from that changeset's first parent:
 A cursor is a changeset id, so the pages of one log stay on the history the first page started,
 whatever lands meanwhile.
 
+### Signatures
+
+With `--signed`, each entry also has `signed`, as `show --signed` gives it: a `status` of `good`,
+`bad`, `unknown_key` or `none`. The tool runs once for each entry whose key `signing.toml` lists,
+and not for an entry with no signature or with a key no table lists, so a page of entries signed
+by listed keys takes as long as its checks. Without the flag no entry has `signed` and no program
+runs.
+
 ### Patterns
 
 - **What landed since I last looked.** Keep the newest id you have seen; read `log` pages from
@@ -48,7 +56,7 @@ whatever lands meanwhile.
 - **See an agent's chain.** `log <changeset>` of an agent's commit lists its first-parent chain
   and the history it was made on below it; the entries above the first one `main`'s history also
   holds are the commits a `land` of it would squash.
-- **Through MCP**, the tool is `log`, with `rev`, `limit`, `cursor` and `paths` (an array). Ask
+- **Through MCP**, the tool is `log`, with `rev`, `limit`, `cursor`, `paths` (an array) and `signed`. Ask
   for 100 entries or fewer a call: see
   [Result size limits](../../../develop/mcp.md#result-size-limits).
 

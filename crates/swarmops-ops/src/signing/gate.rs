@@ -14,7 +14,7 @@
 //! signing. The gate keeps for its request what it sealed, so that the land that published one
 //! of its seals records the commit's external id entry and its memos ([`Gate::landed`]).
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 
 use swarmops_api::{ErrorCode, Identity, OpError};
 use swarmops_core::{ChangesetId, Signature};
@@ -25,9 +25,10 @@ use swarmops_repo::RepoError;
 use swarmops_repo::land::{SealFn, SealRefused};
 use swarmops_store::{ExternalEntry, SYSTEM_GIT};
 
-use super::file::{LandBy, Signing, Target};
+use super::file::{Format, LandBy, Signing, Target};
 use super::seal;
 use super::tool::Tool;
+use super::verify;
 use crate::LocalOps;
 use crate::serve::refused;
 
@@ -57,6 +58,9 @@ pub(crate) struct Gate<'a> {
     pub(super) sealer: RefCell<Option<Sealer<'a>>>,
     /// Each changeset the gate sealed, with the commit that was signed.
     pub(super) sealed: RefCell<Vec<(ChangesetId, GitOid)>>,
+    /// The file as a reading request found it ([`Gate::owner`]): unset until it is read, then
+    /// `None` for no file.
+    read: OnceCell<Option<Signing>>,
 }
 
 impl<'a> Gate<'a> {
@@ -67,7 +71,20 @@ impl<'a> Gate<'a> {
             who,
             sealer: RefCell::new(None),
             sealed: RefCell::new(Vec::new()),
+            read: OnceCell::new(),
         }
+    }
+
+    /// Who the file says holds the key `key` of `format`: the `who` of its `[[signer]]` as
+    /// written, or `store` for the `[store]` key; `None` when no table holds it, or with no file.
+    /// The file is read the first time a request asks and kept for the request, so that a page of
+    /// entries reads it once. An invalid file is `signing_file_invalid`.
+    pub(crate) fn owner(&self, format: Format, key: &str) -> Result<Option<String>, OpError> {
+        if self.read.get().is_none() {
+            let _ = self.read.set(Signing::load(self.ops)?);
+        }
+        let file = self.read.get().and_then(Option::as_ref);
+        Ok(file.and_then(|file| verify::signer_of(file, format, key)))
     }
 
     /// The rule for the ref `name`, the file read now: `None` with no file, or with no

@@ -22,6 +22,18 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
 
 ### Added
 
+- `show --signed` and `log --signed` (M42-5), and the request field `signed` of `ShowReq` and
+  `LogReq` (MCP's `show` and `log` take it): the answer then carries `signed` (`SignatureReport`:
+  `status`, and `format`, `signer`, `key` where they are known) for the changeset and for each
+  entry of the page. `status` is `good` when the user's `ssh-keygen` accepts the signature for a
+  key `signing.toml` lists (`signer` is that table's `who` as written, or `store`), `bad` when the
+  key is listed and the signature does not cover the commit the changeset exports to (a changeset
+  imported from git with a loss, or above one, is `bad`) or the header is no signature,
+  `unknown_key` when no table lists the key or the signature is OpenPGP or X.509, which this
+  build does not check, and `none` when there is no `gpgsig` header. The tool runs only for a
+  listed key; a missing one is `signer_tool_missing`. Without the flag the answers are as they
+  were and no program runs. The schema gains `SignatureReport`, `SignatureStatus` and
+  `SignatureFormat`.
 - Signed lands (M42-3). Onto a target `signing.toml` marks, `land` (and `ws land`, and MCP's
   land) on the store's host signs its changeset with the lander's key, through the user's
   `ssh-keygen` (`SWARMOPS_SIGNING_KEY`, `SWARMOPS_SSH_KEYGEN`), outside the writer lock, and
