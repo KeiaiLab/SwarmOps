@@ -23,7 +23,7 @@
 use std::collections::{BinaryHeap, HashSet};
 
 use swarmops_core::{Changeset, ChangesetId, ObjectId, Signature};
-use swarmops_repo::land::{DetachedLand, DetachedOutcome};
+use swarmops_repo::land::{DetachedLand, DetachedOutcome, SealFn};
 use swarmops_repo::{LocalRepo, MergeConflicts, RepoError};
 use thiserror::Error;
 
@@ -258,11 +258,17 @@ pub fn recognise(
 /// its id. A change that merges as no change is listed in `no_ops`. A merge changeset among them
 /// is refused before anything lands ([`SyncError::MergeChangeset`]); a conflict stops the
 /// relocation ([`SyncError::Conflict`]) with what landed before it left unreferenced.
+///
+/// With `seal` (M42), each landed changeset is the one `seal` makes of it, called outside every
+/// lock of the store ([`swarmops_repo::Repo::land_detached_sealed`]); the next change lands on
+/// the sealed one. A refusal of `seal` stops the relocation as the repository's error
+/// ([`RepoError::SealRefused`]), with what landed before it left unreferenced.
 pub fn relocate(
     repo: &LocalRepo,
     to_land: &[ChangesetId],
     onto: ChangesetId,
     lander: &Signature,
+    mut seal: Option<&mut SealFn<'_>>,
 ) -> Result<Relocated, SyncError> {
     // 1. Every change read first: a merge changeset refuses the whole relocation.
     let mut changes = Vec::with_capacity(to_land.len());
@@ -285,7 +291,7 @@ pub fn relocate(
         land.key = value(&cs, LAND_KEY).and_then(|key| String::from_utf8(key.to_vec()).ok());
         land.squashed_from = value(&cs, SQUASHED_FROM).and_then(chain);
         land.extra_metadata = vec![(SYNCED_FROM.to_owned(), id.to_string().into_bytes())];
-        match repo.land_detached(land) {
+        match repo.land_detached_sealed(land, seal.as_deref_mut()) {
             Ok(DetachedOutcome::Landed(made)) => {
                 relocated.landed.push((id, made));
                 relocated.head = made;

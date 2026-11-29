@@ -1722,8 +1722,9 @@ impl<'a> Recording<'a> {
             )
             .with_details(error::details([("max_attempts", max_attempts.into())])));
         }
-        // A revert onto a target the signing file marks is not signed by this build.
-        Gate::new(self.ops, who).closed(&target, "revert")?;
+        // A revert onto a target the signing file marks is signed as a land is, by `who`.
+        let signing = Gate::new(self.ops, who);
+        let mut seal = signing.seal_fn(&target)?;
 
         // 2. The range's ends and the expected target, resolved in one snapshot.
         let ResolvedChange {
@@ -1756,8 +1757,9 @@ impl<'a> Recording<'a> {
         revert.expect_target = expected;
         revert.metadata = metadata;
         revert.lander_metadata = lander_metadata;
-        let outcome =
-            (self.ops.repo.revert(revert)).map_err(|e| merge_error(e, max_conflict_bytes))?;
+        let outcome = (self.ops.repo.revert_sealed(revert, seal.as_deref_mut()))
+            .map_err(|e| merge_error(e, max_conflict_bytes))?;
+        let mut warnings = signing.landed(outcome.landed);
 
         // 4. What the landed changeset took back, as it records it: a replay's too.
         let read = self.snapshot()?;
@@ -1765,7 +1767,9 @@ impl<'a> Recording<'a> {
         let reverted = metadata_text(&landed.changeset.metadata, REVERTS)
             .map_or_default(|ids| ids.split_whitespace().map(str::to_owned).collect());
         drop(read);
-        Ok(RevertResp::new(reverted, land_resp(outcome, target)?))
+        let mut land = land_resp(outcome, target)?;
+        land.warnings.append(&mut warnings);
+        Ok(RevertResp::new(reverted, land))
     }
 }
 
@@ -1808,9 +1812,10 @@ impl Recording<'_> {
         } = req;
 
         // 1. The request's own rules, then every head and base resolved in one snapshot. A group
-        //    land onto a target the signing file marks is not signed by this build.
+        //    land onto a target the signing file marks signs each link as a land is, by `who`.
         attempts_in_range(max_attempts)?;
-        Gate::new(self.ops, who).closed(&target, "land_group")?;
+        let signing = Gate::new(self.ops, who);
+        let mut seal = signing.seal_fn(&target)?;
         let items = self.group_items(&target, changes, Group::Land)?;
 
         // 2. The group land, signed and attributed as a land.
@@ -1823,8 +1828,16 @@ impl Recording<'_> {
                 .push((LANDER_RUN_ID_KEY.to_owned(), run_id));
         }
         group.max_attempts = max_attempts;
-        let landed =
-            (self.ops.repo.land_group(&group)).map_err(|e| merge_error(e, max_conflict_bytes))?;
+        let landed = (self.ops.repo.land_group_sealed(&group, seal.as_deref_mut()))
+            .map_err(|e| merge_error(e, max_conflict_bytes))?;
+        // The entries of the links it published: an attempt whose target moved sealed others.
+        let published: Vec<ChangesetId> = (landed.items.iter())
+            .filter_map(|item| item.landed)
+            .collect();
+        let mut warnings = match landed.landed {
+            Some(_) => signing.landed_all(&published),
+            None => Vec::new(),
+        };
 
         // 3. Each item as the API says it; nothing clean is E_NOTHING_TO_LAND, naming each.
         let items = (landed.items.into_iter())
@@ -1848,6 +1861,7 @@ impl Recording<'_> {
             landed.attempts,
         );
         resp.warnings = chain.warnings;
+        resp.warnings.append(&mut warnings);
         Ok(resp)
     }
 

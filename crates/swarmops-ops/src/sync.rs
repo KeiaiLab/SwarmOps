@@ -459,19 +459,20 @@ impl Syncing<'_, '_> {
             return Ok(Step::Done(done));
         }
 
-        // 4. What lands onto the remote's head, and main moved there.
+        // 4. What lands onto the remote's head, and main moved there. Onto a marked main, what
+        //    the remote did not move under is kept unless it is not signed: that is made again.
+        let gate = Gate::new(self.rec.ops, self.who);
         let landed = if plan.base == theirs {
-            Landed {
-                head: main,
-                published: plan.unpublished.iter().map(|&id| (id, id)).collect(),
-                dropped: Vec::new(),
-            }
+            self.kept(&gate, &plan, main)?
         } else {
-            self.land(&plan, theirs)?
+            self.land(&gate, &plan, theirs)?
         };
         if landed.head != main && !self.move_main(Some(main), landed.head)? {
             return Ok(Step::MainMoved);
         }
+        // The entries of what this attempt signed and main now names.
+        let made: Vec<ChangesetId> = landed.published.iter().map(|&(_, made)| made).collect();
+        self.warnings.extend(gate.landed_all(&made));
 
         // 5. Everything held already, or no push asked for: done without git.
         let span = Span::start(Phase::SyncPublish);
@@ -559,8 +560,59 @@ impl Syncing<'_, '_> {
         Err(error::below_floor(remote, published, theirs))
     }
 
+    /// What `main`, at `main`, keeps of `plan` when the remote did not move (its head is the
+    /// plan's base): each unpublished change as it is. Onto a `main` the signing file marks, the
+    /// first that is not signed (`good`, or sealed by this request) and every one above it are
+    /// relocated onto the one before it and signed by the caller; the old ones stay
+    /// unreferenced.
+    fn kept(
+        &self,
+        gate: &Gate<'_>,
+        plan: &engine::SyncPlan,
+        main: ChangesetId,
+    ) -> Result<Landed, OpError> {
+        let mut published: Vec<(ChangesetId, ChangesetId)> =
+            plan.unpublished.iter().map(|&id| (id, id)).collect();
+        let as_is = |published| Landed {
+            head: main,
+            published,
+            dropped: Vec::new(),
+        };
+        if gate.rule(MAIN)?.is_none() {
+            return Ok(as_is(published));
+        }
+        let Some(first) = gate.first_not_good(&plan.unpublished)? else {
+            return Ok(as_is(published));
+        };
+
+        // The first not signed, and all above it, made again on the one before it.
+        let onto = match first {
+            0 => plan.base,
+            n => plan.unpublished[n - 1],
+        };
+        let span = Span::start(Phase::SyncRelocate);
+        let relocated = (gate.relocate(&plan.unpublished[first..], onto, &self.lander))
+            .map_err(|e| self.engine(e))?;
+        span.end(relocated.landed.len());
+        published.truncate(first);
+        published.extend(relocated.landed);
+        let dropped = (relocated.no_ops.iter())
+            .map(|&id| held(id, DropReason::NoOp))
+            .collect();
+        Ok(Landed {
+            head: relocated.head,
+            published,
+            dropped,
+        })
+    }
+
     /// Drops the changes of `plan` the remote at `theirs` holds, and lands the rest onto it.
-    fn land(&self, plan: &engine::SyncPlan, theirs: ChangesetId) -> Result<Landed, OpError> {
+    fn land(
+        &self,
+        gate: &Gate<'_>,
+        plan: &engine::SyncPlan,
+        theirs: ChangesetId,
+    ) -> Result<Landed, OpError> {
         let repo = &self.rec.ops.repo;
 
         // 1. What the remote holds.
@@ -573,7 +625,6 @@ impl Syncing<'_, '_> {
 
         // 2. The rest, landed in order; a change that merges as none is dropped too.
         let span = Span::start(Phase::SyncRelocate);
-        let gate = Gate::new(self.rec.ops, self.who);
         let relocated = (gate.relocate(&recognised.to_land, theirs, &self.lander))
             .map_err(|e| self.engine(e))?;
         span.end(relocated.landed.len());

@@ -217,7 +217,7 @@ fn attempt_once(
     if args.mode == SyncMode::Local {
         let relocated = match args.gate {
             Some(gate) => gate.relocate(&to_land, theirs, args.lander),
-            None => engine::relocate(repo, &to_land, theirs, args.lander),
+            None => engine::relocate(repo, &to_land, theirs, args.lander, None),
         };
         let relocated = relocated.map_err(|e| engine_error(e, args))?;
         out.published = relocated.landed;
@@ -756,13 +756,18 @@ impl Recording<'_> {
             gate: Some(&gate),
         };
         let mut link = SshLink::connect(&url)?;
-        let synced = match sync(repo, &mut link, &args) {
+        let mut synced = match sync(repo, &mut link, &args) {
             Ok(synced) => synced,
             Err(e) => return Err(link.git_refusal().map_or(e, |said| not_native(name, &said))),
         };
         drop(link);
 
-        // 3. What the request moved, then the answer.
+        // 3. The entries of what the sync signed and main now names (mode local); an earlier
+        //    attempt's, which main does not name, are passed over.
+        let signed: Vec<ChangesetId> = (synced.published.iter()).map(|&(_, id)| id).collect();
+        synced.warnings.extend(gate.landed_all(&signed));
+
+        // 4. What the request moved, then the answer.
         let ended = || error::error(ErrorCode::Internal, "a sync ended with no head");
         let main_new = synced.main_new.ok_or_else(ended)?;
         let remote_new = synced.remote_new.ok_or_else(ended)?;

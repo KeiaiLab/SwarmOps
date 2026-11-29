@@ -287,7 +287,7 @@ fn relocate_lands_each_change_once_in_order() {
     let refs = repo.list_refs().unwrap();
     let frames = frame_count(&root);
 
-    let relocated = sync::relocate(&repo, &[u1, u2], r1, &lander()).unwrap();
+    let relocated = sync::relocate(&repo, &[u1, u2], r1, &lander(), None).unwrap();
 
     // 1. One new changeset per change, each on the one before, the first on the remote's head.
     let [(c1, l1), (c2, l2)] = relocated.landed[..] else {
@@ -309,7 +309,7 @@ fn relocate_lands_each_change_once_in_order() {
     assert_eq!(frame_count(&root), frames + 2);
 
     // 4. A change already on the head it lands onto merges as no change.
-    let again = sync::relocate(&repo, &[u1], l2, &lander()).unwrap();
+    let again = sync::relocate(&repo, &[u1], l2, &lander(), None).unwrap();
     assert_eq!(
         (again.head, again.landed, again.no_ops),
         (l2, vec![], vec![u1])
@@ -332,7 +332,7 @@ fn relocate_copies_key_and_squashed_from_and_adds_synced_from() {
     let u2 = plain(&repo, &[u1], vec![put("u2", b"2\n")]);
     let r1 = plain(&repo, &[b], vec![put("r1", b"1\n")]);
 
-    let relocated = sync::relocate(&repo, &[u1, u2], r1, &lander()).unwrap();
+    let relocated = sync::relocate(&repo, &[u1, u2], r1, &lander(), None).unwrap();
     let [(_, l1), (_, l2)] = relocated.landed[..] else {
         panic!("{relocated:?}");
     };
@@ -366,7 +366,7 @@ fn relocate_conflict_reports_the_change() {
     let r1 = plain(&repo, &[b], vec![put("a", b"theirs\n")]);
     let frames = frame_count(&root);
 
-    let err = sync::relocate(&repo, &[u1, u2], r1, &lander()).unwrap_err();
+    let err = sync::relocate(&repo, &[u1, u2], r1, &lander(), None).unwrap_err();
 
     // The second change conflicts with the first's landed changeset, which it was landing onto.
     let SyncError::Conflict {
@@ -395,7 +395,7 @@ fn relocate_refuses_a_merge_changeset() {
     let frames = frame_count(&root);
 
     // Refused before anything lands: U1 is not landed either.
-    let err = sync::relocate(&repo, &[u1, merge], r1, &lander()).unwrap_err();
+    let err = sync::relocate(&repo, &[u1, merge], r1, &lander(), None).unwrap_err();
     assert!(
         matches!(err, SyncError::MergeChangeset(id) if id == merge),
         "{err:?}"
@@ -410,7 +410,7 @@ fn synced_from_is_not_rendered_by_the_export() {
     let b = trunk(&repo);
     let u1 = plain(&repo, &[b], vec![put("u1", b"1\n")]);
     let r1 = plain(&repo, &[b], vec![put("r1", b"1\n")]);
-    let relocated = sync::relocate(&repo, &[u1], r1, &lander()).unwrap();
+    let relocated = sync::relocate(&repo, &[u1], r1, &lander(), None).unwrap();
     let landed = relocated.head;
 
     // 1. The changeset as recorded, and the same without `synced_from`.

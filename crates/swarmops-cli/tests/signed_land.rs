@@ -362,8 +362,9 @@ fn a_keyed_signed_land_replays() {
     assert_eq!(s.signer.calls().len(), 1);
 }
 
-/// Every other writer onto a marked target is `signing_required` in this build, naming the ref
-/// and the writer: no frame, and no tool run.
+/// Every writer onto a marked target that neither signs nor is judged in this build is
+/// `signing_required`, naming the ref and the writer: no frame, and no tool run. (`revert` and
+/// `land group` sign, M42-4.)
 #[test]
 fn every_other_writer_onto_a_marked_target_is_signing_required() {
     let s = Signed::new("lander");
@@ -376,7 +377,7 @@ fn every_other_writer_onto_a_marked_target_is_signing_required() {
     s.mark("lander", "\"main\"");
 
     let txn = format!("main={base}:{head}");
-    let writers: [(&str, Vec<&str>); 6] = [
+    let writers: [(&str, Vec<&str>); 4] = [
         (
             "commit_advance",
             vec![
@@ -389,8 +390,6 @@ fn every_other_writer_onto_a_marked_target_is_signing_required() {
                 "main",
             ],
         ),
-        ("revert", vec!["revert", &base, "--reason", "back"]),
-        ("land_group", vec!["land-group", &head]),
         (
             "ref_move",
             vec!["ref", "set", "main", &head, "--expect", &base],

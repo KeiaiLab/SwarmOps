@@ -3,7 +3,9 @@
 //!
 //! ```text
 //!   land, queue publish ──────────── seal_fn ──► the land's seal: signed by the lander
-//!   revert, land group, relocation ─ closed / relocate ──► signing_required onto a marked ref
+//!   revert, land group ───────────── seal_fn ──► signed as a land is, by who asked
+//!   a sync's relocation ──────────── relocate ──► the head it lands onto admitted, each
+//!                                                changeset it makes signed by who syncs
 //!   commit --advance, git import ─── closed ──► signing_required onto a marked ref, for good
 //!   ref set, ref txn, a sync's move  admit ──► passes with no rule or intake = false
 //! ```
@@ -20,12 +22,12 @@ use swarmops_api::{ErrorCode, Identity, OpError};
 use swarmops_core::{ChangesetId, Signature};
 use swarmops_git::GitOid;
 use swarmops_git::sign::Sealer;
-use swarmops_git::sync::{self as engine, Relocated, SyncError};
-use swarmops_repo::RepoError;
+use swarmops_git::sync::{Relocated, SyncError};
 use swarmops_repo::land::{SealFn, SealRefused};
 use swarmops_store::{ExternalEntry, SYSTEM_GIT};
 
 use super::file::{Format, LandBy, Signing, Target};
+use super::rewrite;
 use super::seal;
 use super::verify;
 use crate::LocalOps;
@@ -158,19 +160,35 @@ impl<'a> Gate<'a> {
         Ok(Some(rule))
     }
 
-    /// A sync's relocation of `to_land` onto `onto`, `main`'s new base, landed by `lander`. A
-    /// relocation onto a marked `main` is `signing_required` in this build (its signing is
-    /// another unit's): the refusal is the repository's error that holds it, which the sync's
-    /// errors give back as it is.
+    /// A sync's relocation of `to_land` onto `onto`, `main`'s new base, landed by `lander`: onto
+    /// a marked `main`, `onto` admitted and each changeset it makes signed by the gate's
+    /// identity ([`rewrite::relocate`]). A refusal is the repository's error that holds it,
+    /// which the sync's errors give back as it is.
     pub(crate) fn relocate(
         &self,
         to_land: &[ChangesetId],
         onto: ChangesetId,
         lander: &Signature,
     ) -> Result<Relocated, SyncError> {
-        let refused = |e: OpError| SyncError::Repo(RepoError::SealRefused(SealRefused::new(e)));
-        self.closed(MAIN, "sync_relocate").map_err(refused)?;
-        engine::relocate(&self.ops.repo, to_land, onto, lander)
+        rewrite::relocate(self, to_land, onto, lander)
+    }
+
+    /// Where in `unpublished` (oldest first) the first changeset stands that the gate did not
+    /// seal and whose signature is not `good` ([`rewrite::first_not_good`]): what a git sync onto
+    /// a marked `main` makes again, with every one above it, signed.
+    pub(crate) fn first_not_good(
+        &self,
+        unpublished: &[ChangesetId],
+    ) -> Result<Option<usize>, OpError> {
+        rewrite::first_not_good(self, unpublished)
+    }
+
+    /// [`Gate::landed`] of each of `ids`, the changesets a writer published, in the order given:
+    /// those the gate did not seal are passed over. A writer whose attempts may seal more than
+    /// once (a group land, a sync's relocation) names what it published, so that no entry is
+    /// recorded for a changeset an earlier attempt sealed and did not publish.
+    pub(crate) fn landed_all(&self, ids: &[ChangesetId]) -> Vec<String> {
+        ids.iter().flat_map(|&id| self.landed(id)).collect()
     }
 
     /// Whether a move of the ref `name` from `old` to `new` that is no land may be made: it
@@ -196,7 +214,9 @@ impl<'a> Gate<'a> {
     }
 
     /// [`Gate::landed`] of every changeset the gate sealed, in the order it sealed them: what
-    /// follows the exact publish of a sealed chain.
+    /// follows the exact publish of a sealed chain, by a gate that sealed that one chain once
+    /// (the queue's publish). A writer that may seal again names what it published
+    /// ([`Gate::landed_all`]).
     pub(crate) fn landed_every(&self) -> Vec<String> {
         let ids: Vec<ChangesetId> = self.sealed.borrow().iter().map(|(id, _)| *id).collect();
         ids.into_iter().flat_map(|id| self.landed(id)).collect()
@@ -236,9 +256,6 @@ impl<'a> Gate<'a> {
         warnings
     }
 }
-
-/// The name of the ref a sync moves.
-const MAIN: &str = "main";
 
 /// `E_POLICY_DENIED` `signing_required`: `op`, a writer this build does not sign or judge, onto
 /// the ref `name`, which the signing file marks.

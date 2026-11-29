@@ -2084,6 +2084,48 @@ fn a_land_killed_while_its_tool_runs_lands_once() {
     store.assert_clean("after the land again");
 }
 
+/// A group land killed while its tool signs a link (M42-4) has landed none of its changes:
+/// `main` is where it was and the store verifies clean; the same group run again lands all of
+/// them once, each link signed.
+#[test]
+fn a_group_land_killed_while_its_tool_runs_lands_all_or_none() {
+    let (store, signer) = signed_store("lander");
+    let t0 = store.commit(&agent(0), "base.txt", "the base\n", None);
+    store
+        .run_as(&agent(0), &["ref", "set", MAIN, &t0, "--create"], &[])
+        .ok();
+    let one = store.commit(&agent(0), "one.txt", "one\n", Some(&t0));
+    let two = store.commit(&agent(0), "two.txt", "two\n", Some(&t0));
+    mark_signed(&store, "lander", &agent(1));
+
+    // 1. The group, killed once its tool has recorded its first run.
+    signer.hold();
+    let group = store.args(&agent(1), &["land-group", &one, &two]);
+    let (tool, key) = (signer.path(), signer.key("lander"));
+    let env = [
+        ("SWARMOPS_SSH_KEYGEN", tool.to_str().unwrap()),
+        ("SWARMOPS_SIGNING_KEY", key.to_str().unwrap()),
+    ];
+    let mut child = Child::spawn(&mut swarmops(&group, &env));
+    tool_started(&signer);
+    let (output, killed) = child.finish(Instant::now());
+    assert!(killed, "the group ended before its kill: {output:?}");
+    assert_eq!(output.status.signal(), Some(SIGKILL), "{output:?}");
+    signer.release();
+    assert_eq!(main_head(&store), t0, "nothing moved");
+    store.assert_clean("after the kill");
+
+    // 2. Again: both landed once, on t0, each link signed.
+    let again = store.run_as(&agent(1), &["land-group", &one, &two], &[]);
+    let again = again.ok();
+    assert_eq!(again["rebased_onto"], t0.as_str(), "{again}");
+    let log = store.read(&["log"]).ok();
+    let entries = log["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 3, "{log}");
+    assert_eq!(signer.calls().len(), 3, "the killed run, and one per link");
+    store.assert_clean("after the group again");
+}
+
 /// A queue runner killed while its tool signs the publish (M42-3) has landed nothing; the next
 /// run lands each entry once, signed.
 #[test]

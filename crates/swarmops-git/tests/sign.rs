@@ -686,7 +686,8 @@ fn two_changesets_of_one_signed_commit_do_not_diverge() {
         let recognised = sync::recognise(&second, &plan, child).unwrap();
         assert_eq!(recognised.dropped, [(land, reason)], "{key:?}");
         assert!(recognised.to_land.is_empty(), "{key:?}");
-        let relocated = sync::relocate(&second, &recognised.to_land, child, &lander()).unwrap();
+        let relocated =
+            sync::relocate(&second, &recognised.to_land, child, &lander(), None).unwrap();
         assert_eq!(
             (relocated.head, relocated.landed.len()),
             (child, 0),
