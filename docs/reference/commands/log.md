@@ -61,7 +61,7 @@ Only the changesets that change PATH, or anything below it; give it again for mo
 
 Syntax: `--signed`.
 
-Also check each changeset's signature against signing.toml, with the user's ssh-keygen, and give the result as signed.
+Also check each changeset's signature against signing.toml, with the user's ssh-keygen or gpg, and give the result as signed.
 
 ## Examples
 

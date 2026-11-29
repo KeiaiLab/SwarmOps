@@ -25,7 +25,7 @@ max_result_chars: null
 | --- | --- | --- | --- | --- |
 | `max_changes` | integer | no | `400` | The most entries of `changes` to return: at least 1 (0 is `E_INVALID_ARG`). |
 | `rev` | string | yes |  | The changeset to show. A revision as the caller wrote it, for the store to resolve: a ref name (`main`, `release/1.2`), a full 64-hex changeset id or a unique prefix of at least 12 hex digits, or a ref's earlier value: `<ref>@{N}` the value it held N moves before its current one (`@{0}` is the current value), `<ref>@{at=<unix seconds>}` the value set by its newest move recorded at or before that instant (the writer's clock, moves read in journal order); optionally followed by `~N` for the N-th first-parent ancestor. |
-| `signed` | boolean | no |  | Also check the changeset's signature against the signing file, with the user's `ssh-keygen`, and give the result as `signed`. Without it the answer has no `signed` and no program runs. |
+| `signed` | boolean | no |  | Also check the changeset's signature against the signing file, with the user's `ssh-keygen` or `gpg`, and give the result as `signed`. Without it the answer has no `signed` and no program runs. |
 
 ### JSON Schema
 
@@ -48,7 +48,7 @@ As `tools/list` gives it: each `$ref` replaced by its definition, so that it sta
       "type": "string"
     },
     "signed": {
-      "description": "Also check the changeset's signature against the signing file, with the user's\n`ssh-keygen`, and give the result as `signed`. Without it the answer has no `signed` and\nno program runs.",
+      "description": "Also check the changeset's signature against the signing file, with the user's\n`ssh-keygen` or `gpg`, and give the result as `signed`. Without it the answer has no `signed` and\nno program runs.",
       "type": "boolean"
     }
   },

@@ -1826,7 +1826,7 @@ Kind: object. `swarmops schema LogReq` prints its JSON Schema.
 | `limit` | `integer` (uint) | no | The most entries to return: at least 1 (0 is `E_INVALID_ARG`). Default: `50`. At least 1. |
 | `paths` | array of `string` | no | Only the changesets that change one of these paths: a file (its content or kind, or whether it is there), or a directory and anything below it; one trailing `/` is taken. Omitted or empty for every changeset. |
 | `rev` | [`Rev`](#rev) or `null` | no | Where to start; `main` when omitted. |
-| `signed` | `boolean` | no | Also check each entry's signature against the signing file, with the user's `ssh-keygen`, and give the result as the entry's `signed`. Without it the entries have no `signed` and no program runs. |
+| `signed` | `boolean` | no | Also check each entry's signature against the signing file, with the user's `ssh-keygen` or `gpg`, and give the result as the entry's `signed`. Without it the entries have no `signed` and no program runs. |
 
 ## LossyClass
 
@@ -2861,7 +2861,7 @@ Kind: object. `swarmops schema ShowReq` prints its JSON Schema.
 | --- | --- | --- | --- |
 | `max_changes` | `integer` (uint) | no | The most entries of `changes` to return: at least 1 (0 is `E_INVALID_ARG`). Default: `400`. At least 1. |
 | `rev` | [`Rev`](#rev) | yes | The changeset to show. |
-| `signed` | `boolean` | no | Also check the changeset's signature against the signing file, with the user's `ssh-keygen`, and give the result as `signed`. Without it the answer has no `signed` and no program runs. |
+| `signed` | `boolean` | no | Also check the changeset's signature against the signing file, with the user's `ssh-keygen` or `gpg`, and give the result as `signed`. Without it the answer has no `signed` and no program runs. |
 
 ## Side
 
@@ -2883,7 +2883,7 @@ Kind: enumeration. `swarmops schema SignatureFormat` prints its JSON Schema.
 | Value | Description |
 | --- | --- |
 | `"ssh"` | OpenSSH, checked with `ssh-keygen`. |
-| `"openpgp"` | OpenPGP: this build runs no `gpg`, so it does not check one. |
+| `"openpgp"` | OpenPGP, checked with `gpg`. |
 | `"x509"` | X.509 (S/MIME): not checked. |
 
 ## SignatureOut
@@ -2908,7 +2908,7 @@ Kind: object. `swarmops schema SignatureReport` prints its JSON Schema.
 | Property | Type | Required | Description |
 | --- | --- | --- | --- |
 | `format` | [`SignatureFormat`](#signatureformat) or `null` | no | The signature's format. Omitted for `none`, and for a header whose value is no signature. |
-| `key` | `string` or `null` | no | The key the signature names, `<type> <base64>`, when the signature names one this build reads: an ssh key. Omitted otherwise. |
+| `key` | `string` or `null` | no | The key the signature names, when the check finds one: an ssh key as `<type> <base64>`, or an OpenPGP key by its primary key's fingerprint. Omitted otherwise. |
 | `signer` | `string` or `null` | no | The `who` of the signing file's table that holds the key, as written (`claude/*`), or `store` for the store's own key. Omitted when the key is in no table, and for `none`. |
 | `status` | [`SignatureStatus`](#signaturestatus) | yes | What checking it found. |
 

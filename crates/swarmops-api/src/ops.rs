@@ -836,7 +836,7 @@ pub struct ShowReq {
     #[schemars(range(min = 1))]
     pub max_changes: usize,
     /// Also check the changeset's signature against the signing file, with the user's
-    /// `ssh-keygen`, and give the result as `signed`. Without it the answer has no `signed` and
+    /// `ssh-keygen` or `gpg`, and give the result as `signed`. Without it the answer has no `signed` and
     /// no program runs.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub signed: bool,
@@ -958,7 +958,7 @@ impl ChangesetDetail {
 pub enum SignatureFormat {
     /// OpenSSH, checked with `ssh-keygen`.
     Ssh,
-    /// OpenPGP: this build runs no `gpg`, so it does not check one.
+    /// OpenPGP, checked with `gpg`.
     Openpgp,
     /// X.509 (S/MIME): not checked.
     X509,
@@ -1017,8 +1017,8 @@ pub struct SignatureReport {
     /// `store` for the store's own key. Omitted when the key is in no table, and for `none`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub signer: Option<String>,
-    /// The key the signature names, `<type> <base64>`, when the signature names one this build
-    /// reads: an ssh key. Omitted otherwise.
+    /// The key the signature names, when the check finds one: an ssh key as `<type> <base64>`, or
+    /// an OpenPGP key by its primary key's fingerprint. Omitted otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
 }
@@ -1159,7 +1159,7 @@ pub struct LogReq {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub paths: Vec<String>,
     /// Also check each entry's signature against the signing file, with the user's
-    /// `ssh-keygen`, and give the result as the entry's `signed`. Without it the entries have no
+    /// `ssh-keygen` or `gpg`, and give the result as the entry's `signed`. Without it the entries have no
     /// `signed` and no program runs.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub signed: bool,

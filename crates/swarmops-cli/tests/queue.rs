@@ -296,6 +296,44 @@ mod signed {
         store.assert_clean("after the signed publish");
     }
 
+    /// A runner whose key the file lists as OpenPGP is signed for by `gpg`: each link is signed
+    /// and checked once, and the rounds and the enqueue run no tool.
+    #[test]
+    fn a_queue_publish_signs_with_gpg() {
+        let gpg = swarmops_testkit::gpg::FakeGpg::new();
+        let fingerprint = gpg.key("runner");
+        let tool = gpg.path();
+        let env = [("SWARMOPS_GPG", tool.to_str().unwrap())];
+        let store = Store::init().with_env(&env);
+        let log = store.tmp().join("checks.log");
+        let check = format!("echo checked >> '{}'", log.display());
+        let base = checked(&store, &check);
+        file(
+            &store,
+            &format!(
+                "[[signer]]\nwho = \"{RUNNER}\"\nformat = \"openpgp\"\nkey = \"{fingerprint}\"\n\n\
+                 [[target]]\nref = [\"main\"]\nland = \"lander\"\n"
+            ),
+        );
+        let entries = enqueued(&store, &base, 2);
+        assert!(gpg.calls().is_empty(), "an enqueue runs no tool");
+
+        store.run_as(&agent(2), &["queue", "run", TARGET], &[]).ok();
+        landed_once(&store, &base, &entries, "a publish signed with gpg");
+        assert_eq!(
+            gpg.calls().len(),
+            2 * entries.len(),
+            "a sign and a check for each link"
+        );
+        for entry in listed(&store) {
+            let cs = changeset(&store, entry["landed"].as_str().unwrap());
+            let header = cs.extra_headers.iter().find(|(key, _)| key == b"gpgsig");
+            let (_, armor) = header.expect("a gpgsig header");
+            assert!(armor.starts_with(b"-----BEGIN PGP SIGNATURE-----"));
+        }
+        store.assert_clean("after the publish signed with gpg");
+    }
+
     /// A tool that fails at the publish ends `queue run` with `signing_failed`: the entries stay
     /// open with their verdicts and `main` where it was; a second run with a working tool lands
     /// them and runs no check again.

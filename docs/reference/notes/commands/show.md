@@ -40,18 +40,20 @@ under its key with `:b64` appended.
 
 With `--signed`, `show` also checks the changeset's `gpgsig` signature and gives the result as
 `signed`: a `status` of `good`, `bad`, `unknown_key` or `none`. The check reads `signing.toml` and
-runs the user's `ssh-keygen` over the commit the changeset exports to, so a changeset imported
-from git reads as a land's does. Without the flag `signed` is left out and no program runs.
+runs the user's `ssh-keygen` (for an ssh signature) or `gpg` (for an OpenPGP one) over the commit
+the changeset exports to, so a changeset imported from git reads as a land's does. Without the
+flag `signed` is left out and no program runs.
 
 | `status` | Holds |
 | --- | --- |
 | `none` | The changeset has no `gpgsig` header. `format`, `signer` and `key` are left out. |
-| `unknown_key` | The signature's key is in no table of the file (or there is no file), or the signature is OpenPGP or X.509, which this build does not check. The key is named when it is an ssh key; `signer` is left out. No program runs. |
-| `bad` | The key is listed and the signature does not cover the commit the changeset exports to, or the header is no signature. An import that exports to a new commit (one made with `--lossy`, or above one) is `bad`. |
-| `good` | `ssh-keygen` accepts the signature for a listed key. `signer` is the `who` of the key's table as written, or `store`. |
+| `unknown_key` | The signature's key is in no table of the file (or there is no file), or the signature is X.509, which this build does not check. The key is named when it is known: an ssh key, or an OpenPGP key by its fingerprint; `signer` is left out. No program runs for an ssh key the file does not list, or for X.509; `gpg` runs for every OpenPGP signature, since its armor names no key, and an OpenPGP key that is not in the host's keyring is `unknown_key` too. |
+| `bad` | The key is listed and the signature does not cover the commit the changeset exports to, or the header is no signature. An import that exports to a new commit (one made with `--lossy`, or above one) is `bad`. An OpenPGP signature by a listed key that has expired or been revoked is `bad`. |
+| `good` | The tool accepts the signature for a listed key. `signer` is the `who` of the key's table as written, or `store`. An OpenPGP signature is `good` when `gpg` says it is one good signature, by the primary key the file lists or a subkey of it. |
 
-`ssh-keygen` is `SWARMOPS_SSH_KEYGEN` or the first on `PATH`. One that is not there is
-`E_INVALID_ARG` (`signer_tool_missing`), asked for only when a listed key needs it; a
+`ssh-keygen` is `SWARMOPS_SSH_KEYGEN` or the first on `PATH`, and `gpg` is `SWARMOPS_GPG` or the
+first on `PATH`; `gpg` checks against the host's keyring (`HOME` and `GNUPGHOME`). One that is not
+there is `E_INVALID_ARG` (`signer_tool_missing`), asked for only when a signature needs it; a
 `signing.toml` this build does not read is `E_POLICY_DENIED` (`signing_file_invalid`), and a check
 that does not end within 10 seconds `E_POLICY_DENIED` (`signing_failed`).
 

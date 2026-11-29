@@ -27,7 +27,6 @@ use swarmops_store::{ExternalEntry, SYSTEM_GIT};
 
 use super::file::{Format, LandBy, Signing, Target};
 use super::seal;
-use super::tool::Tool;
 use super::verify;
 use crate::LocalOps;
 use crate::serve::refused;
@@ -80,11 +79,26 @@ impl<'a> Gate<'a> {
     /// The file is read the first time a request asks and kept for the request, so that a page of
     /// entries reads it once. An invalid file is `signing_file_invalid`.
     pub(crate) fn owner(&self, format: Format, key: &str) -> Result<Option<String>, OpError> {
+        let file = self.reading()?;
+        Ok(file.and_then(|file| verify::signer_of(file, format, key)))
+    }
+
+    /// Who the file says holds the OpenPGP key whose fingerprint ends in `keyid` (16 lowercase
+    /// hex digits, the id a tool's status lines give when they give no fingerprint): the `who`
+    /// as written or `store`, and the fingerprint the file lists. `None` when no table holds
+    /// such a key, or with no file.
+    pub(crate) fn owner_of_keyid(&self, keyid: &str) -> Result<Option<(String, String)>, OpError> {
+        let file = self.reading()?;
+        Ok(file.and_then(|file| verify::signer_of_keyid(file, keyid)))
+    }
+
+    /// The file as a reading request finds it: read the first time and kept for the request;
+    /// `None` for no file.
+    fn reading(&self) -> Result<Option<&Signing>, OpError> {
         if self.read.get().is_none() {
             let _ = self.read.set(Signing::load(self.ops)?);
         }
-        let file = self.read.get().and_then(Option::as_ref);
-        Ok(file.and_then(|file| verify::signer_of(file, format, key)))
+        Ok(self.read.get().and_then(Option::as_ref))
     }
 
     /// The rule for the ref `name`, the file read now: `None` with no file, or with no
@@ -122,8 +136,9 @@ impl<'a> Gate<'a> {
     /// Whether the gate's identity can sign a land onto the ref `name`, asked before work that
     /// would end in one (a queue's enqueue and each of its rounds): the rule, `None` with none;
     /// `store_signer_not_built` where the store signs; `signer_not_listed` when the file lists
-    /// no key of the identity's. With `deep`, also the configured key, which must be one of
-    /// those ([`seal::configured_key`]), and the tool, which must be there. No tool runs.
+    /// no key of the identity's. With `deep`, also the key it signs with ([`seal::plan`]: the
+    /// configured ssh key, which must be one of those listed), and the tool, which must be
+    /// there. No tool runs.
     pub(crate) fn ready(&self, name: &str, deep: bool) -> Result<Option<Rule>, OpError> {
         let Some(signing) = Signing::load(self.ops)? else {
             return Ok(None);
@@ -138,8 +153,7 @@ impl<'a> Gate<'a> {
             return Err(seal::not_listed(self.who.agent(), "lists no key of"));
         }
         if deep {
-            seal::configured_key(self, &signing)?;
-            Tool::find(self.ops.signer_env())?;
+            seal::find_tool(self, &signing)?;
         }
         Ok(Some(rule))
     }

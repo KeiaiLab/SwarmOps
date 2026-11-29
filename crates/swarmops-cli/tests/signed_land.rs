@@ -493,3 +493,338 @@ fn the_entry_lost_after_the_frame_is_recorded_by_the_export() {
     let entry = repo.external_id("git", &key.0).unwrap().expect("the entry");
     assert_eq!(entry.changeset, changeset_id(id));
 }
+
+/// A land signed with OpenPGP: the same land as above, with a stand-in for `gpg` (testkit's
+/// `FakeGpg`) in place of the one for `ssh-keygen`.
+mod openpgp {
+    use std::path::Path;
+    use std::process::Command;
+    use std::thread;
+
+    use camino::Utf8Path;
+    use swarmops_core::Changeset;
+    use swarmops_repo::LocalRepo;
+    use swarmops_testkit::gpg::{BEGIN, FakeGpg, fingerprint};
+    use swarmops_testkit::signer::public_key;
+
+    use super::{Answer, changeset_id, changeset_objects, meta, reason, runs_reach, signature};
+    use crate::support::{Store, agent};
+
+    /// The variable that names the `gpg` the binary runs.
+    const GPG_ENV: &str = "SWARMOPS_GPG";
+
+    /// The variables the binary's `gpg` keeps, which the tests set so that they can be seen.
+    const KEPT: [(&str, &str); 2] = [
+        ("GNUPGHOME", "/nonexistent/gnupg"),
+        ("HOME", "/nonexistent"),
+    ];
+
+    /// A store, a stand-in for `gpg` and the lander's key, every command run with the stand-in.
+    struct Pgp {
+        /// The store.
+        store: Store,
+        /// The stand-in.
+        gpg: FakeGpg,
+        /// Who lands.
+        lander: String,
+        /// The lander's key: its fingerprint.
+        fpr: String,
+    }
+
+    impl Pgp {
+        /// A fresh store whose commands run with the stand-in, `main` at one changeset; no
+        /// signing file yet.
+        fn new() -> Pgp {
+            Pgp::with_tool(None)
+        }
+
+        /// The same, with `tool` as the program the binary is told to run, if given.
+        fn with_tool(tool: Option<&str>) -> Pgp {
+            let gpg = FakeGpg::new();
+            let fpr = gpg.key("lander");
+            let path = gpg.path();
+            let tool = tool.unwrap_or_else(|| path.to_str().expect("a UTF-8 path"));
+            let env = [(GPG_ENV, tool), KEPT[0], KEPT[1]];
+            let store = Store::init().with_env(&env);
+            let lander = agent(1);
+            let base = store.commit(&lander, "a.txt", "a\n", None);
+            store
+                .run_as(&lander, &["ref", "set", "main", &base, "--create"], &[])
+                .ok();
+            Pgp {
+                store,
+                gpg,
+                lander,
+                fpr,
+            }
+        }
+
+        /// Writes `signing.toml`: the lander's OpenPGP key `fpr`, and a target table for `main`.
+        fn mark(&self, fpr: &str) {
+            self.write_file(&self.signers(&[("openpgp", fpr)]));
+        }
+
+        /// A signing file whose `[[signer]]` tables are the lander's `keys` (format, key), in
+        /// order, and whose target is `main`.
+        fn signers(&self, keys: &[(&str, &str)]) -> String {
+            let who = &self.lander;
+            let tables: String = (keys.iter())
+                .map(|(format, key)| {
+                    format!(
+                        "[[signer]]\nwho = \"{who}\"\nformat = \"{format}\"\nkey = \"{key}\"\n\n"
+                    )
+                })
+                .collect::<Vec<String>>()
+                .concat();
+            format!("version = 1\n\n{tables}[[target]]\nref = [\"main\"]\nland = \"lander\"\n")
+        }
+
+        /// Writes `text` as `signing.toml`.
+        fn write_file(&self, text: &str) {
+            std::fs::write(Path::new(self.store.path()).join("signing.toml"), text)
+                .expect("write signing.toml");
+        }
+
+        /// What `main` names.
+        fn main(&self) -> String {
+            let shown = self.store.show("main");
+            shown["id"].as_str().expect("main's id").to_owned()
+        }
+
+        /// A change on `main` that puts `path`, not landed: its head.
+        fn change(&self, path: &str) -> String {
+            let main = self.main();
+            self.store.commit(&self.lander, path, "x\n", Some(&main))
+        }
+
+        /// Runs `args` as the lander.
+        fn run(&self, args: &[&str]) -> crate::support::Run {
+            self.store.run_as(&self.lander, args, &[])
+        }
+
+        /// The stored changeset `id`.
+        fn changeset(&self, id: &str) -> Changeset {
+            let repo = LocalRepo::open(Utf8Path::new(self.store.path())).expect("open the store");
+            let stored = repo.changeset(changeset_id(id)).unwrap();
+            stored.expect("the changeset").changeset
+        }
+    }
+
+    /// A land onto a marked target with an OpenPGP lander runs `gpg` twice: it signs, and then
+    /// checks what it gave, over the same bytes. The changeset carries the armor, the commit it
+    /// exports to is the payload with the header, and `gpg` ran with the kept variables only.
+    #[test]
+    fn a_land_signed_with_gpg_is_checked_after_signing() {
+        let p = Pgp::new();
+        p.mark(&p.fpr);
+        let head = p.change("b.txt");
+
+        // 1. The land, signed and checked.
+        let landed = p.run(&["land", &head]).ok();
+        let id = landed["landed"].as_str().expect("the landed changeset");
+        assert_eq!(p.main(), id);
+        let calls = p.gpg.calls();
+        assert_eq!(calls.len(), 2, "a sign, and a check of what it gave");
+        let sign = ["--batch", "--no-tty", "-bsau", p.fpr.as_str()];
+        assert_eq!(calls[0].args, sign);
+        let check = [
+            "--batch",
+            "--no-tty",
+            "--no-auto-key-locate",
+            "--no-auto-key-retrieve",
+            "--status-fd=1",
+            "--verify",
+        ];
+        assert_eq!(calls[1].args[..6], check);
+        assert_eq!(calls[1].args[7], "-");
+        assert_eq!(calls[1].stdin, calls[0].stdin, "the bytes that were signed");
+        for call in &calls {
+            let mut names = call.env.clone();
+            names.retain(|name| !["PWD", "SHLVL", "_", "OLDPWD"].contains(&name.as_str()));
+            names.sort();
+            assert_eq!(names, ["GNUPGHOME", "HOME"], "only the kept variables");
+        }
+
+        // 2. The changeset carries the armor the tool printed for those bytes.
+        let cs = p.changeset(id);
+        let armor = signature(&cs);
+        assert!(armor.starts_with(BEGIN.as_bytes()), "{armor:?}");
+        assert_eq!(armor, p.gpg.sign(&p.fpr, &calls[0].stdin));
+        assert_eq!(meta(&cs, "lander").as_deref(), Some(p.lander.as_str()));
+        let oid = meta(&cs, "git.oid").expect("git.oid");
+
+        // 3. Exported, the commit is the payload with the header after the committer.
+        let git = swarmops_testkit::git::empty_repository();
+        let repo = git.dir.to_str().expect("a UTF-8 path");
+        p.store.read(&["git", "export", repo]).ok();
+        let shown = Command::new("git")
+            .args(["-C", repo, "cat-file", "commit", &oid])
+            .output()
+            .expect("run git");
+        assert!(shown.status.success(), "{shown:?}");
+        let payload = String::from_utf8(calls[0].stdin.clone()).expect("a UTF-8 payload");
+        let (head_lines, message) = payload.split_once("\n\n").expect("a commit's headers");
+        let header: String = String::from_utf8(armor)
+            .expect("a UTF-8 armor")
+            .trim_end_matches('\n')
+            .lines()
+            .enumerate()
+            .map(|(n, line)| match n {
+                0 => format!("gpgsig {line}\n"),
+                _ => format!(" {line}\n"),
+            })
+            .collect();
+        let expected = format!("{head_lines}\n{header}\n{message}");
+        assert_eq!(String::from_utf8(shown.stdout).unwrap(), expected);
+    }
+
+    /// A signature by a subkey of the listed primary key is the lander's: the check names the
+    /// primary key last in its `VALIDSIG`.
+    #[test]
+    fn a_subkey_s_signature_is_the_listed_primary_key_s() {
+        let p = Pgp::new();
+        let primary = p.gpg.subkey("with-subkey");
+        p.mark(&primary);
+        let head = p.change("b.txt");
+        let landed = p.run(&["land", &head]).ok();
+        assert_eq!(p.main(), landed["landed"].as_str().unwrap());
+        assert_eq!(p.gpg.calls()[0].args[3], primary);
+    }
+
+    /// A `gpg` that fails, prints no signature, prints one of another key or over other bytes, or
+    /// whose check does not give `good` for the listed key (an expired key, a revoked one, one
+    /// out of the keyring), moves nothing: `signing_failed`, the journal as it was, `main` where
+    /// it was.
+    #[test]
+    fn a_gpg_that_fails_moves_nothing() {
+        let p = Pgp::new();
+        p.mark(&p.fpr);
+        let head = p.change("b.txt");
+        let main = p.main();
+        let other = p.gpg.sign(&p.gpg.key("other"), b"payload");
+        let wrong_bytes = p.gpg.sign(&p.fpr, b"not the payload");
+        let nothing = b"-----BEGIN PGP SIGNATURE-----\n\nAAAA\n-----END PGP SIGNATURE-----\n";
+        let answers: [Answer<'_>; 6] = [
+            ("exit 1", &|f| {
+                f.fail(1);
+            }),
+            ("no output", &|f| {
+                f.print(b"");
+            }),
+            ("no armor", &|f| {
+                f.print(b"not a signature\n");
+            }),
+            ("another key", &|f| {
+                f.print(&other);
+            }),
+            ("other bytes", &|f| {
+                f.print(&wrong_bytes);
+            }),
+            ("an armor that holds none", &|f| {
+                f.print(nothing);
+            }),
+        ];
+        for (what, queue) in answers {
+            queue(&p.gpg);
+            let journal = p.store.journal_len();
+            let changesets = changeset_objects(p.store.path());
+            let refused = p.run(&["land", &head]);
+            let envelope = refused.err("E_POLICY_DENIED");
+            assert_eq!(reason(&envelope), "signing_failed", "{what}: {refused}");
+            assert_eq!(envelope["details"]["tool"], "gpg", "{what}");
+            assert_eq!(
+                changeset_objects(p.store.path()),
+                changesets,
+                "{what}: no L object"
+            );
+            assert_eq!(p.store.journal_len(), journal, "{what}: no frame");
+            assert_eq!(p.main(), main, "{what}");
+        }
+
+        // The key in other states: the check does not say `good`.
+        p.gpg.expire(&p.fpr);
+        let expired = p.run(&["land", &head]);
+        assert_eq!(reason(&expired.err("E_POLICY_DENIED")), "signing_failed");
+        p.gpg.revoke(&p.fpr);
+        let revoked = p.run(&["land", &head]);
+        assert_eq!(reason(&revoked.err("E_POLICY_DENIED")), "signing_failed");
+        p.gpg.forget(&p.fpr);
+        let forgotten = p.run(&["land", &head]);
+        assert_eq!(reason(&forgotten.err("E_POLICY_DENIED")), "signing_failed");
+        assert_eq!(p.main(), main);
+        p.store.assert_clean("after the refused lands");
+    }
+
+    /// A `gpg` that is not there is `signer_tool_missing`, naming it, before anything is written.
+    #[test]
+    fn a_missing_gpg_is_signer_tool_missing() {
+        let p = Pgp::with_tool(Some("/nonexistent/bin/gpg"));
+        p.mark(&p.fpr);
+        let head = p.change("b.txt");
+        let journal = p.store.journal_len();
+        let refused = p.run(&["land", &head]);
+        let envelope = refused.err("E_INVALID_ARG");
+        assert_eq!(reason(&envelope), "signer_tool_missing", "{refused}");
+        assert_eq!(envelope["details"]["tool"], "gpg");
+        assert_eq!(p.store.journal_len(), journal);
+    }
+
+    /// The tool is the one of the lander's first listed key, in file order: an OpenPGP key first
+    /// runs `gpg`; an ssh key first runs the ssh path, which here has no key configured, so no
+    /// `gpg` runs.
+    #[test]
+    fn the_first_listed_key_chooses_the_tool() {
+        let p = Pgp::new();
+        let ssh = public_key("lander");
+
+        // 1. OpenPGP first.
+        p.write_file(&p.signers(&[("openpgp", p.fpr.as_str()), ("ssh", ssh.as_str())]));
+        let head = p.change("b.txt");
+        p.run(&["land", &head]).ok();
+        assert_eq!(p.gpg.calls().len(), 2);
+
+        // 2. ssh first: no key file is configured for it, and no `gpg` runs.
+        p.write_file(&p.signers(&[("ssh", ssh.as_str()), ("openpgp", p.fpr.as_str())]));
+        let next = p.change("c.txt");
+        let refused = p.run(&["land", &next]);
+        let envelope = refused.err("E_POLICY_DENIED");
+        assert_eq!(reason(&envelope), "signing_key_unset", "{refused}");
+        assert_eq!(p.gpg.calls().len(), 2, "no further run of gpg");
+    }
+
+    /// `gpg` is told the fingerprint the file lists, and no other: a keyring that holds more keys
+    /// does not choose the signer.
+    #[test]
+    fn a_listed_key_is_the_one_gpg_is_told() {
+        let p = Pgp::new();
+        let listed = fingerprint("listed");
+        p.gpg.key("listed");
+        p.mark(&listed);
+        let head = p.change("b.txt");
+        p.run(&["land", &head]).ok();
+        assert_eq!(p.gpg.calls()[0].args[3], listed);
+        assert_ne!(listed, p.fpr);
+    }
+
+    /// The tool runs outside the writer lock: while a land's `gpg` is held, another process
+    /// commits and moves a ref, and the land then lands on what it merged.
+    #[test]
+    fn the_gpg_runs_outside_the_writer_lock() {
+        let p = Pgp::new();
+        p.mark(&p.fpr);
+        let head = p.change("b.txt");
+        p.gpg.hold();
+        let landed = thread::scope(|scope| {
+            let land = scope.spawn(|| p.run(&["land", &head]));
+            runs_reach(&p.gpg, 1);
+            let other = p.store.commit(&p.lander, "c.txt", "c\n", None);
+            let made = ["ref", "set", "work/x", &other, "--create"];
+            p.run(&made).ok();
+            p.gpg.release();
+            land.join().unwrap()
+        });
+        let landed = landed.ok();
+        assert_eq!(landed["attempts"], 1, "{landed}");
+        assert_eq!(p.main(), landed["landed"].as_str().unwrap());
+    }
+}

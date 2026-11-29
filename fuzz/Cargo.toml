@@ -33,7 +33,8 @@ swarmops-git = { path = "../crates/swarmops-git", version = "0.13.0" }
 # of findings (`check_findings`); the JUnit and SARIF reports a check declares (`check_junit`,
 # `check_sarif`); the run lines' reader, its page and its cursor (`check_runs`); the patterns of
 # a check's inputs and their matcher (`check_inputs`); the signing file's reader and an ssh
-# signature's armor (`signing_file`, `sshsig_armor`).
+# signature's armor (`signing_file`, `sshsig_armor`); the status lines of `gpg --verify`
+# (`gpg_status`).
 swarmops-ops = { path = "../crates/swarmops-ops", version = "0.13.0", features = ["fuzzing"] }
 swarmops-store = { path = "../crates/swarmops-store", version = "0.13.0" }
 # The filesystem doubles only (`NoSyncFs`): without its default features, which hold the CLI
@@ -209,6 +210,14 @@ bench = false
 [[bin]]
 name = "sshsig_armor"
 path = "fuzz_targets/sshsig_armor.rs"
+test = false
+doc = false
+bench = false
+
+# The status lines of `gpg --verify` (M42, OpenPGP): what a tool printed.
+[[bin]]
+name = "gpg_status"
+path = "fuzz_targets/gpg_status.rs"
 test = false
 doc = false
 bench = false

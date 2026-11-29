@@ -702,7 +702,7 @@ pub enum Command {
         #[arg(long, value_name = "N", default_value_t = DEFAULT_MAX_CHANGES)]
         max_changes: usize,
         /// Also check the changeset's signature against signing.toml, with the user's
-        /// ssh-keygen, and give the result as signed.
+        /// ssh-keygen or gpg, and give the result as signed.
         #[arg(long)]
         signed: bool,
     },
@@ -720,7 +720,7 @@ pub enum Command {
         #[arg(long = "path", value_name = "PATH")]
         paths: Vec<String>,
         /// Also check each changeset's signature against signing.toml, with the user's
-        /// ssh-keygen, and give the result as signed.
+        /// ssh-keygen or gpg, and give the result as signed.
         #[arg(long)]
         signed: bool,
     },

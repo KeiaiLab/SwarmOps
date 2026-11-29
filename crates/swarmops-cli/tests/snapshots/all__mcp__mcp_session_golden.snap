@@ -261,7 +261,7 @@ expression: golden.transcript()
                     "type": "string"
                   },
                   "signed": {
-                    "description": "Also check the changeset's signature against the signing file, with the user's\n`ssh-keygen`, and give the result as `signed`. Without it the answer has no `signed` and\nno program runs.",
+                    "description": "Also check the changeset's signature against the signing file, with the user's\n`ssh-keygen` or `gpg`, and give the result as `signed`. Without it the answer has no `signed` and\nno program runs.",
                     "type": "boolean"
                   }
                 },
@@ -320,7 +320,7 @@ expression: golden.transcript()
                     "description": "Where to start; `main` when omitted."
                   },
                   "signed": {
-                    "description": "Also check each entry's signature against the signing file, with the user's\n`ssh-keygen`, and give the result as the entry's `signed`. Without it the entries have no\n`signed` and no program runs.",
+                    "description": "Also check each entry's signature against the signing file, with the user's\n`ssh-keygen` or `gpg`, and give the result as the entry's `signed`. Without it the entries have no\n`signed` and no program runs.",
                     "type": "boolean"
                   }
                 },

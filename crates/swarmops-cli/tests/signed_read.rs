@@ -417,7 +417,7 @@ fn log_signed_runs_the_tool_once_per_known_key_entry() {
 
 /// A signature whose key no table lists runs no tool: the armor names the key. So it answers
 /// `unknown_key` with no tool to run (none named), with no signing file at all, and for an
-/// OpenPGP signature, which this build does not check.
+/// X.509 signature, which this build does not check.
 #[test]
 fn an_unknown_ssh_key_runs_no_tool() {
     // 1. No tool is named, and no file: a signature is unknown, not a refusal.
@@ -452,12 +452,13 @@ fn an_unknown_ssh_key_runs_no_tool() {
     assert_eq!(r.signed("work/y")["status"], "unknown_key");
     assert!(r.verifies().is_empty(), "no tool ran");
 
-    // 3. OpenPGP: not checked here, so unknown, and no tool.
-    let pgp = b"-----BEGIN PGP SIGNATURE-----\n\niQEzBAABCAAdFiEE\n-----END PGP SIGNATURE-----\n";
-    let pgp_commit = source.write(&with_header(&source.unsigned(None, WHEN, "pgp\n"), pgp));
-    r.import(&source, &pgp_commit, "work/pgp");
-    let report = r.signed("work/pgp");
-    let expected = serde_json::json!({"status": "unknown_key", "format": "openpgp"});
+    // 3. X.509: not checked by this build, so unknown, and no tool.
+    let x509 =
+        b"-----BEGIN SIGNED MESSAGE-----\nMIAGCSqGSIb3DQEHAqCAMIA=\n-----END SIGNED MESSAGE-----\n";
+    let x509_commit = source.write(&with_header(&source.unsigned(None, WHEN, "x509\n"), x509));
+    r.import(&source, &x509_commit, "work/x509");
+    let report = r.signed("work/x509");
+    let expected = serde_json::json!({"status": "unknown_key", "format": "x509"});
     assert_eq!(report, expected);
 
     // 4. A header that is no signature, though it starts as one: bad, and no tool.
@@ -532,4 +533,326 @@ fn a_signed_land_s_message_shows_its_trailers() {
     let shown = r.store.show(plain["landed"].as_str().expect("the land"));
     let message = shown["message"].as_str().expect("a message");
     assert!(!message.contains("SwarmOps-"), "{message}");
+}
+
+/// Reading an OpenPGP signature (M42-5, second step): the tool runs for every signature of the
+/// format, since the armor names no key, and its status lines name it; the file's `openpgp`
+/// tables, by the primary key's fingerprint, give the signer. Only a verified signature by a
+/// listed key is `good`.
+mod openpgp {
+    use std::path::Path;
+
+    use serde_json::{Value, json};
+    use swarmops_testkit::git::empty_repository;
+    use swarmops_testkit::gpg::FakeGpg;
+    use swarmops_testkit::signer::SignerCall;
+
+    use super::{Source, WHEN, with_header, without_header};
+    use crate::support::{Store, agent};
+
+    /// The variable that names the `gpg` the binary runs.
+    const GPG_ENV: &str = "SWARMOPS_GPG";
+
+    /// A store, a stand-in for `gpg`, and the key `lander`, every command run with the stand-in.
+    struct Pgp {
+        /// The store.
+        store: Store,
+        /// The stand-in.
+        gpg: FakeGpg,
+        /// Who lands.
+        lander: String,
+        /// The key `lander`'s fingerprint.
+        fpr: String,
+    }
+
+    impl Pgp {
+        /// A fresh store whose commands run with the stand-in, its `main` at one changeset; no
+        /// signing file yet.
+        fn new() -> Pgp {
+            let gpg = FakeGpg::new();
+            let fpr = gpg.key("lander");
+            let tool = gpg.path();
+            let env = [(GPG_ENV, tool.to_str().expect("a UTF-8 path"))];
+            let store = Store::init().with_env(&env);
+            let lander = agent(1);
+            let base = store.commit(&lander, "a.txt", "a\n", None);
+            let made = store.run_as(&lander, &["ref", "set", "main", &base, "--create"], &[]);
+            made.ok();
+            Pgp {
+                store,
+                gpg,
+                lander,
+                fpr,
+            }
+        }
+
+        /// Writes `signing.toml`: a `[[signer]]` of format `openpgp` for each `(who, fingerprint)`,
+        /// and a target table that has `main` landed by the lander.
+        fn list<K: AsRef<str>>(&self, signers: &[(&str, K)]) {
+            let tables: Vec<String> = (signers.iter())
+                .map(|(who, key)| {
+                    let key = key.as_ref();
+                    format!(
+                        "\n[[signer]]\nwho = \"{who}\"\nformat = \"openpgp\"\nkey = \"{key}\"\n"
+                    )
+                })
+                .collect();
+            let tables = tables.concat();
+            let text =
+                format!("version = 1\n{tables}\n[[target]]\nref = [\"main\"]\nland = \"lander\"\n");
+            let path = Path::new(self.store.path()).join("signing.toml");
+            std::fs::write(path, text).expect("write signing.toml");
+        }
+
+        /// `show <rev> --signed`'s `signed` field.
+        fn signed(&self, rev: &str) -> Value {
+            let shown = self.store.read(&["show", rev, "--signed"]).ok();
+            shown["signed"].clone()
+        }
+
+        /// The runs of the tool that checked a signature, in order.
+        fn verifies(&self) -> Vec<SignerCall> {
+            let all = self.gpg.calls();
+            let verify = |call: &SignerCall| call.args.iter().any(|arg| arg == "--verify");
+            all.into_iter().filter(verify).collect()
+        }
+
+        /// Imports `oid` of `source` into the ref `into`.
+        fn import(&self, source: &Source, oid: &str, into: &str) {
+            source.point("refs/heads/imported", oid);
+            let line = [
+                "git",
+                "import",
+                source.dir(),
+                "--ref",
+                "imported",
+                "--into",
+                into,
+            ];
+            self.store.run_as(&self.lander, &line, &[]).ok();
+        }
+    }
+
+    /// `unsigned` signed by the key `fingerprint` of `gpg` and written: the commit's id.
+    fn signed_by(source: &Source, gpg: &FakeGpg, fingerprint: &str, unsigned: &str) -> String {
+        let armor = gpg.sign(fingerprint, unsigned.as_bytes());
+        source.write(&with_header(unsigned, &armor))
+    }
+
+    /// Each status an OpenPGP signature can read: a listed key's good signature (by a subkey as
+    /// well), a key in the keyring that no table lists, a key out of the keyring, a message that
+    /// is not what was signed, and a listed key that is expired or revoked. The tool is run for
+    /// each, over exactly the commit without its header.
+    #[test]
+    fn show_signed_gives_each_status_of_an_openpgp_signature() {
+        let r = Pgp::new();
+        let (sub, old, revoked) = (r.gpg.subkey("sub"), r.gpg.key("old"), r.gpg.key("revoked"));
+        let who = "test-swarm/*";
+        r.list(&[(who, &r.fpr), (who, &sub), (who, &old), (who, &revoked)]);
+        let source = Source::new();
+        let commit = |message: &str, by: &str| {
+            let unsigned = source.unsigned(None, "1700000000 +0000", message);
+            (signed_by(&source, &r.gpg, by, &unsigned), unsigned)
+        };
+
+        // 1. A listed key, good: the signer as written, the key by its fingerprint.
+        let (oid, unsigned) = commit("good\n", &r.fpr);
+        r.import(&source, &oid, "work/good");
+        let expected = json!({"status": "good", "format": "openpgp", "signer": who, "key": r.fpr});
+        assert_eq!(r.signed("work/good"), expected);
+        let checks = r.verifies();
+        assert_eq!(checks.len(), 1);
+        assert_eq!(
+            checks[0].stdin,
+            unsigned.as_bytes(),
+            "the bytes that were signed"
+        );
+        assert_eq!(
+            checks[0].stdin,
+            without_header(&source.cat(&oid)).as_bytes()
+        );
+        assert_eq!(checks[0].args[5], "--verify");
+
+        // 2. A subkey of a listed primary key: good, the primary key named.
+        let (oid, _) = commit("by a subkey\n", &sub);
+        r.import(&source, &oid, "work/sub");
+        let expected = json!({"status": "good", "format": "openpgp", "signer": who, "key": sub});
+        assert_eq!(r.signed("work/sub"), expected);
+
+        // 3. A key in the keyring that no table lists: unknown, its fingerprint named.
+        let stranger = r.gpg.key("stranger");
+        let (oid, _) = commit("stranger\n", &stranger);
+        r.import(&source, &oid, "work/stranger");
+        let expected = json!({"status": "unknown_key", "format": "openpgp", "key": stranger});
+        assert_eq!(r.signed("work/stranger"), expected);
+
+        // 4. A key the keyring does not hold: unknown, and only its id is known.
+        let gone = r.gpg.key("gone");
+        let (oid, _) = commit("gone\n", &gone);
+        r.gpg.forget(&gone);
+        r.import(&source, &oid, "work/gone");
+        let expected = json!({"status": "unknown_key", "format": "openpgp"});
+        assert_eq!(r.signed("work/gone"), expected);
+
+        // 5. A listed key and a message that is not what was signed: bad, with the signer.
+        let unsigned = source.unsigned(None, "1700000000 +0000", "as signed\n");
+        let armor = r.gpg.sign(&r.fpr, unsigned.as_bytes());
+        let altered = unsigned.replace("as signed", "as signeD");
+        let forged = source.write(&with_header(&altered, &armor));
+        r.import(&source, &forged, "work/forged");
+        let expected = json!({"status": "bad", "format": "openpgp", "signer": who, "key": r.fpr});
+        assert_eq!(r.signed("work/forged"), expected);
+
+        // 6. The same by a key no table lists: unknown, not bad.
+        let unsigned = source.unsigned(None, "1700000000 +0000", "stranger's text\n");
+        let armor = r.gpg.sign(&stranger, unsigned.as_bytes());
+        let altered = unsigned.replace("text", "texT");
+        let forged = source.write(&with_header(&altered, &armor));
+        r.import(&source, &forged, "work/stranger-forged");
+        let expected = json!({"status": "unknown_key", "format": "openpgp"});
+        assert_eq!(r.signed("work/stranger-forged"), expected);
+
+        // 7. A listed key that is expired, and one that is revoked, whatever the signature: bad.
+        let (expired, withdrawn) = (commit("expired\n", &old), commit("revoked\n", &revoked));
+        r.gpg.expire(&old);
+        r.gpg.revoke(&revoked);
+        for (name, (oid, _), key) in [("old", expired, &old), ("revoked", withdrawn, &revoked)] {
+            r.import(&source, &oid, &format!("work/{name}"));
+            let expected = json!({"status": "bad", "format": "openpgp", "signer": who, "key": key});
+            assert_eq!(r.signed(&format!("work/{name}")), expected, "{name}");
+        }
+        assert_eq!(r.verifies().len(), 8, "one run for each signature read");
+
+        // 8. Without the flag: no field, and no run.
+        let plain = r.store.show("work/good");
+        assert!(plain.get("signed").is_none(), "{plain}");
+        assert_eq!(r.verifies().len(), 8);
+    }
+
+    /// A header that starts as an OpenPGP signature and is none: `bad`, with the tool run for it
+    /// when it is an armor of a signature, and not when it is another packet's.
+    #[test]
+    fn a_header_that_is_no_openpgp_signature_is_bad() {
+        let r = Pgp::new();
+        r.list(&[("test-swarm/*", &r.fpr)]);
+        let source = Source::new();
+
+        // 1. The marker lines of a signature around bytes that are none: the tool says so.
+        let junk =
+            b"-----BEGIN PGP SIGNATURE-----\n\niQEzBAABCAAdFiEE\n-----END PGP SIGNATURE-----\n";
+        let commit = source.write(&with_header(&source.unsigned(None, WHEN, "junk\n"), junk));
+        r.import(&source, &commit, "work/junk");
+        let expected = json!({"status": "bad", "format": "openpgp"});
+        assert_eq!(r.signed("work/junk"), expected);
+        assert_eq!(r.verifies().len(), 1);
+
+        // 2. A PGP message is no detached signature: bad, and no run.
+        let message =
+            b"-----BEGIN PGP MESSAGE-----\n\niQEzBAABCAAdFiEE\n-----END PGP MESSAGE-----\n";
+        let commit = source.write(&with_header(&source.unsigned(None, WHEN, "msg\n"), message));
+        r.import(&source, &commit, "work/message");
+        assert_eq!(r.signed("work/message"), expected);
+        assert_eq!(r.verifies().len(), 1, "no run for a message");
+    }
+
+    /// A land signed with `gpg` reads `good` for its lander's key: the check after signing and
+    /// the reader's both sent the bytes the land signed, which are the commit the land exports to
+    /// without its header.
+    #[test]
+    fn a_gpg_signed_land_reads_good() {
+        let r = Pgp::new();
+        r.list(&[("test-swarm/*", &r.fpr)]);
+        let head = r.store.commit(&r.lander, "b.txt", "b\n", Some("main"));
+        let landed = r.store.run_as(&r.lander, &["land", &head], &[]).ok();
+        let id = landed["landed"].as_str().expect("the land").to_owned();
+        assert_eq!(r.verifies().len(), 1, "the check after signing");
+
+        let expected =
+            json!({"status": "good", "format": "openpgp", "signer": "test-swarm/*", "key": r.fpr});
+        assert_eq!(r.signed(&id), expected);
+        let checks = r.verifies();
+        assert_eq!(checks.len(), 2);
+        assert_eq!(
+            checks[1].stdin, checks[0].stdin,
+            "the bytes that were signed"
+        );
+        let git = empty_repository();
+        r.store
+            .read(&["git", "export", git.dir.to_str().unwrap()])
+            .ok();
+        let oid = r.store.show(&id)["metadata"]["git.oid"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let exported = Source {
+            repo: git,
+            tree: String::new(),
+        }
+        .cat(&oid);
+        assert_eq!(without_header(&exported).as_bytes(), checks[1].stdin);
+    }
+
+    /// `log --signed` runs `gpg` for every signed entry, a listed key's or not, and not for an
+    /// unsigned one.
+    #[test]
+    fn log_signed_runs_gpg_once_per_signed_entry() {
+        let r = Pgp::new();
+        r.list(&[("test-swarm/*", &r.fpr)]);
+        let stranger = r.gpg.key("stranger");
+        let source = Source::new();
+        let first = source.unsigned(None, "1700000000 +0000", "one\n");
+        let one = signed_by(&source, &r.gpg, &r.fpr, &first);
+        let second = source.unsigned(Some(&one), "1700000001 +0000", "two\n");
+        let two = signed_by(&source, &r.gpg, &stranger, &second);
+        let third = source.unsigned(Some(&two), "1700000002 +0000", "three\n");
+        let three = source.write(third.as_bytes());
+        let fourth = source.unsigned(Some(&three), "1700000003 +0000", "four\n");
+        let four = signed_by(&source, &r.gpg, &r.fpr, &fourth);
+        r.import(&source, &four, "work/chain");
+        let before = r.gpg.calls().len();
+
+        let page = r.store.read(&["log", "work/chain", "--signed"]).ok();
+        let entries = page["entries"].as_array().expect("entries");
+        let statuses: Vec<&str> = (entries.iter())
+            .map(|entry| entry["signed"]["status"].as_str().expect("a status"))
+            .collect();
+        assert_eq!(statuses, ["good", "none", "unknown_key", "good"], "{page}");
+        assert_eq!(entries[0]["signed"]["signer"], "test-swarm/*");
+        assert_eq!(entries[2]["signed"]["key"], stranger);
+        assert_eq!(
+            r.gpg.calls().len(),
+            before + 3,
+            "one run for each signed entry"
+        );
+    }
+
+    /// A signature to be checked and no `gpg` to check it: `signer_tool_missing`, not a guess.
+    #[test]
+    fn an_openpgp_signature_and_no_gpg_is_signer_tool_missing() {
+        let gpg = FakeGpg::new();
+        let fpr = gpg.key("lander");
+        let store = Store::init().with_env(&[(GPG_ENV, "/nonexistent/bin/gpg")]);
+        let source = Source::new();
+        let unsigned = source.unsigned(None, "1700000000 +0000", "signed\n");
+        let oid = signed_by(&source, &gpg, &fpr, &unsigned);
+        source.point("refs/heads/imported", &oid);
+        let line = [
+            "git",
+            "import",
+            source.dir(),
+            "--ref",
+            "imported",
+            "--into",
+            "work/x",
+        ];
+        store.run_as(&agent(1), &line, &[]).ok();
+
+        let refused = store.read(&["show", "work/x", "--signed"]);
+        let envelope = refused.err("E_INVALID_ARG");
+        assert_eq!(
+            envelope["details"]["reason"], "signer_tool_missing",
+            "{refused}"
+        );
+        assert_eq!(envelope["details"]["tool"], "gpg", "{refused}");
+    }
 }

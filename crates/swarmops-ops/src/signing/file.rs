@@ -258,6 +258,15 @@ impl Signing {
             .map(|signer| signer.written.as_str())
     }
 
+    /// The `who` of the `[[signer]]`, as written, and the fingerprint, of the OpenPGP key whose
+    /// fingerprint ends in `keyid` (16 lowercase hex digits): how a key is found that a tool
+    /// names by its id. The first in file order.
+    pub fn owner_of_openpgp_keyid(&self, keyid: &str) -> Option<(&str, &str)> {
+        (self.signers.iter())
+            .find(|signer| signer.key.format == Format::Openpgp && signer.key.text.ends_with(keyid))
+            .map(|signer| (signer.written.as_str(), signer.key.text.as_str()))
+    }
+
     /// The store's own key, if `[store]` is there.
     pub fn store(&self) -> Option<&Key> {
         self.store.as_ref()

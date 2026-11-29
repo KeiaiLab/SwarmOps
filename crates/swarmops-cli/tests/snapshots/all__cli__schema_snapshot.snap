@@ -141,7 +141,7 @@ expression: s.redact(&all)
             },
             {
               "const": "openpgp",
-              "description": "OpenPGP: this build runs no `gpg`, so it does not check one.",
+              "description": "OpenPGP, checked with `gpg`.",
               "type": "string"
             },
             {
@@ -166,7 +166,7 @@ expression: s.redact(&all)
               "description": "The signature's format. Omitted for `none`, and for a header whose value is no signature."
             },
             "key": {
-              "description": "The key the signature names, `<type> <base64>`, when the signature names one this build\nreads: an ssh key. Omitted otherwise.",
+              "description": "The key the signature names, when the check finds one: an ssh key as `<type> <base64>`, or\nan OpenPGP key by its primary key's fingerprint. Omitted otherwise.",
               "type": [
                 "string",
                 "null"
@@ -1192,7 +1192,7 @@ expression: s.redact(&all)
             },
             {
               "const": "openpgp",
-              "description": "OpenPGP: this build runs no `gpg`, so it does not check one.",
+              "description": "OpenPGP, checked with `gpg`.",
               "type": "string"
             },
             {
@@ -1247,7 +1247,7 @@ expression: s.redact(&all)
               "description": "The signature's format. Omitted for `none`, and for a header whose value is no signature."
             },
             "key": {
-              "description": "The key the signature names, `<type> <base64>`, when the signature names one this build\nreads: an ssh key. Omitted otherwise.",
+              "description": "The key the signature names, when the check finds one: an ssh key as `<type> <base64>`, or\nan OpenPGP key by its primary key's fingerprint. Omitted otherwise.",
               "type": [
                 "string",
                 "null"
@@ -1460,7 +1460,7 @@ expression: s.redact(&all)
             },
             {
               "const": "openpgp",
-              "description": "OpenPGP: this build runs no `gpg`, so it does not check one.",
+              "description": "OpenPGP, checked with `gpg`.",
               "type": "string"
             },
             {
@@ -1485,7 +1485,7 @@ expression: s.redact(&all)
               "description": "The signature's format. Omitted for `none`, and for a header whose value is no signature."
             },
             "key": {
-              "description": "The key the signature names, `<type> <base64>`, when the signature names one this build\nreads: an ssh key. Omitted otherwise.",
+              "description": "The key the signature names, when the check finds one: an ssh key as `<type> <base64>`, or\nan OpenPGP key by its primary key's fingerprint. Omitted otherwise.",
               "type": [
                 "string",
                 "null"
@@ -10869,7 +10869,7 @@ expression: s.redact(&all)
             },
             {
               "const": "openpgp",
-              "description": "OpenPGP: this build runs no `gpg`, so it does not check one.",
+              "description": "OpenPGP, checked with `gpg`.",
               "type": "string"
             },
             {
@@ -10894,7 +10894,7 @@ expression: s.redact(&all)
               "description": "The signature's format. Omitted for `none`, and for a header whose value is no signature."
             },
             "key": {
-              "description": "The key the signature names, `<type> <base64>`, when the signature names one this build\nreads: an ssh key. Omitted otherwise.",
+              "description": "The key the signature names, when the check finds one: an ssh key as `<type> <base64>`, or\nan OpenPGP key by its primary key's fingerprint. Omitted otherwise.",
               "type": [
                 "string",
                 "null"
@@ -11015,7 +11015,7 @@ expression: s.redact(&all)
           "description": "Where to start; `main` when omitted."
         },
         "signed": {
-          "description": "Also check each entry's signature against the signing file, with the user's\n`ssh-keygen`, and give the result as the entry's `signed`. Without it the entries have no\n`signed` and no program runs.",
+          "description": "Also check each entry's signature against the signing file, with the user's\n`ssh-keygen` or `gpg`, and give the result as the entry's `signed`. Without it the entries have no\n`signed` and no program runs.",
           "type": "boolean"
         }
       },
@@ -16700,7 +16700,7 @@ expression: s.redact(&all)
           "description": "The changeset to show."
         },
         "signed": {
-          "description": "Also check the changeset's signature against the signing file, with the user's\n`ssh-keygen`, and give the result as `signed`. Without it the answer has no `signed` and\nno program runs.",
+          "description": "Also check the changeset's signature against the signing file, with the user's\n`ssh-keygen` or `gpg`, and give the result as `signed`. Without it the answer has no `signed` and\nno program runs.",
           "type": "boolean"
         }
       },
@@ -16738,7 +16738,7 @@ expression: s.redact(&all)
         },
         {
           "const": "openpgp",
-          "description": "OpenPGP: this build runs no `gpg`, so it does not check one.",
+          "description": "OpenPGP, checked with `gpg`.",
           "type": "string"
         },
         {
@@ -16793,7 +16793,7 @@ expression: s.redact(&all)
             },
             {
               "const": "openpgp",
-              "description": "OpenPGP: this build runs no `gpg`, so it does not check one.",
+              "description": "OpenPGP, checked with `gpg`.",
               "type": "string"
             },
             {
@@ -16844,7 +16844,7 @@ expression: s.redact(&all)
           "description": "The signature's format. Omitted for `none`, and for a header whose value is no signature."
         },
         "key": {
-          "description": "The key the signature names, `<type> <base64>`, when the signature names one this build\nreads: an ssh key. Omitted otherwise.",
+          "description": "The key the signature names, when the check finds one: an ssh key as `<type> <base64>`, or\nan OpenPGP key by its primary key's fingerprint. Omitted otherwise.",
           "type": [
             "string",
             "null"
@@ -17298,7 +17298,7 @@ expression: s.redact(&all)
             },
             {
               "const": "openpgp",
-              "description": "OpenPGP: this build runs no `gpg`, so it does not check one.",
+              "description": "OpenPGP, checked with `gpg`.",
               "type": "string"
             },
             {
@@ -17323,7 +17323,7 @@ expression: s.redact(&all)
               "description": "The signature's format. Omitted for `none`, and for a header whose value is no signature."
             },
             "key": {
-              "description": "The key the signature names, `<type> <base64>`, when the signature names one this build\nreads: an ssh key. Omitted otherwise.",
+              "description": "The key the signature names, when the check finds one: an ssh key as `<type> <base64>`, or\nan OpenPGP key by its primary key's fingerprint. Omitted otherwise.",
               "type": [
                 "string",
                 "null"

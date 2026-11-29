@@ -27,7 +27,7 @@ max_result_chars: null
 | `limit` | integer | no | `50` | The most entries to return: at least 1 (0 is `E_INVALID_ARG`). |
 | `paths` | array of string | no |  | Only the changesets that change one of these paths: a file (its content or kind, or whether it is there), or a directory and anything below it; one trailing `/` is taken. Omitted or empty for every changeset. |
 | `rev` | string or null | no |  | Where to start; `main` when omitted. |
-| `signed` | boolean | no |  | Also check each entry's signature against the signing file, with the user's `ssh-keygen`, and give the result as the entry's `signed`. Without it the entries have no `signed` and no program runs. |
+| `signed` | boolean | no |  | Also check each entry's signature against the signing file, with the user's `ssh-keygen` or `gpg`, and give the result as the entry's `signed`. Without it the entries have no `signed` and no program runs. |
 
 ### JSON Schema
 
@@ -72,7 +72,7 @@ As `tools/list` gives it: each `$ref` replaced by its definition, so that it sta
       "description": "Where to start; `main` when omitted."
     },
     "signed": {
-      "description": "Also check each entry's signature against the signing file, with the user's\n`ssh-keygen`, and give the result as the entry's `signed`. Without it the entries have no\n`signed` and no program runs.",
+      "description": "Also check each entry's signature against the signing file, with the user's\n`ssh-keygen` or `gpg`, and give the result as the entry's `signed`. Without it the entries have no\n`signed` and no program runs.",
       "type": "boolean"
     }
   },
