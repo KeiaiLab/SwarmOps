@@ -24,7 +24,7 @@ use crate::repo::Repo;
 use super::batch;
 use super::key::{KeyFound, Ours, TargetWalk};
 use super::resolve::Resolving;
-use super::{Publication, Published, Relocate, Resolutions};
+use super::{Publication, Published, Relocate, Resolutions, SealFn};
 
 /// The metadata key of a landed changeset's idempotency key.
 pub(super) const LAND_KEY: &str = "land_key";
@@ -369,7 +369,25 @@ impl<O: ObjectStore> Repo<O> {
     pub fn land_gated<R>(
         &self,
         req: LandRequest,
+        gate: impl FnMut(u32) -> Result<(), R>,
+    ) -> Result<LandOutcome, Gated<R>> {
+        self.land_sealed(req, gate, None)
+    }
+
+    /// [`Repo::land_gated`] whose changeset is sealed (M42), when `seal` is given: each attempt
+    /// that reaches its write stages the changeset it would write, `U`, writes and flushes its
+    /// blobs and trees, calls `seal` with `U` outside every lock, and writes the changeset the
+    /// seal makes of it, `L`, with the change's `C` in one batch and one flush; `U`'s object is
+    /// never written. A sealed land publishes as an exact land does, never made anew under the
+    /// lock ([`Relocate::Never`]): a target that moved before its publish makes the next attempt
+    /// merge and seal again, and `relocated` is always false. A refusal of `seal` ends the land
+    /// with [`RepoError::SealRefused`], as [`Gated::Repo`], nothing of it recorded. Without
+    /// `seal` it is [`Repo::land_gated`].
+    pub fn land_sealed<R>(
+        &self,
+        req: LandRequest,
         mut gate: impl FnMut(u32) -> Result<(), R>,
+        mut seal: Option<&mut SealFn<'_>>,
     ) -> Result<LandOutcome, Gated<R>> {
         // 1. The request, checked in the snapshot the first attempt reads in, once the gate lets
         //    the first attempt start.
@@ -404,7 +422,7 @@ impl<O: ObjectStore> Repo<O> {
                 theirs = target_head(&read, &landing.req.target).map_err(Gated::Repo)?;
                 read
             };
-            let tried = landing.attempt(read, theirs, attempt);
+            let tried = landing.attempt(read, theirs, attempt, seal.as_deref_mut());
             match tried.map_err(Gated::Repo)? {
                 Attempt::Done(outcome) => return Ok(outcome),
                 Attempt::Moved { actual, recovered } => (theirs, lost) = (actual, recovered),
@@ -656,6 +674,7 @@ impl<O: ObjectStore> Landing<'_, O> {
         read: RepoRead<'_, O>,
         theirs: ChangesetId,
         attempt: u32,
+        seal: Option<&mut SealFn<'_>>,
     ) -> Result<Attempt, RepoError> {
         // 1. Steps 2 to 4; a finding without a merge is settled under the lock.
         let prepared = match self.prepare(&read, theirs)? {
@@ -676,7 +695,7 @@ impl<O: ObjectStore> Landing<'_, O> {
         //    reads the frames it does not hold, for the key.
         let next_seq = read.next_seq();
         drop(read);
-        self.publish(prepared, attempt, next_seq)
+        self.publish(prepared, attempt, next_seq, seal)
     }
 
     /// Steps 2 to 4 of [the module documentation](super), in `read`, whose target names
@@ -763,12 +782,13 @@ impl<O: ObjectStore> Landing<'_, O> {
 
     /// Steps 5 and 6 of [the module documentation](super): writes `L` from `prepared`, then
     /// publishes it, checking the key against the frames from `next_seq` on, which the snapshot
-    /// `prepared` was prepared in does not hold.
+    /// `prepared` was prepared in does not hold; sealed by `seal` when it is given.
     fn publish(
         &mut self,
         prepared: Prepared,
         attempt: u32,
         next_seq: u64,
+        seal: Option<&mut SealFn<'_>>,
     ) -> Result<Attempt, RepoError> {
         let Prepared {
             draft,
@@ -778,7 +798,7 @@ impl<O: ObjectStore> Landing<'_, O> {
         } = prepared;
         self.auto_merged.extend(draft.auto_merged);
         let (delta, blobs) = (draft.delta, draft.new_blobs);
-        let publication = self.write(&theirs, delta, blobs, &chain, next_seq)?;
+        let publication = self.write(&theirs, delta, blobs, &chain, next_seq, seal)?;
         match self.repo.publish(&publication)? {
             Published::Landed {
                 id,
@@ -899,7 +919,8 @@ impl<O: ObjectStore> Landing<'_, O> {
 
     /// Writes the changeset the land publishes, `L`, and flushes it (step 5): `delta` applied to
     /// `theirs`' tree, the merged contents `new_blobs` among its blobs; its publication checks the
-    /// key against the frames from `next_seq` on.
+    /// key against the frames from `next_seq` on. With `seal`, `L` is the changeset the seal makes
+    /// of the one it would be, and is published as it is or not at all ([`Repo::land_sealed`]).
     fn write(
         &mut self,
         theirs: &StoredChangeset,
@@ -907,6 +928,7 @@ impl<O: ObjectStore> Landing<'_, O> {
         new_blobs: BTreeMap<BlobId, Vec<u8>>,
         squashed: &[ChangesetId],
         next_seq: u64,
+        seal: Option<&mut SealFn<'_>>,
     ) -> Result<Publication, RepoError> {
         // 1. `L` on theirs, `C`'s object in its batch once `L` is staged: one flush makes both
         //    durable before the publish names them (I1), and a land whose `L` cannot be written
@@ -928,11 +950,14 @@ impl<O: ObjectStore> Landing<'_, O> {
             message: self.req.message.clone(),
             metadata: metadata(head, recorded),
         };
-        let written = write_squash_with(self.repo, squash, c_object)?;
+        let sealed = seal.is_some();
+        let written = write_squash_with(self.repo, squash, c_object, seal)?;
 
-        // 2. An exact land publishes the tree it was checked with, or nothing (M5).
+        // 2. An exact land publishes the tree it was checked with, or nothing (M5); a sealed
+        //    land the changeset that was signed, or nothing.
         let relocate = match self.req.expect_target {
             Some(_) => Relocate::Never,
+            None if sealed => Relocate::Never,
             None => Relocate::Allow,
         };
         Ok(Publication {
@@ -1121,15 +1146,17 @@ pub(super) fn write_squash<O: ObjectStore>(
     repo: &Repo<O>,
     squash: Squash<'_>,
 ) -> Result<WrittenChangeset, RepoError> {
-    write_squash_with(repo, squash, Vec::new())
+    write_squash_with(repo, squash, Vec::new(), None)
 }
 
 /// [`write_squash`] with `beside`, objects nothing names yet, written in `L`'s batch once `L` is
-/// staged: a land's `C`.
+/// staged: a land's `C`. With `seal`, `L` is the changeset the seal makes of the one staged,
+/// whose own object is never written ([`Repo::land_sealed`]).
 fn write_squash_with<O: ObjectStore>(
     repo: &Repo<O>,
     squash: Squash<'_>,
     beside: Vec<Hashed>,
+    seal: Option<&mut SealFn<'_>>,
 ) -> Result<WrittenChangeset, RepoError> {
     let Squash {
         theirs,
@@ -1164,7 +1191,11 @@ fn write_squash_with<O: ObjectStore>(
 
     // 3. The merge puts only what theirs lacks, and deletes only what it holds: a delta that
     // changes nothing is the change theirs holds already.
-    repo.write_changeset(draft, beside).map_err(|e| match e {
+    let written = match seal {
+        Some(seal) => repo.write_sealed_changeset(draft, beside, seal),
+        None => repo.write_changeset(draft, beside),
+    };
+    written.map_err(|e| match e {
         RepoError::EmptyChanges => RepoError::NothingToLand(NothingToLandReason::NoChanges),
         other => other,
     })

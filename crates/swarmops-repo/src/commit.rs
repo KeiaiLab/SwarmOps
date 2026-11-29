@@ -464,6 +464,19 @@ impl<O: ObjectStore> Repo<O> {
         stage_changeset(&self.objects, draft)?.put_with(beside, &self.objects)
     }
 
+    /// [`Repo::write_changeset`] of the changeset `seal` makes of `draft`'s (M42): the blobs and
+    /// trees written and flushed, then `seal` called with the unsigned changeset, then the
+    /// sealed changeset's object written with `beside` and flushed. The unsigned changeset's
+    /// object is never written ([`StagedChangeset::put_sealed`]).
+    pub(crate) fn write_sealed_changeset(
+        &self,
+        draft: Draft,
+        beside: Vec<Hashed>,
+        seal: &mut crate::land::SealFn<'_>,
+    ) -> Result<WrittenChangeset, RepoError> {
+        stage_changeset(&self.objects, draft)?.put_sealed(beside, &self.objects, seal)
+    }
+
     /// Stores `content` as a blob, outside any transaction: hashed once, written unless the
     /// store holds it already, and flushed, so that it is durable on return, its name included.
     /// Nothing in the metadata names it until a commit does ([`ChangeOp::PutBlob`]); until then
@@ -706,6 +719,43 @@ impl StagedChangeset {
         let held = (self.objects.pop())
             .ok_or_else(|| RepoError::Internal("a staged changeset without its object".into()))?;
         Ok((self.put(objects)?, held))
+    }
+
+    /// The changeset staged here, sealed (M42): its blobs and trees put and flushed first, as
+    /// [`Self::put_held`] puts them, so that `seal` can read them; then `seal` is called with
+    /// the unsigned changeset, and the changeset its seal makes is put with `beside` in one batch
+    /// and flushed. The unsigned changeset's object is never written. A refusal of `seal` is
+    /// [`RepoError::SealRefused`], and a seal that makes no changeset its codec error: either
+    /// way the blobs and trees stay unreferenced, and nothing names them.
+    pub(crate) fn put_sealed<S: ObjectStore>(
+        self,
+        beside: Vec<Hashed>,
+        objects: &S,
+        seal: &mut crate::land::SealFn<'_>,
+    ) -> Result<WrittenChangeset, RepoError> {
+        // 1. The blobs and trees, durable before the seal reads the tree's git oid.
+        let (unsigned, _held) = self.put_held(objects)?;
+
+        // 2. The seal, outside every lock: the caller's function.
+        let sealed = seal(&unsigned.changeset)
+            .map_err(RepoError::SealRefused)?
+            .apply(&unsigned.changeset)?;
+        let (object, delta_hash) = sealed.encode_hashed()?;
+        let id = ChangesetId::new(object.id());
+
+        // 3. The sealed changeset, with what goes beside it, in one batch and one flush (I1).
+        let mut batch = Vec::with_capacity(beside.len() + 1);
+        batch.push(object);
+        batch.extend(beside);
+        objects.put_hashed_batch(batch)?;
+        objects.flush()?;
+        Ok(WrittenChangeset {
+            id,
+            changeset: sealed,
+            delta_hash,
+            blobs_written: unsigned.blobs_written,
+            trees_written: unsigned.trees_written,
+        })
     }
 }
 

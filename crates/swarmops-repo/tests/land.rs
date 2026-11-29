@@ -11,6 +11,7 @@
 //! children (selected by [`CHILD_ROOT`]), on the real filesystem.
 
 use std::collections::HashSet;
+use std::convert::Infallible;
 use std::io;
 #[cfg(feature = "test-hooks")]
 use std::os::unix::process::ExitStatusExt;
@@ -2167,6 +2168,110 @@ fn a_refused_seal_keeps_the_error_it_was_given() {
     let given = refused.0.downcast::<io::Error>().expect("the error given");
     assert_eq!(given.to_string(), "the signer has no key");
     assert_eq!(seen, [b"Land it\n".to_vec()]);
+}
+
+/// A seal that names the commit by a made-up id, with one extra header: what a land's caller
+/// gives, for the repository's own tests, which render no commit.
+fn test_seal(cs: &Changeset) -> Seal {
+    let header = vec![(b"gpgsig".to_vec(), b"signature of a test".to_vec())];
+    let metadata = vec![("git.oid".to_owned(), cs.root.to_string().into_bytes())];
+    Seal::new(b"Sealed\n".to_vec(), header, metadata)
+}
+
+/// A sealed land writes the changeset its seal makes and never the unsigned one: the seal is
+/// called once, outside the lock, with the changeset the land would write unsigned, whose trees
+/// are in the store by then; `main` names the sealed changeset, which keeps the unsigned one's
+/// parents, root, delta and metadata, and the store holds no object of the unsigned one.
+#[test]
+fn a_sealed_land_writes_only_the_sealed_changeset() {
+    let (_dir, root, repo) = new_store();
+    let base = advance(&repo, ACTOR, &[], vec![put("a.txt", b"a\n")]);
+    let head = commit_by(&repo, ACTOR, &[base], vec![put("b.txt", b"b\n")]);
+    let frames = frame_count(&root);
+
+    // 1. The land, sealed: the seal sees the unsigned changeset, its tree in the store.
+    let mut unsigned = Vec::new();
+    let mut seal = |cs: &Changeset| -> Result<Seal, SealRefused> {
+        assert!(repo.changeset(cs.parents[0]).unwrap().is_some());
+        let tree = repo.snapshot().unwrap().tree(cs.root);
+        assert!(tree.is_ok(), "the tree is written before the seal");
+        unsigned.push(cs.clone());
+        Ok(test_seal(cs))
+    };
+    let out = repo
+        .land_sealed(landing(head), |_| Ok::<(), Infallible>(()), Some(&mut seal))
+        .unwrap();
+
+    // 2. One seal, one frame; the sealed changeset on main, the unsigned one nowhere.
+    assert_eq!(unsigned.len(), 1);
+    let unsigned = unsigned.remove(0);
+    assert_eq!(out.status, LandStatus::Landed);
+    assert!(!out.relocated);
+    assert_eq!(main_head(&repo), out.landed);
+    assert_eq!(frame_count(&root), frames + 1);
+    let landed = repo.changeset(out.landed).unwrap().unwrap().changeset;
+    assert_eq!(landed, test_seal(&unsigned).apply(&unsigned).unwrap());
+    assert_eq!(landed.parents, [base]);
+    assert_eq!(landed.message, b"Sealed\n");
+    let unsigned_id = ChangesetId::new(unsigned.encode_hashed().unwrap().0.id());
+    assert_ne!(unsigned_id, out.landed);
+    assert_eq!(repo.changeset(unsigned_id).unwrap(), None, "U is never written");
+}
+
+/// A sealed land whose target moves between its seal and its publish is not made anew under the
+/// lock: the next attempt merges onto the new head and is sealed again, over its own parent, and
+/// the outcome is not relocated.
+#[test]
+fn a_sealed_land_onto_a_moved_target_is_sealed_again() {
+    let (_dir, _root, repo) = new_store();
+    let base = advance(&repo, ACTOR, &[], vec![put("a.txt", b"a\n")]);
+    let head = commit_by(&repo, ACTOR, &[base], vec![put("b.txt", b"b\n")]);
+
+    // 1. The first seal moves main (outside the lock, where a racer could), the second does not.
+    let mut parents = Vec::new();
+    let mut seal = |cs: &Changeset| -> Result<Seal, SealRefused> {
+        if parents.is_empty() {
+            advance(&repo, OTHER, &[base], vec![put("c.txt", b"c\n")]);
+        }
+        parents.push(cs.parents.clone());
+        Ok(test_seal(cs))
+    };
+    let out = repo
+        .land_sealed(landing(head), |_| Ok::<(), Infallible>(()), Some(&mut seal))
+        .unwrap();
+
+    // 2. Two seals, each over the head its attempt merged onto; the second landed, not relocated.
+    assert_eq!(parents.len(), 2);
+    assert_eq!(parents[0], [base]);
+    assert_ne!(parents[1], [base]);
+    assert_eq!(out.attempts, 2);
+    assert!(!out.relocated);
+    let landed = repo.changeset(out.landed).unwrap().unwrap().changeset;
+    assert_eq!(landed.parents, parents[1]);
+    assert_eq!(landed.message, b"Sealed\n");
+}
+
+/// A seal that refuses ends the land with the refusal: no frame, no changeset object, and the
+/// target as it was.
+#[test]
+fn a_refused_seal_lands_nothing() {
+    let (_dir, root, repo) = new_store();
+    let base = advance(&repo, ACTOR, &[], vec![put("a.txt", b"a\n")]);
+    let head = commit_by(&repo, ACTOR, &[base], vec![put("b.txt", b"b\n")]);
+    let frames = frame_count(&root);
+
+    let mut seal = |_: &Changeset| -> Result<Seal, SealRefused> {
+        Err(SealRefused::new(io::Error::other("no key")))
+    };
+    let refused = repo.land_sealed(landing(head), |_| Ok::<(), Infallible>(()), Some(&mut seal));
+    match refused {
+        Err(Gated::Repo(RepoError::SealRefused(refused))) => {
+            assert_eq!(refused.to_string(), "no key");
+        }
+        other => panic!("expected the seal's refusal, got {other:?}"),
+    }
+    assert_eq!(main_head(&repo), base);
+    assert_eq!(frame_count(&root), frames, "no frame");
 }
 
 /// `Repo::merge` and `Repo::merge_trees` merge with the three-way text merge: edits apart in one
