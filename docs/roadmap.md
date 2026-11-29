@@ -928,7 +928,7 @@ land --check`. 22 units.
 | M31-17 | Companion containers: a check declares images started before it and removed after it, reachable by name | M31-16 | planned |
 | M31-18 | The summary: a check writes a bounded Markdown file that is kept with the run and read back by `check runs --summary` | M31-2 | planned |
 | M31-19 | `check run --debug`: one attempt with a debug variable set and the names of its environment recorded, no values | M31-2 | planned |
-| M31-20 | Shadow selection: `check run --shadow` runs every check, records beside each what the plan said, and counts as a miss a failed check the plan marked `not_applicable`; `check runs --selection` gives the runs, the would-be skips and the misses | M30-4, M31-11 | planned |
+| M31-20 | Shadow selection: `check run --shadow` runs every check, records beside each what the plan said, and counts as a miss a check the plan marked `not_applicable` that then failed or timed out, or whose program or directory was missing; `check runs --selection` lists the shadow runs' lines and counts the would-be skips and the misses, per check; a plan that cannot be made stops no check: it is recorded, and every check runs | M30-4, M31-11 | on stable |
 | M31-21 | Variables: settings that are not secret, per store and per target, in a file beside the store (or given by the caller in the directory form); a check reads the ones it declares; `check list` shows which | M31-2 | planned |
 | M31-22 | Limits per check: memory, process count and the disk its workspace may use; a container check is held to them by the runtime; a host-run check gets the limits the platform gives without `unsafe`, and its answer lists the ones not applied | M31-1, M31-16 | planned |
 

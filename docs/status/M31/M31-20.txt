@@ -1,0 +1,1 @@
+check run --shadow runs every check and records beside each what the plan said, names the checks the plan would have skipped and those that showed it wrong, and check runs --selection lists the shadow runs' lines and counts the would-be skips and the misses per check.
