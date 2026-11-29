@@ -184,6 +184,28 @@ impl Site {
         self.session_on(STORE, agent, input).0
     }
 
+    /// [`Site::session`] with `env` in the server's environment too.
+    fn session_with(&self, agent: &str, input: Vec<u8>, env: &[(&str, &str)]) -> Vec<Value> {
+        let root = self.root();
+        let command = format!("swarmops serve --stdio '{STORE}'");
+        let args = ["serve", "--root", root.to_str().unwrap(), "--as", agent];
+        let mut all = vec![(SSH_ORIGINAL_COMMAND, command.as_str())];
+        all.extend_from_slice(env);
+        let mut child = support::swarmops(&args, &all)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let writer = std::thread::spawn(move || {
+            let _ = stdin.write_all(&input);
+        });
+        let output = child.wait_with_output().unwrap();
+        writer.join().unwrap();
+        envelopes(&output.stdout)
+    }
+
     /// The served store's ref `name`'s target, if it exists.
     fn served_ref(&self, name: &str) -> Option<String> {
         let listed = self.served().ref_list(RefListReq::new(None)).unwrap();
@@ -732,4 +754,42 @@ fn no_answer_names_a_host_path() {
         assert_eq!(answers[0]["ok"], false, "{stdout}");
         assert!(!stdout.contains(&root), "{stdout}");
     }
+}
+
+/// `wire_land` onto a target whose signing file says the lander signs is refused (M42-3):
+/// `signed_land_not_served`, no tool run though the server's environment names a tool and a key
+/// the file lists for the caller, and `main` where it was.
+#[test]
+fn wire_land_onto_a_lander_signed_target_is_refused() {
+    use swarmops_testkit::signer::{FakeSigner, public_key};
+
+    // 1. main made through the wire before the file is written.
+    let site = Site::new(None);
+    let a = site.commit(None, "a", "a\n", Some("main"));
+    let b = site.commit(Some(&a), "b", "b\n", None);
+    let mut input = site.put(&[&a, &b]);
+    input.extend(line("wire_move", &json!({"name": "main", "new": a})));
+    site.session(AGENT, input);
+
+    // 2. The file, and a server given a tool and a listed key.
+    let signer = FakeSigner::new();
+    let key = signer.key("agent");
+    let signing = format!(
+        "version = 1\n\n[[signer]]\nwho = \"{AGENT}\"\nformat = \"ssh\"\nkey = \"{}\"\n\n\
+         [[target]]\nref = [\"main\"]\nland = \"lander\"\n",
+        public_key("agent")
+    );
+    std::fs::write(site.root().join(STORE).join("signing.toml"), signing).unwrap();
+    let (tool, key) = (signer.path(), key);
+    let env = [
+        ("SWARMOPS_SSH_KEYGEN", tool.to_str().unwrap()),
+        ("SWARMOPS_SIGNING_KEY", key.to_str().unwrap()),
+    ];
+    let land = line("wire_land", &json!({"target": "main", "base": a, "head": b}));
+    let answers = site.session_with(AGENT, land, &env);
+
+    // 3. Refused; nothing ran, nothing moved.
+    assert_refused(&answers[0], "E_POLICY_DENIED", "signed_land_not_served");
+    assert!(signer.calls().is_empty(), "no tool ran");
+    assert_eq!(site.served_ref("main").as_deref(), Some(a.as_str()));
 }

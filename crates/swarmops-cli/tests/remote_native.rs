@@ -1734,3 +1734,63 @@ fn crash_points(calls: u64, step: Step) -> Vec<u64> {
         }
     }
 }
+
+/// A native sync in push mode onto an upstream whose `main` its lander signs is refused
+/// (M42-3): its step S3 lands each change through `wire_land`, which the server refuses with
+/// `signed_land_not_served`, and both `main`s stay where they were.
+#[test]
+fn a_native_sync_onto_a_lander_signed_upstream_is_refused_and_main_stays() {
+    let site = Site::writable();
+    let (host, _) = site.cloned();
+    host_commit(host.path(), "a.txt", "a\n");
+    let (mine, theirs) = (ref_in(host.path(), "main"), site.main_head());
+    let signing = format!(
+        "version = 1\n\n[[signer]]\nwho = \"{ADA}\"\nformat = \"ssh\"\n\
+         key = \"{}\"\n\n[[target]]\nref = [\"main\"]\nland = \"lander\"\n",
+        swarmops_testkit::signer::public_key("ada")
+    );
+    fs::write(site.served.store(STORE).join("signing.toml"), signing).expect("write the file");
+
+    let refused = site.sync(host.path(), &site.ssh(), &[]);
+    let envelope = refused.err("E_POLICY_DENIED");
+    assert_eq!(envelope["details"]["reason"], "signed_land_not_served", "{refused}");
+    assert_eq!(site.main_head(), theirs);
+    assert_eq!(ref_in(host.path(), "main"), mine);
+}
+
+/// Every sync that would move a `main` the host's signing file marks is refused in this build
+/// (M42-3): one that would only fast-forward moves `main` with no land, and is
+/// `signing_required` (`ref_move`); one that would relocate the host's changes onto the
+/// upstream (`--no-push`) is `signing_required` (`sync_relocate`). `main` stays either way.
+#[test]
+fn a_sync_onto_a_marked_main_is_signing_required() {
+    let site = Site::writable();
+    let (host, _) = site.cloned();
+    let signing = format!(
+        "version = 1\n\n[[signer]]\nwho = \"{AGENT}\"\nformat = \"ssh\"\n\
+         key = \"{}\"\n\n[[target]]\nref = [\"main\"]\nland = \"lander\"\n",
+        swarmops_testkit::signer::public_key("agent")
+    );
+    fs::write(Path::new(host.path()).join("signing.toml"), signing).expect("write the file");
+
+    // 1. The upstream moved and the host has no change: a fast-forward.
+    site.land("up.txt", "up\n");
+    let before = ref_in(host.path(), "main");
+    let refused = site.sync(host.path(), &site.ssh(), &[]);
+    let envelope = refused.err("E_POLICY_DENIED");
+    assert_eq!(envelope["details"]["reason"], "signing_required", "{refused}");
+    assert_eq!(envelope["details"]["op"], "ref_move", "{refused}");
+    assert_eq!(ref_in(host.path(), "main"), before);
+
+    // 2. A change of the host's on top: a relocation, landed here.
+    fs::remove_file(Path::new(host.path()).join("signing.toml")).expect("remove the file");
+    host_commit(host.path(), "mine.txt", "mine\n");
+    let marked = "version = 1\n\n[[target]]\nref = [\"main\"]\nland = \"lander\"\n";
+    fs::write(Path::new(host.path()).join("signing.toml"), marked).expect("write the file");
+    let before = ref_in(host.path(), "main");
+    let refused = site.sync(host.path(), &site.ssh(), &["--no-push"]);
+    let envelope = refused.err("E_POLICY_DENIED");
+    assert_eq!(envelope["details"]["reason"], "signing_required", "{refused}");
+    assert_eq!(envelope["details"]["op"], "sync_relocate", "{refused}");
+    assert_eq!(ref_in(host.path(), "main"), before);
+}

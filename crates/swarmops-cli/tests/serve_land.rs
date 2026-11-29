@@ -462,7 +462,8 @@ fn land_push_concurrent_with_agents() {
 /// A push to `refs/land/main` onto a target whose signing file says the lander signs is refused
 /// (M42-3): the server holds no key of the lander's, and must not sign with one it holds. `ng`
 /// with `signed_land_not_served`; no tool runs, though the server's environment names a key and
-/// a tool; nothing lands (the hook's import of the pushed commit, before the land, stays).
+/// a tool; nothing lands. It cannot assert that no frame is written: the hook imports the
+/// pushed commit, in frames of its own, before the land is asked for, and that import stays.
 #[test]
 fn a_land_through_refs_land_onto_a_lander_signed_target_is_refused() {
     use swarmops_testkit::signer::{FakeSigner, public_key};
