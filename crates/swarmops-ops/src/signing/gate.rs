@@ -280,21 +280,22 @@ pub(crate) fn signing_required(name: &str, op: &'static str) -> OpError {
     error
 }
 
-/// `E_POLICY_DENIED` `unsigned_merge`: a sync onto the ref `name`, which the signing file
-/// marks, would make the unpublished merge changeset `merge` again to sign it, and a sync makes
-/// single changes again only.
-pub(crate) fn unsigned_merge(name: &str, merge: ChangesetId) -> OpError {
+/// `E_POLICY_DENIED` `merge_not_signable`: a sync's relocation onto the ref `name`, which the
+/// signing file marks, would have to make the unpublished merge changeset `merge` again and sign
+/// it (because the remote moved, or because it is not signed), and a relocation makes single
+/// changes again only.
+pub(crate) fn merge_not_signable(name: &str, merge: ChangesetId) -> OpError {
     let mut error = refused(
         ErrorCode::PolicyDenied,
-        "unsigned_merge",
+        "merge_not_signable",
         format!(
             "{merge} is an unpublished merge changeset on {name}, which signing.toml marks: a \
              sync cannot make it again signed"
         ),
     )
     .with_hint(
-        "land the merge's changes again with swarmops land, which signs them, or have the \
-         operator set since in signing.toml to a commit above it",
+        "land the merge's changes again with swarmops land, which signs them; where the remote \
+         did not move, the operator can instead set since in signing.toml to a commit above it",
     );
     error.details.insert("ref".to_owned(), name.into());
     error

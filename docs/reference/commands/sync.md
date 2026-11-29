@@ -72,10 +72,10 @@ GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 HOME=[tmp]/home SWARMOPS_GIT=[
     "exit": 5,
     "details": {
       "changeset": "[merge]",
-      "reason": "unsigned_merge",
+      "reason": "merge_not_signable",
       "ref": "main"
     },
-    "hint": "land the merge's changes again with swarmops land, which signs them, or have the operator set since in signing.toml to a commit above it"
+    "hint": "land the merge's changes again with swarmops land, which signs them; where the remote did not move, the operator can instead set since in signing.toml to a commit above it"
   },
   "meta": {
     "repo": "[tmp]/root/acme",

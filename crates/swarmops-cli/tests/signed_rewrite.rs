@@ -839,11 +839,11 @@ fn merge_of(store: &str, parents: &[&str]) -> String {
 }
 
 /// A git sync onto a marked `main` whose remote did not move refuses to make again a range
-/// that holds a merge (`unsigned_merge`, naming the ref, with a hint that does not say to push
+/// that holds a merge (`merge_not_signable`, naming the ref, with a hint that does not say to push
 /// with git): nothing is pushed, `main` and the remote stay, no tool runs. Without the merge,
 /// the same kind of range is made again and pushed: the refusal is the merge's.
 #[test]
-fn a_sync_refuses_to_make_an_unsigned_merge_again() {
+fn a_sync_refuses_to_make_an_merge_not_signable_again() {
     // 1. An unsigned change and a merge above it on main, unpublished.
     let s = GitSync::new();
     s.mark();
@@ -854,10 +854,15 @@ fn a_sync_refuses_to_make_an_unsigned_merge_again() {
     let set = ["ref", "set", "main", &merge, "--expect", &one];
     s.store.run_as(AGENT, &set, &[]).ok();
     let remote = s.remote_head();
+    let journal = s.store.journal_len();
 
     let refused = s.sync(&[]);
+    assert_eq!(s.store.journal_len(), journal, "nothing recorded");
     let envelope = refused.err("E_POLICY_DENIED");
-    assert_eq!(envelope["details"]["reason"], "unsigned_merge", "{refused}");
+    assert_eq!(
+        envelope["details"]["reason"], "merge_not_signable",
+        "{refused}"
+    );
     assert_eq!(envelope["details"]["ref"], "main", "{refused}");
     assert_eq!(
         envelope["details"]["changeset"],
@@ -881,4 +886,92 @@ fn a_sync_refuses_to_make_an_unsigned_merge_again() {
     let cs = s.changeset(&s.main());
     assert_eq!(cs.parents, [changeset_id(&good)]);
     assert_eq!(meta(&cs, "synced_from").as_deref(), Some(unsigned.as_str()));
+}
+
+/// Asserts that `refused` is the signing refusal of the merge `merge` onto `main`, whose hint
+/// does not say to push with git.
+fn merge_refused(refused: &Run, merge: &str) {
+    let envelope = refused.err("E_POLICY_DENIED");
+    assert_eq!(
+        envelope["details"]["reason"], "merge_not_signable",
+        "{refused}"
+    );
+    assert_eq!(envelope["details"]["ref"], "main", "{refused}");
+    assert_eq!(envelope["details"]["changeset"], merge, "{refused}");
+    let hint = envelope["hint"].as_str().expect("a hint");
+    assert!(!hint.contains("git"), "{hint}");
+}
+
+/// A git sync onto a marked `main` whose remote moved, a merge among the changes it would land
+/// onto the remote's head, is the signing refusal too: nothing pushed, nothing recorded, no tool.
+#[test]
+fn a_sync_onto_a_moved_remote_refuses_a_merge_it_would_sign() {
+    let s = GitSync::new();
+    s.mark();
+    let base = s.main();
+    let one = s.advanced("one.txt");
+    let side = s.store.commit(AGENT, "side.txt", "s\n", Some(&base));
+    let merge = merge_of(s.store.path(), &[&one, &side]);
+    let set = ["ref", "set", "main", &merge, "--expect", &one];
+    s.store.run_as(AGENT, &set, &[]).ok();
+    s.server
+        .commit_on(REPO, "main", "theirs", &[("theirs.txt", "t\n")]);
+    let remote = s.remote_head();
+
+    let refused = s.sync(&[]);
+    merge_refused(&refused, &merge);
+    assert_eq!(s.main(), merge, "main stays");
+    assert_eq!(s.remote_head(), remote, "nothing pushed");
+    assert!(sign_runs(&s.signer).is_empty(), "no tool ran");
+}
+
+/// A native sync in mode local onto a marked `main`, a merge among the host's changes, is the
+/// signing refusal: `main` stays, no tool runs.
+#[test]
+fn a_native_sync_refuses_a_merge_it_would_sign() {
+    let served = ServeSite::new::<Swarmops>();
+    served.init(SERVED);
+    let upstream = path_text(&served.store(SERVED));
+    fs::write(served.store(SERVED).join("access.toml"), WRITE_ACCESS).expect("write access");
+    advance(&upstream, &agent(2), "README.md", &[]);
+    let git = GitServer::new();
+    let home = tempfile::tempdir().expect("a temp HOME");
+    let signer = FakeSigner::new();
+    let mut env = vec![
+        ("SWARMOPS_GIT".to_owned(), path_text(&real_git(&git))),
+        ("HOME".to_owned(), path_text(home.path())),
+        ("GIT_CONFIG_NOSYSTEM".to_owned(), "1".to_owned()),
+        ("GIT_CONFIG_GLOBAL".to_owned(), "/dev/null".to_owned()),
+        ("GIT_SSH_COMMAND".to_owned(), served.ssh_command(ADA)),
+    ];
+    env.extend(signer_env(&signer, "agent"));
+    let env = vars(&env);
+    let host = Store::empty();
+    let url = format!("so://ada@hub.example/{SERVED}");
+    run(&["--as", AGENT, "clone", &url, "--into", host.path()], &env).ok();
+
+    // A change and a merge above it on the host's main; the upstream moves.
+    let base = ref_in(host.path(), "main").expect("main");
+    let one = advance(host.path(), AGENT, "one.txt", &env);
+    let side = host.commit(AGENT, "side.txt", "s\n", Some(&base));
+    let merge = merge_of(host.path(), &[&one, &side]);
+    let set = [
+        "--repo",
+        host.path(),
+        "--as",
+        AGENT,
+        "ref",
+        "set",
+        "main",
+        &merge,
+    ];
+    run(&[&set[..], &["--expect", &one]].concat(), &env).ok();
+    write_signing(host.path(), &marking(AGENT, "agent", Some(false)));
+    advance(&upstream, &agent(2), "theirs.txt", &[]);
+
+    let line = ["--repo", host.path(), "--as", AGENT, "sync", ORIGIN];
+    let refused = run(&[&line[..], &["--no-push"]].concat(), &env);
+    merge_refused(&refused, &merge);
+    assert_eq!(ref_in(host.path(), "main").as_deref(), Some(merge.as_str()));
+    assert!(sign_runs(&signer).is_empty(), "no tool ran");
 }

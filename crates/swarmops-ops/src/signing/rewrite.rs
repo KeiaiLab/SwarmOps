@@ -33,7 +33,9 @@ const MAIN: &str = "main";
 /// ([`Gate::admit`]), then each changeset the relocation makes is sealed
 /// as the gate's identity ([`Gate::seal_fn`]), outside the writer lock. A refusal is the
 /// repository's error that holds it ([`RepoError::SealRefused`]), which the sync's errors give
-/// back as it is.
+/// back as it is. A merge among `to_land`, which a relocation cannot make again, is
+/// `merge_not_signable` under a rule ([`super::gate::merge_not_signable`]), in place of the
+/// sync's own refusal, whose hint says to push the merge with git.
 pub(crate) fn relocate(
     gate: &Gate<'_>,
     main: ChangesetId,
@@ -48,7 +50,12 @@ pub(crate) fn relocate(
     }
     gate.admit(MAIN, Some(main), onto).map_err(refused)?;
     let mut seal = gate.seal_fn(MAIN).map_err(refused)?;
-    engine::relocate(repo, to_land, onto, lander, seal.as_deref_mut())
+    match engine::relocate(repo, to_land, onto, lander, seal.as_deref_mut()) {
+        Err(SyncError::MergeChangeset(merge)) => {
+            Err(refused(super::gate::merge_not_signable(MAIN, merge)))
+        }
+        relocated => relocated,
+    }
 }
 
 /// Where in `unpublished`, `main`'s changesets above what the remote holds, oldest first, the

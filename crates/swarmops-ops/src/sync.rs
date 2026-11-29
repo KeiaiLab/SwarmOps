@@ -55,7 +55,7 @@ use crate::local::{LocalOps, Recording, Resolved};
 use crate::native;
 use crate::phase::{self, Phase, Span};
 use crate::push::mark_published;
-use crate::signing::gate::{self, Gate};
+use crate::signing::gate::Gate;
 
 /// The store ref a sync lands onto the remote's head and publishes.
 const MAIN: &str = "main";
@@ -591,12 +591,8 @@ impl Syncing<'_, '_> {
             n => plan.unpublished[n - 1],
         };
         let span = Span::start(Phase::SyncRelocate);
-        let relocated = gate.relocate(main, &plan.unpublished[first..], onto, &self.lander);
-        let relocated = relocated.map_err(|e| match e {
-            // A merge cannot be made again: refused as signing refuses, not with git's way out.
-            SyncError::MergeChangeset(merge) => gate::unsigned_merge(MAIN, merge),
-            e => self.engine(e),
-        })?;
+        let relocated = (gate.relocate(main, &plan.unpublished[first..], onto, &self.lander))
+            .map_err(|e| self.engine(e))?;
         span.end(relocated.landed.len());
         published.truncate(first);
         published.extend(relocated.landed);

@@ -6840,9 +6840,9 @@ fn signed_refusals_golden() {
         "only the failed sign ran"
     );
 
-    // 5. unsigned_merge (M42-4), in a step of its own.
+    // 5. merge_not_signable (M42-4), in a step of its own.
     let marked = file("lander");
-    unsigned_merge_step(&mut s, &store, (&base, &head), env, &marked);
+    merge_not_signable_step(&mut s, &store, (&base, &head), env, &marked);
 
     insta::assert_json_snapshot!(s.transcript());
 }
@@ -6861,10 +6861,10 @@ fn absolute_git(server: &swarmops_testkit::remote::GitServer) -> String {
     program.to_str().expect("a UTF-8 path").to_owned()
 }
 
-/// Step 5 of [`signed_refusals_golden`]: `unsigned_merge`. The store `store` holds `base` on
+/// Step 5 of [`signed_refusals_golden`]: `merge_not_signable`. The store `store` holds `base` on
 /// `main` and `head` above it, its commands run with `env`; `marked` is the signing file that
 /// lists the lander and marks `main`.
-fn unsigned_merge_step(
+fn merge_not_signable_step(
     s: &mut Session,
     store: &str,
     (base, head): (&str, &str),
@@ -6874,7 +6874,7 @@ fn unsigned_merge_step(
     let (base, head) = (base.to_owned(), head.to_owned());
     let store = store.to_owned();
     let signing = format!("{store}/signing.toml");
-    // unsigned_merge (M42-4): a sync onto a marked main whose remote did not move, an
+    // merge_not_signable (M42-4): a sync onto a marked main whose remote did not move, an
     //    unsigned merge among what it would make again. Set up unrecorded.
     let git_server = swarmops_testkit::remote::GitServer::new();
     git_server.create("repo");
@@ -6964,6 +6964,6 @@ fn unsigned_merge_step(
     ]);
     let sync = ["--repo", &store, "--as", AGENT, "sync", "origin"];
     let refused = s.run_env(&genv, &sync);
-    assert_eq!(refused["error"]["details"]["reason"], "unsigned_merge");
+    assert_eq!(refused["error"]["details"]["reason"], "merge_not_signable");
     drop(http);
 }
