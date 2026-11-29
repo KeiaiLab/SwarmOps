@@ -6,9 +6,10 @@
 //! environment the runner gives it, in which no variable of a remote's token is. The request
 //! goes to the address [`ForgeCall`] holds, which the forge client built under the remote's API
 //! base, and no further: no redirect is followed, `globoff` keeps a bracket or a brace from
-//! making a second request, and curl speaks the base's scheme alone. What curl prints is the
-//! body, a line break and the status, as the device flow's requests print it, so the test kit's
-//! stand-in for curl serves a forge's tests too.
+//! making a second request, and curl speaks the base's scheme alone; an `http://` request, to
+//! a loopback address, goes past every proxy, so that none is sent its token in clear. What
+//! curl prints is the body, a line break and the status, as the device flow's requests print
+//! it, so the test kit's stand-in for curl serves a forge's tests too.
 
 #![allow(dead_code, reason = "the bridge commands (M41-3 to M41-7) use it")]
 
@@ -46,7 +47,13 @@ impl CurlForge {
 impl ForgeTransport for CurlForge {
     fn send(&self, call: &ForgeCall<'_>) -> Result<ForgeAnswer, ForgeFailed> {
         let header = call.secret_header();
-        let Some(config) = config(call.method(), call.address(), &header, call.body()) else {
+        let Some(config) = config(
+            call.method(),
+            call.address(),
+            call.is_https(),
+            &header,
+            call.body(),
+        ) else {
             let why = "a forge request holds a character curl's configuration cannot carry";
             let refused = OpError::new(ErrorCode::Internal, why);
             return Err(ForgeFailed::CannotRun(refused));
@@ -74,18 +81,29 @@ impl ForgeTransport for CurlForge {
     }
 }
 
-/// The configuration of one request: `method` to `address`, with `header` as the value of its
-/// `Authorization` header and `body` as JSON, and the HTTP status printed on a line of its own
-/// after the body. curl speaks the address's scheme alone, follows no redirect, and reads no
-/// `[` or `{` as a range. `None` when a value holds a byte [`config_value`] cannot write.
-fn config(method: Method, address: &str, header: &str, body: Option<&str>) -> Option<String> {
-    let https = address
-        .get(.."https://".len())
-        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"));
-    let scheme = if https { "https" } else { "http" };
+/// The configuration of one request: `method` to `address`, whose scheme is `https://` when
+/// `https` says so and else `http://` ([`ForgeCall::is_https`]), with `header` as the value of
+/// its `Authorization` header and `body` as JSON, and the HTTP status printed on a line of its
+/// own after the body. curl speaks that scheme alone, follows no redirect, and reads no `[` or
+/// `{` as a range; an `http://` request, which goes to a loopback address, goes past every
+/// proxy (`noproxy = "*"`), so that no proxy the environment names is sent the header in clear.
+/// `None` when a value holds a byte [`config_value`] cannot write.
+fn config(
+    method: Method,
+    address: &str,
+    https: bool,
+    header: &str,
+    body: Option<&str>,
+) -> Option<String> {
+    let (scheme, proxy) = if https {
+        ("https", "")
+    } else {
+        ("http", "noproxy = \"*\"\n")
+    };
     let mut out = format!(
-        "url = {}\ngloboff\nproto = \"={scheme}\"\nproto-redir = \"={scheme}\"\n{SHARED_CONFIG}\
-         max-filesize = {MAX_FORGE_ANSWER_BYTES}\nrequest = {}\n{JSON_AGENT_CONFIG}header = {}\n",
+        "url = {}\ngloboff\nproto = \"={scheme}\"\nproto-redir = \"={scheme}\"\n{proxy}\
+         {SHARED_CONFIG}max-filesize = {MAX_FORGE_ANSWER_BYTES}\nrequest = {}\n\
+         {JSON_AGENT_CONFIG}header = {}\n",
         config_value(address)?,
         config_value(method.as_str())?,
         config_value(&format!("Authorization: {header}"))?,
@@ -223,12 +241,35 @@ mod tests {
         assert!(!call.env.iter().any(|name| name == VAR || name == "HOME"));
     }
 
+    /// A request to a loopback `http://` base goes past every proxy the caller's environment
+    /// names, so that its `Authorization` header is not sent to one in clear; an `https://`
+    /// request uses the proxy as curl does.
+    #[test]
+    fn an_http_call_goes_past_a_proxy() {
+        let proxy = [("ALL_PROXY", "http://proxy.example:3128")];
+        for (base, past) in [("http://127.0.0.1:9/api", true), (BASE, false)] {
+            let (_dir, remote) = forge_remote(base);
+            let fake = FakeCurl::new();
+            fake.answer(200, "{}");
+            let env = env_of(&[(VAR, TOKEN)]);
+            let curl = fake_curl(&fake, &proxy);
+            let client = remote.client(&curl, &env);
+            client.call(Method::Get, "/x", None).expect("an answer");
+            let calls = fake.calls();
+            let call = &calls[0];
+            assert!(call.env.iter().any(|name| name == "ALL_PROXY"), "{base}");
+            let holds = call.stdin.contains("\nnoproxy = \"*\"\n");
+            assert_eq!(holds, past, "{base}: {}", call.stdin);
+        }
+    }
+
     #[test]
     fn http_goes_to_loopback_alone() {
         let token = "t0k";
         let https = config(
             Method::Get,
             "https://forge.example/api/x",
+            true,
             &format!("Bearer {token}"),
             None,
         )
@@ -256,14 +297,16 @@ mod tests {
         let http = config(
             Method::Post,
             "http://127.0.0.1:3000/api/x",
+            false,
             "Bearer t",
             Some("{}"),
         )
         .expect("a configuration");
         assert!(
-            http.contains("proto = \"=http\"\nproto-redir = \"=http\"\n"),
+            http.contains("proto = \"=http\"\nproto-redir = \"=http\"\nnoproxy = \"*\"\n"),
             "{http}"
         );
+        assert!(!https.contains("noproxy"), "{https}");
         assert!(!http.contains("=https"), "{http}");
         assert!(http.ends_with(
             "header = \"Content-Type: application/json\"\ndata-raw = \"{}\"\n\
@@ -273,15 +316,21 @@ mod tests {
         // A value that could end its line makes no configuration; a quote and a backslash are
         // escaped.
         assert_eq!(
-            config(Method::Get, "https://h/a\nb", "Bearer t", None),
+            config(Method::Get, "https://h/a\nb", true, "Bearer t", None),
             None
         );
         assert_eq!(
-            config(Method::Get, "https://h/a", "Bearer t\u{e9}", None),
+            config(Method::Get, "https://h/a", true, "Bearer t\u{e9}", None),
             None
         );
         assert_eq!(
-            config(Method::Get, "https://h/a", "Bearer t", Some("\"\u{7f}\"")),
+            config(
+                Method::Get,
+                "https://h/a",
+                true,
+                "Bearer t",
+                Some("\"\u{7f}\"")
+            ),
             None
         );
         assert_eq!(
@@ -467,7 +516,8 @@ mod tests {
         let probe = listen.try_clone().expect("a second handle");
         let server = serve_once(listen, response("200 OK", "", "{}"));
         let address = format!("http://{at}/x[1-3]");
-        let config = config(Method::Get, &address, "Bearer t", None).expect("a configuration");
+        let config =
+            config(Method::Get, &address, false, "Bearer t", None).expect("a configuration");
         let ran = curl.curl.run(&config, MAX_FORGE_ANSWER_BYTES);
         let request = joined(server, at);
         let Ok((status, printed)) = ran else {
