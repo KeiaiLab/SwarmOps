@@ -172,8 +172,8 @@ impl Filter {
     /// # Errors
     ///
     /// `E_INVALID_ARG` with `details.reason`: `limit` (not 1 to 1,000), `check` (not a check's
-    /// name), `tree` (not 12 to 64 lowercase hex digits), `outcome` (`not_run`, which leaves no
-    /// line), `run` (not a run's id), `time` (`since` after `until`), `cursor`.
+    /// name), `tree` (not 12 to 64 lowercase hex digits), `outcome` (`not_run` or `skipped`,
+    /// which leave no line), `run` (not a run's id), `time` (`since` after `until`), `cursor`.
     pub fn of(req: &CheckRunsReq) -> Result<(Filter, usize), OpError> {
         // 1. The page's size.
         if !(1..=MAX_CHECK_RUNS_LIMIT).contains(&req.limit) {
@@ -198,8 +198,9 @@ impl Filter {
             );
             return Err(invalid(what, "tree"));
         }
-        if req.outcomes.contains(&CheckOutcome::NotRun) {
-            let what = "a check that was not run leaves no run line".to_owned();
+        if (req.outcomes.iter()).any(|o| matches!(o, CheckOutcome::NotRun | CheckOutcome::Skipped))
+        {
+            let what = "a check that was not run or was skipped leaves no run line".to_owned();
             return Err(invalid(what, "outcome").with_hint(
                 "the outcomes are passed, failed, timed_out, cancelled and not_started",
             ));

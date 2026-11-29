@@ -334,7 +334,7 @@ fn a_line_s_values_are_checked() {
         line
     };
     assert!(valid(&good()), "the good line");
-    let broken: [fn(&mut CheckRunLine); 9] = [
+    let broken: [fn(&mut CheckRunLine); 10] = [
         |line| line.run = "run".to_owned(),
         |line| line.run = RUN.to_uppercase(),
         |line| line.check = "Unit".to_owned(),
@@ -342,6 +342,7 @@ fn a_line_s_values_are_checked() {
         |line| line.tree = Some("ab".repeat(31)),
         |line| line.tree = Some("AB".repeat(32)),
         |line| line.outcome = CheckOutcome::NotRun,
+        |line| line.outcome = CheckOutcome::Skipped,
         |line| line.run_dir = Some("runs/r".to_owned()),
         |line| line.workspace = Some("w\n".to_owned()),
     ];

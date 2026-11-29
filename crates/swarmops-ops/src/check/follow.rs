@@ -8,7 +8,8 @@
 //!   (a regular file, not followed if a link; read as a stream, at most READ_LIMIT bytes, only
 //!    the lines a look gives kept)
 //!   ended: its `end` line; or the run's lock free and no `end` line (the runner gone); or the
-//!          run ended and its record says the check never started (`not_run`)
+//!          run ended and its record says the check never started (`not_run`) or was skipped
+//!          for a need that did not pass (`skipped`)
 //! ```
 //!
 //! `check log --failed` (M31-13) reads the logs of the checks of one run that did not pass, each
@@ -529,11 +530,13 @@ impl Follower {
             .and_then(|(result, _)| result.checks.iter().find(|c| c.name == self.check))
             .map(|c| c.outcome);
         self.ended = Some(match outcome {
-            Some(CheckOutcome::NotRun) if self.lines == 0 => Ended {
-                by: CheckLogEnd::End,
-                outcome: Some(CheckOutcome::NotRun),
-                duration_ms: None,
-            },
+            Some(outcome @ (CheckOutcome::NotRun | CheckOutcome::Skipped)) if self.lines == 0 => {
+                Ended {
+                    by: CheckLogEnd::End,
+                    outcome: Some(outcome),
+                    duration_ms: None,
+                }
+            }
             _ => Ended {
                 by: CheckLogEnd::RunnerGone,
                 outcome: None,

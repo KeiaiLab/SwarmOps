@@ -217,7 +217,8 @@ pub(crate) fn line_of(of: &Of<'_>, out: &CheckRunOut, times: &Times) -> CheckRun
 }
 
 /// Whether `line` holds what a run writes: a run that is a UUID as a run's id is written, a
-/// check's name, a tree of 64 lowercase hex digits if any, an outcome other than `not_run`, a
+/// check's name, a tree of 64 lowercase hex digits if any, an outcome other than `not_run` and
+/// `skipped`, which leave no line, a
 /// run directory that is absolute and within [`MAX_RUN_LINE_DIR_BYTES`] if any, and no control
 /// character in the workspace's name. A reader skips a line that fails it: the file may be
 /// another account's.
@@ -229,7 +230,7 @@ pub fn valid(line: &CheckRunLine) -> bool {
     is_run_id(&line.run)
         && is_check_name(&line.check)
         && line.tree.as_ref().is_none_or(tree)
-        && line.outcome != CheckOutcome::NotRun
+        && !matches!(line.outcome, CheckOutcome::NotRun | CheckOutcome::Skipped)
         && line.run_dir.as_ref().is_none_or(dir)
         && (line.workspace.as_ref()).is_none_or(|name| !name.contains(char::is_control))
 }

@@ -257,14 +257,14 @@ its `at_ms`, its `stream` and its `text`; a line not in the format, which a chec
 own log could leave, is `other`, whole, with no time. `first_line` and `total_lines` say where they
 are. `ended` says whether the log is complete, and `ended_by` how: `end`, its `end` line (with the
 check's `outcome` and `duration_ms`), or the run's record of a check it never started (`not_run`,
-no `log`); or `runner_gone`, the run's lock free with no `end` line, as a `check run` killed by
+no `log`) or skipped for a need that did not pass (`skipped`, no `log`); or `runner_gone`, the run's lock free with no `end` line, as a `check run` killed by
 SIGKILL leaves it.
 
 ### The failed checks' logs
 
 `check log --failed` answers for every check of the run's record whose outcome is not `passed`,
-in run order: `failed`, `timed_out`, `not_started`, `cancelled` and, once the run has ended,
-`not_run`. Each one's log is read as `check log NAME --run RUN --tail N` reads it, so a check
+in run order: `failed`, `timed_out`, `not_started`, `cancelled`, `skipped` and, once the run has
+ended, `not_run`. Each one's log is read as `check log NAME --run RUN --tail N` reads it, so a check
 with no log answers no line and its outcome from the record.
 
 | Field | Type | Present | Meaning |
@@ -322,7 +322,7 @@ call answers once, no directory form and no `--run-lines`. Exactly one of `check
 | `failed` | `array of string` | no | With `failed`: every check of the run that did not pass, in run order; `check` is the first of them. Omitted for one check's log. |
 | `first_line` | `integer` | yes | The number of the first line given, from 1. |
 | `lines` | `array of CheckLogLineOut` | yes | The lines given, in order. |
-| `log` | `string or null` | no | The log's path on the host it ran on. Omitted for a check the run never started (`not_run`), which has none. |
+| `log` | `string or null` | no | The log's path on the host it ran on. Omitted for a check the run never started (`not_run`) or skipped (`skipped`), which has none. |
 | `logs_omitted` | `integer` | no | With `failed`: the failed checks whose logs this answer leaves out, past 20 logs or 100,000 lines; `failed` names them. Omitted when 0. |
 | `more` | `array of CheckLogMoreOut` | no | With `failed`: the logs of the failed checks after the first, in run order. Omitted when there is no other. |
 | `outcome` | `CheckOutcome or null` | no | The check's outcome, when `ended_by` is `end`. |

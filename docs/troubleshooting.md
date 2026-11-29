@@ -1586,7 +1586,8 @@ tree does not hold here (a sparse workspace may lack it: `ws materialize` it), o
 program that is not on the check's `PATH`. A check gets only a fixed list of your environment's
 variables (`HOME`, `LANG`, `LC_ALL`, `LC_CTYPE`, `LOGNAME`, `PATH`, `TMPDIR`, `TZ`, `USER`): name
 one more it needs with `--pass NAME`. `cancelled` and `not_run` follow a signal that stopped the
-run (`details.run.cancelled`). In a workspace, `check run` first needs it clean: `E_WS_DIRTY`
+run (`details.run.cancelled`); a check `skipped` was not started because a check it `needs`
+did not pass (`need` names it), unless it says `always`: fix that check first. In a workspace, `check run` first needs it clean: `E_WS_DIRTY`
 names the edits; commit them, or run the checks on the files as they are with
 `check run --dir <the workspace's directory>`, an answer only you vouch for.
 
@@ -1597,11 +1598,12 @@ A tree names its checks in `.swarmops/checks.toml`, or, without that file, `chec
 
 ### `E_CHECK_FILE`
 
-Exit 1, not retryable. The tree's check file does not read, so `check list` listed nothing: the
-command line was right, the file is not.
+Exit 1, not retryable. The tree's check file does not read, so `check list` listed nothing, or it
+reads and a `check run` cannot satisfy a need it names, so nothing ran: the command line was
+right, the file is not.
 
 ```text
-{"ok":false,"op":"check_list","api":1,"error":{"code":"E_CHECK_FILE","message":".swarmops/checks.toml has an unknown key check.lint.stage (line 11)","retryable":false,"exit":1,"details":{"file":".swarmops/checks.toml","key":"check.lint.stage","line":11,"reason":"unknown_key","vouched":true},"hint":"version 1 of .swarmops/checks.toml takes version and [check.<name>] tables of argv, dir, timeout_s, stages, inputs and reports (of format and path); a newer swarmops may read this key"},"meta":{"elapsed_ms":0,"resolved":{},"auth":"trust"}}
+{"ok":false,"op":"check_list","api":1,"error":{"code":"E_CHECK_FILE","message":".swarmops/checks.toml has an unknown key check.lint.stage (line 11)","retryable":false,"exit":1,"details":{"file":".swarmops/checks.toml","key":"check.lint.stage","line":11,"reason":"unknown_key","vouched":true},"hint":"version 1 of .swarmops/checks.toml takes version and [check.<name>] tables of argv, dir, timeout_s, stages, inputs, needs, always and reports (of format and path); a newer swarmops may read this key"},"meta":{"elapsed_ms":0,"resolved":{},"auth":"trust"}}
 ```
  `details.file` names the file, `details.reason` what is wrong,
 `details.line` the line (1 is the first) when the fault has one, and `details.key` the key at
@@ -1619,6 +1621,8 @@ read from a directory the caller named, not from the store.
 | `name` | A check name outside `a-z`, `0-9`, `-`, `_`, or longer than 64 bytes. | Rename the check. |
 | `value` | A value of the wrong type, or outside its limits. | Fix the value named. |
 | `too_many` | More checks than the file may hold. | Remove checks. |
+| `cycle` | Checks that need one another in a circle: `details.cycle` names them from the smallest check on it round to itself, `details.key` is that check's `needs`. | Drop a need on the circle. |
+| `need` | `check run` selected a check whose need is no check of the file, or not of the stage run: `details.check`, `details.need` and `details.stage` say which. Nothing was started. | Define the check, give it the stage, or drop it from `needs`. |
 
 A key that a later version of SwarmOps adds is `unknown_key` to an older build, which refuses the
 file rather than list it without that key: the hint says so. Without `.swarmops/checks.toml`,

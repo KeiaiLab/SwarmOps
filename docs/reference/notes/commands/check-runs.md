@@ -38,7 +38,7 @@ A line is listed when it matches every filter given.
 | --- | --- | --- | --- |
 | `--check NAME`, repeatable | `checks` | A line whose check is one of them. | `check`: not a check's name. |
 | `--tree TREE` | `tree` | A line whose tree starts with these 12 to 64 lowercase hex digits. A line of the directory form, which has no tree, never matches. | `tree` |
-| `--outcome OUTCOME`, repeatable | `outcomes` | A line that ended as one of `passed`, `failed`, `timed_out`, `cancelled`, `not_started`. | The command line takes no other word; the tool refuses `not_run`, which leaves no line, with `outcome`. |
+| `--outcome OUTCOME`, repeatable | `outcomes` | A line that ended as one of `passed`, `failed`, `timed_out`, `cancelled`, `not_started`. | The command line takes no other word; the tool refuses `not_run` and `skipped`, which leave no line, with `outcome`. |
 | `--run RUN` | `run` | The lines of that run. | `run`: not a run's id. |
 | `--since MS`, `--until MS` | `since`, `until` | A line whose check started at or after `since` and before `until`, in Unix milliseconds. | `time`: `since` after `until`. |
 
@@ -61,7 +61,7 @@ that no page gave is `details.reason: cursor`.
 
 A line longer than 4 KiB, one that is not UTF-8 or not JSON, one that is not a run line or whose
 values a run does not write (a run that is no id, a name that is no check's, a tree that is not
-64 hex digits, `not_run`, a run directory that is relative or past 1,024 bytes), and a last line
+64 hex digits, `not_run` or `skipped`, a run directory that is relative or past 1,024 bytes), and a last line
 with no line end (a writer in the middle of its append) are passed over and counted in
 `skipped`. `scanned` counts every line read, matching or not.
 

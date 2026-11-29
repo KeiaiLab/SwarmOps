@@ -94,6 +94,9 @@ pub const MAX_CHECK_REPORTS: usize = 16;
 /// The most path patterns a check's `inputs` may declare.
 pub const MAX_CHECK_INPUTS: usize = 256;
 
+/// The most checks a check's `needs` may name.
+pub const MAX_CHECK_NEEDS: usize = 32;
+
 /// The most bytes of one pattern of a check's `inputs`: 4 KiB.
 pub const MAX_INPUT_PATTERN_BYTES: usize = 4 * 1024;
 

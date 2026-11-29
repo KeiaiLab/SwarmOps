@@ -48,28 +48,32 @@ reports = [{ format = "junit", path = "target/nextest/ci/junit.xml" }]
 | `stages` | no | `["before-land"]` | When its answer is wanted: 1 to 6 of `before-land`, `after-land`, `scheduled`, `release`, `manual` and `deploy`, none twice. An unknown stage, an empty array, an item that is not a string, or a stage given twice is refused as `value`, at the line of the item (or the array) at fault. The key is `stages`, plural: `stage` is refused as an unknown key. |
 | `reports` | no | none | The JUnit and SARIF reports the check leaves in its tree, which `check run` reads into findings once it has ended ([check run](../../commands/check-run.md)): 1 to 16 tables, each of `format` (`junit` or `sarif`) and `path` (a repository path relative to the check's `dir`, no path twice in one check), as an inline table or a `[[check.<name>.reports]]` table. Not an array, an empty one, a 17th report or an item that is not a table is refused as `value` with `details.key` `check.<name>.reports`; a format or path outside its rule, or a table without one of them, as `value` with `details.key` `check.<name>.reports.format` or `.path`; any other key in a table as `unknown_key`. Each at the line at fault. |
 | `inputs` | no | the whole tree | The paths the check reads: 1 to 256 path patterns of at most 4,096 bytes each, none twice. A pattern is names between `/`: a name stands for itself, `*` for any one name, and a last `**` for everything below that point, never the directory itself. So `crates/app/*` meets `crates/app/Cargo.toml` and not `crates/app/src/lib.rs`, `crates/app/**` meets both and not `crates/app`, and `**` meets every path. A pattern is matched against a path from the tree's root, whatever the check's `dir`. A `*` beside other bytes (`*.rs`, `server-*`), a `**` before the last segment and a name no repository path holds (an empty one, `.`, `..`) are refused. A pattern matches files, executables and symbolic links, a link by its own path and never by what it points at; it matches no directory, so `web` matches nothing in a tree where `web` is a directory. Whether a pattern matches any path of the tree is not checked. Not an array, an empty one (leave the key out for the whole tree), an item that is not a string, a pattern outside these rules, one given twice or a 257th is refused as `value` with `details.key` `check.<name>.inputs`, at the line of the item (or the array) at fault. |
+| `needs` | no | none | The checks that must pass before this one starts: 1 to 32 names of checks of the same file, each of the grammar of a check's name, none twice, none the check itself. [`check run`](../../commands/check-run.md) runs a check after the checks it needs, and skips it when one of them did not pass, unless it says `always`. Not an array, an empty one (leave the key out), an item that is not a string or not a check's name, the check itself, a name given twice or a 33rd is refused as `value` with `details.key` `check.<name>.needs`, at the line of the item (or the array) at fault. Whether a need names a check of the file is not judged by `check list`, nor by the reader: `check run` refuses a run that selects a check whose need is no check of the stage it runs. Checks that need one another in a circle are refused as `cycle` (below). |
+| `always` | no | `false` | `true` to run the check even when a check it needs did not pass, or was skipped. Not a boolean is refused as `value` with `details.key` `check.<name>.always`. |
 
-The file holds at most 1 MiB and 1,000 checks, and a check at most 16 reports and 256 input
-patterns. Any TOML table syntax reads alike: a header, dotted keys (`check.unit.argv = [...]`) or
+The file holds at most 1 MiB and 1,000 checks, and a check at most 16 reports, 256 input
+patterns and 32 needs. Any TOML table syntax reads alike: a header, dotted keys (`check.unit.argv = [...]`) or
 an inline table. The
 [limits](../../limits.md) page lists each bound with its constant.
 
 **Any other key is refused**, at its line, as `unknown_key`. Later releases add keys to version 1
-(what a check needs first, what it is run with); a build that does not know a key refuses
-the file instead of listing, or one day running, a check without it. A change to what an
+(what a check is run with, say); a build that does not know a key refuses the file instead of
+listing, or running, a check without it: a build up to 0.13.0 refuses a file that names `inputs`,
+`needs` or `always`. A change to what an
 existing key means is a new version.
 
 ### The answer
 
 The checks come sorted by name, so moving a table in the file changes nothing but their `line`. Each
 has its `argv`, its `dir`, its `timeout_s` and its `stages` with the defaults filled in, the `line`
-its table starts on, its `reports` in declared order and its `inputs` sorted bytewise when it
-declares any, and `definition_digest`, a digest of `argv`, `dir`, `timeout_s`, `reports` and
-`inputs` (not of the name, nor of the stages, which say
-when an answer is wanted, not what the command computes): two checks that differ only in name or
-stages, or a check renamed, share a digest, and a default written out gives the same digest as one
-left out; a check that declares no report and no input has the digest it had before those keys
-existed, and the order `inputs` are written in changes none. `stages`
+its table starts on, its `reports` in declared order, its `inputs` and its `needs` sorted
+bytewise when it declares any, `always` when it is `true`, and `definition_digest`, a digest of
+`argv`, `dir`, `timeout_s`, `reports`, `inputs`, `needs` and `always` (not of the name, nor of the
+stages, which say when an answer is wanted, not what the command computes): two checks that differ
+only in name or stages, or a check renamed, share a digest, and a default written out gives the
+same digest as one left out; a check that declares no report, no input, no need and no `always`
+has the digest it had before those keys existed, and the order `inputs` or `needs` are written in
+changes none. `stages`
 come in the stages' own order (`before-land`, `after-land`, `scheduled`, `release`, `manual`,
 `deploy`), whatever order the file wrote them in. The same tree gives the same `result` byte for
 byte, whichever changeset names it.
@@ -105,11 +109,14 @@ until checks run through SwarmOps.
 ### Refusals
 
 A file that does not read is `E_CHECK_FILE`, exit 1, and nothing is listed. `details.reason` is
-one of `too_large`, `not_text`, `not_a_file`, `syntax`, `version`, `unknown_key`, `name`, `value`
-and `too_many`; `details.line` names the line (1 is the first) when the fault has one (keys
+one of `too_large`, `not_text`, `not_a_file`, `syntax`, `version`, `unknown_key`, `name`, `value`,
+`too_many` and `cycle`; `details.line` names the line (1 is the first) when the fault has one (keys
 dotted past the reader's nesting depth are a `syntax` fault without one), and
 `details.key` the key at fault as a dotted path. The faults are judged in file order after the
-version, and the first one is the refusal. [Troubleshooting](../../../troubleshooting.md#e_check_file)
+version, and the first one is the refusal, except a `cycle`, which is found once every key is
+read: the checks that need one another in a circle, `details.cycle` naming them from the smallest
+check on the circle round to itself (`["a", "b", "a"]`), `details.key` that check's `needs`, and
+`details.line` its table. [Troubleshooting](../../../troubleshooting.md#e_check_file)
 says what fixes each.
 
 The directory form has two errors of its own. A `.swarmops` or a file in it that the host will not

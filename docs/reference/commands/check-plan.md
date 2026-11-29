@@ -339,7 +339,7 @@ Exit codes:
 ## Errors
 
 - [`E_INVALID_ARG`](../errors.md#e_invalid_arg) (exit 2): A malformed argument or request, including a command-line usage error.
-- [`E_CHECK_FILE`](../errors.md#e_check_file) (exit 1): A check file does not read: `.swarmops/checks.toml` (or, in a tree without one, `.swarmops/workspaces.json`) is too large, not text, not a file, not TOML (JSON), not version 1, or holds a key, a name or a value version 1 does not take (`details.file`, `details.reason`, `details.vouched`, and `details.line` and `details.key` when known).
+- [`E_CHECK_FILE`](../errors.md#e_check_file) (exit 1): A check file does not read, or cannot work: `.swarmops/checks.toml` (or, in a tree without one, `.swarmops/workspaces.json`) is too large, not text, not a file, not TOML (JSON), not version 1, holds a key, a name or a value version 1 does not take, has checks that need one another in a circle (`details.cycle`), or is one whose need a run cannot satisfy (`details.check`, `details.need`, `details.stage`): `details.file`, `details.reason`, `details.vouched`, and `details.line` and `details.key` when known.
 
 Any command that opens a store may also fail with a store error, such as [`E_NOT_A_REPO`](../errors.md#e_not_a_repo), [`E_IO`](../errors.md#e_io) or [`E_STORE_CORRUPT`](../errors.md#e_store_corrupt); a command line the grammar refuses is [`E_INVALID_ARG`](../errors.md#e_invalid_arg) (exit 2).
 

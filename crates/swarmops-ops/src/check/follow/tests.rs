@@ -556,3 +556,36 @@ fn the_newest_run_is_the_last_started() {
         "a record that reads"
     );
 }
+
+/// A check the run skipped has no log: its log ends at once, `end`, with the outcome `skipped`
+/// and no line; and the failed checks' logs list it after the check that kept it from starting.
+#[test]
+fn a_skipped_check_s_log_ends_as_skipped() {
+    let (_tmp, dir, runs) = tree(
+        "[check.a]\nargv = [\"/bin/sh\", \"-c\", \"echo boom; exit 1\"]\n\
+         [check.b]\nargv = [\"/usr/bin/true\"]\nneeds = [\"a\"]\n",
+    );
+    let id = ran(&dir, &runs);
+    let (_, resp) = Follower::start(&runs, "--dir .", "b", None, 10, false).unwrap();
+    assert_eq!(
+        (resp.ended, resp.ended_by, resp.outcome),
+        (true, Some(CheckLogEnd::End), Some(CheckOutcome::Skipped))
+    );
+    assert_eq!(
+        (resp.log.is_none(), resp.lines.len(), resp.total_lines),
+        (true, 0, 0)
+    );
+    assert_eq!(resp.run, id);
+
+    // `--failed` lists both, the failed one first with its log, the skipped one beside it.
+    let failed = failed_logs(&runs, "--dir .", None, 10).unwrap();
+    assert_eq!(failed.failed, ["a", "b"]);
+    assert_eq!(failed.check, "a");
+    assert_eq!(failed.more.len(), 1);
+    let skipped = &failed.more[0];
+    assert_eq!(skipped.check, "b");
+    assert_eq!(
+        (skipped.outcome, skipped.lines.len()),
+        (Some(CheckOutcome::Skipped), 0)
+    );
+}

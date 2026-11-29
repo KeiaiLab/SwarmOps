@@ -11,9 +11,13 @@
 //!                                          u8(format: 1 junit, 2 sarif) ‖ u64le(len) ‖ path
 //!   tag 5  inputs     unless none:         u64le(count) ‖ for each, sorted bytewise:
 //!                                          u64le(len) ‖ pattern
+//!   tag 6  needs      unless none:         u64le(count) ‖ for each, sorted bytewise:
+//!                                          u64le(len) ‖ name of the check needed
+//!   tag 7  always     unless false:        u8(1)
 //! ```
 //!
-//! The name is not hashed: a check renamed keeps its digest. A field at its default is left out,
+//! The digest covers every key of a check's table but `stages`. The name is not hashed: a check
+//! renamed keeps its digest. A field at its default is left out,
 //! so a key added to the file later, while left out, changes no digest. `v0` says the recipe is
 //! provisional: it is no part of the hash contract, and a later release may replace it.
 
@@ -39,6 +43,12 @@ const TAG_REPORTS: u8 = 4;
 /// The tag of the inputs.
 const TAG_INPUTS: u8 = 5;
 
+/// The tag of the needs.
+const TAG_NEEDS: u8 = 6;
+
+/// The tag of `always`.
+const TAG_ALWAYS: u8 = 7;
+
 /// What a check's definition is made of: the fields its digest names. A key the file gains
 /// later is a field here, so that hashing it changes no caller but the one that fills it in.
 #[derive(Debug, Clone, Copy)]
@@ -53,6 +63,10 @@ pub(crate) struct Definition<'c> {
     pub(crate) reports: &'c [Report],
     /// The path patterns of what it reads, in any order; none for the whole tree.
     pub(crate) inputs: &'c [String],
+    /// The names of the checks it needs, in any order; none when it needs none.
+    pub(crate) needs: &'c [String],
+    /// Whether it runs whatever became of what it needs.
+    pub(crate) always: bool,
 }
 
 /// The digest of the definition `of`: 64 lowercase hex digits.
@@ -91,19 +105,31 @@ pub(crate) fn definition(of: &Definition<'_>) -> String {
         field(&mut hasher, TAG_REPORTS, &value);
     }
 
-    // 4. inputs, unless none: their count, then each pattern with its length, sorted here, so
-    //    that the order they were given in changes nothing.
-    if !of.inputs.is_empty() {
-        let mut patterns: Vec<&str> = of.inputs.iter().map(String::as_str).collect();
-        patterns.sort_unstable();
-        let mut value = length(patterns.len()).to_vec();
-        for pattern in patterns {
-            value.extend_from_slice(&length(pattern.len()));
-            value.extend_from_slice(pattern.as_bytes());
+    // 4. inputs and needs, each unless none: their count, then each string with its length,
+    //    sorted here, so that the order they were given in changes nothing.
+    for (tag, strings) in [(TAG_INPUTS, of.inputs), (TAG_NEEDS, of.needs)] {
+        if !strings.is_empty() {
+            field(&mut hasher, tag, &sorted_strings(strings));
         }
-        field(&mut hasher, TAG_INPUTS, &value);
+    }
+
+    // 5. always, unless false.
+    if of.always {
+        field(&mut hasher, TAG_ALWAYS, &[1]);
     }
     hasher.finalize().to_hex().to_string()
+}
+
+/// `strings` sorted bytewise as a field's value: their count, then each with its length.
+fn sorted_strings(strings: &[String]) -> Vec<u8> {
+    let mut sorted: Vec<&str> = strings.iter().map(String::as_str).collect();
+    sorted.sort_unstable();
+    let mut value = length(sorted.len()).to_vec();
+    for string in sorted {
+        value.extend_from_slice(&length(string.len()));
+        value.extend_from_slice(string.as_bytes());
+    }
+    value
 }
 
 /// Hashes one field: its tag, its value's length, its value.

@@ -148,11 +148,12 @@ pub(super) static WS_TOOLS: [WsSpec; 15] = [
         request: "CheckRunReq",
         title: "Run a workspace's checks",
         description: "Runs the checks of one stage (before-land by default) of a clean \
-                      workspace, one at a time in name order, each in its own process group \
-                      under its timeout, reading .swarmops/checks.toml from the store at the \
-                      changeset the files stand for: a passing run gives every check's outcome, \
-                      and a check that did not pass makes it E_CHECK_FAILED with the whole run \
-                      in details.run. Each check's findings, from the JSON lines it writes to \
+                      workspace, one at a time, each after the checks it needs and otherwise \
+                      in name order, each in its own process group under its timeout, reading \
+                      .swarmops/checks.toml from the store at the changeset the files stand \
+                      for: a check whose need did not pass is skipped unless it says always, \
+                      a passing run gives every check's outcome, and a check that did not pass \
+                      makes it E_CHECK_FAILED with the whole run in details.run. Each check's findings, from the JSON lines it writes to \
                       SWARMOPS_CHECK_REPORT and the JUnit and SARIF reports its definition \
                       declares, come with its outcome, at most 10,000 a run, the rest counted. \
                       Holds the workspace's lock while it runs; never writes the store. Each \

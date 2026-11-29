@@ -28,17 +28,25 @@ answer yet.
 ### What runs
 
 The checks whose `stages` hold `--stage` (default `before-land`), or of them only the `NAME`s
-given, each run once, in name order. A name the file does not define is `E_INVALID_ARG` with
+given and, transitively, the checks they need, each run once, each after the checks it needs and
+otherwise in name order (of the checks whose needs have all run, the first by name runs next; a
+file without `needs` runs in name order). A name the file does not define is `E_INVALID_ARG` with
 `details.reason: check`; a name not of the stage, `details.reason: stage` with the check's
 `stages`; a stage with no check, or a tree with no check file and no `check.argv`, `no_checks`:
 nothing runs then, so a gate that would run nothing fails. A file that does not read is
-`E_CHECK_FILE`, as `check list` gives it.
+`E_CHECK_FILE`, as `check list` gives it. So is a file that reads but whose `needs` a run cannot
+satisfy: a need of a selected check that the file does not define, or that is not of the stage
+run, refuses the run before anything starts, with `details.reason: need`, `details.check` and
+`details.need`, `details.stage`, `details.key` (`check.<name>.needs`) and `details.line` (the
+check's table); the first check by name is named, with its first such need. A check not selected
+is not judged.
 
 Each check runs its `argv` with no shell and no stdin, in its `dir` below the root, in a process
 group of its own, for at most its `timeout_s`; past it, the whole group is killed. However the
 check ends, its group is killed once its output ends, or a second after it exits if a process it
 left still holds the output: nothing it left running in its group outlives it. A check that
-fails does not stop the run: every selected check runs. Outcomes:
+fails does not stop the run: every selected check runs, except one that needs a check that did
+not pass (below). Outcomes:
 
 | Outcome | When |
 | --- | --- |
@@ -48,8 +56,9 @@ fails does not stop the run: every selected check runs. Outcomes:
 | `not_started` | Its `dir` is not a directory here (`not_started: dir`, as a sparse workspace may lack it), its program did not start (`not_started: program`, with the host's `message`), or its log or its own directory could not be made (`not_started: log`, with the host's `message`). |
 | `cancelled` | A signal stopped the run while it ran; its process group was killed. |
 | `not_run` | The run was stopped before it started: no process, no log. |
+| `skipped` | A check it needs did not pass (or was skipped itself), and it does not say `always`: it was not started, so it has no process, no log and no run line; `need` names the first by name of the needs that did not pass. |
 
-Only `passed` passes. Every check passed: the result, exit 0. Otherwise `E_CHECK_FAILED`, exit 1,
+Only `passed` passes: a `skipped` check did not pass, so it is in `failed`, and the run is `E_CHECK_FAILED`; it does not set `cancelled`. Every check passed: the result, exit 0. Otherwise `E_CHECK_FAILED`, exit 1,
 whose message names each check that did not pass and why, with the count of its findings when it
 has any (`check failed (exit 101, 2 findings)`), whose `details.run` is the whole result below,
 and whose hint names, for the first, where its findings are
@@ -214,7 +223,8 @@ own; neither is a measured figure of any check.
 Each check a run reaches appends one *run line* to a diagnostics file on the host that ran it:
 one JSON object a line, at most 4 KiB, ended by `\n`. A check that ended `passed`, `failed`,
 `timed_out`, `cancelled` or `not_started` leaves one, the check `default` of
-`.swarmops/workspaces.json` as any other; a check the run never reached (`not_run`) leaves none.
+`.swarmops/workspaces.json` as any other; a check the run never reached (`not_run`) or skipped
+(`skipped`) leaves none.
 The line is appended once the check's process group is gone and its findings are read, before
 the next check starts, so a runner that dies in a run has left the lines of the checks that
 ended. A run of three checks adds three lines.
@@ -232,7 +242,7 @@ ended. A run of three checks adds three lines.
 | `definition_digest` | string | always | As `check list` gives it (provisional). |
 | `wait_ms` | integer | always | The milliseconds from the run's start to the check's start: with one check at a time, the time the checks before it took. |
 | `duration_ms` | integer | always | The check's, as in the result; 0 for `not_started`. |
-| `outcome` | string | always | As in the result; never `not_run`. |
+| `outcome` | string | always | As in the result; never `not_run` or `skipped`. |
 | `exit_code` | integer | when it exited | |
 | `findings` | integer | when not 0 | The check's `findings_total`. |
 | `labels` | array of strings | when not empty | The runner labels the check requires: none yet. |

@@ -77,7 +77,7 @@ A failed command prints an envelope whose `error` names a stable `E_*` code, the
 | [`E_CHECK_FAILED`](#e_check_failed) | 1 | no | A check failed or ran past its time: `ws land --check`'s or the bootstrap of `ws create` (`details.stage`: `check` or `bootstrap`; `exit_code`, `timed_out`, the tails of its output, `log`, `changeset`; nothing was landed), or one or more of `check run`'s (`details.run`: the run's whole result, every check's outcome and each check's findings, or `cancelled` after a signal). |
 | [`E_STORE_TOO_NEW`](#e_store_too_new) | 1 | no | The store is of a later format than this build reads, or lists a feature it lacks (`details.format`, and `details.features`, the features it lacks, none for a later format). |
 | [`E_QUEUE_WAIT_TIMEOUT`](#e_queue_wait_timeout) | 4 | yes | `queue wait` reached its timeout with the entry still open (`details.entry`, and `details.state`, `waiting` or `checking`). |
-| [`E_CHECK_FILE`](#e_check_file) | 1 | no | A check file does not read: `.swarmops/checks.toml` (or, in a tree without one, `.swarmops/workspaces.json`) is too large, not text, not a file, not TOML (JSON), not version 1, or holds a key, a name or a value version 1 does not take (`details.file`, `details.reason`, `details.vouched`, and `details.line` and `details.key` when known). |
+| [`E_CHECK_FILE`](#e_check_file) | 1 | no | A check file does not read, or cannot work: `.swarmops/checks.toml` (or, in a tree without one, `.swarmops/workspaces.json`) is too large, not text, not a file, not TOML (JSON), not version 1, holds a key, a name or a value version 1 does not take, has checks that need one another in a circle (`details.cycle`), or is one whose need a run cannot satisfy (`details.check`, `details.need`, `details.stage`): `details.file`, `details.reason`, `details.vouched`, and `details.line` and `details.key` when known. |
 
 ## E_EXISTS
 
@@ -425,4 +425,4 @@ Exit 4. Retryable: yes.
 
 Exit 1. Retryable: no.
 
-A check file does not read: `.swarmops/checks.toml` (or, in a tree without one, `.swarmops/workspaces.json`) is too large, not text, not a file, not TOML (JSON), not version 1, or holds a key, a name or a value version 1 does not take (`details.file`, `details.reason`, `details.vouched`, and `details.line` and `details.key` when known). Nothing was listed; the hint says what the file takes.
+A check file does not read, or cannot work: `.swarmops/checks.toml` (or, in a tree without one, `.swarmops/workspaces.json`) is too large, not text, not a file, not TOML (JSON), not version 1, holds a key, a name or a value version 1 does not take, has checks that need one another in a circle (`details.cycle`), or is one whose need a run cannot satisfy (`details.check`, `details.need`, `details.stage`): `details.file`, `details.reason`, `details.vouched`, and `details.line` and `details.key` when known. Nothing was listed or run; the hint says what the file takes.

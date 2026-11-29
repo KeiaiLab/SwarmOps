@@ -202,7 +202,7 @@ const fn internal_value(
 // ---- The tables ----
 
 /// The limits a request is refused past, with the error it gets.
-static CONTRACT: [Limit; 33] = [
+static CONTRACT: [Limit; 34] = [
     Limit {
         name: "Request text",
         constant: code(
@@ -623,6 +623,20 @@ static CONTRACT: [Limit; 33] = [
         errors: &[ErrorCode::CheckFile],
         what: "One pattern of a check's `inputs`: a longer one is refused with \
                    `details.reason` `value`, at its line.",
+    },
+    Limit {
+        name: "Check needs",
+        constant: code(
+            "swarmops_ops::check::MAX_CHECK_NEEDS",
+            CHECK,
+            "pub const MAX_CHECK_NEEDS: usize = 32;",
+            || bytes::to_u64(swarmops_ops::check::MAX_CHECK_NEEDS),
+        ),
+        unit: Unit::Count("checks"),
+        commands: &["check list", "check plan", "check run"],
+        errors: &[ErrorCode::CheckFile],
+        what: "The checks one check's `needs` names, from 1: more are refused with \
+                   `details.reason` `value` at the line of the first past it.",
     },
     Limit {
         name: "Changed paths of a plan",

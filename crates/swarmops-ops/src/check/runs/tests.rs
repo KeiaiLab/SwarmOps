@@ -381,6 +381,10 @@ fn a_filter_that_does_not_read_is_refused_with_its_reason() {
         refused(|req| req.outcomes = vec![CheckOutcome::NotRun]),
         "outcome"
     );
+    assert_eq!(
+        refused(|req| req.outcomes = vec![CheckOutcome::Passed, CheckOutcome::Skipped]),
+        "outcome"
+    );
     assert_eq!(refused(|req| req.run = Some("run".to_owned())), "run");
     assert_eq!(
         (DEFAULT_CHECK_RUNS_LIMIT, MAX_CHECK_RUNS_LIMIT),

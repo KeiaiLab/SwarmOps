@@ -3303,13 +3303,13 @@ expression: golden.transcript()
                 "openWorldHint": false,
                 "readOnlyHint": false
               },
-              "description": "Runs the checks of one stage (before-land by default) of a clean workspace, one at a time in name order, each in its own process group under its timeout, reading .swarmops/checks.toml from the store at the changeset the files stand for: a passing run gives every check's outcome, and a check that did not pass makes it E_CHECK_FAILED with the whole run in details.run. Each check's findings, from the JSON lines it writes to SWARMOPS_CHECK_REPORT and the JUnit and SARIF reports its definition declares, come with its outcome, at most 10,000 a run, the rest counted. Holds the workspace's lock while it runs; never writes the store. Each check reached leaves one run line of diagnostics in the workspace's state (or the directory the server's SWARMOPS_CHECK_RUN_LINES_DIR names).",
+              "description": "Runs the checks of one stage (before-land by default) of a clean workspace, one at a time, each after the checks it needs and otherwise in name order, each in its own process group under its timeout, reading .swarmops/checks.toml from the store at the changeset the files stand for: a check whose need did not pass is skipped unless it says always, a passing run gives every check's outcome, and a check that did not pass makes it E_CHECK_FAILED with the whole run in details.run. Each check's findings, from the JSON lines it writes to SWARMOPS_CHECK_REPORT and the JUnit and SARIF reports its definition declares, come with its outcome, at most 10,000 a run, the rest counted. Holds the workspace's lock while it runs; never writes the store. Each check reached leaves one run line of diagnostics in the workspace's state (or the directory the server's SWARMOPS_CHECK_RUN_LINES_DIR names).",
               "inputSchema": {
                 "$schema": "https://json-schema.org/draft/2020-12/schema",
-                "description": "`check_run` (CLI `check run`): run the checks of one stage of a workspace's tree, one at a\ntime in name order. The workspace must be clean (no edits, not rebasing, not stale); its lock\nis held while the checks run, and the store is never written.",
+                "description": "`check_run` (CLI `check run`): run the checks of one stage of a workspace's tree, one at a\ntime, each after the checks it needs and otherwise in name order; a check whose need did not\npass is skipped, unless it is `always`. The workspace must be clean (no edits, not rebasing,\nnot stale); its lock is held while the checks run, and the store is never written.",
                 "properties": {
                   "checks": {
-                    "description": "The checks to run, each of the stage; empty (the default): every check of the stage. A\nname given twice runs once.",
+                    "description": "The checks to run, each of the stage, and the checks they need, transitively; empty (the\ndefault): every check of the stage. A name given twice runs once.",
                     "items": {
                       "type": "string"
                     },
@@ -3451,7 +3451,7 @@ expression: golden.transcript()
                     "type": "integer"
                   },
                   "outcomes": {
-                    "description": "Only the lines that ended as one of these: `passed`, `failed`, `timed_out`, `cancelled`\nor `not_started` (`not_run` leaves no line, and is refused); every outcome when empty.",
+                    "description": "Only the lines that ended as one of these: `passed`, `failed`, `timed_out`, `cancelled`\nor `not_started` (`not_run` and `skipped` leave no line, and are refused); every outcome\nwhen empty.",
                     "items": {
                       "description": "How a check of a run ended. Only `passed` passes.",
                       "oneOf": [
@@ -3483,6 +3483,11 @@ expression: golden.transcript()
                         {
                           "const": "not_run",
                           "description": "The run was stopped before it started: no process, no log.",
+                          "type": "string"
+                        },
+                        {
+                          "const": "skipped",
+                          "description": "A check it needs did not pass, and it is not `always`: no process, no log, no run line.\n`need` of the check's result names the check.",
                           "type": "string"
                         }
                       ]

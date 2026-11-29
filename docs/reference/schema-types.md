@@ -56,7 +56,7 @@ The 254 request, response and value types of the API, as `swarmops schema` print
 | [`CheckReportState`](#checkreportstate) | enumeration | What came of a report after its check. |
 | [`CheckRunLine`](#checkrunline) | object | One run line: one check of one run of `check run`, as the host that ran it appends it to its run lines file (`run-lines.jsonl`), one JSON object a line. |
 | [`CheckRunOut`](#checkrunout) | object | One check of a run: how it ended, and where its log is. |
-| [`CheckRunReq`](#checkrunreq) | object | `check_run` (CLI `check run`): run the checks of one stage of a workspace's tree, one at a time in name order. |
+| [`CheckRunReq`](#checkrunreq) | object | `check_run` (CLI `check run`): run the checks of one stage of a workspace's tree, one at a time, each after the checks it needs and otherwise in name order; a check whose need did not pass is skipped, unless it is `always`. |
 | [`CheckRunResp`](#checkrunresp) | object | `check_run`: every selected check's outcome, in the order they ran. |
 | [`CheckRunsReq`](#checkrunsreq) | object | `check_runs` (CLI `check runs`): the run lines of a workspace's checks, newest first, those that match every filter given, a page at a time. |
 | [`CheckRunsResp`](#checkrunsresp) | object | `check_runs`: one page of run lines, newest first. |
@@ -680,7 +680,7 @@ Kind: object. `swarmops schema CheckLogResp` prints its JSON Schema.
 | `failed` | array of `string` | no | With `failed`: every check of the run that did not pass, in run order; `check` is the first of them. Omitted for one check's log. |
 | `first_line` | `integer` (uint64) | yes | The number of the first line given, from 1. |
 | `lines` | array of [`CheckLogLineOut`](#checkloglineout) | yes | The lines given, in order. |
-| `log` | `string` or `null` | no | The log's path on the host it ran on. Omitted for a check the run never started (`not_run`), which has none. |
+| `log` | `string` or `null` | no | The log's path on the host it ran on. Omitted for a check the run never started (`not_run`) or skipped (`skipped`), which has none. |
 | `logs_omitted` | `integer` (uint64) | no | With `failed`: the failed checks whose logs this answer leaves out, past 20 logs or 100,000 lines; `failed` names them. Omitted when 0. |
 | `more` | array of [`CheckLogMoreOut`](#checklogmoreout) | no | With `failed`: the logs of the failed checks after the first, in run order. Omitted when there is no other. |
 | `outcome` | [`CheckOutcome`](#checkoutcome) or `null` | no | The check's outcome, when `ended_by` is `end`. |
@@ -721,12 +721,14 @@ Kind: object. `swarmops schema CheckOut` prints its JSON Schema.
 
 | Property | Type | Required | Description |
 | --- | --- | --- | --- |
+| `always` | `boolean` | no | Whether `check run` starts it even when a check it needs did not pass. Omitted when `false`, its default. |
 | `argv` | array of `string` | yes | The program and its arguments, run with no shell: at least the program. |
-| `definition_digest` | `string` | yes | The digest of its definition (`argv`, `dir`, `timeout_s`, `reports`, `inputs`, the defaults filled in; not its name, nor its stages): 64 hex digits. Two checks that differ only in name share it. Provisional: the recipe may change in a later release, so compare digests of one release only. |
+| `definition_digest` | `string` | yes | The digest of its definition (`argv`, `dir`, `timeout_s`, `reports`, `inputs`, `needs`, `always`, the defaults filled in; not its name, nor its stages): 64 hex digits. Two checks that differ only in name share it. Provisional: the recipe may change in a later release, so compare digests of one release only. |
 | `dir` | `string` | yes | The directory of the tree it runs in, as a repository path; `.` is the root. |
 | `inputs` | array of `string` | no | The patterns of the paths it reads, sorted bytewise whatever order the file wrote them in. A pattern is names between `/`: a name stands for itself, `*` for any one name, and a last `**` for everything below that point, never the directory itself. A pattern is read from the tree's root, whatever the check's `dir`, and meets files, executables and symbolic links, a link at its own path. Omitted when it declares none: it reads the whole tree. |
 | `line` | `integer` (uint64) or `null` | no | The line of `.swarmops/checks.toml` that starts its table. Omitted for the check `default` read from `.swarmops/workspaces.json`. |
 | `name` | `string` | yes | Its name: 1 to 64 bytes of `a-z`, `0-9`, `-` and `_`, starting with a letter or digit. |
+| `needs` | array of `string` | no | The checks that must pass before this one starts, sorted bytewise whatever order the file wrote them in. `check run` runs a check after what it needs, and does not start it when one of them did not pass, unless it is `always`. Each is the name of a check of the same file; whether it names one, and one of every stage this check is of, is not judged by `check list` but by `check run` and `check lint`. Omitted when it needs none. |
 | `reports` | array of [`CheckReportOut`](#checkreportout) | no | The JUnit and SARIF reports it leaves in its tree, which `check run` reads into findings once it has ended, in the order the file declares them. Omitted when it declares none. |
 | `stages` | array of [`CheckStage`](#checkstage) | no | When its answer is wanted: one to six stages, in the stages' own order (`before-land`, `after-land`, `scheduled`, `release`, `manual`, `deploy`), whatever order the file wrote them in; `before-land` by default, and for the check `default` of `.swarmops/workspaces.json`. Default: `["before-land"]`. |
 | `timeout_s` | `integer` (uint64) | yes | The most seconds it may run, its default (900) filled in. For the check `default` of `.swarmops/workspaces.json`, this is what a later runner will use: `ws land --check` does not read it, and takes its own `--check-timeout`. |
@@ -745,6 +747,7 @@ Kind: enumeration. `swarmops schema CheckOutcome` prints its JSON Schema.
 | `"not_started"` | Its directory is missing, or its program did not start. |
 | `"cancelled"` | It was running when a signal stopped the run, and its process group was killed. |
 | `"not_run"` | The run was stopped before it started: no process, no log. |
+| `"skipped"` | A check it needs did not pass, and it is not `always`: no process, no log, no run line. `need` of the check's result names the check. |
 
 ## CheckPlanCheckOut
 
@@ -930,7 +933,7 @@ Kind: object. `swarmops schema CheckRunLine` prints its JSON Schema.
 | `exit_code` | `integer` (int32) or `null` | no | Its exit code, when it exited. |
 | `findings` | `integer` (uint64) | no | The findings read from its reports. Omitted when 0. |
 | `labels` | array of `string` | no | The runner labels the check requires. Omitted when it requires none. |
-| `outcome` | [`CheckOutcome`](#checkoutcome) | yes | How it ended; never `not_run`, which leaves no line. |
+| `outcome` | [`CheckOutcome`](#checkoutcome) | yes | How it ended; never `not_run` or `skipped`, which leave no line. |
 | `peak_rss_kib` | `integer` (uint64) or `null` | no | The most resident memory the check's process group held at once, in KiB, as the runner sampled it: the sum over the group's processes, about once a second, on Linux. A spike between two samples is not seen. Omitted on other hosts, and for a check no sample saw. |
 | `run` | `string` | yes | The run's id: a UUID v7. |
 | `run_dir` | `string` or `null` | no | The run's directory on the host it ran on, absolute: where its record and logs are while the host keeps the run. Omitted when longer than 1,024 bytes. |
@@ -950,13 +953,14 @@ Kind: object. `swarmops schema CheckRunOut` prints its JSON Schema.
 | --- | --- | --- | --- |
 | `definition_digest` | `string` | yes | The digest of its definition, as `check list` gives it (provisional). |
 | `dropped_bytes` | `integer` (uint64) | no | The bytes of its output its log left out, past the log's bounds. Omitted when none. |
-| `duration_ms` | `integer` (uint64) | yes | Its milliseconds, from its start to the end of its output; 0 for `not_started` and `not_run`. |
+| `duration_ms` | `integer` (uint64) | yes | Its milliseconds, from its start to the end of its output; 0 for `not_started`, `not_run` and `skipped`. |
 | `exit_code` | `integer` (int32) or `null` | no | Its exit code, when it exited. |
 | `findings` | array of [`CheckFindingOut`](#checkfindingout) | no | Its findings that the run returns, in order: those of its report file, in line order, then those of each report it declares, in declared order. Findings change no outcome. Omitted when none is returned. |
 | `findings_total` | `integer` (uint64) | no | Every finding read from its reports, returned or not: more than `findings` holds once the run's bound is reached. Omitted when 0. |
-| `log` | `string` or `null` | no | Its log's path on the host it ran on, absolute. Omitted for `not_run`, which has none. |
+| `log` | `string` or `null` | no | Its log's path on the host it ran on, absolute. Omitted for `not_run` and `skipped`, which have none. |
 | `message` | `string` or `null` | no | The host's words for why it did not start, one line, for `not_started`; or, for a check that ran and is `failed` because its log could not be written, why not. |
 | `name` | `string` | yes | Its name. |
+| `need` | `string` or `null` | no | The check that kept it from starting, for `skipped`: the first by name of the checks it needs that did not pass (or were skipped themselves). Omitted otherwise. |
 | `not_started` | [`CheckNotStarted`](#checknotstarted) or `null` | no | Why it did not start, for `not_started`. |
 | `outcome` | [`CheckOutcome`](#checkoutcome) | yes | How it ended; only `passed` passes. |
 | `reports` | array of [`CheckReportReadOut`](#checkreportreadout) | no | The reports its findings were read from, as this run read them: its report file first, when it wrote one. Omitted when there is none. |
@@ -968,13 +972,13 @@ Kind: object. `swarmops schema CheckRunOut` prints its JSON Schema.
 
 ## CheckRunReq
 
-`check_run` (CLI `check run`): run the checks of one stage of a workspace's tree, one at a time in name order. The workspace must be clean (no edits, not rebasing, not stale); its lock is held while the checks run, and the store is never written.
+`check_run` (CLI `check run`): run the checks of one stage of a workspace's tree, one at a time, each after the checks it needs and otherwise in name order; a check whose need did not pass is skipped, unless it is `always`. The workspace must be clean (no edits, not rebasing, not stale); its lock is held while the checks run, and the store is never written.
 
 Kind: object. `swarmops schema CheckRunReq` prints its JSON Schema.
 
 | Property | Type | Required | Description |
 | --- | --- | --- | --- |
-| `checks` | array of `string` | no | The checks to run, each of the stage; empty (the default): every check of the stage. A name given twice runs once. |
+| `checks` | array of `string` | no | The checks to run, each of the stage, and the checks they need, transitively; empty (the default): every check of the stage. A name given twice runs once. |
 | `stage` | [`CheckStage`](#checkstage) | no | The stage whose checks to run; `before-land` when omitted. Default: `"before-land"`. |
 | `workspace` | `string` | yes | The workspace, by its name in the store's registry. |
 
@@ -986,12 +990,12 @@ Kind: object. `swarmops schema CheckRunResp` prints its JSON Schema.
 
 | Property | Type | Required | Description |
 | --- | --- | --- | --- |
-| `cancelled` | `boolean` | yes | Whether a signal stopped the run before its checks ended: the check running then is `cancelled`, those after it `not_run`. A signal once the last check has exited stops nothing: the run ends as its checks did. |
+| `cancelled` | `boolean` | yes | Whether a signal stopped the run before its checks ended: the check running then is `cancelled`, those after it `not_run`. A signal once the last check has exited stops nothing: the run ends as its checks did. A check `skipped` for a need that did not pass does not set it. |
 | `changeset` | `string` or `null` | no | The changeset the workspace's files stood for. Omitted in the directory form. |
-| `checks` | array of [`CheckRunOut`](#checkrunout) | yes | One per selected check, in the order they ran (by name). |
+| `checks` | array of [`CheckRunOut`](#checkrunout) | yes | One per selected check, in the order they ran: each after the checks it needs, and otherwise by name. |
 | `dir` | `string` | yes | The run's directory on the host it ran on, absolute: `run.json`, the logs and each check's own directory. |
 | `duration_ms` | `integer` (uint64) | yes | The run's milliseconds, from its first check's start to its last's end. |
-| `failed` | array of `string` | yes | The checks that did not pass, in run order; empty when every one passed. |
+| `failed` | array of `string` | yes | The checks that did not pass, in run order; empty when every one passed. A `skipped` check did not pass. |
 | `file` | `string` | yes | The file the checks came from: `.swarmops/checks.toml`, or `.swarmops/workspaces.json` for the one check `default`. |
 | `findings_omitted` | `integer` (uint64) | no | The findings of the run that were counted and not returned: past the run's bound of 10,000 findings and 4 MiB of their text, every later finding is counted in its check's `findings_total` and here, and none is returned. Omitted when 0. |
 | `inherited_all` | `boolean` | yes | Whether the checks got the caller's whole environment: only the check `default` of `.swarmops/workspaces.json`, which keeps what `ws land --check` gives it. |
@@ -1014,7 +1018,7 @@ Kind: object. `swarmops schema CheckRunsReq` prints its JSON Schema.
 | `checks` | array of `string` | no | Only the lines of these checks; every check when empty (the default). |
 | `cursor` | `string` or `null` | no | The cursor a page gave, to read the page after it, with the same filters: pass it back as it was returned. |
 | `limit` | `integer` (uint) | no | The most lines of a page: 1 to 1,000; 100 when omitted. Default: `100`. At least 1. At most 1000. |
-| `outcomes` | array of [`CheckOutcome`](#checkoutcome) | no | Only the lines that ended as one of these: `passed`, `failed`, `timed_out`, `cancelled` or `not_started` (`not_run` leaves no line, and is refused); every outcome when empty. |
+| `outcomes` | array of [`CheckOutcome`](#checkoutcome) | no | Only the lines that ended as one of these: `passed`, `failed`, `timed_out`, `cancelled` or `not_started` (`not_run` and `skipped` leave no line, and are refused); every outcome when empty. |
 | `run` | `string` or `null` | no | Only the lines of this run, by its id. |
 | `since` | `integer` (uint64) or `null` | no | Only the lines of checks that started at or after this time, in Unix milliseconds. |
 | `tree` | `string` or `null` | no | Only the lines whose tree starts with these 12 to 64 lowercase hex digits. A line with no tree (a run of the directory form) never matches. |
@@ -1422,7 +1426,7 @@ Kind: enumeration. `swarmops schema ErrorCode` prints its JSON Schema.
 | `"E_CHECK_FAILED"` | A check failed or ran past its time: `ws land --check`'s or the bootstrap of `ws create` (`details.stage`: `check` or `bootstrap`; `exit_code`, `timed_out`, the tails of its output, `log`, `changeset`; nothing was landed), or one or more of `check run`'s (`details.run`: the run's whole result, every check's outcome and each check's findings, or `cancelled` after a signal). |
 | `"E_STORE_TOO_NEW"` | The store is of a later format than this build reads, or lists a feature it lacks (`details.format`, and `details.features`, the features it lacks, none for a later format). Nothing was written; a newer swarmops reads the store. |
 | `"E_QUEUE_WAIT_TIMEOUT"` | `queue wait` reached its timeout with the entry still open (`details.entry`, and `details.state`, `waiting` or `checking`). The entry stays queued; waiting again can see it land. |
-| `"E_CHECK_FILE"` | A check file does not read: `.swarmops/checks.toml` (or, in a tree without one, `.swarmops/workspaces.json`) is too large, not text, not a file, not TOML (JSON), not version 1, or holds a key, a name or a value version 1 does not take (`details.file`, `details.reason`, `details.vouched`, and `details.line` and `details.key` when known). Nothing was listed; the hint says what the file takes. |
+| `"E_CHECK_FILE"` | A check file does not read, or cannot work: `.swarmops/checks.toml` (or, in a tree without one, `.swarmops/workspaces.json`) is too large, not text, not a file, not TOML (JSON), not version 1, holds a key, a name or a value version 1 does not take, has checks that need one another in a circle (`details.cycle`), or is one whose need a run cannot satisfy (`details.check`, `details.need`, `details.stage`): `details.file`, `details.reason`, `details.vouched`, and `details.line` and `details.key` when known. Nothing was listed or run; the hint says what the file takes. |
 
 ## FetchReq
 

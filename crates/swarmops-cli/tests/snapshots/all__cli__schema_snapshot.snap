@@ -1764,6 +1764,10 @@ expression: s.redact(&all)
         "CheckOut": {
           "description": "One check: a command run with no shell, in a directory of the tree, for at most its time.",
           "properties": {
+            "always": {
+              "description": "Whether `check run` starts it even when a check it needs did not pass. Omitted when\n`false`, its default.",
+              "type": "boolean"
+            },
             "argv": {
               "description": "The program and its arguments, run with no shell: at least the program.",
               "items": {
@@ -1772,7 +1776,7 @@ expression: s.redact(&all)
               "type": "array"
             },
             "definition_digest": {
-              "description": "The digest of its definition (`argv`, `dir`, `timeout_s`, `reports`, `inputs`, the defaults\nfilled in; not its name, nor its stages): 64 hex digits. Two checks that differ only in\nname share it. Provisional: the recipe may change in a later release, so compare digests\nof one release only.",
+              "description": "The digest of its definition (`argv`, `dir`, `timeout_s`, `reports`, `inputs`, `needs`,\n`always`, the defaults filled in; not its name, nor its stages): 64 hex digits. Two checks that differ only in\nname share it. Provisional: the recipe may change in a later release, so compare digests\nof one release only.",
               "type": "string"
             },
             "dir": {
@@ -1798,6 +1802,13 @@ expression: s.redact(&all)
             "name": {
               "description": "Its name: 1 to 64 bytes of `a-z`, `0-9`, `-` and `_`, starting with a letter or digit.",
               "type": "string"
+            },
+            "needs": {
+              "description": "The checks that must pass before this one starts, sorted bytewise whatever order the file\nwrote them in. `check run` runs a check after what it needs, and does not start it when\none of them did not pass, unless it is `always`. Each is the name of a check of the same\nfile; whether it names one, and one of every stage this check is of, is not judged by\n`check list` but by `check run` and `check lint`. Omitted when it needs none.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             "reports": {
               "description": "The JUnit and SARIF reports it leaves in its tree, which `check run` reads into findings\nonce it has ended, in the order the file declares them. Omitted when it declares none.",
@@ -2150,6 +2161,11 @@ expression: s.redact(&all)
               "const": "not_run",
               "description": "The run was stopped before it started: no process, no log.",
               "type": "string"
+            },
+            {
+              "const": "skipped",
+              "description": "A check it needs did not pass, and it is not `always`: no process, no log, no run line.\n`need` of the check's result names the check.",
+              "type": "string"
             }
           ]
         }
@@ -2479,6 +2495,11 @@ expression: s.redact(&all)
               "const": "not_run",
               "description": "The run was stopped before it started: no process, no log.",
               "type": "string"
+            },
+            {
+              "const": "skipped",
+              "description": "A check it needs did not pass, and it is not `always`: no process, no log, no run line.\n`need` of the check's result names the check.",
+              "type": "string"
             }
           ]
         }
@@ -2535,7 +2556,7 @@ expression: s.redact(&all)
           "type": "array"
         },
         "log": {
-          "description": "The log's path on the host it ran on. Omitted for a check the run never started\n(`not_run`), which has none.",
+          "description": "The log's path on the host it ran on. Omitted for a check the run never started\n(`not_run`) or skipped (`skipped`), which has none.",
           "type": [
             "string",
             "null"
@@ -2720,6 +2741,10 @@ expression: s.redact(&all)
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "One check: a command run with no shell, in a directory of the tree, for at most its time.",
       "properties": {
+        "always": {
+          "description": "Whether `check run` starts it even when a check it needs did not pass. Omitted when\n`false`, its default.",
+          "type": "boolean"
+        },
         "argv": {
           "description": "The program and its arguments, run with no shell: at least the program.",
           "items": {
@@ -2728,7 +2753,7 @@ expression: s.redact(&all)
           "type": "array"
         },
         "definition_digest": {
-          "description": "The digest of its definition (`argv`, `dir`, `timeout_s`, `reports`, `inputs`, the defaults\nfilled in; not its name, nor its stages): 64 hex digits. Two checks that differ only in\nname share it. Provisional: the recipe may change in a later release, so compare digests\nof one release only.",
+          "description": "The digest of its definition (`argv`, `dir`, `timeout_s`, `reports`, `inputs`, `needs`,\n`always`, the defaults filled in; not its name, nor its stages): 64 hex digits. Two checks that differ only in\nname share it. Provisional: the recipe may change in a later release, so compare digests\nof one release only.",
           "type": "string"
         },
         "dir": {
@@ -2754,6 +2779,13 @@ expression: s.redact(&all)
         "name": {
           "description": "Its name: 1 to 64 bytes of `a-z`, `0-9`, `-` and `_`, starting with a letter or digit.",
           "type": "string"
+        },
+        "needs": {
+          "description": "The checks that must pass before this one starts, sorted bytewise whatever order the file\nwrote them in. `check run` runs a check after what it needs, and does not start it when\none of them did not pass, unless it is `always`. Each is the name of a check of the same\nfile; whether it names one, and one of every stage this check is of, is not judged by\n`check list` but by `check run` and `check lint`. Omitted when it needs none.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "reports": {
           "description": "The JUnit and SARIF reports it leaves in its tree, which `check run` reads into findings\nonce it has ended, in the order the file declares them. Omitted when it declares none.",
@@ -2821,6 +2853,11 @@ expression: s.redact(&all)
         {
           "const": "not_run",
           "description": "The run was stopped before it started: no process, no log.",
+          "type": "string"
+        },
+        {
+          "const": "skipped",
+          "description": "A check it needs did not pass, and it is not `always`: no process, no log, no run line.\n`need` of the check's result names the check.",
           "type": "string"
         }
       ],
@@ -3824,6 +3861,11 @@ expression: s.redact(&all)
               "const": "not_run",
               "description": "The run was stopped before it started: no process, no log.",
               "type": "string"
+            },
+            {
+              "const": "skipped",
+              "description": "A check it needs did not pass, and it is not `always`: no process, no log, no run line.\n`need` of the check's result names the check.",
+              "type": "string"
             }
           ]
         },
@@ -3915,7 +3957,7 @@ expression: s.redact(&all)
         },
         "outcome": {
           "$ref": "#/$defs/CheckOutcome",
-          "description": "How it ended; never `not_run`, which leaves no line."
+          "description": "How it ended; never `not_run` or `skipped`, which leave no line."
         },
         "peak_rss_kib": {
           "description": "The most resident memory the check's process group held at once, in KiB, as the runner\nsampled it: the sum over the group's processes, about once a second, on Linux. A spike\nbetween two samples is not seen. Omitted on other hosts, and for a check no sample saw.",
@@ -4118,6 +4160,11 @@ expression: s.redact(&all)
             {
               "const": "not_run",
               "description": "The run was stopped before it started: no process, no log.",
+              "type": "string"
+            },
+            {
+              "const": "skipped",
+              "description": "A check it needs did not pass, and it is not `always`: no process, no log, no run line.\n`need` of the check's result names the check.",
               "type": "string"
             }
           ]
@@ -4350,7 +4397,7 @@ expression: s.redact(&all)
           "type": "integer"
         },
         "duration_ms": {
-          "description": "Its milliseconds, from its start to the end of its output; 0 for `not_started` and\n`not_run`.",
+          "description": "Its milliseconds, from its start to the end of its output; 0 for `not_started`,\n`not_run` and `skipped`.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -4377,7 +4424,7 @@ expression: s.redact(&all)
           "type": "integer"
         },
         "log": {
-          "description": "Its log's path on the host it ran on, absolute. Omitted for `not_run`, which has none.",
+          "description": "Its log's path on the host it ran on, absolute. Omitted for `not_run` and `skipped`,\nwhich have none.",
           "type": [
             "string",
             "null"
@@ -4393,6 +4440,13 @@ expression: s.redact(&all)
         "name": {
           "description": "Its name.",
           "type": "string"
+        },
+        "need": {
+          "description": "The check that kept it from starting, for `skipped`: the first by name of the checks it\nneeds that did not pass (or were skipped themselves). Omitted otherwise.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "not_started": {
           "anyOf": [
@@ -4501,10 +4555,10 @@ expression: s.redact(&all)
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "`check_run` (CLI `check run`): run the checks of one stage of a workspace's tree, one at a\ntime in name order. The workspace must be clean (no edits, not rebasing, not stale); its lock\nis held while the checks run, and the store is never written.",
+      "description": "`check_run` (CLI `check run`): run the checks of one stage of a workspace's tree, one at a\ntime, each after the checks it needs and otherwise in name order; a check whose need did not\npass is skipped, unless it is `always`. The workspace must be clean (no edits, not rebasing,\nnot stale); its lock is held while the checks run, and the store is never written.",
       "properties": {
         "checks": {
-          "description": "The checks to run, each of the stage; empty (the default): every check of the stage. A\nname given twice runs once.",
+          "description": "The checks to run, each of the stage, and the checks they need, transitively; empty (the\ndefault): every check of the stage. A name given twice runs once.",
           "items": {
             "type": "string"
           },
@@ -4663,6 +4717,11 @@ expression: s.redact(&all)
             {
               "const": "not_run",
               "description": "The run was stopped before it started: no process, no log.",
+              "type": "string"
+            },
+            {
+              "const": "skipped",
+              "description": "A check it needs did not pass, and it is not `always`: no process, no log, no run line.\n`need` of the check's result names the check.",
               "type": "string"
             }
           ]
@@ -4867,7 +4926,7 @@ expression: s.redact(&all)
               "type": "integer"
             },
             "duration_ms": {
-              "description": "Its milliseconds, from its start to the end of its output; 0 for `not_started` and\n`not_run`.",
+              "description": "Its milliseconds, from its start to the end of its output; 0 for `not_started`,\n`not_run` and `skipped`.",
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
@@ -4894,7 +4953,7 @@ expression: s.redact(&all)
               "type": "integer"
             },
             "log": {
-              "description": "Its log's path on the host it ran on, absolute. Omitted for `not_run`, which has none.",
+              "description": "Its log's path on the host it ran on, absolute. Omitted for `not_run` and `skipped`,\nwhich have none.",
               "type": [
                 "string",
                 "null"
@@ -4910,6 +4969,13 @@ expression: s.redact(&all)
             "name": {
               "description": "Its name.",
               "type": "string"
+            },
+            "need": {
+              "description": "The check that kept it from starting, for `skipped`: the first by name of the checks it\nneeds that did not pass (or were skipped themselves). Omitted otherwise.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "not_started": {
               "anyOf": [
@@ -5045,7 +5111,7 @@ expression: s.redact(&all)
       "description": "`check_run`: every selected check's outcome, in the order they ran. A run where any check\ndid not pass is `E_CHECK_FAILED`, whose `details.run` is this whole result.",
       "properties": {
         "cancelled": {
-          "description": "Whether a signal stopped the run before its checks ended: the check running then is\n`cancelled`, those after it `not_run`. A signal once the last check has exited stops\nnothing: the run ends as its checks did.",
+          "description": "Whether a signal stopped the run before its checks ended: the check running then is\n`cancelled`, those after it `not_run`. A signal once the last check has exited stops\nnothing: the run ends as its checks did. A check `skipped` for a need that did not pass\ndoes not set it.",
           "type": "boolean"
         },
         "changeset": {
@@ -5056,7 +5122,7 @@ expression: s.redact(&all)
           ]
         },
         "checks": {
-          "description": "One per selected check, in the order they ran (by name).",
+          "description": "One per selected check, in the order they ran: each after the checks it needs, and\notherwise by name.",
           "items": {
             "$ref": "#/$defs/CheckRunOut"
           },
@@ -5073,7 +5139,7 @@ expression: s.redact(&all)
           "type": "integer"
         },
         "failed": {
-          "description": "The checks that did not pass, in run order; empty when every one passed.",
+          "description": "The checks that did not pass, in run order; empty when every one passed. A `skipped`\ncheck did not pass.",
           "items": {
             "type": "string"
           },
@@ -5186,6 +5252,11 @@ expression: s.redact(&all)
               "const": "not_run",
               "description": "The run was stopped before it started: no process, no log.",
               "type": "string"
+            },
+            {
+              "const": "skipped",
+              "description": "A check it needs did not pass, and it is not `always`: no process, no log, no run line.\n`need` of the check's result names the check.",
+              "type": "string"
             }
           ]
         }
@@ -5216,7 +5287,7 @@ expression: s.redact(&all)
           "type": "integer"
         },
         "outcomes": {
-          "description": "Only the lines that ended as one of these: `passed`, `failed`, `timed_out`, `cancelled`\nor `not_started` (`not_run` leaves no line, and is refused); every outcome when empty.",
+          "description": "Only the lines that ended as one of these: `passed`, `failed`, `timed_out`, `cancelled`\nor `not_started` (`not_run` and `skipped` leave no line, and are refused); every outcome\nwhen empty.",
           "items": {
             "$ref": "#/$defs/CheckOutcome"
           },
@@ -5299,6 +5370,11 @@ expression: s.redact(&all)
               "const": "not_run",
               "description": "The run was stopped before it started: no process, no log.",
               "type": "string"
+            },
+            {
+              "const": "skipped",
+              "description": "A check it needs did not pass, and it is not `always`: no process, no log, no run line.\n`need` of the check's result names the check.",
+              "type": "string"
             }
           ]
         },
@@ -5354,7 +5430,7 @@ expression: s.redact(&all)
             },
             "outcome": {
               "$ref": "#/$defs/CheckOutcome",
-              "description": "How it ended; never `not_run`, which leaves no line."
+              "description": "How it ended; never `not_run` or `skipped`, which leave no line."
             },
             "peak_rss_kib": {
               "description": "The most resident memory the check's process group held at once, in KiB, as the runner\nsampled it: the sum over the group's processes, about once a second, on Linux. A spike\nbetween two samples is not seen. Omitted on other hosts, and for a check no sample saw.",
@@ -7879,7 +7955,7 @@ expression: s.redact(&all)
         },
         {
           "const": "E_CHECK_FILE",
-          "description": "A check file does not read: `.swarmops/checks.toml` (or, in a tree without one,\n`.swarmops/workspaces.json`) is too large, not text, not a file, not TOML (JSON), not\nversion 1, or holds a key, a name or a value version 1 does not take (`details.file`,\n`details.reason`, `details.vouched`, and `details.line` and `details.key` when known).\nNothing was listed; the hint says what the file takes.",
+          "description": "A check file does not read, or cannot work: `.swarmops/checks.toml` (or, in a tree without\none, `.swarmops/workspaces.json`) is too large, not text, not a file, not TOML (JSON), not\nversion 1, holds a key, a name or a value version 1 does not take, has checks that need\none another in a circle (`details.cycle`), or is one whose need a run cannot satisfy\n(`details.check`, `details.need`, `details.stage`): `details.file`, `details.reason`,\n`details.vouched`, and `details.line` and `details.key` when known. Nothing was listed or\nrun; the hint says what the file takes.",
           "type": "string"
         }
       ],
@@ -17409,7 +17485,7 @@ expression: s.redact(&all)
             },
             {
               "const": "E_CHECK_FILE",
-              "description": "A check file does not read: `.swarmops/checks.toml` (or, in a tree without one,\n`.swarmops/workspaces.json`) is too large, not text, not a file, not TOML (JSON), not\nversion 1, or holds a key, a name or a value version 1 does not take (`details.file`,\n`details.reason`, `details.vouched`, and `details.line` and `details.key` when known).\nNothing was listed; the hint says what the file takes.",
+              "description": "A check file does not read, or cannot work: `.swarmops/checks.toml` (or, in a tree without\none, `.swarmops/workspaces.json`) is too large, not text, not a file, not TOML (JSON), not\nversion 1, holds a key, a name or a value version 1 does not take, has checks that need\none another in a circle (`details.cycle`), or is one whose need a run cannot satisfy\n(`details.check`, `details.need`, `details.stage`): `details.file`, `details.reason`,\n`details.vouched`, and `details.line` and `details.key` when known. Nothing was listed or\nrun; the hint says what the file takes.",
               "type": "string"
             }
           ]

@@ -72,6 +72,8 @@ fn check(name: &str, argv: &[&str], dir: &str, timeout_s: u64) -> Check {
         stages: vec![CheckStage::BeforeLand],
         reports: Vec::new(),
         inputs: Vec::new(),
+        needs: Vec::new(),
+        always: false,
         line: None,
     }
 }
@@ -307,7 +309,7 @@ fn the_refused_fixture_names_its_key_and_line() {
 /// unknown, so that a build that does not read them never lists a file without them.
 #[test]
 fn a_key_version_1_does_not_take_is_refused() {
-    for key in ["stage", "needs", "variants", "labels", "parameters"] {
+    for key in ["stage", "variants", "labels", "parameters"] {
         let text = one("a", &format!("argv = [\"x\"]\n{key} = []"));
         let path = format!("check.a.{key}");
         refuses(&text, Reason::UnknownKey, Some(4), Some(&path));
@@ -797,6 +799,21 @@ fn a_definition_digest_hashes_the_documented_bytes() {
         with_inputs.definition_digest(),
         blake3::hash(&bytes).to_hex().to_string()
     );
+
+    // Tags 6 and 7 after it: the needs, sorted bytewise as the inputs are, and `always`.
+    let needs = [le(2), le(5), b"build".to_vec(), le(4), b"lint".to_vec()].concat();
+    bytes.extend([vec![6], le(33), needs].concat());
+    with_inputs.needs = vec!["lint".to_owned(), "build".to_owned()];
+    assert_eq!(
+        with_inputs.definition_digest(),
+        blake3::hash(&bytes).to_hex().to_string()
+    );
+    bytes.extend([vec![7], le(1), vec![1]].concat());
+    with_inputs.always = true;
+    assert_eq!(
+        with_inputs.definition_digest(),
+        blake3::hash(&bytes).to_hex().to_string()
+    );
     let root = [b"swarmops:check-definition:v0\0".to_vec(), vec![1], le(20)].concat();
     let argv = [le(1), le(4), b"make".to_vec()].concat();
     assert_eq!(
@@ -944,6 +961,285 @@ fn inputs_are_part_of_the_definition_digest() {
     let mut unsorted = check("a", &["make"], ".", 900);
     unsorted.inputs = vec!["docs/**".to_owned(), "README.md".to_owned()];
     assert_eq!(unsorted.definition_digest(), digests[4]);
+}
+
+// Needs and always (M30-7).
+
+/// The `needs` of the check `a` whose table holds `body` after its argv.
+fn needs_of(body: &str) -> Vec<String> {
+    checks(&one("a", &format!("argv = [\"x\"]\n{body}")))[0]
+        .needs
+        .clone()
+}
+
+/// A check's needs come sorted bytewise, whatever order the file wrote them in, and `check list`
+/// gives them so; a check that declares none has none, is not `always`, and lists neither key,
+/// as the legacy check does.
+#[test]
+fn needs_read_sorted_and_refuse_each_fault_at_its_line() {
+    assert_eq!(needs_of(""), Vec::<String>::new());
+    let sorted = ["build", "docs", "lint", "x-2", "x_1"];
+    let written = "needs = [\"lint\", \"x-2\", \"build\", \"x_1\", \"docs\"]";
+    assert_eq!(needs_of(written), sorted);
+    let lines = ["x_1", "docs", "x-2", "build", "lint"].map(|n| format!("  {n:?},"));
+    let other = format!("needs = [\n{}\n]", lines.join("\n"));
+    assert_eq!(needs_of(&other), sorted);
+    let read = checks(&one("a", &format!("argv = [\"x\"]\n{written}")));
+    assert_eq!(read[0].out().needs, sorted);
+    assert!(!read[0].out().always);
+
+    // A name of 64 bytes and 32 names are taken.
+    let long = "n".repeat(MAX_CHECK_NAME_BYTES);
+    assert_eq!(needs_of(&format!("needs = [\"{long}\"]")), [long]);
+    let most: Vec<String> = (0..MAX_CHECK_NEEDS).map(|i| format!("n{i:02}")).collect();
+    let items: Vec<String> = most.iter().map(|n| format!("{n:?}")).collect();
+    assert_eq!(needs_of(&format!("needs = [{}]", items.join(", "))), most);
+
+    // A check that declares needs lists them and no `always`; one that declares none, and the
+    // legacy check, list neither key.
+    let listed = serde_json::to_value(read[0].out()).unwrap();
+    assert!(
+        listed.get("needs").is_some() && listed.get("always").is_none(),
+        "{listed}"
+    );
+    let bare = serde_json::to_value(checks(&one("a", "argv = [\"x\"]"))[0].out()).unwrap();
+    assert!(
+        bare.get("needs").is_none() && bare.get("always").is_none(),
+        "{bare}"
+    );
+    let legacy = parse_legacy(br#"{"check": {"argv": ["make"]}}"#)
+        .unwrap()
+        .unwrap();
+    assert_eq!((legacy.needs.is_empty(), legacy.always), (true, false));
+    let listed = serde_json::to_value(legacy.out()).unwrap();
+    assert!(
+        listed.get("needs").is_none() && listed.get("always").is_none(),
+        "{listed}"
+    );
+
+    // Each fault is `value`, naming the key and the line of what is at fault.
+    let key = Some("check.a.needs");
+    let at = |body: &str| one("a", &format!("argv = [\"x\"]\n{body}"));
+    let third = |item: &str| at(&format!("needs = [\n  \"build\",\n  {item},\n]"));
+    refuses(&at("needs = \"build\""), Reason::Value, Some(4), key);
+    refuses(&at("needs = { build = true }"), Reason::Value, Some(4), key);
+    refuses(&at("needs = []"), Reason::Value, Some(4), key);
+    refuses(&third("1"), Reason::Value, Some(6), key);
+    for bad in [
+        "\"Build\"",
+        "\"a b\"",
+        "\"\"",
+        "\"../x\"",
+        "\"-x\"",
+        "\"a/b\"",
+    ] {
+        refuses(&third(bad), Reason::Value, Some(6), key);
+    }
+    let too_long = format!("\"{}\"", "n".repeat(MAX_CHECK_NAME_BYTES + 1));
+    refuses(&third(&too_long), Reason::Value, Some(6), key);
+    refuses(&third("\"a\""), Reason::Value, Some(6), key);
+    refuses(&third("\"build\""), Reason::Value, Some(6), key);
+    let items: Vec<String> = (0..=MAX_CHECK_NEEDS)
+        .map(|i| format!("  \"n{i:02}\","))
+        .collect();
+    refuses(
+        &at(&format!("needs = [\n{}\n]", items.join("\n"))),
+        Reason::Value,
+        Some(4 + 33),
+        key,
+    );
+
+    // The first fault in file order is the one named: a name at fault before a later item that
+    // is no string.
+    refuses(
+        &at("needs = [\n  \"A\",\n  1,\n]"),
+        Reason::Value,
+        Some(5),
+        key,
+    );
+
+    // The message says what is wrong and where; the hint names the key.
+    let error = refused(third("\"a\"").as_bytes()).into_error(false);
+    assert_eq!(
+        error.message,
+        ".swarmops/checks.toml has check.a.needs holds \"a\", the check itself (line 6)"
+    );
+    assert_eq!(
+        Value::Object(error.details),
+        json!({"file": ".swarmops/checks.toml", "reason": "value", "vouched": false,
+               "line": 6, "key": "check.a.needs"})
+    );
+    assert!(error.hint.unwrap().contains("needs"));
+    let refusal = refused(third(&format!("\"{}*\"", "n".repeat(500))).as_bytes());
+    assert!(refusal.what.len() < 200, "{refusal:?}");
+}
+
+/// `always` is a boolean; `false` written out is the default.
+#[test]
+fn always_is_a_boolean() {
+    let always = |body: &str| checks(&one("a", &format!("argv = [\"x\"]\n{body}")))[0].always;
+    assert!(!always(""));
+    assert!(!always("always = false"));
+    assert!(always("always = true"));
+    let at = |body: &str| one("a", &format!("argv = [\"x\"]\n{body}"));
+    let key = Some("check.a.always");
+    for bad in ["\"true\"", "1", "[true]", "{ a = true }"] {
+        refuses(&at(&format!("always = {bad}")), Reason::Value, Some(4), key);
+    }
+    let error = refused(at("always = \"yes\"").as_bytes()).into_error(false);
+    assert_eq!(
+        error.message,
+        ".swarmops/checks.toml has check.a.always \"yes\", not true or false (line 4)"
+    );
+    let written = checks(&at("always = true\nneeds = [\"b\"]"));
+    let out = serde_json::to_string(&written[0].out()).unwrap();
+    assert!(out.contains(r#""needs":["b"],"always":true"#), "{out}");
+}
+
+/// Checks that need one another in a circle are refused at parse, after every fault of a key,
+/// for the cycle that holds the smallest name: `details.cycle` is that circle from it round to
+/// itself, the key and line those of its check, and the hint the needs hint.
+#[test]
+fn a_cycle_is_refused_at_parse() {
+    let table = |name: &str, needs: &[&str]| {
+        let list: Vec<String> = needs.iter().map(|n| format!("{n:?}")).collect();
+        format!(
+            "[check.{name}]\nargv = [\"x\"]\nneeds = [{}]\n",
+            list.join(", ")
+        )
+    };
+    let file = |tables: &[String]| format!("version = 1\n{}", tables.concat());
+
+    // 1. Two checks, written the larger first: the smaller names the cycle, at its table.
+    let text = file(&[table("b", &["a"]), table("a", &["b"])]);
+    let refusal = refused(text.as_bytes());
+    assert_eq!(
+        (refusal.reason, refusal.line, refusal.key.as_deref()),
+        (Reason::Cycle, Some(5), Some("check.a.needs"))
+    );
+    assert_eq!(
+        refusal.cycle.as_deref().map(file::Cycle::names),
+        Some(&["a", "b", "a"].map(String::from)[..])
+    );
+    let error = refusal.into_error(true);
+    assert_eq!(
+        error.message,
+        ".swarmops/checks.toml has checks that need one another in a circle: a -> b -> a \
+         (line 5)"
+    );
+    assert_eq!(
+        Value::Object(error.details),
+        json!({"file": ".swarmops/checks.toml", "reason": "cycle", "vouched": true,
+               "line": 5, "key": "check.a.needs", "cycle": ["a", "b", "a"]})
+    );
+    assert_eq!(error.hint.as_deref(), Some(file::NEEDS_HINT));
+
+    // 2. Three checks round a circle.
+    let text = file(&[table("c", &["a"]), table("a", &["b"]), table("b", &["c"])]);
+    assert_eq!(
+        refused(text.as_bytes()).cycle.unwrap().names(),
+        ["a", "b", "c", "a"]
+    );
+
+    // 3. A check that only needs a circle is no part of it, whatever its name: the circle that
+    //    holds the smallest name on one is named.
+    let text = file(&[table("a", &["b"]), table("b", &["c"]), table("c", &["b"])]);
+    let refusal = refused(text.as_bytes());
+    assert_eq!(
+        refusal.cycle.as_deref().map(file::Cycle::names),
+        Some(&["b", "c", "b"].map(String::from)[..])
+    );
+    assert_eq!(refusal.key.as_deref(), Some("check.b.needs"));
+
+    // 4. The shortest way round, the smaller name first: a needs b and c, c needs a, b needs c.
+    let text = file(&[
+        table("a", &["b", "c"]),
+        table("b", &["c"]),
+        table("c", &["a"]),
+    ]);
+    let cycle = refused(text.as_bytes()).cycle.unwrap();
+    assert_eq!(cycle.names(), ["a", "c", "a"]);
+
+    // 5. No cycle: a diamond, a chain, two checks that need the same one.
+    let text = file(&[
+        table("a", &["b", "c"]),
+        table("b", &["d"]),
+        table("c", &["d"]),
+        table("d", &[]).replace("needs = []\n", ""),
+    ]);
+    assert_eq!(checks(&text).len(), 4);
+
+    // 6. A fault of a key is refused before a cycle, wherever it is in the file.
+    let text = format!(
+        "{}[check.z]\nargv = [\"x\"]\ninputs = []\n",
+        file(&[table("a", &["b"]), table("b", &["a"])])
+    );
+    refuses(&text, Reason::Value, Some(10), Some("check.z.inputs"));
+
+    // 7. A circle of 1,000 checks is found, its message cut and its `details.cycle` whole.
+    let ring: Vec<String> = (0..MAX_CHECKS)
+        .map(|i| {
+            table(
+                &format!("c{i:04}"),
+                &[&format!("c{:04}", (i + 1) % MAX_CHECKS)],
+            )
+        })
+        .collect();
+    let refusal = refused(file(&ring).as_bytes());
+    assert_eq!(
+        refusal.cycle.as_ref().map(|c| c.names().len()),
+        Some(MAX_CHECKS + 1)
+    );
+    assert!(
+        refusal.what.len() < 200 && refusal.what.contains('…'),
+        "{refusal:?}"
+    );
+}
+
+/// A need that names no check is no fault of the file: `check list` reads it, and `check run` and
+/// `check lint` judge it.
+#[test]
+fn a_need_that_names_nothing_still_parses() {
+    let text = "version = 1\n[check.a]\nargv = [\"x\"]\nneeds = [\"nothing\"]\n";
+    let read = checks(text);
+    assert_eq!(read[0].needs, ["nothing"]);
+    assert_eq!(read[0].out().needs, ["nothing"]);
+}
+
+/// The digest: unchanged by no needs and `always = false`; changed by a need, another one, and
+/// `always`; the same whatever order the needs are written in.
+#[test]
+fn needs_and_always_are_part_of_the_definition_digest() {
+    let digest = |body: &str| {
+        checks(&one("a", &format!("argv = [\"make\"]\n{body}")))[0].definition_digest()
+    };
+    let none = digest("");
+    assert_eq!(
+        none,
+        "25fb129d52047b2d4fdc6f5c464153fd633dd6a40d8abee361f8a845211f3019"
+    );
+    assert_eq!(digest("always = false"), none);
+    let digests = [
+        none,
+        digest("needs = [\"build\"]"),
+        digest("needs = [\"lint\"]"),
+        digest("needs = [\"build\", \"lint\"]"),
+        digest("always = true"),
+        digest("needs = [\"build\"]\nalways = true"),
+        digest("inputs = [\"build\"]"),
+    ];
+    let unique: std::collections::BTreeSet<&String> = digests.iter().collect();
+    assert_eq!(unique.len(), digests.len(), "{digests:#?}");
+    assert_eq!(
+        digest("needs = [\"lint\", \"build\"]"),
+        digests[3],
+        "the order written in is no part of the definition"
+    );
+
+    // A check built with its needs out of order hashes as the sorted one does.
+    let mut unsorted = check("a", &["make"], ".", 900);
+    unsorted.needs = vec!["lint".to_owned(), "build".to_owned()];
+    assert_eq!(unsorted.definition_digest(), digests[3]);
 }
 
 // Reports (M31-5).
@@ -1477,6 +1773,8 @@ proptest! {
                 timeout_s: *timeout_s,
                 reports: &[],
                 inputs: &sorted,
+                needs: &[],
+                always: false,
             });
             prop_assert_eq!(check.definition_digest(), fresh);
         }

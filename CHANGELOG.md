@@ -182,6 +182,22 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
   target's check file. A check file that the change and the target both changed, or that a
   workspace edited and the target changed since its base, widens every check
   (`definitions_merged`).
+- A check's `needs` and `always` in `.swarmops/checks.toml`, and `skipped` (M30-7). `needs` names
+  1 to 32 checks of the same file that go first, `always = true` runs a check whatever became of
+  them. `check run` runs a check after the checks it needs and otherwise in name order, brings
+  the checks a named check needs, and does not start a check whose need did not pass: it is
+  `skipped` (the new outcome), names the first of its needs that did not pass in `need` (the new
+  field of `CheckRunOut`), and leaves no process, no log and no run line; it counts among the
+  checks that did not pass, not among those cancelled. `check log` of it ends at once as
+  `skipped`, and `check runs` refuses the outcome `skipped`, as it refuses `not_run`. A need of a
+  selected check that is no check of the file, or not of the stage run, is `E_CHECK_FILE` with
+  the new `reason` `need` before anything starts; checks that need one another in a circle are
+  `E_CHECK_FILE` with the new `reason` `cycle` at parse, `details.cycle` naming them. `check
+  list` gives both keys, and `needs` and `always` are part of `definition_digest`; the digest of
+  a check that declares neither is unchanged. A build up to 0.13.0 refuses a file that names
+  either key (`unknown_key`). `CheckOut.needs`, `CheckOut.always`, `CheckRunOut.need` and
+  `CheckOutcome::Skipped` are new, and the hints of an unknown key and of a refused value name
+  the keys.
 
 ### Changed
 

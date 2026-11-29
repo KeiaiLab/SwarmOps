@@ -1,5 +1,6 @@
-//! `check run` (M31-1): the checks of one stage, one at a time in name order, each with no shell
-//! and no stdin, in its own process group, under its timeout, its output in a log of its own.
+//! `check run` (M31-1): the checks of one stage, one at a time, each after the checks it needs
+//! (M30-7) and otherwise in name order, each with no shell and no stdin, in its own process
+//! group, under its timeout, its output in a log of its own.
 //!
 //! ```text
 //!   --dir DIR:  DIR's checks (check::list_dir) ─┐
@@ -7,9 +8,13 @@
 //!               checks read from the store at   │   lock held to the end; the store only read
 //!               the changeset its files are ────┤
 //!                                               ▼
-//!   select the stage's (or the named) ─▶ the run's directory, its lock, run.json (running),
+//!   select the stage's (or the named, and what they need) ─▶ a need that names no check of
+//!                         the stage refuses the run (E_CHECK_FILE, `need`) ─▶ the run order
+//!                       ─▶ the run's directory, its lock, run.json (running),
 //!                                        runs past the 20 kept removed
-//!   each check, by name: its dir ─▶ its environment (check::env) ─▶ the process runner,
+//!   each check, needs first: one whose need did not pass is `skipped`, not started, unless it
+//!                        is `always`; else its dir ─▶ its environment (check::env) ─▶ the
+//!                        process runner,
 //!                        the output into its LineLog ─▶ its outcome ─▶ its group gone, its
 //!                        report file and the reports it declares read (check::intake):
 //!                        findings, within the run's bound; a declared report is looked at
@@ -26,9 +31,11 @@
 //! A run directory holds `run.json`, `lock` (held while the run runs), `logs/<check>.log` and
 //! `checks/<check>/`, the paths each check's environment names. Nothing there is synced: they
 //! are diagnostics, which nothing decides from. A set stop flag (a signal, in the CLI) kills the
-//! running check's group: that check is `cancelled`, the ones after it `not_run`.
+//! running check's group: that check is `cancelled`, the ones after it `not_run`. A check
+//! `skipped` has no process, no log and no run line, and counts among the checks that did not
+//! pass.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{self, Write as _};
@@ -50,7 +57,7 @@ use super::findings::Budget;
 use super::intake;
 use super::lines::{self, Sink};
 use super::log::{End, LineLog, Start, dir_key};
-use super::{LEGACY_FILE, list, list_dir};
+use super::{CHECK_FILE, LEGACY_FILE, Reason, Refusal, list, list_dir};
 use crate::error;
 
 /// How many runs a directory or a workspace keeps: the newest 20, the one starting among them.
@@ -227,9 +234,12 @@ impl Subject {
     }
 }
 
-/// The checks of `listed` to run: those of `stage`, or of them those `names` names (each once),
-/// by name. `E_INVALID_ARG` for a name the file does not define (`check`), one not of the stage
-/// (`stage`), or nothing selected (`no_checks`); `at` names the directory or workspace, and
+/// The checks of `listed` to run, in the order to run them: those of `stage`, or of them those
+/// `names` names (each once) and, transitively, the checks they need; each after the checks it
+/// needs, and otherwise by name. `E_INVALID_ARG` for a name the file does not define (`check`),
+/// one not of the stage (`stage`), or nothing selected (`no_checks`); `E_CHECK_FILE` (`need`)
+/// for a need of a selected check that is no check of the file or not of the stage, for the
+/// first dependant by name and its first such need; `at` names the directory or workspace, and
 /// `list_at` is what `check list` takes to list the same file: `--dir DIR`, or the changeset.
 fn select(
     listed: &CheckListResp,
@@ -262,12 +272,39 @@ fn select(
         }
     }
 
-    // 2. The stage's checks, those named if any, in name order.
-    let selected: Vec<CheckOut> = (listed.checks.iter())
+    // 2. The stage's checks, those named if any and what they need, in name order.
+    let in_stage: Vec<&CheckOut> = (listed.checks.iter())
         .filter(|c| c.stages.contains(&stage))
-        .filter(|c| wanted.is_empty() || wanted.contains(c.name.as_str()))
-        .cloned()
         .collect();
+    let mut chosen: BTreeSet<&str> = if wanted.is_empty() {
+        in_stage.iter().map(|c| c.name.as_str()).collect()
+    } else {
+        wanted.clone()
+    };
+    let mut todo: Vec<&str> = chosen.iter().copied().collect();
+    while let Some(name) = todo.pop() {
+        let Some(check) = in_stage.iter().find(|c| c.name == name) else {
+            continue;
+        };
+        for need in &check.needs {
+            if in_stage.iter().any(|c| c.name == *need) && chosen.insert(need.as_str()) {
+                todo.push(need.as_str());
+            }
+        }
+    }
+    let selected: Vec<&CheckOut> = (in_stage.iter().copied())
+        .filter(|c| chosen.contains(c.name.as_str()))
+        .collect();
+
+    // 3. Each need, of the stage.
+    for check in &selected {
+        for need in &check.needs {
+            if !selected.iter().any(|c| c.name == *need) {
+                return Err(need_refused(listed, check, need, stage));
+            }
+        }
+    }
+    let selected: Vec<CheckOut> = in_order(&selected).into_iter().cloned().collect();
     if selected.is_empty() {
         let what = match &listed.file {
             Some(file) => format!("{file} of {at} names no check of the stage {stage}"),
@@ -289,6 +326,81 @@ fn select(
         )));
     }
     Ok(selected)
+}
+
+/// `selected` in the order to run it: of the checks all of whose needs have been placed, the
+/// first by name, and again. `selected` is by name and its needs are all in it; a cycle, which
+/// the file's reader refuses, would leave the rest in name order.
+fn in_order<'c>(selected: &[&'c CheckOut]) -> Vec<&'c CheckOut> {
+    let mut placed: BTreeSet<&str> = BTreeSet::new();
+    let mut order: Vec<&CheckOut> = Vec::with_capacity(selected.len());
+    let mut left: Vec<&CheckOut> = selected.to_vec();
+    while !left.is_empty() {
+        let at = (left.iter())
+            .position(|c| c.needs.iter().all(|need| placed.contains(need.as_str())))
+            .unwrap_or(0);
+        let next = left.remove(at);
+        placed.insert(next.name.as_str());
+        order.push(next);
+    }
+    order
+}
+
+/// `E_CHECK_FILE`, `reason` `need`: `check` of the stage `stage` names `need`, which `listed`'s
+/// file does not define, or defines but not of that stage.
+fn need_refused(
+    listed: &CheckListResp,
+    check: &CheckOut,
+    need: &str,
+    stage: CheckStage,
+) -> OpError {
+    let key = format!("check.{}.needs", check.name);
+    let defined = listed.checks.iter().any(|c| c.name == need);
+    let what = if defined {
+        format!("has {key} {need:?}, which is not of the stage {stage}")
+    } else {
+        format!("has {key} {need:?}, which is no check of the file")
+    };
+    let mut refusal = Refusal::new(CHECK_FILE, Reason::Need, what).key(key);
+    if let Some(line) = check.line {
+        refusal = refusal.at(line);
+    }
+    let mut error = refusal.into_error(listed.vouched);
+    error
+        .details
+        .insert("check".to_owned(), check.name.as_str().into());
+    error.details.insert("need".to_owned(), need.into());
+    error
+        .details
+        .insert("stage".to_owned(), stage.as_str().into());
+    error
+}
+
+/// The result of `check`, which was not started because its need `need` did not pass.
+fn skipped(check: &CheckOut, need: String) -> CheckRunOut {
+    let mut out = CheckRunOut::new(
+        &check.name,
+        CheckOutcome::Skipped,
+        &check.definition_digest,
+        check.timeout_s,
+    );
+    out.need = Some(need);
+    out
+}
+
+/// The first by name of the checks `check` needs that did not end `passed`, among the `selected`
+/// checks and their results `so_far` (the same length, in the same order); none when every need
+/// passed.
+fn unmet(check: &CheckOut, selected: &[CheckOut], so_far: &[CheckRunOut]) -> Option<String> {
+    let at: BTreeMap<&str, usize> = (selected.iter().enumerate())
+        .map(|(at, c)| (c.name.as_str(), at))
+        .collect();
+    (check.needs.iter())
+        .find(|need| {
+            at.get(need.as_str())
+                .is_some_and(|at| so_far[*at].outcome != CheckOutcome::Passed)
+        })
+        .cloned()
 }
 
 /// The run of `selected`, of `listed`'s file, on `subject`: its directory made and locked, each
@@ -360,6 +472,15 @@ fn run_checks(
     for (at, check) in selected.iter().enumerate() {
         if opts.stopped() {
             break;
+        }
+        // A check whose need did not pass is not started, unless it is `always`: no process, no
+        // log, no run line.
+        if !check.always
+            && let Some(need) = unmet(check, selected, &resp.checks)
+        {
+            resp.checks[at] = skipped(check, need);
+            let _ = write_record(&dir, "running", &resp);
+            continue;
         }
         let cwd = cwd_of(subject, check);
         let before = intake::Before::look(&cwd, &check.reports);
@@ -760,6 +881,10 @@ fn why(check: &CheckRunOut) -> String {
             format!("{name} timed out ({} s{found})", check.timeout_s)
         }
         (CheckOutcome::NotStarted, _, _) => format!("{name} did not start"),
+        (CheckOutcome::Skipped, _, _) => match &check.need {
+            Some(need) => format!("{name} skipped (need {need})"),
+            None => format!("{name} skipped"),
+        },
         (outcome, _, _) => format!("{name} {}", outcome.as_str().replace('_', " ")),
     }
 }

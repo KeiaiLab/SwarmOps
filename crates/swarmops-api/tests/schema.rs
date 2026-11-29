@@ -2860,7 +2860,8 @@ mod check {
                 "timed_out",
                 "not_started",
                 "cancelled",
-                "not_run"
+                "not_run",
+                "skipped"
             ]
         );
         for outcome in [
@@ -3054,5 +3055,65 @@ mod check {
             (&inputs["type"], &inputs["items"]["type"]),
             (&json!("array"), &json!("string"))
         );
+    }
+
+    /// A check of 0.13.0 reads with no need and not `always`, and is written back byte for byte;
+    /// one that declares them lists `needs` and `always` after its inputs, and reads back.
+    #[test]
+    fn a_check_out_with_needs_lists_them_after_its_inputs() {
+        let written = [
+            r#"{"name":"unit","argv":["cargo","test"],"dir":".","timeout_s":600,"#,
+            r#""definition_digest":"ab","stages":["before-land"],"inputs":["src/**"],"line":4}"#,
+        ]
+        .concat();
+        let mut check: CheckOut = serde_json::from_str(&written).unwrap();
+        assert_eq!((check.needs.is_empty(), check.always), (true, false));
+        assert_eq!(serde_json::to_string(&check).unwrap(), written);
+
+        check.needs = vec!["build".to_owned(), "lint".to_owned()];
+        check.always = true;
+        let text = serde_json::to_string(&check).unwrap();
+        assert_eq!(
+            text,
+            written.replace(
+                r#","line":4}"#,
+                r#","needs":["build","lint"],"always":true,"line":4}"#
+            )
+        );
+        assert_eq!(serde_json::from_str::<CheckOut>(&text).unwrap(), check);
+
+        // Both keys are optional in the schema.
+        let all = schema_for_all();
+        let properties = &all["CheckOut"]["properties"];
+        assert_eq!(properties["needs"]["items"]["type"], json!("string"));
+        assert_eq!(properties["always"]["type"], json!("boolean"));
+        assert!(
+            !all["CheckOut"]["required"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|key| key == "needs" || key == "always")
+        );
+    }
+
+    /// A check skipped for a need names it, has no log, and reads back; the outcome is the word
+    /// `skipped`.
+    #[test]
+    fn a_skipped_check_names_the_need_that_did_not_pass() {
+        let mut skipped = CheckRunOut::new("b", CheckOutcome::Skipped, "cd", 60);
+        skipped.need = Some("a".to_owned());
+        let text = serde_json::to_string(&skipped).unwrap();
+        assert_eq!(
+            text,
+            [
+                r#"{"name":"b","outcome":"skipped","definition_digest":"cd","timeout_s":60,"#,
+                r#""duration_ms":0,"need":"a"}"#,
+            ]
+            .concat()
+        );
+        assert_eq!(serde_json::from_str::<CheckRunOut>(&text).unwrap(), skipped);
+        assert_eq!(CheckOutcome::Skipped.as_str(), "skipped");
+        let outcomes = &schema_for_all()["CheckOutcome"];
+        assert!(outcomes.to_string().contains("\"skipped\""), "{outcomes}");
     }
 }

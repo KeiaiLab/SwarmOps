@@ -1440,3 +1440,56 @@ fn check_log_reads_a_workspace_s_run_as_its_tool_does() {
         "run"
     );
 }
+
+/// A check whose need failed is skipped and says which: its outcome `skipped`, the need named,
+/// no log, the run `E_CHECK_FAILED` naming it, `check log` of it ended as `skipped`, and no line
+/// of it among the run lines.
+#[test]
+fn a_skipped_check_is_named_with_its_need() {
+    let tree = Tree::new(
+        "[check.build]\nargv = [\"sh\", \"-c\", \"exit 3\"]\n\
+         [check.test]\nargv = [\"true\"]\nneeds = [\"build\"]\n\
+         [check.docs]\nargv = [\"true\"]\nalways = true\nneeds = [\"build\"]\n",
+    );
+    let out = tree.run(&[], &[]);
+    let error = out.envelope();
+    assert_eq!(
+        error["error"]["message"],
+        "2 of 3 checks did not pass: build failed (exit 3), test skipped (need build)"
+    );
+    let run = failed_run(&out);
+    let outcomes: Vec<(&str, &str)> = (run["checks"].as_array().unwrap().iter())
+        .map(|c| (c["name"].as_str().unwrap(), c["outcome"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        outcomes,
+        [("build", "failed"), ("docs", "passed"), ("test", "skipped")]
+    );
+    assert_eq!(run["failed"], json!(["build", "test"]));
+    assert_eq!(run["cancelled"], false);
+    let test = check(&run, "test");
+    assert_eq!(test["need"], "build");
+    assert!(
+        test.get("log").is_none() && test.get("exit_code").is_none(),
+        "{test}"
+    );
+
+    // Its log ends at once, as skipped.
+    let dir = tree.dir();
+    let runs = tree.runs();
+    let log = run_in(
+        tree.tmp(),
+        &[("SWARMOPS_CHECK_RUNS_DIR", runs.to_str().unwrap())],
+        &["check", "log", "test", "--dir", dir.to_str().unwrap()],
+        None,
+    )
+    .ok();
+    assert_eq!(
+        (&log["ended"], &log["ended_by"], &log["outcome"]),
+        (&json!(true), &json!("end"), &json!("skipped"))
+    );
+    assert!(
+        log.get("log").is_none() && log["lines"] == json!([]),
+        "{log}"
+    );
+}

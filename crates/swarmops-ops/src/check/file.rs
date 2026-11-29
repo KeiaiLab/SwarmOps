@@ -5,7 +5,9 @@
 //!   bytes ─ size ─ UTF-8 ─ TOML (spans kept) ─ version = 1 ─ [check.<name>] each:
 //!                                                      name, argv, dir, timeout_s, stages,
 //!                                                      reports: [{format, path}, …],
-//!                                                      inputs: [pattern, …]
+//!                                                      inputs: [pattern, …],
+//!                                                      needs: [check name, …], always
+//!   then the needs of every check, followed from the first name: a cycle is `cycle`
 //!   any key but those ─▶ unknown_key at its line (a later key fails closed here)
 //! ```
 //!
@@ -28,8 +30,8 @@ use toml::de::{DeTable, DeValue};
 
 use super::{
     CHECK_FILE, CHECK_FILE_VERSION, LEGACY_FILE, MAX_ARGV_BYTES, MAX_ARGV_ITEMS,
-    MAX_CHECK_FILE_BYTES, MAX_CHECK_INPUTS, MAX_CHECK_NAME_BYTES, MAX_CHECK_REPORTS,
-    MAX_CHECK_TIMEOUT_S, MAX_CHECKS, MAX_LEGACY_BYTES, digest, inputs,
+    MAX_CHECK_FILE_BYTES, MAX_CHECK_INPUTS, MAX_CHECK_NAME_BYTES, MAX_CHECK_NEEDS,
+    MAX_CHECK_REPORTS, MAX_CHECK_TIMEOUT_S, MAX_CHECKS, MAX_LEGACY_BYTES, digest, inputs,
 };
 use crate::error::{line_of, one_line};
 
@@ -48,12 +50,18 @@ const VERSION_KEY: &str = "version";
 /// What the hint of a refused check file says it takes.
 const CHECK_FILE_HINT: &str = "version 1 of .swarmops/checks.toml takes version = 1, then one \
 [check.<name>] table a check, with argv (required), dir, timeout_s, stages, inputs (path \
-patterns) and reports (tables of format, junit or sarif, and path)";
+patterns), needs (names of checks that run first), always (true or false) and reports (tables \
+of format, junit or sarif, and path)";
 
 /// What the hint of a key version 1 does not take says.
 const UNKNOWN_KEY_HINT: &str = "version 1 of .swarmops/checks.toml takes version and \
-[check.<name>] tables of argv, dir, timeout_s, stages, inputs and reports (of format and path); a \
-newer swarmops may read this key";
+[check.<name>] tables of argv, dir, timeout_s, stages, inputs, needs, always and reports (of \
+format and path); a newer swarmops may read this key";
+
+/// What the hint of a cycle in `needs`, or a need `check run` cannot satisfy, says.
+pub(super) const NEEDS_HINT: &str = "needs names checks of the same file that run first, each of \
+every stage of the check that names it, and never leads back to it: define the check, give it the \
+stage, or drop it from needs";
 
 /// What the hint of a refused `workspaces.json` says it takes.
 const LEGACY_HINT: &str = "check.argv of .swarmops/workspaces.json is an array of strings, the \
@@ -70,8 +78,8 @@ pub struct CheckFile {
     pub checks: Vec<Check>,
 }
 
-/// One check, its defaults filled in: its definition is `argv`, `dir`, `timeout_s`, `reports`
-/// and `inputs`; its `stages` say when its answer is wanted.
+/// One check, its defaults filled in: its definition is `argv`, `dir`, `timeout_s`, `reports`,
+/// `inputs`, `needs` and `always`; its `stages` say when its answer is wanted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Check {
@@ -92,6 +100,12 @@ pub struct Check {
     /// The path patterns of what it reads ([`mod@inputs`]), sorted bytewise, none twice; none when
     /// the file declares none: it reads the whole tree.
     pub inputs: Vec<String>,
+    /// The names of the checks that must pass before it starts, sorted bytewise, none twice,
+    /// none itself; none when the file declares none. Whether each names a check of the file is
+    /// not judged here (`check run` and `check lint` do); a cycle among them is, at parse.
+    pub needs: Vec<String>,
+    /// Whether it starts even when a check it needs did not pass.
+    pub always: bool,
     /// The line its table starts at; none for [`LEGACY_CHECK`].
     pub line: Option<u64>,
 }
@@ -119,8 +133,8 @@ impl Report {
 
 impl Check {
     /// The digest of its definition: 64 hex digits, by a provisional recipe that names the
-    /// program, its arguments, the directory, the timeout, the reports and the inputs, not the
-    /// check.
+    /// program, its arguments, the directory, the timeout, the reports, the inputs, the needs
+    /// and `always`, not the check, nor its stages.
     pub fn definition_digest(&self) -> String {
         digest::definition(&digest::Definition {
             argv: &self.argv,
@@ -128,6 +142,8 @@ impl Check {
             timeout_s: self.timeout_s,
             reports: &self.reports,
             inputs: &self.inputs,
+            needs: &self.needs,
+            always: self.always,
         })
     }
 
@@ -145,6 +161,8 @@ impl Check {
             .map(|report| CheckReportOut::new(report.format, report.path.clone()))
             .collect();
         out.inputs.clone_from(&self.inputs);
+        out.needs.clone_from(&self.needs);
+        out.always = self.always;
         out.line = self.line;
         out
     }
@@ -177,11 +195,17 @@ pub enum Reason {
     Value,
     /// More checks than [`MAX_CHECKS`].
     TooMany,
+    /// Checks that need one another in a circle.
+    Cycle,
+    /// A need the run cannot satisfy: it names no check of the file, or one that is not of
+    /// every stage of the check that names it. Not found by [`parse`], which does not judge
+    /// what a need names.
+    Need,
 }
 
 impl Reason {
     /// Every reason, in the order the reference lists them.
-    pub const ALL: [Reason; 9] = [
+    pub const ALL: [Reason; 11] = [
         Reason::TooLarge,
         Reason::NotText,
         Reason::NotAFile,
@@ -191,6 +215,8 @@ impl Reason {
         Reason::Name,
         Reason::Value,
         Reason::TooMany,
+        Reason::Cycle,
+        Reason::Need,
     ];
 
     /// Its word in `details.reason`.
@@ -205,7 +231,21 @@ impl Reason {
             Reason::Name => "name",
             Reason::Value => "value",
             Reason::TooMany => "too_many",
+            Reason::Cycle => "cycle",
+            Reason::Need => "need",
         }
+    }
+}
+
+/// The checks of a circle of needs, from the smallest name on it round to itself: `["a", "b",
+/// "a"]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cycle(Vec<String>);
+
+impl Cycle {
+    /// The names, the first one again at the end.
+    pub fn names(&self) -> &[String] {
+        &self.0
     }
 }
 
@@ -225,6 +265,9 @@ pub struct Refusal {
     pub key: Option<String>,
     /// For [`Reason::TooLarge`]: the file's size and its limit.
     pub size: Option<(u64, u64)>,
+    /// For [`Reason::Cycle`]: the checks' names from the smallest one on the cycle round to
+    /// itself, such as `["a", "b", "a"]`.
+    pub cycle: Option<Box<Cycle>>,
 }
 
 impl Refusal {
@@ -237,17 +280,18 @@ impl Refusal {
             line: None,
             key: None,
             size: None,
+            cycle: None,
         }
     }
 
     /// The same, at `line`.
-    fn at(mut self, line: u64) -> Refusal {
+    pub(super) fn at(mut self, line: u64) -> Refusal {
         self.line = Some(line);
         self
     }
 
     /// The same, naming `key`.
-    fn key(mut self, key: String) -> Refusal {
+    pub(super) fn key(mut self, key: String) -> Refusal {
         self.key = Some(key);
         self
     }
@@ -283,7 +327,7 @@ impl Refusal {
     }
 
     /// `E_CHECK_FILE`: exit 1, not retryable; `details` `file`, `reason`, `vouched`, and
-    /// `line`, `key`, `bytes` and `limit` where they apply. `vouched` says whether only the
+    /// `line`, `key`, `bytes`, `limit` and `cycle` where they apply. `vouched` says whether only the
     /// caller stands behind the file.
     pub fn into_error(self, vouched: bool) -> OpError {
         // 1. One line: the file, what is wrong, the line.
@@ -307,8 +351,12 @@ impl Refusal {
             details.insert("bytes".to_owned(), bytes.into());
             details.insert("limit".to_owned(), limit.into());
         }
+        if let Some(cycle) = self.cycle {
+            details.insert("cycle".to_owned(), Value::from(cycle.names().to_vec()));
+        }
         let hint = match (self.file, self.reason) {
             (CHECK_FILE, Reason::UnknownKey) => UNKNOWN_KEY_HINT,
+            (CHECK_FILE, Reason::Cycle | Reason::Need) => NEEDS_HINT,
             (CHECK_FILE, _) => CHECK_FILE_HINT,
             _ => LEGACY_HINT,
         };
@@ -411,6 +459,8 @@ pub fn parse_legacy(bytes: &[u8]) -> Result<Option<Check>, Refusal> {
         stages: vec![CheckStage::BeforeLand],
         reports: Vec::new(),
         inputs: Vec::new(),
+        needs: Vec::new(),
+        always: false,
         line: None,
     }))
 }
@@ -541,7 +591,95 @@ fn checks_of(lines: &Lines, table: &DeTable<'_>) -> Result<Vec<Check>, Refusal> 
         checks.push(check_of(lines, name, at, fields)?);
     }
     checks.sort_by(|a, b| a.name.cmp(&b.name));
+
+    // 3. Once every key is read: the needs that lead back to the check that names them.
+    if let Some(cycle) = find_cycle(&checks) {
+        let first = cycle.first().map_or("", String::as_str);
+        let line = checks
+            .iter()
+            .find(|check| check.name == first)
+            .and_then(|check| check.line);
+        let shown: Vec<&str> = cycle.iter().take(CYCLE_SHOWN).map(String::as_str).collect();
+        let more = if cycle.len() > CYCLE_SHOWN {
+            " -> …"
+        } else {
+            ""
+        };
+        let what = format!(
+            "has checks that need one another in a circle: {}{more}",
+            shown.join(" -> ")
+        );
+        let key = dotted(&[CHECKS_KEY, first, "needs"]);
+        let mut refusal = Refusal::new(CHECK_FILE, Reason::Cycle, what).key(key);
+        refusal.line = line;
+        refusal.cycle = Some(Box::new(Cycle(cycle)));
+        return Err(refusal);
+    }
     Ok(checks)
+}
+
+/// The most names of a cycle a refusal's message repeats.
+const CYCLE_SHOWN: usize = 4;
+
+/// A cycle among the needs of `checks` (sorted by name): the names from the smallest check that
+/// lies on one, by the shortest way round (the smaller name first at each step), back to
+/// itself. A need that names no check leads nowhere here: whether it names one is not judged.
+fn find_cycle(checks: &[Check]) -> Option<Vec<String>> {
+    // 1. The needs as indexes, those that name a check; a check with none left cannot be on a
+    //    cycle, and nor can what only such checks need: they are taken out first.
+    let index: std::collections::HashMap<&str, usize> = (checks.iter().enumerate())
+        .map(|(at, check)| (check.name.as_str(), at))
+        .collect();
+    let needs: Vec<Vec<usize>> = (checks.iter())
+        .map(|check| {
+            let mut found: Vec<usize> = (check.needs.iter())
+                .filter_map(|need| index.get(need.as_str()).copied())
+                .collect();
+            found.sort_unstable();
+            found
+        })
+        .collect();
+    let mut open = vec![true; checks.len()];
+    loop {
+        let before = open.iter().filter(|open| **open).count();
+        for at in 0..checks.len() {
+            if open[at] && needs[at].iter().all(|need| !open[*need]) {
+                open[at] = false;
+            }
+        }
+        if open.iter().filter(|open| **open).count() == before {
+            break;
+        }
+    }
+
+    // 2. The smallest check among those left that comes back to itself, by breadth first, the
+    //    first path found; names are in order, so indexes are.
+    for start in (0..checks.len()).filter(|at| open[*at]) {
+        let mut parent: Vec<Option<usize>> = vec![None; checks.len()];
+        let mut seen = vec![false; checks.len()];
+        let mut queue = std::collections::VecDeque::from([start]);
+        while let Some(at) = queue.pop_front() {
+            for &next in &needs[at] {
+                if next == start {
+                    let mut path = vec![at];
+                    let mut back = at;
+                    while let Some(before) = parent[back] {
+                        path.push(before);
+                        back = before;
+                    }
+                    path.reverse();
+                    path.push(start);
+                    return Some(path.into_iter().map(|at| checks[at].name.clone()).collect());
+                }
+                if open[next] && !seen[next] {
+                    seen[next] = true;
+                    parent[next] = Some(at);
+                    queue.push_back(next);
+                }
+            }
+        }
+    }
+    None
 }
 
 /// The check `name`, whose table starts at line `at` and holds `fields`.
@@ -553,6 +691,8 @@ fn check_of(lines: &Lines, name: &str, at: u64, fields: &DeTable<'_>) -> Result<
     let mut stages = None;
     let mut reports = None;
     let mut inputs = None;
+    let mut needs = None;
+    let mut always = None;
     for (key, value) in in_file_order(fields) {
         let field: &str = key.get_ref();
         let path = dotted(&[CHECKS_KEY, name, field]);
@@ -576,6 +716,12 @@ fn check_of(lines: &Lines, name: &str, at: u64, fields: &DeTable<'_>) -> Result<
             "inputs" => {
                 inputs = Some(inputs_of(value).map_err(|(what, span)| refused(what, span))?);
             }
+            "needs" => {
+                needs = Some(needs_of(name, value).map_err(|(what, span)| refused(what, span))?);
+            }
+            "always" => {
+                always = Some(always_of(value).map_err(|what| refused(what, value.span()))?);
+            }
             _ => return Err(unknown_key(path, line(key.span()))),
         }
     }
@@ -594,6 +740,8 @@ fn check_of(lines: &Lines, name: &str, at: u64, fields: &DeTable<'_>) -> Result<
         stages: stages.unwrap_or_else(|| vec![CheckStage::BeforeLand]),
         reports: reports.unwrap_or_default(),
         inputs: inputs.unwrap_or_default(),
+        needs: needs.unwrap_or_default(),
+        always: always.unwrap_or(false),
         line: Some(at),
     })
 }
@@ -780,6 +928,62 @@ fn inputs_of(
     }
     patterns.sort();
     Ok(patterns)
+}
+
+/// `needs`' names of the check `name`, sorted bytewise, or what is wrong with them and where:
+/// not an array, empty, an item past [`MAX_CHECK_NEEDS`] (the first past it, whatever it is),
+/// one that is not a string or not a check's name, the check's own name, or a name given twice
+/// (at the second). Whether a name is a check of the file is not judged here.
+fn needs_of(
+    name: &str,
+    value: &Spanned<DeValue<'_>>,
+) -> Result<Vec<String>, (String, std::ops::Range<usize>)> {
+    let DeValue::Array(items) = value.get_ref() else {
+        let what = format!("{}, not an array of check names", shown(value.get_ref()));
+        return Err((what, value.span()));
+    };
+    if items.is_empty() {
+        let what = "empty: name one check or more, or leave the key out";
+        return Err((what.to_owned(), value.span()));
+    }
+    let mut needs: Vec<String> = Vec::with_capacity(items.len().min(MAX_CHECK_NEEDS));
+    for item in items {
+        if needs.len() == MAX_CHECK_NEEDS {
+            let what = format!("holding more than {MAX_CHECK_NEEDS} names");
+            return Err((what, item.span()));
+        }
+        let DeValue::String(text) = item.get_ref() else {
+            let what = format!("holds {}, not a string", shown(item.get_ref()));
+            return Err((what, item.span()));
+        };
+        if !is_check_name(text) {
+            let what = format!(
+                "holds {}, not a check's name: 1 to {MAX_CHECK_NAME_BYTES} bytes of a-z, 0-9, - \
+                 and _, starting with a letter or digit",
+                quoted(text)
+            );
+            return Err((what, item.span()));
+        }
+        if text.as_ref() == name {
+            let what = format!("holds {}, the check itself", quoted(text));
+            return Err((what, item.span()));
+        }
+        if needs.iter().any(|need| need == text.as_ref()) {
+            let what = format!("holds {} twice", quoted(text));
+            return Err((what, item.span()));
+        }
+        needs.push(text.to_string());
+    }
+    needs.sort();
+    Ok(needs)
+}
+
+/// `always`' truth, or what is wrong with it.
+fn always_of(value: &Spanned<DeValue<'_>>) -> Result<bool, String> {
+    match value.get_ref() {
+        DeValue::Boolean(always) => Ok(*always),
+        other => Err(format!("{}, not true or false", shown(other))),
+    }
 }
 
 /// `argv`'s strings, or what is wrong with them and where.

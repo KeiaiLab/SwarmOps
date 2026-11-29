@@ -6,7 +6,8 @@
 //!   CheckListReq {rev, stage?} ──▶ the tree rev names ──▶ .swarmops/checks.toml (version 1)
 //!                                                         or workspaces.json's check.argv
 //!   CheckListResp {vouched, tree, file, version, stage, checks: [CheckOut sorted by name]}
-//!   CheckOut {name, argv, dir, timeout_s, definition_digest, stages, reports, inputs, line}
+//!   CheckOut {name, argv, dir, timeout_s, definition_digest, stages, reports, inputs, needs,
+//!             always, line}
 //! ```
 //!
 //! `check plan` says which of a tree's checks a change needs, and why ([`CheckPlanResp`]):
@@ -165,8 +166,8 @@ pub struct CheckOut {
     /// `.swarmops/workspaces.json`, this is what a later runner will use: `ws land --check` does
     /// not read it, and takes its own `--check-timeout`.
     pub timeout_s: u64,
-    /// The digest of its definition (`argv`, `dir`, `timeout_s`, `reports`, `inputs`, the defaults
-    /// filled in; not its name, nor its stages): 64 hex digits. Two checks that differ only in
+    /// The digest of its definition (`argv`, `dir`, `timeout_s`, `reports`, `inputs`, `needs`,
+    /// `always`, the defaults filled in; not its name, nor its stages): 64 hex digits. Two checks that differ only in
     /// name share it. Provisional: the recipe may change in a later release, so compare digests
     /// of one release only.
     pub definition_digest: String,
@@ -188,6 +189,17 @@ pub struct CheckOut {
     /// tree.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inputs: Vec<String>,
+    /// The checks that must pass before this one starts, sorted bytewise whatever order the file
+    /// wrote them in. `check run` runs a check after what it needs, and does not start it when
+    /// one of them did not pass, unless it is `always`. Each is the name of a check of the same
+    /// file; whether it names one, and one of every stage this check is of, is not judged by
+    /// `check list` but by `check run` and `check lint`. Omitted when it needs none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<String>,
+    /// Whether `check run` starts it even when a check it needs did not pass. Omitted when
+    /// `false`, its default.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub always: bool,
     /// The line of `.swarmops/checks.toml` that starts its table. Omitted for the check
     /// `default` read from `.swarmops/workspaces.json`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -195,8 +207,8 @@ pub struct CheckOut {
 }
 
 impl CheckOut {
-    /// Takes the required fields; `stages` is `before-land` alone, no report, no input, `line`
-    /// none.
+    /// Takes the required fields; `stages` is `before-land` alone, no report, no input, no need,
+    /// not `always`, `line` none.
     pub fn new(
         name: impl Into<String>,
         argv: Vec<String>,
@@ -213,6 +225,8 @@ impl CheckOut {
             stages: default_stages(),
             reports: Vec::new(),
             inputs: Vec::new(),
+            needs: Vec::new(),
+            always: false,
             line: None,
         }
     }
@@ -525,8 +539,9 @@ pub enum CheckPlanWidened {
 }
 
 /// `check_run` (CLI `check run`): run the checks of one stage of a workspace's tree, one at a
-/// time in name order. The workspace must be clean (no edits, not rebasing, not stale); its lock
-/// is held while the checks run, and the store is never written.
+/// time, each after the checks it needs and otherwise in name order; a check whose need did not
+/// pass is skipped, unless it is `always`. The workspace must be clean (no edits, not rebasing,
+/// not stale); its lock is held while the checks run, and the store is never written.
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct CheckRunReq {
@@ -535,8 +550,8 @@ pub struct CheckRunReq {
     /// The stage whose checks to run; `before-land` when omitted.
     #[serde(default)]
     pub stage: CheckStage,
-    /// The checks to run, each of the stage; empty (the default): every check of the stage. A
-    /// name given twice runs once.
+    /// The checks to run, each of the stage, and the checks they need, transitively; empty (the
+    /// default): every check of the stage. A name given twice runs once.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checks: Vec<String>,
 }
@@ -592,9 +607,11 @@ pub struct CheckRunResp {
     pub inherited_all: bool,
     /// Whether a signal stopped the run before its checks ended: the check running then is
     /// `cancelled`, those after it `not_run`. A signal once the last check has exited stops
-    /// nothing: the run ends as its checks did.
+    /// nothing: the run ends as its checks did. A check `skipped` for a need that did not pass
+    /// does not set it.
     pub cancelled: bool,
-    /// The checks that did not pass, in run order; empty when every one passed.
+    /// The checks that did not pass, in run order; empty when every one passed. A `skipped`
+    /// check did not pass.
     pub failed: Vec<String>,
     /// The findings of the run that were counted and not returned: past the run's bound of
     /// 10,000 findings and 4 MiB of their text, every later finding is counted in its check's
@@ -603,7 +620,8 @@ pub struct CheckRunResp {
     pub findings_omitted: u64,
     /// The run's milliseconds, from its first check's start to its last's end.
     pub duration_ms: u64,
-    /// One per selected check, in the order they ran (by name).
+    /// One per selected check, in the order they ran: each after the checks it needs, and
+    /// otherwise by name.
     pub checks: Vec<CheckRunOut>,
 }
 
@@ -650,8 +668,8 @@ pub struct CheckRunOut {
     pub definition_digest: String,
     /// The timeout it ran under, in seconds.
     pub timeout_s: u64,
-    /// Its milliseconds, from its start to the end of its output; 0 for `not_started` and
-    /// `not_run`.
+    /// Its milliseconds, from its start to the end of its output; 0 for `not_started`,
+    /// `not_run` and `skipped`.
     pub duration_ms: u64,
     /// Its exit code, when it exited.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -666,7 +684,12 @@ pub struct CheckRunOut {
     /// that ran and is `failed` because its log could not be written, why not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
-    /// Its log's path on the host it ran on, absolute. Omitted for `not_run`, which has none.
+    /// The check that kept it from starting, for `skipped`: the first by name of the checks it
+    /// needs that did not pass (or were skipped themselves). Omitted otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub need: Option<String>,
+    /// Its log's path on the host it ran on, absolute. Omitted for `not_run` and `skipped`,
+    /// which have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log: Option<String>,
     /// The sections it opened with a marker line, in order. Omitted when it opened none.
@@ -715,6 +738,7 @@ impl CheckRunOut {
             signal: None,
             not_started: None,
             message: None,
+            need: None,
             log: None,
             sections: Vec::new(),
             dropped_bytes: 0,
@@ -744,6 +768,9 @@ pub enum CheckOutcome {
     Cancelled,
     /// The run was stopped before it started: no process, no log.
     NotRun,
+    /// A check it needs did not pass, and it is not `always`: no process, no log, no run line.
+    /// `need` of the check's result names the check.
+    Skipped,
 }
 
 impl CheckOutcome {
@@ -756,6 +783,7 @@ impl CheckOutcome {
             CheckOutcome::NotStarted => "not_started",
             CheckOutcome::Cancelled => "cancelled",
             CheckOutcome::NotRun => "not_run",
+            CheckOutcome::Skipped => "skipped",
         }
     }
 }
@@ -1056,7 +1084,7 @@ pub struct CheckRunLine {
     pub wait_ms: u64,
     /// The check's milliseconds, from its start to the end of its output; 0 for `not_started`.
     pub duration_ms: u64,
-    /// How it ended; never `not_run`, which leaves no line.
+    /// How it ended; never `not_run` or `skipped`, which leave no line.
     pub outcome: CheckOutcome,
     /// Its exit code, when it exited.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1126,7 +1154,8 @@ pub struct CheckRunsReq {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tree: Option<String>,
     /// Only the lines that ended as one of these: `passed`, `failed`, `timed_out`, `cancelled`
-    /// or `not_started` (`not_run` leaves no line, and is refused); every outcome when empty.
+    /// or `not_started` (`not_run` and `skipped` leave no line, and are refused); every outcome
+    /// when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outcomes: Vec<CheckOutcome>,
     /// Only the lines of this run, by its id.
@@ -1291,7 +1320,7 @@ pub struct CheckLogResp {
     /// The check's name.
     pub check: String,
     /// The log's path on the host it ran on. Omitted for a check the run never started
-    /// (`not_run`), which has none.
+    /// (`not_run`) or skipped (`skipped`), which has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log: Option<String>,
     /// Whether the log is complete: no line follows.

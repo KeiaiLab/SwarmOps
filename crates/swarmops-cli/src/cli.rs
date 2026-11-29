@@ -1702,12 +1702,15 @@ pub enum CheckCommand {
     /// check, each one command (argv) run with no shell, with a directory (dir), a timeout
     /// (timeout_s), the stages its answer is wanted at (stages, default before-land) and the
     /// paths it reads (inputs, default the whole tree: path patterns in which * is one whole
-    /// segment and a last ** every depth below); any other key is refused at its line. This
+    /// segment and a last ** every depth below), the checks that run before it (needs, names of
+    /// checks of the file; a check whose need did not pass is skipped) and whether it runs even
+    /// then (always, default false); any other key is refused at its line, and checks that need
+    /// one another in a circle are refused. This
     /// reads .swarmops/checks.toml at REV (default main), resolved once; a tree without it lists
     /// check.argv of .swarmops/workspaces.json as the one check default, and a tree with neither
     /// lists no check. Each check comes with its argv, its directory, its timeout, the digest of
-    /// its definition, its stages and the inputs it declares, sorted by name; --stage lists only
-    /// the checks of one stage. --dir DIR reads the files below DIR on this host instead, and
+    /// its definition, its stages, the inputs and the needs it declares, sorted by name; --stage
+    /// lists only the checks of one stage. --dir DIR reads the files below DIR on this host instead, and
     /// opens no store: the answer says vouched, since only the caller stands behind them. A file
     /// that does not read is E_CHECK_FILE, naming its line and key. Reads only: no identity, no
     /// lock.
@@ -1759,11 +1762,14 @@ pub enum CheckCommand {
     ///
     /// Runs the checks of STAGE (default before-land) that .swarmops/checks.toml names, or the
     /// one check default of .swarmops/workspaces.json's check.argv, or only the NAMEs given (each
-    /// of the stage), one at a time in name order: each with no shell and no stdin, in its own
-    /// process group, under its timeout_s, in its dir. Every selected check runs, whatever an
-    /// earlier one did, and one envelope names each outcome: passed, failed, timed_out,
-    /// not_started, cancelled or not_run. A run where any check did not pass is E_CHECK_FAILED,
-    /// its details.run the whole result. A check gets the SWARMOPS_CHECK_* variables, HOME, LANG,
+    /// of the stage), one at a time, each after the checks it needs (needs) and otherwise in name
+    /// order: each with no shell and no stdin, in its own process group, under its timeout_s, in
+    /// its dir. A named check brings the checks it needs, and a need that is no check of the
+    /// stage refuses the run (E_CHECK_FILE). Every selected check runs, whatever an earlier one
+    /// did, except a check whose need did not pass: it is skipped (and says which need), unless
+    /// it says always. One envelope names each outcome: passed, failed, timed_out,
+    /// not_started, cancelled, not_run or skipped. A run where any check did not pass is
+    /// E_CHECK_FAILED, its details.run the whole result. A check gets the SWARMOPS_CHECK_* variables, HOME, LANG,
     /// LC_ALL, LC_CTYPE, LOGNAME, PATH, TMPDIR, TZ and USER of your environment, and the
     /// variables --pass names; nothing else (the check default keeps your whole environment).
     /// Its output goes to a log with a time on every line, which check log reads. Once it has

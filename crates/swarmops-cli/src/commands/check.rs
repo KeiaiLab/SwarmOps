@@ -10,7 +10,8 @@
 //! `--dir`, which opens no store. Before the first check starts it makes SIGINT, SIGTERM and
 //! SIGHUP set one flag, and nothing else: each check runs in a process group of its own, which
 //! the terminal's signal never reaches, so the runner kills the running check's group when the
-//! flag is set and the run ends with its outcomes (`cancelled`, then `not_run`).
+//! flag is set and the run ends with its outcomes (`cancelled`, then `not_run`; a check whose
+//! need did not pass is `skipped`, which no signal causes).
 //!
 //! ```text
 //! so check plan HEAD [--base --target --key] ─▶ check::plan::plan (the store, through StoreOps)

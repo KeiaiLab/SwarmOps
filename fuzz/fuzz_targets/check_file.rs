@@ -7,8 +7,10 @@
 //! accepted: names unique, sorted, of the grammar; argv, dir and timeout_s inside their rules;
 //!           stages (M30-6) never empty, known, none twice, in their own order; reports (M31-5)
 //!           at most 16, junit or sarif, repository paths, none twice, listed in order; inputs
-//!           (M30-3) at most 256, sorted, none twice, each a pattern its own reader takes; each
-//!           digest the one its definition gives; written back by this target as TOML, read as
+//!           (M30-3) at most 256, sorted, none twice, each a pattern its own reader takes; needs
+//!           (M30-7) at most 32, sorted, none twice, each of the name grammar, none the check
+//!           itself, and no circle among those that name a check of the file; each digest the one
+//!           its definition gives; written back by this target as TOML, read as
 //!           the same checks
 //! refused:  E_CHECK_FILE, a known reason, a line from 1 to the input's lines + 1, a message
 //!           of one line and at most 512 bytes
@@ -21,8 +23,8 @@ use libfuzzer_sys::fuzz_target;
 use swarmops_api::{CheckReportFormat, CheckStage};
 use swarmops_ops::check::{
     self, CHECK_FILE, Check, LEGACY_CHECK, LEGACY_FILE, MAX_ARGV_BYTES, MAX_ARGV_ITEMS,
-    MAX_CHECK_INPUTS, MAX_CHECK_NAME_BYTES, MAX_CHECK_REPORTS, MAX_CHECK_TIMEOUT_S, MAX_CHECKS,
-    MAX_INPUT_PATTERN_BYTES, ROOT_DIR, Reason, Refusal, inputs,
+    MAX_CHECK_INPUTS, MAX_CHECK_NAME_BYTES, MAX_CHECK_NEEDS, MAX_CHECK_REPORTS,
+    MAX_CHECK_TIMEOUT_S, MAX_CHECKS, MAX_INPUT_PATTERN_BYTES, ROOT_DIR, Reason, Refusal, inputs,
 };
 
 fuzz_target!(|data: &[u8]| {
@@ -47,6 +49,7 @@ fuzz_target!(|data: &[u8]| {
             assert_eq!(default.stages, [CheckStage::BeforeLand]);
             assert!(default.reports.is_empty(), "{default:?}");
             assert!(default.inputs.is_empty(), "{default:?}");
+            assert!(default.needs.is_empty() && !default.always, "{default:?}");
             accepted(std::slice::from_ref(&default));
         }
         Ok(None) => {}
@@ -60,6 +63,7 @@ fn accepted(checks: &[Check]) {
     for pair in checks.windows(2) {
         assert!(pair[0].name < pair[1].name, "{pair:?}");
     }
+    assert!(no_circle(checks), "{checks:?}");
     for check in checks {
         let name = check.name.as_bytes();
         assert!(
@@ -142,6 +146,28 @@ fn accepted(checks: &[Check]) {
         assert_eq!(read.len(), check.inputs.len(), "{check:?}");
         assert_eq!(out.inputs, check.inputs);
 
+        assert!(check.needs.len() <= MAX_CHECK_NEEDS, "{check:?}");
+        for pair in check.needs.windows(2) {
+            assert!(pair[0] < pair[1], "{check:?}");
+        }
+        for need in &check.needs {
+            assert!(need != &check.name, "{check:?}");
+            assert!(
+                !need.is_empty() && need.len() <= MAX_CHECK_NAME_BYTES,
+                "{check:?}"
+            );
+            let first = need.as_bytes()[0];
+            assert!(
+                first.is_ascii_lowercase() || first.is_ascii_digit(),
+                "{check:?}"
+            );
+            let allowed =
+                |b: &u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_".contains(b);
+            assert!(need.bytes().all(|b| allowed(&b)), "{check:?}");
+        }
+        assert_eq!(out.needs, check.needs);
+        assert_eq!(out.always, check.always);
+
         let same = Check::clone(check);
         assert_eq!(same.definition_digest(), check.definition_digest());
         assert_eq!(check.definition_digest().len(), 64, "{check:?}");
@@ -174,6 +200,13 @@ fn round_trip(checks: &[Check]) {
             let patterns: Vec<String> = check.inputs.iter().map(|p| basic(p)).collect();
             let _ = writeln!(text, "inputs = [{}]", patterns.join(", "));
         }
+        if !check.needs.is_empty() {
+            let needs: Vec<String> = check.needs.iter().map(|n| basic(n)).collect();
+            let _ = writeln!(text, "needs = [{}]", needs.join(", "));
+        }
+        if check.always {
+            let _ = writeln!(text, "always = true");
+        }
     }
     let again = check::parse(text.as_bytes()).unwrap_or_else(|e| panic!("{text:?}: {e:?}"));
     assert_eq!(again.checks.len(), checks.len(), "{text:?}");
@@ -186,7 +219,31 @@ fn round_trip(checks: &[Check]) {
         assert_eq!(read.stages, check.stages, "{text:?}");
         assert_eq!(read.reports, check.reports, "{text:?}");
         assert_eq!(read.inputs, check.inputs, "{text:?}");
+        assert_eq!(
+            (&read.needs, read.always),
+            (&check.needs, check.always),
+            "{text:?}"
+        );
         assert_eq!(read.definition_digest(), check.definition_digest());
+    }
+}
+
+/// Whether the needs of `checks`, as far as they name a check of the list, lead back to none: by
+/// repeatedly taking out the checks whose needs are all taken out.
+fn no_circle(checks: &[Check]) -> bool {
+    let mut left: Vec<&Check> = checks.iter().collect();
+    loop {
+        let before = left.len();
+        let names: Vec<&str> = left.iter().map(|check| check.name.as_str()).collect();
+        left.retain(|check| {
+            check
+                .needs
+                .iter()
+                .any(|need| names.contains(&need.as_str()))
+        });
+        if left.len() == before {
+            return left.is_empty();
+        }
     }
 }
 

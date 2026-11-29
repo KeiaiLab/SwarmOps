@@ -672,3 +672,220 @@ fn two_failed_checks_are_hinted_to_their_logs_together() {
         )
     );
 }
+
+// Needs (M30-7).
+
+/// The names of `resp`'s checks with their outcomes, in the order they are given.
+fn outcomes_of(resp: &CheckRunResp) -> Vec<(&str, CheckOutcome)> {
+    (resp.checks.iter())
+        .map(|c| (c.name.as_str(), c.outcome))
+        .collect()
+}
+
+/// A check runs after the checks it needs, and otherwise in name order: the first of those that
+/// can run, then what it freed. The order of `checks` and of the run lines is the order they ran.
+#[test]
+fn checks_run_after_what_they_need() {
+    let (_tmp, dir, runs) = tree(
+        "[check.a]\nargv = [\"/usr/bin/true\"]\nneeds = [\"c\"]\n\
+         [check.b]\nargv = [\"/usr/bin/true\"]\n\
+         [check.c]\nargv = [\"/usr/bin/true\"]\n\
+         [check.d]\nargv = [\"/usr/bin/true\"]\nneeds = [\"a\", \"b\"]\n",
+    );
+    let resp = run(&dir, &runs, &[], &[]).unwrap();
+    let names: Vec<&str> = resp.checks.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["b", "c", "a", "d"]);
+    let lines = run_lines(&resp);
+    let ran: Vec<&str> = lines.iter().map(|line| line.check.as_str()).collect();
+    assert_eq!(ran, names, "the run lines are in run order");
+
+    // A file without needs runs in name order, as before.
+    let (_tmp, dir, runs) =
+        tree("[check.b]\nargv = [\"/usr/bin/true\"]\n[check.a]\nargv = [\"/usr/bin/true\"]\n");
+    let resp = run(&dir, &runs, &[], &[]).unwrap();
+    let names: Vec<&str> = resp.checks.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["a", "b"]);
+}
+
+/// A check one of whose needs did not pass is not started: it is `skipped`, names the smallest
+/// need that did not pass, has no log and no run line, and counts among the checks that failed,
+/// not among those cancelled; what needs it is skipped too.
+#[test]
+fn a_failed_need_skips_its_dependants() {
+    let (_tmp, dir, runs) = tree(
+        "[check.build]\nargv = [\"/bin/sh\", \"-c\", \"exit 1\"]\n\
+         [check.docs]\nargv = [\"/usr/bin/true\"]\nneeds = [\"test\"]\n\
+         [check.other]\nargv = [\"/usr/bin/true\"]\n\
+         [check.test]\nargv = [\"/usr/bin/true\"]\nneeds = [\"build\", \"other\"]\n",
+    );
+    let error = run(&dir, &runs, &[], &[]).unwrap_err();
+    assert_eq!(
+        error.message,
+        "3 of 4 checks did not pass: build failed (exit 1), test skipped (need build), \
+         docs skipped (need test)"
+    );
+    let resp = run_of(&error);
+    assert_eq!(
+        outcomes_of(&resp),
+        [
+            ("build", CheckOutcome::Failed),
+            ("other", CheckOutcome::Passed),
+            ("test", CheckOutcome::Skipped),
+            ("docs", CheckOutcome::Skipped),
+        ]
+    );
+    assert_eq!(resp.failed, ["build", "test", "docs"]);
+    assert!(!resp.cancelled);
+    let (test, docs) = (&resp.checks[2], &resp.checks[3]);
+    assert_eq!(test.need.as_deref(), Some("build"));
+    assert_eq!(docs.need.as_deref(), Some("test"));
+    for skipped in [test, docs] {
+        assert!(
+            skipped.log.is_none() && skipped.exit_code.is_none(),
+            "{skipped:?}"
+        );
+        assert!(skipped.stdout_tail.is_none() && skipped.not_started.is_none());
+        assert_eq!(skipped.duration_ms, 0);
+        assert!(
+            !Utf8Path::new(&resp.dir)
+                .join("logs")
+                .join(format!("{}.log", skipped.name))
+                .exists()
+        );
+    }
+    let lines = run_lines(&resp);
+    let ran: Vec<&str> = lines.iter().map(|line| line.check.as_str()).collect();
+    assert_eq!(
+        ran,
+        ["build", "other"],
+        "a skipped check leaves no run line"
+    );
+
+    // The record says the same, and the hint reads the log of the check that failed.
+    let record: Value =
+        serde_json::from_slice(&std::fs::read(Utf8Path::new(&resp.dir).join(RUN_FILE)).unwrap())
+            .unwrap();
+    assert_eq!(record["result"], serde_json::to_value(&resp).unwrap());
+    assert_eq!(record["result"]["checks"][2]["outcome"], "skipped");
+    assert!(error.hint.unwrap().contains("check log build --dir"));
+
+    // Of two needs that did not pass, the first by name is named.
+    let (_tmp, dir, runs) = tree(
+        "[check.x]\nargv = [\"/bin/sh\", \"-c\", \"exit 1\"]\n\
+         [check.y]\nargv = [\"/bin/sh\", \"-c\", \"exit 1\"]\n\
+         [check.z]\nargv = [\"/usr/bin/true\"]\nneeds = [\"y\", \"x\"]\n",
+    );
+    let resp = run_of(&run(&dir, &runs, &[], &[]).unwrap_err());
+    assert_eq!(resp.checks[2].need.as_deref(), Some("x"));
+}
+
+/// A check that is `always` runs whatever became of its needs, a skipped one among them; the
+/// checks that need it then run if it passes.
+#[test]
+fn an_always_check_runs_after_a_failed_need() {
+    let (_tmp, dir, runs) = tree(
+        "[check.build]\nargv = [\"/bin/sh\", \"-c\", \"exit 1\"]\n\
+         [check.test]\nargv = [\"/usr/bin/true\"]\nneeds = [\"build\"]\n\
+         [check.report]\nargv = [\"/usr/bin/true\"]\nneeds = [\"test\"]\nalways = true\n\
+         [check.publish]\nargv = [\"/usr/bin/true\"]\nneeds = [\"report\"]\n",
+    );
+    let resp = run_of(&run(&dir, &runs, &[], &[]).unwrap_err());
+    assert_eq!(
+        outcomes_of(&resp),
+        [
+            ("build", CheckOutcome::Failed),
+            ("test", CheckOutcome::Skipped),
+            ("report", CheckOutcome::Passed),
+            ("publish", CheckOutcome::Passed),
+        ]
+    );
+    assert_eq!(resp.failed, ["build", "test"]);
+    assert!(resp.checks[2].need.is_none());
+}
+
+/// A check named brings, transitively, the checks it needs, and no other.
+#[test]
+fn a_named_check_brings_what_it_needs() {
+    let (_tmp, dir, runs) = tree(
+        "[check.build]\nargv = [\"/usr/bin/true\"]\n\
+         [check.docs]\nargv = [\"/usr/bin/true\"]\nneeds = [\"test\"]\n\
+         [check.other]\nargv = [\"/usr/bin/true\"]\n\
+         [check.test]\nargv = [\"/usr/bin/true\"]\nneeds = [\"build\"]\n",
+    );
+    let resp = run(&dir, &runs, &["docs"], &[]).unwrap();
+    let names: Vec<&str> = resp.checks.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["build", "test", "docs"]);
+    let resp = run(&dir, &runs, &["other", "test"], &[]).unwrap();
+    let names: Vec<&str> = resp.checks.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["build", "other", "test"]);
+}
+
+/// A need of a selected check that is not of the stage refuses the run before anything starts:
+/// `E_CHECK_FILE`, `reason` `need`, the dependant's key and line, the need and the stage; for the
+/// smallest dependant, then its smallest faulty need. A check not selected is not judged.
+#[test]
+fn a_need_outside_the_stage_refuses_the_run() {
+    let (_tmp, dir, runs) = tree(
+        "[check.build]\nargv = [\"/usr/bin/true\"]\nstages = [\"manual\"]\n\
+         [check.docs]\nargv = [\"/usr/bin/true\"]\nneeds = [\"build\"]\n\
+         [check.other]\nargv = [\"/usr/bin/true\"]\n\
+         [check.site]\nargv = [\"/usr/bin/true\"]\nneeds = [\"build\"]\n",
+    );
+    let error = run(&dir, &runs, &[], &[]).unwrap_err();
+    assert_eq!(error.code, "E_CHECK_FILE", "{error:?}");
+    assert_eq!(
+        Value::Object(error.details.clone()),
+        serde_json::json!({
+            "file": ".swarmops/checks.toml", "reason": "need", "vouched": true,
+            "line": 5, "key": "check.docs.needs",
+            "check": "docs", "need": "build", "stage": "before-land",
+        })
+    );
+    assert_eq!(
+        error.message,
+        ".swarmops/checks.toml has check.docs.needs \"build\", which is not of the stage \
+         before-land (line 5)"
+    );
+    assert_eq!(error.hint.as_deref(), Some(crate::check::file::NEEDS_HINT));
+    assert!(!runs.exists(), "nothing started");
+
+    // Naming the checks that are fine runs them; naming one that is not is refused as well, and
+    // so is a check that needs it.
+    assert_eq!(run(&dir, &runs, &["other"], &[]).unwrap().checks.len(), 1);
+    assert_eq!(
+        run(&dir, &runs, &["site"], &[]).unwrap_err().details["check"],
+        "site"
+    );
+
+    // The stage that holds the need runs it, and what needs it is not of that stage.
+    let mut opts = RunOpts::new(&caller);
+    opts.runs_root = Some(runs.clone());
+    let manual = run_dir(&dir, CheckStage::Manual, &[], &opts).unwrap();
+    assert_eq!(manual.checks.len(), 1);
+}
+
+/// A need that names no check of the file refuses the run the same way; of several, the
+/// smallest.
+#[test]
+fn a_need_that_names_nothing_refuses_the_run() {
+    let (_tmp, dir, runs) = tree(
+        "[check.build]\nargv = [\"/usr/bin/true\"]\n\
+         [check.docs]\nargv = [\"/usr/bin/true\"]\nneeds = [\"zz\", \"ghost\", \"build\"]\n",
+    );
+    let error = run(&dir, &runs, &[], &[]).unwrap_err();
+    assert_eq!(error.code, "E_CHECK_FILE", "{error:?}");
+    assert_eq!(
+        Value::Object(error.details.clone()),
+        serde_json::json!({
+            "file": ".swarmops/checks.toml", "reason": "need", "vouched": true,
+            "line": 4, "key": "check.docs.needs",
+            "check": "docs", "need": "ghost", "stage": "before-land",
+        })
+    );
+    assert_eq!(
+        error.message,
+        ".swarmops/checks.toml has check.docs.needs \"ghost\", which is no check of the file \
+         (line 4)"
+    );
+    assert!(!runs.exists(), "nothing started");
+}
