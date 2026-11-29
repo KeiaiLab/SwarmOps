@@ -59,9 +59,14 @@ pub struct Token(String);
 
 impl Token {
     /// The token's text, for the request's header alone.
-    #[allow(dead_code, reason = "the forge client (M41-2's seam) reads it")]
     pub(crate) fn secret(&self) -> &str {
         &self.0
+    }
+
+    /// A token of `text`, for the tests of the seam.
+    #[cfg(test)]
+    pub(crate) fn for_test(text: &str) -> Token {
+        Token(text.to_owned())
     }
 }
 
@@ -230,7 +235,6 @@ fn refused(remote: &str, reason: &str, key: &str, value: &str, why: String) -> O
 }
 
 /// `E_INVALID_ARG` `token_unset`: the forge remote `remote` names no source of a token.
-#[allow(dead_code, reason = "the forge client (M41-2's seam) answers it")]
 pub(crate) fn token_unset(remote: &str) -> OpError {
     let fix = format!(
         "swarmops remote set {} --token-env VAR, or --token-file PATH",

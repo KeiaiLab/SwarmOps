@@ -12,5 +12,5 @@ mod reference;
 pub use file::{AUTH_FILE_ENV, Provider, Source, can_keep, file, login, logout, status};
 pub use helper::{HelperAnswer, MAX_REQUEST_BYTES, git_credential};
 pub(crate) use lookup::{credential, process_env};
-pub(crate) use reference::check_token_file_path;
 pub use reference::{Token, TokenRef};
+pub(crate) use reference::{check_token_file_path, token_unset};

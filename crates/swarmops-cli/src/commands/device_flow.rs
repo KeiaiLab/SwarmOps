@@ -74,12 +74,14 @@ pub(super) const CURL_ENV_KEPT: [&str; 10] = [
     "CURL_CA_BUNDLE",
 ];
 
-/// What every request's configuration holds besides its address: https alone, also after a
-/// redirect, of which none is followed; TLS 1.2 or later; nothing printed but the answer; ten
-/// seconds to connect and thirty in all.
-const COMMON_CONFIG: &str = concat!(
-    "proto = \"=https\"\n",
-    "proto-redir = \"=https\"\n",
+/// What every request of the device flow and of `update` speaks: https alone, also after a
+/// redirect.
+const PROTO_HTTPS: &str = concat!("proto = \"=https\"\n", "proto-redir = \"=https\"\n");
+
+/// What every request's configuration holds besides its address and its scheme, a forge's
+/// request's too (`forge`): no redirect followed; TLS 1.2 or later; nothing printed but the
+/// answer; ten seconds to connect and thirty in all.
+pub(super) const SHARED_CONFIG: &str = concat!(
     "max-redirs = 0\n",
     "tlsv1.2\n",
     "silent\n",
@@ -87,10 +89,13 @@ const COMMON_CONFIG: &str = concat!(
     "max-time = 30\n",
 );
 
-/// What a posted form's configuration adds, before the form: no answer over 64 KiB, the answer
-/// asked for as JSON, and the program named with its version.
-const POST_CONFIG: &str = concat!(
-    "max-filesize = 65536\n",
+/// What a posted form's configuration adds first: no answer over 64 KiB.
+const POST_LIMIT: &str = "max-filesize = 65536\n";
+
+/// What a posted form's configuration adds after [`POST_LIMIT`], before the form, and a forge's
+/// request after its own limit and method: the answer asked for as JSON, and the program named
+/// with its version.
+pub(super) const JSON_AGENT_CONFIG: &str = concat!(
     "header = \"Accept: application/json\"\n",
     "header = \"User-Agent: swarmops/",
     env!("CARGO_PKG_VERSION"),
@@ -308,7 +313,7 @@ impl Curl {
             let why = "a login request holds a character curl's configuration cannot carry";
             return Err(Failed::Curl(OpError::new(ErrorCode::Internal, why)));
         };
-        let (status, printed) = self.run(&config)?;
+        let (status, printed) = self.run(&config, MAX_ANSWER_BYTES)?;
 
         // An answer too long was not read to its end, which curl may count as a failure of its
         // own: it is an answer all the same, and one the flow refuses.
@@ -329,7 +334,7 @@ impl Curl {
             let why = "a request's address holds a character curl's configuration cannot carry";
             return Err(Failed::Curl(OpError::new(ErrorCode::Internal, why)));
         };
-        let (status, printed) = self.run(&config)?;
+        let (status, printed) = self.run(&config, MAX_ANSWER_BYTES)?;
         if status.success() {
             Ok(Redirect::of(&printed))
         } else {
@@ -340,8 +345,8 @@ impl Curl {
     }
 
     /// Runs curl once with `config` as its whole request: how it ended, and what it printed, of
-    /// which no more than one byte over [`MAX_ANSWER_BYTES`] is read.
-    fn run(&self, config: &str) -> Result<(ExitStatus, Vec<u8>), Failed> {
+    /// which no more than one byte over `most` is read.
+    pub(super) fn run(&self, config: &str, most: usize) -> Result<(ExitStatus, Vec<u8>), Failed> {
         let cannot_run = |e: io::Error| {
             let binary = self.binary.display();
             Failed::Curl(missing(self.caller, format!("cannot run {binary}: {e}")))
@@ -363,7 +368,7 @@ impl Curl {
         }
         let mut printed = Vec::new();
         if let Some(stdout) = child.stdout.take() {
-            let most = u64::try_from(MAX_ANSWER_BYTES).unwrap_or(u64::MAX);
+            let most = u64::try_from(most).unwrap_or(u64::MAX);
             let _ = stdout.take(most + 1).read_to_end(&mut printed);
         }
         let status = child.wait().map_err(cannot_run)?;
@@ -381,7 +386,8 @@ fn config(url: &str, form: &str) -> Option<String> {
     let url = quoted(url)?;
     let form = quoted(form)?;
     Some(format!(
-        "url = {url}\n{COMMON_CONFIG}{POST_CONFIG}data = {form}\nwrite-out = \
+        "url = {url}\n{PROTO_HTTPS}{SHARED_CONFIG}{POST_LIMIT}{JSON_AGENT_CONFIG}data = \
+         {form}\nwrite-out = \
          \"\\n%{{http_code}}\"\n"
     ))
 }
@@ -393,7 +399,7 @@ fn config(url: &str, form: &str) -> Option<String> {
 fn redirect_config(url: &str) -> Option<String> {
     let url = quoted(url)?;
     Some(format!(
-        "url = {url}\n{COMMON_CONFIG}{REDIRECT_CONFIG}write-out = \
+        "url = {url}\n{PROTO_HTTPS}{SHARED_CONFIG}{REDIRECT_CONFIG}write-out = \
          \"%{{redirect_url}}\\n%{{http_code}}\"\n"
     ))
 }

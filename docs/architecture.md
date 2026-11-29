@@ -92,9 +92,11 @@ Two rules shape the layers (umbrella §1, [CONTRIBUTING.md](../CONTRIBUTING.md#t
   caller's process reads; and `git export`'s destination repository (`GitExportReq.git_path`),
   which the caller's process writes: neither `git import` nor `git export` is a `StoreOps`
   operation or an MCP tool, and no server receives their requests (operations §0, §7). `clone`'s
-  directory (`CloneReq.path`) is a fifth, since `clone` includes `init`. A remote's URL is no path,
-  but it appears only in the requests that write `remotes.toml` (`CloneReq`, `RemoteAddReq`) and
-  in `RemoteInfo`; `fetch`, `push`, `sync` and `sync status` take a remote by its name. The
+  directory (`CloneReq.path`) is a fifth, since `clone` includes `init`. A remote's URL and the
+  base of its forge's API are no paths; they and the path of its token file
+  (`RemoteAddReq.token_file`, `RemoteSetReq.token_file`), a client path, appear only in the
+  requests that write `remotes.toml` (`CloneReq`, `RemoteAddReq`, `RemoteSetReq`) and in
+  `RemoteInfo`, which `remote list` and the MCP tool `remote_list` give; `fetch`, `push`, `sync` and `sync status` take a remote by its name. The
   workspace operations (M5) are client-side too, as `git import` is: their requests carry host
   paths as strings (`WsCreateReq.path`, `.from`), and they reach the store only through
   `StoreOps` (operations §0, §2). The results of `auth login`, `auth status` and `auth logout`
@@ -721,6 +723,22 @@ for the token. Each request is one run of the user's curl (`SWARMOPS_CURL`, else
 --config -` alone, the request is a configuration on curl's stdin, and the environment is cleared
 but for `PATH`, the proxy variables and the certificate variables. The two addresses are constants,
 and what GitHub answers is checked before a word of it reaches the terminal or the login file.
+
+**A forge's API.** The bridge commands (none is in the tree yet) will reach a forge's API through
+one seam, `swarmops_ops::forge`: a command opens its remote with `forge_remote`, which returns an
+owned value, so no lock is held across a request, and makes it a `ForgeClient` over a
+`ForgeTransport`. The transport is the device flow's curl runner (`CurlForge`, in
+`swarmops-cli`), one run per request, with the same arguments, cleared environment and fixed
+configuration, plus `globoff`, the base's scheme alone (`https`, or `http` to a loopback
+address) and an answer of at most 1 MiB; a test's is `forge::Recorded`, which makes no process
+and no request. The client reads the remote's token at each request, from the variable or the
+file the remote names, never from a login; it builds every address as the remote's API base as
+stored plus a path under the path rule, and requests an address an answer named (a next page)
+only when it lies under the base by scheme, host key and whole path segments. The token leaves
+the process one way: the `Authorization: Bearer` header of the configuration on curl's stdin,
+never an argument or a variable of the child. A body is ASCII JSON of at most 256 KiB; no error
+holds a body or the token, and an answer's status is mapped to `E_REMOTE_UNREACHABLE` (408, 429,
+5xx, no answer; `details.phase` `forge`) or `E_REMOTE_REJECTED` by one table.
 
 **The program's own update.** The other is `update`, which replaces `swarmops` and `so` with the
 latest release, and which an install the installer made also runs unasked

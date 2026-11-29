@@ -1304,6 +1304,8 @@ pub(crate) enum Phase {
     Push,
     /// `git ls-remote`, which reads a remote's default branch.
     LsRemote,
+    /// A request to a forge's API (M41-2).
+    Forge,
 }
 
 impl Phase {
@@ -1313,8 +1315,145 @@ impl Phase {
             Phase::Fetch => "fetch",
             Phase::Push => "push",
             Phase::LsRemote => "ls_remote",
+            Phase::Forge => "forge",
         }
     }
+}
+
+// ---- A forge's API (M41-2) ----
+//
+// The errors of a request to a forge's API: no answer, an answer of a status the endpoint has no
+// use for, an address an answer named that is not under the base, and a body too long. None
+// holds an answer's body, a request's body or the token.
+
+/// The hint of a forge's refusal of the token.
+const FORGE_AUTH_HINT: &str = "check the token the remote names: swarmops remote set <name> \
+                               --token-env VAR, or --token-file PATH";
+
+/// `E_REMOTE_UNREACHABLE` (`phase: "forge"`): curl ended without an answer from the forge of
+/// `remote` at `host`, for `cause`, with `curl_exit` (none for a signal).
+pub(crate) fn forge_unanswered(
+    remote: &str,
+    host: &str,
+    cause: &str,
+    curl_exit: Option<i32>,
+) -> OpError {
+    let mut found = details([
+        ("remote", remote.into()),
+        ("phase", Phase::Forge.as_str().into()),
+        ("host", host.into()),
+        ("cause", cause.into()),
+    ]);
+    if let Some(exit) = curl_exit {
+        found.insert("curl_exit".to_owned(), exit.into());
+    }
+    error(
+        ErrorCode::RemoteUnreachable,
+        format!("the forge of the remote {remote:?} did not answer ({cause})"),
+    )
+    .with_details(found)
+    .with_hint("run it again once the network is back")
+}
+
+/// The error of an answer of `status` from the forge of `remote` at `host` that the endpoint
+/// has no use for: `E_REMOTE_UNREACHABLE` for 408, 429 and 500 to 599; `E_REMOTE_REJECTED`
+/// otherwise, `reason` `auth` (401, 403), `not_found` (404), `declined` (another 4xx) or
+/// `unclassified`.
+pub(crate) fn forge_status(remote: &str, host: &str, status: u16) -> OpError {
+    if matches!(status, 408 | 429 | 500..=599) {
+        return error(
+            ErrorCode::RemoteUnreachable,
+            format!("the forge of the remote {remote:?} answered {status}: it may answer later"),
+        )
+        .with_details(details([
+            ("remote", remote.into()),
+            ("phase", Phase::Forge.as_str().into()),
+            ("host", host.into()),
+            ("http_status", status.into()),
+        ]))
+        .with_hint("run it again later");
+    }
+    let (reason, why, next) = match status {
+        401 | 403 => (
+            "auth",
+            "refused the token",
+            FORGE_AUTH_HINT.replace("<name>", &shell_word(remote)),
+        ),
+        404 => (
+            "not_found",
+            "has no such thing, or the token cannot see it",
+            "check the remote's forge, its API address and what the token may see".to_owned(),
+        ),
+        400..=499 => (
+            "declined",
+            "declined the request",
+            "the forge declined the request as it was made".to_owned(),
+        ),
+        _ => (
+            "unclassified",
+            "gave an answer this build does not read",
+            "an answer this build does not read: report it".to_owned(),
+        ),
+    };
+    error(
+        ErrorCode::RemoteRejected,
+        format!("the forge of the remote {remote:?} {why} ({status})"),
+    )
+    .with_details(details([
+        ("remote", remote.into()),
+        ("reason", reason.into()),
+        ("http_status", status.into()),
+    ]))
+    .with_hint(next)
+}
+
+/// `E_REMOTE_REJECTED` `unclassified`: what the forge of `remote` sent is no answer, too long or
+/// without its status.
+pub(crate) fn forge_unread(remote: &str) -> OpError {
+    error(
+        ErrorCode::RemoteRejected,
+        format!(
+            "the forge of the remote {remote:?} sent what is no answer: too long, or no status"
+        ),
+    )
+    .with_details(details([
+        ("remote", remote.into()),
+        ("reason", "unclassified".into()),
+    ]))
+    .with_hint("an answer this build does not read: report it")
+}
+
+/// `E_REMOTE_REJECTED` `unclassified`: an address an answer of the forge of `remote` at `host`
+/// named is not under the remote's API base, and was not requested. The address is not quoted.
+pub(crate) fn forge_not_under_base(remote: &str, host: &str) -> OpError {
+    error(
+        ErrorCode::RemoteRejected,
+        format!(
+            "the forge of the remote {remote:?} named an address outside its API base: no \
+             request was made"
+        ),
+    )
+    .with_details(details([
+        ("remote", remote.into()),
+        ("reason", "unclassified".into()),
+        ("host", host.into()),
+    ]))
+    .with_hint("an answer this build does not follow: report it")
+}
+
+/// `E_TOO_LARGE` (`limit: "forge_body_bytes"`): a request's body of `size` bytes to the forge of
+/// `remote`, over `max`; no request was made.
+pub(crate) fn forge_body_too_large(remote: &str, size: usize, max: usize) -> OpError {
+    error(
+        ErrorCode::TooLarge,
+        format!("a request to the forge of the remote {remote:?} is {size} bytes, more than {max}"),
+    )
+    .with_details(details([
+        ("limit", "forge_body_bytes".into()),
+        ("max", max.into()),
+        ("size", size.into()),
+        ("remote", remote.into()),
+    ]))
 }
 
 /// The error of a remote operation not written yet: `E_INTERNAL`, naming the M13 task that

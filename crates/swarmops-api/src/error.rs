@@ -80,7 +80,9 @@ error_codes! {
     /// `git import`, `{commit, path, size, max}` for a blob and `{object, kind, size, max}` for a
     /// commit, a tree or a tag; and from a workspace, `{path, size, max}` for a file a commit
     /// reads that is longer than an object holds, and `{limit, max}` for a bootstrap whose
-    /// `.worktreeinclude` lists more to copy than it may (`limit` `files` or `bytes`).
+    /// `.worktreeinclude` lists more to copy than it may (`limit` `files` or `bytes`); and
+    /// `{limit, max, size, remote}` for a request's body to a forge's API that is longer than it
+    /// may be (`limit` `forge_body_bytes`), before any request.
     TooLarge => "E_TOO_LARGE", EXIT_ERROR, false;
     /// The commit changes nothing and `allow_empty` is off.
     EmptyCommit => "E_EMPTY_COMMIT", EXIT_ERROR, false;
@@ -262,7 +264,11 @@ error_codes! {
     /// messages do not explain, never retried), with `remote` and what git said (`refs`,
     /// `remote_messages`, `git_exit`, `stderr_tail`, the token redacted). `token_env_unset` is
     /// true when the variable the remote names held no token, and `login_used` when the call
-    /// sent the token of a login (`auth login`).
+    /// sent the token of a login (`auth login`). A refusal by a forge's API has `remote`
+    /// and, for an answer it gave, `http_status`: `auth` for 401 and
+    /// 403, `not_found` for 404, `declined` for another 4xx, `unclassified` for anything
+    /// else, for no readable answer, and, with `host`, for an address an answer named outside
+    /// the remote's API base, which is not requested.
     RemoteRejected => "E_REMOTE_REJECTED", EXIT_AUTH, false;
     /// The network or the remote's host did not answer: `details.phase` (`fetch`, `push`,
     /// `ls_remote`) and `details.cause` (`dns`, `connect`, `timeout`, `tls`, `disconnected`,
@@ -272,7 +278,10 @@ error_codes! {
     /// login was kept. An `update` that could not learn the latest release has `details.phase`
     /// `update`, with `details.host`, and curl's exit code in `details.curl_exit` beside
     /// `details.cause`, or, for an answer that is no redirect to a release's page,
-    /// `details.http_status` when the answer had a status; nothing was replaced.
+    /// `details.http_status` when the answer had a status; nothing was replaced. A request to a
+    /// forge's API has `details.phase` `forge`, with `details.remote` and `details.host`,
+    /// and either `details.cause` and curl's `details.curl_exit` (no answer) or
+    /// `details.http_status` (408, 429, or 500 to 599).
     RemoteUnreachable => "E_REMOTE_UNREACHABLE", EXIT_RETRYABLE, true;
     /// The store records no remote of that name (`details.remote`).
     RemoteNotFound => "E_REMOTE_NOT_FOUND", EXIT_NOT_FOUND, false;

@@ -51,6 +51,7 @@
 mod auth;
 mod check;
 mod device_flow;
+mod forge;
 pub(crate) mod prepare;
 pub(crate) mod queue;
 mod run;

@@ -9,8 +9,25 @@
 //! The keys are checked where they are used, not where the file is read: a mistaken `forge` or
 //! `api` must not stop `fetch`, `push`, `sync` and `remote list` for every remote. The same
 //! rules run before `remote add` and `remote set` write them.
+//!
+//! The seam the bridge commands call (M41-2): a remote opened here becomes a [`ForgeClient`]
+//! over a [`ForgeTransport`] (the CLI's curl; `Recorded` in a test), which reads the remote's
+//! token at each request, sends it under the remote's API base and nowhere else, and puts it in
+//! no record, log line or envelope. A remote's token comes from the variable or the file it
+//! names, never from a login (`auth login`), whose tokens serve git transfers alone.
+//!
+//! ```text
+//!   forge_remote(name) ──▶ ForgeRemote (kind, base, token source; owned, no lock held)
+//!     .client(transport, env) ──▶ ForgeClient
+//!       .call(method, path, body) / .follow(address)
+//!         token read ──▶ address under the base ──▶ ForgeCall ──▶ transport.send
+//! ```
 
+mod address;
 mod base;
+mod client;
+#[cfg(any(test, feature = "test-hooks"))]
+mod recorded;
 
 use swarmops_api::{ErrorCode, ForgeKind, OpError};
 
@@ -19,7 +36,28 @@ use crate::error;
 use crate::local::{LocalOps, Recording, Resolved};
 use crate::native;
 
+pub use address::segment;
 pub use base::{ApiBase, ForgeRemote};
+pub use client::{
+    ForgeAnswer, ForgeCall, ForgeClient, ForgeFailed, ForgeTransport, MAX_FORGE_ANSWER_BYTES,
+    MAX_FORGE_BODY_BYTES, Method, ascii_json,
+};
+#[cfg(any(test, feature = "test-hooks"))]
+pub use recorded::{Recorded, RecordedCall};
+
+/// [`ForgeClient::call`]'s address for `path` under the base `base`, for the fuzz targets;
+/// `None` when the base or the path is refused.
+#[cfg(feature = "fuzzing")]
+pub fn fuzz_path(base: &str, path: &str) -> Option<String> {
+    address::of_path(&ApiBase::parse(base).ok()?, path)
+}
+
+/// [`ForgeClient::follow`]'s address for `address` under the base `base`, for the fuzz
+/// targets; `None` when the base or the address is refused.
+#[cfg(feature = "fuzzing")]
+pub fn fuzz_follow(base: &str, address: &str) -> Option<String> {
+    address::followed(&ApiBase::parse(base).ok()?, address)
+}
 
 /// The hint of a refusal that a setting of the forge would answer.
 fn set_hint(remote: &str) -> String {

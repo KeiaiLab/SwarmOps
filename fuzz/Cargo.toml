@@ -34,7 +34,8 @@ swarmops-git = { path = "../crates/swarmops-git", version = "0.13.0" }
 # `check_sarif`); the run lines' reader, its page and its cursor (`check_runs`); the patterns of
 # a check's inputs and their matcher (`check_inputs`); the signing file's reader and an ssh
 # signature's armor (`signing_file`, `sshsig_armor`); the status lines of `gpg --verify`
-# (`gpg_status`).
+# (`gpg_status`); what a curl printed for a forge's request and the forge seam's address rules
+# (`forge_answer`, `forge_address`).
 swarmops-ops = { path = "../crates/swarmops-ops", version = "0.13.0", features = ["fuzzing"] }
 swarmops-store = { path = "../crates/swarmops-store", version = "0.13.0" }
 # The filesystem doubles only (`NoSyncFs`): without its default features, which hold the CLI
@@ -218,6 +219,22 @@ bench = false
 [[bin]]
 name = "gpg_status"
 path = "fuzz_targets/gpg_status.rs"
+test = false
+doc = false
+bench = false
+
+# What a curl printed for a forge's request (M41-2): the body, a line break, the status.
+[[bin]]
+name = "forge_answer"
+path = "fuzz_targets/forge_answer.rs"
+test = false
+doc = false
+bench = false
+
+# The forge seam's address rules (M41-2): an endpoint's path, and an address an answer named.
+[[bin]]
+name = "forge_address"
+path = "fuzz_targets/forge_address.rs"
 test = false
 doc = false
 bench = false

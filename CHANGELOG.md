@@ -50,7 +50,13 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
   `RemoteInfo` and `RemoteSetReq` gain the fields. Refusals are `E_INVALID_ARG` `token_source`
   (two sources), `token_file_path` (not absolute, a control character, over 4096 bytes) and
   `token_file_without_forge`. `remote list` now masks a user part of `api` as it masks the URL's,
-  and a rewrite of `remotes.toml` keeps the keys of an entry this build does not know.
+  and a rewrite of `remotes.toml` keeps the keys of an entry this build does not know. With it
+  ships the seam the bridge commands will call, `swarmops_ops::forge`'s `ForgeClient` over the
+  user's curl: it reads the token at each request (never a login's), sends it only as the
+  `Authorization` header of a request under the remote's API base, on curl's stdin, follows no
+  redirect and no address an answer names outside the base, and maps an answer's status to
+  `E_REMOTE_UNREACHABLE` (`details.phase` `forge`) or `E_REMOTE_REJECTED`; no command makes a
+  request through it yet.
 - Intake by signature (M42-6). Onto a target `signing.toml` marks, with its `intake` on (the
   default), a ref move that is no land (`ref set`, each move of `ref txn`, a git push through
   `serve`, the native wire's move, either `sync`'s move of `main`, and the head a sync's

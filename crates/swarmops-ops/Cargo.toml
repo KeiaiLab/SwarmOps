@@ -26,7 +26,8 @@ test-hooks = [
     "swarmops-ws/test-hooks",
 ]
 # The serve parsers' public wrappers the fuzz targets call (`serve::cgi::fuzz_parse_path`,
-# `serve::hook::fuzz_read_updates`); the parsers stay private. Off unless asked for.
+# `serve::hook::fuzz_read_updates`), and the forge seam's address rules (`forge::fuzz_path`,
+# `forge::fuzz_follow`); the parsers stay private. Off unless asked for.
 fuzzing = []
 
 # The one integration-test binary (CONTRIBUTING.md): Cargo builds no other test target from `tests/`
