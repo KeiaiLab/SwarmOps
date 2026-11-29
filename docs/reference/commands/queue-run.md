@@ -65,6 +65,7 @@ No recorded example yet.
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `entries` | `array of QueueEntryOut` | yes | The entries. |
+| `warnings` | `array of string` | no | Problems found after a publish of `queue run` became durable, such as a signed chain's external id entries not written; the publish itself succeeded. Filled only by `queue run`, from every publish of the run; omitted when empty. |
 
 Envelope `op`: `queue_run`.
 

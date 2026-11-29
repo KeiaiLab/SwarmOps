@@ -2190,6 +2190,7 @@ Kind: object. `swarmops schema QueuePublishResp` prints its JSON Schema.
 | `head` | `string` or `null` | no | What the target names now; omitted when it is gone. |
 | `op` | `integer` (uint64) or `null` | no | The operation that recorded the frame: its number in `op_log`; omitted when nothing was recorded. |
 | `status` | [`QueuePublishStatus`](#queuepublishstatus) | yes | What the publish came to. |
+| `warnings` | array of `string` | no | Problems found after the publish became durable, such as a signed chain's external id entries not written; the publish itself succeeded. Omitted when empty. |
 
 ## QueuePublishStatus
 
@@ -2275,6 +2276,7 @@ Kind: object. `swarmops schema QueueStatusResp` prints its JSON Schema.
 | Property | Type | Required | Description |
 | --- | --- | --- | --- |
 | `entries` | array of [`QueueEntryOut`](#queueentryout) | yes | The entries. |
+| `warnings` | array of `string` | no | Problems found after a publish of `queue run` became durable, such as a signed chain's external id entries not written; the publish itself succeeded. Filled only by `queue run`, from every publish of the run; omitted when empty. |
 
 ## QueueVerdictReq
 

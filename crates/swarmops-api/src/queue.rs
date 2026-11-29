@@ -226,12 +226,20 @@ impl QueueStatusReq {
 pub struct QueueStatusResp {
     /// The entries.
     pub entries: Vec<QueueEntryOut>,
+    /// Problems found after a publish of `queue run` became durable, such as a signed chain's
+    /// external id entries not written; the publish itself succeeded. Filled only by `queue
+    /// run`, from every publish of the run; omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 impl QueueStatusResp {
     /// Takes the required fields.
     pub fn new(entries: Vec<QueueEntryOut>) -> Self {
-        Self { entries }
+        Self {
+            entries,
+            warnings: Vec::new(),
+        }
     }
 }
 
@@ -504,6 +512,10 @@ pub struct QueuePublishResp {
     /// recorded.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub op: Option<u64>,
+    /// Problems found after the publish became durable, such as a signed chain's external id
+    /// entries not written; the publish itself succeeded. Omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 impl QueuePublishResp {
@@ -513,6 +525,7 @@ impl QueuePublishResp {
             status,
             head: None,
             op: None,
+            warnings: Vec::new(),
         }
     }
 }

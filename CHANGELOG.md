@@ -35,6 +35,9 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
   writer onto it (`commit --advance`, `revert`, `land-group`, `git import`, `ref set`, `ref txn`,
   a sync's relocation and move of `main`) is `signing_required` until a later unit signs or
   judges it.
+- `queue run`'s result, and `QueuePublishResp`, carry `warnings` (omitted when empty): what a
+  publish found after it became durable, such as a signed chain's external id entries not
+  written (M42-3). `queue_status` shares the result type; only a run fills the field.
 - The signed changeset (M42-2), in the libraries alone: no command signs a land yet.
   `swarmops-git` gains `sign::Sealer`, which gives the bytes a land's commit is signed as and
   seals the land's changeset with the signature. The sealed changeset carries the signature as

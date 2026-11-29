@@ -229,10 +229,12 @@ fn drain(
     req.dir = wctx.store_root.join(RUNNER_DIR);
 
     // 2. The rounds, then the queue.
-    swarmops_ws::queue::run(&wctx, &req)?;
+    let ran = swarmops_ws::queue::run(&wctx, &req)?;
     let mut list = QueueStatusReq::new();
     list.target = Some(req.target);
-    ops.queue_status(list)
+    let mut out = ops.queue_status(list)?;
+    out.warnings = ran.warnings;
+    Ok(out)
 }
 
 /// Starts `queue run <target>` on the store at `root`, detached, when `target`'s queue has an

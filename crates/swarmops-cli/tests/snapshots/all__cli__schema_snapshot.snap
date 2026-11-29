@@ -12871,6 +12871,13 @@ expression: s.redact(&all)
         "status": {
           "$ref": "#/$defs/QueuePublishStatus",
           "description": "What the publish came to."
+        },
+        "warnings": {
+          "description": "Problems found after the publish became durable, such as a signed chain's external id\nentries not written; the publish itself succeeded. Omitted when empty.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -13403,6 +13410,13 @@ expression: s.redact(&all)
           "description": "The entries.",
           "items": {
             "$ref": "#/$defs/QueueEntryOut"
+          },
+          "type": "array"
+        },
+        "warnings": {
+          "description": "Problems found after a publish of `queue run` became durable, such as a signed chain's\nexternal id entries not written; the publish itself succeeded. Filled only by `queue\nrun`, from every publish of the run; omitted when empty.",
+          "items": {
+            "type": "string"
           },
           "type": "array"
         }

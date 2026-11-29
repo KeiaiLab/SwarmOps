@@ -417,7 +417,10 @@ mod signed {
             let run = scope.spawn(|| store.run_as(&agent(2), &["queue", "run", TARGET], &[]));
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
             while signer.calls().is_empty() {
-                assert!(std::time::Instant::now() < deadline, "the publish never signed");
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "the publish never signed"
+                );
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
             let moved = store.run_as(&agent(1), &["land", &other], &lander_env).ok();
@@ -432,10 +435,17 @@ mod signed {
         let landed = listed_now[0]["landed"].as_str().unwrap();
         assert_eq!(listed_now[0]["state"], "landed", "{listed_now:?}");
         assert_eq!(changeset(&store, landed).parents[0].to_string(), new_head);
-        assert!(signer.calls().len() >= 3, "held, the land's, and the second publish's");
+        assert!(
+            signer.calls().len() >= 3,
+            "held, the land's, and the second publish's"
+        );
         assert_eq!(entries.len(), 1);
         // One entry for the land, one for the published link; none for the lost chain.
-        assert_eq!(entries_of(&store), 2, "no entry for the chain that did not publish");
+        assert_eq!(
+            entries_of(&store),
+            2,
+            "no entry for the chain that did not publish"
+        );
     }
 
     /// Each link of a published chain has its commit's external id entry, naming it.
@@ -484,5 +494,28 @@ mod signed {
         let main = store.show(TARGET)["id"].as_str().unwrap().to_owned();
         let cs = changeset(&store, &main);
         assert!(cs.extra_headers.iter().any(|(key, _)| key == b"gpgsig"));
+    }
+
+    /// A signed publish whose external id entries cannot be written after its frame lands all
+    /// the same and says so: `queue run`'s result carries the warning.
+    #[test]
+    fn a_signed_publish_s_lost_entry_is_a_warning_of_the_run() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let signer = FakeSigner::new();
+        let (store, base) = store(&signer);
+        marked(&store);
+        let entries = enqueued(&store, &base, 1);
+        let index = Path::new(store.path()).join("meta/external_ids");
+        std::fs::create_dir_all(&index).unwrap();
+        let mode =
+            |m| std::fs::set_permissions(&index, std::fs::Permissions::from_mode(m)).unwrap();
+        mode(0o500);
+        let ran = store.run_as(&agent(2), &["queue", "run", TARGET], &[]);
+        mode(0o755);
+        let ran = ran.ok();
+        let warnings = ran["warnings"].to_string();
+        assert!(warnings.contains("external id entry"), "{ran}");
+        landed_once(&store, &base, &entries, "a publish with a lost entry");
     }
 }

@@ -81,6 +81,8 @@ pub struct RunResp {
     pub checks: u32,
     /// The publishes the store recorded.
     pub publishes: u32,
+    /// What the publishes said after they became durable, in order.
+    pub warnings: Vec<String>,
 }
 
 /// `queue_enqueue`: refused with `E_INVALID_ARG` (`details.missing` `check`) when the target's
@@ -293,6 +295,7 @@ impl Runner<'_, '_> {
         if done.status == QueuePublishStatus::Published {
             self.out.publishes += 1;
         }
+        self.out.warnings.extend(done.warnings);
         Ok(true)
     }
 

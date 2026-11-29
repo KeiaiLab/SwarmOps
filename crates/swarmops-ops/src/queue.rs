@@ -250,6 +250,7 @@ impl QueueDriver for LocalOps {
         let runner = Identity::parse(RUNNER)?;
         let signing = Gate::new(self, &runner);
         let mut op = None;
+        let mut warnings = Vec::new();
         if let Some(tip) = &req.tip {
             let mut tip = changeset_id(tip)?;
             if let Some(mut seal) = signing.seal_fn(&req.target)? {
@@ -260,8 +261,8 @@ impl QueueDriver for LocalOps {
             exact.landed = open[..req.landed.len()].to_vec();
             match self.repo.publish_exact(&exact).map_err(error::op)? {
                 ExactPublished::Published { op: seq, .. } => {
-                    // A failure is no error: the export records a missing entry again.
-                    let _ = signing.landed_every();
+                    // A failure is a warning: the export records a missing entry again.
+                    warnings = signing.landed_every();
                     op = Some(seq);
                 }
                 ExactPublished::Moved { .. } | ExactPublished::Mismatch { .. } => {
@@ -279,6 +280,7 @@ impl QueueDriver for LocalOps {
         let mut out = QueuePublishResp::new(QueuePublishStatus::Published);
         out.head = self.target_head(&req.target)?;
         out.op = op;
+        out.warnings = warnings;
         Ok(out)
     }
 }
