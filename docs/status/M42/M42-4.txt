@@ -1,0 +1,1 @@
+Onto a target the signing file marks, revert, land-group and either sync's relocation sign each changeset they make as a land does, by the one who asks, outside the writer lock, and a git sync makes an unsigned changeset it has not published again, signed; commit --advance and git import onto such a target stay refused.

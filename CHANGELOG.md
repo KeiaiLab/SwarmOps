@@ -22,6 +22,15 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
 
 ### Added
 
+- Signed rewriting (M42-4). Onto a target `signing.toml` marks, `revert` and `land-group` (and
+  MCP's) sign what they land as `land` does, by the identity that asks, outside the writer lock:
+  a group signs each link over the one before, and its store gains no unsigned changeset. A
+  `sync` that relocates changes onto a marked `main` (the git sync, and the native sync with
+  `--no-push`) signs each changeset it makes as the syncing identity, under `git/lock`. A git
+  `sync` onto a marked `main` whose remote did not move makes the first unpublished changeset
+  that is not `good`, and every one above it, again on the one before it, signed; the old ones
+  stay unreferenced. `revert`, `land-group` and a sync's relocation are no longer
+  `signing_required`; `commit --advance` and `git import` onto a marked target still are.
 - `show --signed` and `log --signed` (M42-5), and the request field `signed` of `ShowReq` and
   `LogReq` (MCP's `show` and `log` take it): the answer then carries `signed` (`SignatureReport`:
   `status`, and `format`, `signer`, `key` where they are known) for the changeset and for each
