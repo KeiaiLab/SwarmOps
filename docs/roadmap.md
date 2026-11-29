@@ -1519,7 +1519,7 @@ changeset, kept in that changeset, and written out again. 8 units.
 
 | Slice | Deliverable | Depends on | State |
 | --- | --- | --- | --- |
-| M42-1 | The signing file, beside the access file, `version = 1`: per identity, the format (`ssh` or `openpgp`) and the key's public half; per target pattern, whether a land must be signed and by whom, the lander or the store's own identity; an invalid file refuses every land onto a target it names | M14 | planned |
+| M42-1 | The signing file, beside the access file, `version = 1`: per identity or pattern of identities, the format (`ssh` or `openpgp`) and the key's public half (an OpenPGP key by its fingerprint); per target pattern, whether a land must be signed and by whom, the lander or the store's own identity, and, optionally, the commit above which signatures are required; an invalid file refuses every land and every judged ref move in the store | M14 | on stable |
 | M42-2 | The signed changeset: a signed land writes one changeset that carries the signature as its `gpgsig` header, the commit's trailers in its message and the commit's id as `git.oid`, which `git_oid` version 1 already exports byte for byte as the commit that was signed, so the same changeset exports to the same commit id on every host and in every run; no record kind and no feature, so an older build reads and exports the store unchanged, and does not know the signing file | M8 | on stable |
 | M42-3 | A land is signed before its ref moves: on a target the signing file names, `land` and the queue prepare the commit, have the signer's tool sign it outside the writer lock, and write the changeset, the record and the ref move in one journal transaction; a target that moved meanwhile makes the land prepare and sign again; a tool that fails or a key the file does not name refuses the land, and nothing moves | M42-1, M42-2, M22 | planned |
 | M42-4 | Signatures and rewriting: `rebase`, `revert` and `op undo` make new changesets, which are signed when they land; a changeset already exported is never given a signature, since its commit id would change | M42-3 | planned |
@@ -1578,10 +1578,10 @@ are not all met yet ([To usable](#to-usable)). M44 comes last, since it packages
 What holds for every unit, as for [checks and delivery](#deliverables-3): its acceptance is a test
 in `just check`, offline, and no acceptance states a speed or a duration. The units that talk to a
 forge or need a cluster (M41-8, M44-8) have an offline half and a weekly live half. Every reader
-of input a stranger may write (a forge's event, a forge's answer, the signing file) gets a fuzz
-target. The role is done when a change that an agent enqueues on a store in a cluster lands
-without a client waiting, reaches a Forgejo branch that requires signed commits as the tree its
-checks ran on, and verifies there.
+of input a stranger may write (a forge's event, a forge's answer, the signing file, a signature's
+armor) gets a fuzz target. The role is done when a change that an agent enqueues on a store in a
+cluster lands without a client waiting, reaches a Forgejo branch that requires signed commits as
+the tree its checks ran on, and verifies there.
 
 ### Risks and open questions
 
@@ -1590,8 +1590,9 @@ checks ran on, and verifies there.
   host, so M43-6 on a cluster either keeps that or waits for M34's runners. M43's plan decides.
 - **A key in a pod.** M42-7's store key is a mounted file that the signer's tool reads. Whether a
   key held outside the pod, behind an agent's socket or a signing service, is in scope is open.
-- **OpenPGP or ssh first.** Both formats are named. A forge verifies either; which one M42's
-  first unit builds is its plan's choice.
+- **OpenPGP or ssh first.** Settled: ssh first. Both formats are named in the signing file, and a
+  forge verifies either; M42-1 runs `ssh-keygen`, and OpenPGP follows behind the same tool and the
+  same file.
 - **Signing and the commit's time.** A signature covers the commit's bytes, the committer's time
   among them. A land prepared again after its target moved is signed again; how often that
   happens under G4's load is not measured.
