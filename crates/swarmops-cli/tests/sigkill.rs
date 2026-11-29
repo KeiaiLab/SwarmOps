@@ -2046,7 +2046,9 @@ fn tool_started(signer: &swarmops_testkit::signer::FakeSigner) {
 fn a_land_killed_while_its_tool_runs_lands_once() {
     let (store, signer) = signed_store("lander");
     let t0 = store.commit(&agent(0), "base.txt", "the base\n", None);
-    store.run_as(&agent(0), &["ref", "set", MAIN, &t0, "--create"], &[]).ok();
+    store
+        .run_as(&agent(0), &["ref", "set", MAIN, &t0, "--create"], &[])
+        .ok();
     let head = store.commit(&agent(0), "change.txt", "the change\n", Some(&t0));
     mark_signed(&store, "lander", &agent(1));
 
@@ -2068,7 +2070,11 @@ fn a_land_killed_while_its_tool_runs_lands_once() {
     store.assert_clean("after the kill");
 
     // 2. Again: landed once, on t0, signed.
-    let again = store.run_as(&agent(1), &["land", &head, "--key", "killed-signed-land"], &[]);
+    let again = store.run_as(
+        &agent(1),
+        &["land", &head, "--key", "killed-signed-land"],
+        &[],
+    );
     let again = again.ok();
     assert_eq!(again["status"], "landed", "{again}");
     assert_eq!(again["rebased_onto"], t0.as_str(), "{again}");

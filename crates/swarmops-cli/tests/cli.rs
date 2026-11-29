@@ -6765,7 +6765,9 @@ fn signed_refusals_golden() {
     s.name(key, "key");
     let env = [("SWARMOPS_SSH_KEYGEN", tool), ("SWARMOPS_SIGNING_KEY", key)];
     let base = s.commit(&store, None, "a.txt", "a\n", "base");
-    let create = ["--repo", &store, "--as", AGENT, "ref", "set", "main", &base, "--create"];
+    let create = [
+        "--repo", &store, "--as", AGENT, "ref", "set", "main", &base, "--create",
+    ];
     s.run(&create);
     let head = s.commit(&store, Some(&base), "b.txt", "b\n", "head");
     let file = |listed: &str| {
@@ -6781,7 +6783,10 @@ fn signed_refusals_golden() {
     // 1. signer_not_listed: the file lists another key for the lander.
     fs::write(&signing, file("someone-else")).expect("write signing.toml");
     let not_listed = s.run_env(&env, &land);
-    assert_eq!(not_listed["error"]["details"]["reason"], "signer_not_listed");
+    assert_eq!(
+        not_listed["error"]["details"]["reason"],
+        "signer_not_listed"
+    );
 
     // 2. signing_failed: the tool exits 1.
     fs::write(&signing, file("lander")).expect("write signing.toml");
@@ -6790,7 +6795,9 @@ fn signed_refusals_golden() {
     assert_eq!(failed["error"]["details"]["reason"], "signing_failed");
 
     // 3. signing_required: a ref set onto the marked main.
-    let set = ["--repo", &store, "--as", AGENT, "ref", "set", "main", &head, "--expect", &base];
+    let set = [
+        "--repo", &store, "--as", AGENT, "ref", "set", "main", &head, "--expect", &base,
+    ];
     let required = s.run_env(&env, &set);
     assert_eq!(required["error"]["details"]["reason"], "signing_required");
 
@@ -6805,21 +6812,33 @@ fn signed_refusals_golden() {
         "protocol": swarmops_api::WIRE_PROTOCOL,
         "req": {"target": "main", "base": base, "head": head},
     });
-    let served = Session::run_raw(
-        &[
-            env[0],
-            env[1],
-            ("SSH_ORIGINAL_COMMAND", "swarmops serve --stdio 'acme'"),
-        ],
-        &["serve", "--root", &root, "--as", AGENT],
-        Some(&format!("{request}\n")),
-    );
+    let served_env = [
+        env[0],
+        env[1],
+        ("SSH_ORIGINAL_COMMAND", "swarmops serve --stdio 'acme'"),
+    ];
+    let served_args = ["serve", "--root", root.as_str(), "--as", AGENT];
+    let served = Session::run_raw(&served_env, &served_args, Some(&format!("{request}\n")));
     let answer = served.stdout.lines().last().expect("an answer");
     let json: Json = serde_json::from_str(answer).expect("an envelope");
     let value: Value = serde_json::from_str(answer).expect("an envelope");
-    assert_eq!(value["error"]["details"]["reason"], "signed_land_not_served", "{answer}");
-    s.steps.push(json);
-    assert!(signer.calls().is_empty() || signer.calls().len() == 1, "only the failed sign ran");
+    assert_eq!(
+        value["error"]["details"]["reason"], "signed_land_not_served",
+        "{answer}"
+    );
+    let vars = (served_env.iter())
+        .map(|(key, value)| ((*key).to_owned(), Json::String((*value).to_owned())))
+        .collect();
+    s.steps.push(Json::Object(vec![
+        ("args".to_owned(), Json::String(shell_words(&served_args))),
+        ("env".to_owned(), Json::Object(vars)),
+        ("exit".to_owned(), Json::Number(served.exit.into())),
+        ("stdout".to_owned(), json),
+    ]));
+    assert!(
+        signer.calls().is_empty() || signer.calls().len() == 1,
+        "only the failed sign ran"
+    );
 
     insta::assert_json_snapshot!(s.transcript());
 }

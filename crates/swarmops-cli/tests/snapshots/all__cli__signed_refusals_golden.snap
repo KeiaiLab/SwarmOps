@@ -197,24 +197,33 @@ expression: s.transcript()
     }
   },
   {
-    "ok": false,
-    "op": "wire_land",
-    "api": 1,
-    "error": {
-      "code": "E_POLICY_DENIED",
-      "message": "a land onto main is signed by its lander, and a land through the server cannot be: the server holds no key of the lander's",
-      "retryable": false,
-      "exit": 5,
-      "details": {
-        "reason": "signed_land_not_served",
-        "ref": "main"
-      },
-      "hint": "land on the store's host, enqueue for its runner, or push signed commits with git"
+    "args": "serve --root [tmp]/root --as agent/worker-17",
+    "env": {
+      "SWARMOPS_SSH_KEYGEN": "[ssh-keygen]",
+      "SWARMOPS_SIGNING_KEY": "[key]",
+      "SSH_ORIGINAL_COMMAND": "swarmops serve --stdio 'acme'"
     },
-    "meta": {
-      "elapsed_ms": "[elapsed_ms]",
-      "resolved": {},
-      "auth": "trust"
+    "exit": 0,
+    "stdout": {
+      "ok": false,
+      "op": "wire_land",
+      "api": 1,
+      "error": {
+        "code": "E_POLICY_DENIED",
+        "message": "a land onto main is signed by its lander, and a land through the server cannot be: the server holds no key of the lander's",
+        "retryable": false,
+        "exit": 5,
+        "details": {
+          "reason": "signed_land_not_served",
+          "ref": "main"
+        },
+        "hint": "land on the store's host, enqueue for its runner, or push signed commits with git"
+      },
+      "meta": {
+        "elapsed_ms": "[elapsed_ms]",
+        "resolved": {},
+        "auth": "trust"
+      }
     }
   }
 ]

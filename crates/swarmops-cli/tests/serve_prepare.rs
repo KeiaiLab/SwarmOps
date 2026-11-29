@@ -890,7 +890,9 @@ fn a_signed_head_is_not_an_imported_tip() {
     ];
     let store = Store::init().with_env(&env);
     let base = store.commit(WRITER, "a.txt", "a\n", None);
-    store.run_as(WRITER, &["ref", "set", "main", &base, "--create"], &[]).ok();
+    store
+        .run_as(WRITER, &["ref", "set", "main", &base, "--create"], &[])
+        .ok();
     let head = store.commit(WRITER, "b.txt", "b\n", Some(&base));
     let signing = format!(
         "version = 1\n\n[[signer]]\nwho = \"{WRITER}\"\nformat = \"ssh\"\nkey = \"{}\"\n\n\
@@ -913,7 +915,12 @@ fn a_signed_head_is_not_an_imported_tip() {
 
     // 3. With one, prepared from a seed that holds nothing: no commit asked of it.
     let seed = swarmops_testkit::git::empty_repository();
-    let line = ["serve", "--prepare", "--seed-from", seed.dir.to_str().unwrap()];
+    let line = [
+        "serve",
+        "--prepare",
+        "--seed-from",
+        seed.dir.to_str().unwrap(),
+    ];
     let prepared = store.run_as(WRITER, &line, &[]).ok();
     assert!(prepared["skipped"].is_null(), "{prepared}");
     let warnings = prepared["warnings"].to_string();

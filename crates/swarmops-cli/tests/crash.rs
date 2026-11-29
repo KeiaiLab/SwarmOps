@@ -1466,7 +1466,11 @@ fn mark_main(store: &Store, name: &str, who: &str) {
 fn signed(store: &Store, id: &str) -> bool {
     let repo = LocalRepo::open(Utf8Path::new(store.path())).expect("open the store");
     let id = swarmops_core::ChangesetId::new(id.parse().expect("an id"));
-    let cs = repo.changeset(id).unwrap().expect("the changeset").changeset;
+    let cs = repo
+        .changeset(id)
+        .unwrap()
+        .expect("the changeset")
+        .changeset;
     cs.extra_headers.iter().any(|(key, _)| key == b"gpgsig")
         && cs.metadata.iter().any(|(key, _)| key == "git.oid")
 }
@@ -1515,8 +1519,14 @@ fn a_signed_land_crashing_at_any_call_lands_once_signed() {
         store.assert_clean(&format!("k={k}: after the same land again"));
         again["status"] == "replayed"
     });
-    assert!(published.iter().any(|&replayed| replayed), "a cut after the frame");
-    assert!(published.iter().any(|&replayed| !replayed), "a cut before it");
+    assert!(
+        published.iter().any(|&replayed| replayed),
+        "a cut after the frame"
+    );
+    assert!(
+        published.iter().any(|&replayed| !replayed),
+        "a cut before it"
+    );
 }
 
 /// A signed queue runner crashed at each of its filesystem calls lands each entry once, signed
@@ -1549,7 +1559,10 @@ fn a_signed_queue_runner_crashing_at_every_step_lands_each_once_signed() {
             break;
         }
         from += QUEUE_AT_ONCE;
-        assert!(from < QUEUE_MAX_CALLS, "the runner never finished under a crash hook");
+        assert!(
+            from < QUEUE_MAX_CALLS,
+            "the runner never finished under a crash hook"
+        );
     }
     assert!(from + QUEUE_AT_ONCE > counted, "every counted call crashed");
     for entry in listed(&dry) {
@@ -1571,7 +1584,10 @@ fn crash_signed_queue_at(template: &Store, base: &str, entries: &[String], k: u6
         assert_eq!(crashed.exit(), 0, "k={k}: {crashed}");
     }
     let main = store.show("main")["id"].as_str().unwrap().to_owned();
-    assert!(main == base || signed(&store, &main), "k={k}: main at {main}");
+    assert!(
+        main == base || signed(&store, &main),
+        "k={k}: main at {main}"
+    );
     store.assert_clean(&format!("k={k}: after the crash"));
     store.run_as(&agent(2), &run, &[]).ok();
     runner_gone(&store);

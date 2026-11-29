@@ -20,8 +20,15 @@ fn ssh_keygen() -> PathBuf {
 
 /// Runs `program` with `args`, which must succeed; its stdout.
 fn ran(program: &Path, args: &[&str]) -> String {
-    let output = Command::new(program).args(args).output().expect("run a tool");
-    assert!(output.status.success(), "{} {args:?}: {output:?}", program.display());
+    let output = Command::new(program)
+        .args(args)
+        .output()
+        .expect("run a tool");
+    assert!(
+        output.status.success(),
+        "{} {args:?}: {output:?}",
+        program.display()
+    );
     String::from_utf8(output.stdout).expect("UTF-8 output")
 }
 
@@ -34,7 +41,12 @@ fn a_land_signed_by_the_host_s_ssh_keygen_verifies_with_git() {
     let store = Store::init();
     let key = store.tmp().join("id_ed25519");
     let key_text = key.to_str().unwrap();
-    ran(&keygen, &["-q", "-t", "ed25519", "-N", "", "-C", "interop", "-f", key_text]);
+    ran(
+        &keygen,
+        &[
+            "-q", "-t", "ed25519", "-N", "", "-C", "interop", "-f", key_text,
+        ],
+    );
     let public = fs::read_to_string(key.with_extension("pub")).expect("the public half");
     let mut parts = public.split_whitespace();
     let public = format!("{} {}", parts.next().unwrap(), parts.next().unwrap());
@@ -42,7 +54,9 @@ fn a_land_signed_by_the_host_s_ssh_keygen_verifies_with_git() {
     // 2. The land, signed through the host's tool.
     let lander = agent(1);
     let base = store.commit(&lander, "a.txt", "a\n", None);
-    store.run_as(&lander, &["ref", "set", "main", &base, "--create"], &[]).ok();
+    store
+        .run_as(&lander, &["ref", "set", "main", &base, "--create"], &[])
+        .ok();
     let head = store.commit(&lander, "b.txt", "b\n", Some(&base));
     let signing = format!(
         "version = 1\n\n[[signer]]\nwho = \"{lander}\"\nformat = \"ssh\"\nkey = \"{public}\"\n\n\
@@ -64,7 +78,16 @@ fn a_land_signed_by_the_host_s_ssh_keygen_verifies_with_git() {
     let config = format!("gpg.ssh.allowedSignersFile={}", allowed.display());
     let program = format!("gpg.ssh.program={}", keygen.display());
     let verify = Command::new("git")
-        .args(["-C", repo, "-c", "gpg.format=ssh", "-c", &config, "-c", &program])
+        .args([
+            "-C",
+            repo,
+            "-c",
+            "gpg.format=ssh",
+            "-c",
+            &config,
+            "-c",
+            &program,
+        ])
         .args(["verify-commit", "refs/heads/main"])
         .output()
         .expect("run git");

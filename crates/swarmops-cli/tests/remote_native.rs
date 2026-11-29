@@ -1753,7 +1753,10 @@ fn a_native_sync_onto_a_lander_signed_upstream_is_refused_and_main_stays() {
 
     let refused = site.sync(host.path(), &site.ssh(), &[]);
     let envelope = refused.err("E_POLICY_DENIED");
-    assert_eq!(envelope["details"]["reason"], "signed_land_not_served", "{refused}");
+    assert_eq!(
+        envelope["details"]["reason"], "signed_land_not_served",
+        "{refused}"
+    );
     assert_eq!(site.main_head(), theirs);
     assert_eq!(ref_in(host.path(), "main"), mine);
 }
@@ -1778,7 +1781,10 @@ fn a_sync_onto_a_marked_main_is_signing_required() {
     let before = ref_in(host.path(), "main");
     let refused = site.sync(host.path(), &site.ssh(), &[]);
     let envelope = refused.err("E_POLICY_DENIED");
-    assert_eq!(envelope["details"]["reason"], "signing_required", "{refused}");
+    assert_eq!(
+        envelope["details"]["reason"], "signing_required",
+        "{refused}"
+    );
     assert_eq!(envelope["details"]["op"], "ref_move", "{refused}");
     assert_eq!(ref_in(host.path(), "main"), before);
 
@@ -1790,7 +1796,10 @@ fn a_sync_onto_a_marked_main_is_signing_required() {
     let before = ref_in(host.path(), "main");
     let refused = site.sync(host.path(), &site.ssh(), &["--no-push"]);
     let envelope = refused.err("E_POLICY_DENIED");
-    assert_eq!(envelope["details"]["reason"], "signing_required", "{refused}");
+    assert_eq!(
+        envelope["details"]["reason"], "signing_required",
+        "{refused}"
+    );
     assert_eq!(envelope["details"]["op"], "sync_relocate", "{refused}");
     assert_eq!(ref_in(host.path(), "main"), before);
 }

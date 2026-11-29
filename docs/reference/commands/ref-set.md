@@ -16,7 +16,7 @@ identity_required: true
 mcp_tool: "ref_set"
 envelope_op: "ref_set"
 exit_codes: [0, 1, 2, 4, 5]
-errors: [E_IDENTITY_REQUIRED, E_CAS_MISMATCH, E_REF_NAME_INVALID, E_INVALID_ARG, E_FORMAT_REQUIRED, E_REF_PROTECTED]
+errors: [E_IDENTITY_REQUIRED, E_CAS_MISMATCH, E_REF_NAME_INVALID, E_INVALID_ARG, E_POLICY_DENIED, E_FORMAT_REQUIRED, E_REF_PROTECTED]
 syntax: "swarmops ref set [OPTIONS] <--expect <REV>|--create> <NAME> <REV>"
 ```
 
@@ -248,6 +248,7 @@ Exit codes:
 - [`E_CAS_MISMATCH`](../errors.md#e_cas_mismatch) (exit 4): The ref no longer holds the expected target (or, with `create`, exists at another one); `details.actual` holds what it does, `null` when the ref does not exist.
 - [`E_REF_NAME_INVALID`](../errors.md#e_ref_name_invalid) (exit 1): The ref name is one no store format takes, or one the operation does not move: `details.reason` is `reserved` for a `remote/` name, which only a fetch writes, and `tag` for a tag named as the target of a land or a commit's `advance`.
 - [`E_INVALID_ARG`](../errors.md#e_invalid_arg) (exit 2): A malformed argument or request, including a command-line usage error.
+- [`E_POLICY_DENIED`](../errors.md#e_policy_denied) (exit 5): The store's access file grants this identity no such action (`details.reason` `not_granted`, with `identity`, `action` and `ref`), or the file is not valid, so that it grants no one anything (`access_file_invalid`, with the `line`, or `bytes` and `limit` for a file past its size limit), or a fetch wants an object that is no commit a served ref reaches (`not_served`).
 - [`E_FORMAT_REQUIRED`](../errors.md#e_format_required) (exit 1): The ref name is one the store's format does not take but a later one does: `details` names `name`, `needs` (the format that takes it) and `store` (the store's); `swarmops upgrade` moves the store to it.
 - [`E_REF_PROTECTED`](../errors.md#e_ref_protected) (exit 1): `main` was asked to be deleted, or moved off its first-parent history by `ref set` or `op undo`: it is never deleted, and moves only forward (`details.name`).
 

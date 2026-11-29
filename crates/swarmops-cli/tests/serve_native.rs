@@ -785,7 +785,10 @@ fn wire_land_onto_a_lander_signed_target_is_refused() {
         ("SWARMOPS_SSH_KEYGEN", tool.to_str().unwrap()),
         ("SWARMOPS_SIGNING_KEY", key.to_str().unwrap()),
     ];
-    let land = line("wire_land", &json!({"target": "main", "base": a, "head": b}));
+    let land = line(
+        "wire_land",
+        &json!({"target": "main", "base": a, "head": b}),
+    );
     let answers = site.session_with(AGENT, land, &env);
 
     // 3. Refused; nothing ran, nothing moved.
