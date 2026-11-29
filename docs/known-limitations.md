@@ -265,7 +265,9 @@ left).
   While it is
   unpublished to this remote, the git `sync` makes it again, signed by the syncing identity, with
   every changeset above it (the old ones stay unreferenced; one already pushed to another remote
-  or exported is made again under a new commit id). A merge changeset that a sync onto a marked
+  or exported is made again under a new commit id). The native `sync` in push mode does not make
+  it again: it sends the changeset as it is, and the remote's own intake judges it by the
+  remote's signing file. A merge changeset that a sync onto a marked
   `main` would make again (to sign it, or because the remote moved) is not: the sync is refused
   (`E_POLICY_DENIED` `merge_not_signable`) and records and pushes nothing; the merge's changes
   are landed again with `land`, or, where the remote did not move, the operator sets `since`
