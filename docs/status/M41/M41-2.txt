@@ -1,1 +1,1 @@
-A forge remote can name the variable or the file that holds its token, and the forge client reads it at each request, sends it only under the remote's API base, and puts it in no record, log line or envelope.
+A forge remote can name the variable or the file that holds its token, and the forge client reads it at each request, sends it only under the remote's API base, and puts it in no record, log line or envelope; no command calls the client yet.

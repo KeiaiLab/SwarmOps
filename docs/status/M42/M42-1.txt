@@ -1,1 +1,1 @@
-A store's root can hold a signing file that names who may sign with which key and which targets need a signed land, read like the access file, and the user's ssh-keygen can be run to sign and to check a signature; nothing calls either yet.
+A store's root can hold a signing file that names who may sign with which key and which targets need a signed land, read like the access file, and the user's ssh-keygen can be run to sign and to check a signature.

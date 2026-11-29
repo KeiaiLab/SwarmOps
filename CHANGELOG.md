@@ -53,8 +53,9 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
   and a rewrite of `remotes.toml` keeps the keys of an entry this build does not know. With it
   ships the seam the bridge commands will call, `swarmops_ops::forge`'s `ForgeClient` over the
   user's curl: it reads the token at each request (never a login's), sends it only as the
-  `Authorization` header of a request under the remote's API base, on curl's stdin, follows no
-  redirect and no address an answer names outside the base, and maps an answer's status to
+  `Authorization` header of a request under the remote's API base, on curl's stdin, past every
+  proxy when the base is a loopback `http://` one, follows no redirect and no address an answer
+  names outside the base, and maps an answer's status to
   `E_REMOTE_UNREACHABLE` (`details.phase` `forge`) or `E_REMOTE_REJECTED`; no command makes a
   request through it yet.
 - Intake by signature (M42-6). Onto a target `signing.toml` marks, with its `intake` on (the
@@ -69,13 +70,12 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
   before any tool runs. A push is judged in `pre-receive`, so its objects never leave git's
   quarantine, and again in `proc-receive`, both before `serve.lock`, and moved only from the
   head it was judged from (else `stale`). A sync checks each remote commit once. A `fetch`
-  writes only tracking refs (`remote/...`) and host tags (`tags/...`) and is not judged, so a
-  `[[target]]` whose `ref` pattern begins with `tags`, `remote`, `*` or `**`, and so can name
-  one of them, makes the file invalid (`signing_file_invalid` at its line); a target that means
-  every branch names them. These moves are no longer `signing_required`. `op undo` of an
-  operation that moved, created or deleted a ref whose rule has `intake` on is: it would write
-  back a value no judge saw for that move, so it is refused before anything is written
-  (`details.op` `op_undo`; `ref set` moves the ref back, judged).
+  writes only tracking refs (`remote/...`) and host tags (`tags/...`), which no target may name
+  (see the signing file), and is not judged. `op undo` of an operation that moved, created or
+  deleted a ref whose rule has `intake` on would write back a value no judge saw for that move,
+  so it is refused before anything is written (`signing_required`, `details.op` `op_undo`; `ref
+  set` moves the ref back, judged); with `intake` off, or for refs no rule marks, it is as
+  without signing.
 - Signed rewriting (M42-4). Onto a target `signing.toml` marks, `revert` and `land-group` (and
   MCP's) sign what they land as `land` does, by the identity that asks, outside the writer lock:
   a group signs each link over the one before, and its store gains no unsigned changeset. A
@@ -86,8 +86,8 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
   stay unreferenced. A merge changeset that such a sync would make again (to sign it, or
   because the remote moved) refuses the sync with `E_POLICY_DENIED` `merge_not_signable`
   (`details.ref`, `details.changeset`), nothing recorded or pushed; without a signing rule a
-  sync refuses a merge as before. `revert`, `land-group` and a sync's relocation are no longer
-  `signing_required`; `commit --advance` and `git import` onto a marked target still are.
+  sync refuses a merge as before. The native `sync` that pushes does not make such a changeset
+  again: the remote judges it.
 - `show --signed` and `log --signed` (M42-5), and the request field `signed` of `ShowReq` and
   `LogReq` (MCP's `show` and `log` take it): the answer then carries `signed` (`SignatureReport`:
   `status`, and `format`, `signer`, `key` where they are known) for the changeset and for each
@@ -111,8 +111,8 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
   listed primary key, `bad` for a listed key whose signature does not check, or has expired or
   been revoked, `unknown_key` for a key no table lists or the keyring lacks (the fingerprint is
   named when it is known), and the tool runs for every OpenPGP signature, since its armor names no
-  key. An OpenPGP signature used to read `unknown_key` with no run. This path is tested against
-  a stand-in for `gpg`; the test with the real `gpg` runs only with `SWARMOPS_HOST_GPG=1`.
+  key. This path is tested against a stand-in for `gpg` only; the test with the real `gpg` runs
+  only with `SWARMOPS_HOST_GPG=1`, and has not run yet.
 - Signed lands (M42-3). Onto a target `signing.toml` marks, `land` (and `ws land`, and MCP's
   land) on the store's host signs its changeset with the lander's key, through the user's
   `ssh-keygen` (`SWARMOPS_SIGNING_KEY`, `SWARMOPS_SSH_KEYGEN`), outside the writer lock, and
@@ -122,15 +122,14 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
   tool that fails, or answers with no signature of the configured key (an empty answer among
   them), moves nothing (`E_POLICY_DENIED` `signing_failed`); a key the file does not list for the
   lander runs no tool (`signer_not_listed`). A land through the server (`refs/land/<target>`, the
-  native wire's land) onto such a target is refused (`signed_land_not_served`), and every other
-  writer onto it (`commit --advance`, `revert`, `land-group`, `git import`, `ref set`, `ref txn`,
-  a sync's relocation and move of `main`) is `signing_required` until a later unit signs or
-  judges it.
+  native wire's land) onto such a target is refused (`signed_land_not_served`), and `commit
+  --advance` and `git import` onto it are `E_POLICY_DENIED` `signing_required` (`details.ref`,
+  `details.op`); `revert`, `land-group` and a sync sign what they make, and the other moves are
+  judged, as the entries above say.
 - `queue run`'s result, and `QueuePublishResp`, carry `warnings` (omitted when empty): what a
   publish found after it became durable, such as a signed chain's external id entries not
   written (M42-3). `queue_status` shares the result type; only a run fills the field.
-- The signed changeset (M42-2), in the libraries alone: no command signs a land yet.
-  `swarmops-git` gains `sign::Sealer`, which gives the bytes a land's commit is signed as and
+- The signed changeset (M42-2), which a signed land writes. `swarmops-git` gains `sign::Sealer`, which gives the bytes a land's commit is signed as and
   seals the land's changeset with the signature. The sealed changeset carries the signature as
   its `gpgsig` header, the commit's trailers in its message (with no `SwarmOps-Changeset` line,
   since its id hashes the signature) and the commit's id as `git.oid`, so `git_oid` version 1
@@ -138,13 +137,16 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
   build that knows nothing of signing. `swarmops-repo` gains the seal a land takes for it
   (`land::Seal`, `land::SealFn`) and `RepoError::SealRefused`. No record kind, no feature and no
   derived name is added: the changeset's layout and the hash contract are as they were.
-- The signing file (M42-1), in the libraries alone: no command reads it yet. `signing.toml` in
-  the store's root, beside `access.toml`, `version = 1`, names per identity or pattern of
-  identities (`claude/*`) the format (`ssh` or `openpgp`) and the key's public half (an OpenPGP key
-  by its fingerprint), the store's own key, and per target pattern whether a land is signed by the
-  lander or by the store, whether other moves must bring good commits, and optionally the commit
-  above which signatures are required. It is read as `access.toml` is (at most 1 MiB, unknown keys
-  refused); an invalid one is `E_POLICY_DENIED` `signing_file_invalid` with its line and no path.
+- The signing file (M42-1). `signing.toml` in the store's root, beside `access.toml`,
+  `version = 1`, names per identity or pattern of identities (`claude/*`) the format (`ssh` or
+  `openpgp`) and the key's public half (an OpenPGP key by its fingerprint), the store's own key,
+  and per target pattern whether a land is signed by the lander or by the store, whether other
+  moves must bring good commits, and optionally the commit above which signatures are required.
+  A target's pattern may not begin with `tags`, `remote`, `*` or `**`: it could name a host tag
+  or a tracking ref, which a fetch writes and nothing judges, so a target that means every
+  branch names them. It is read as `access.toml` is (at most 1 MiB, unknown keys refused), once
+  per request; an invalid one refuses every land and every judged move in the store,
+  `E_POLICY_DENIED` `signing_file_invalid` with its line and no path.
   `swarmops-ops` gains `signing::file::Signing`, the reader of an ssh signature's armor
   (`signing::sshsig`), and the runner of the user's `ssh-keygen` (`signing::tool`): a cleared
   environment, `SWARMOPS_SSH_KEYGEN` and `SWARMOPS_SIGNING_KEY` for the program and the key,
@@ -157,8 +159,8 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
   tree. An empty array, a pattern outside the grammar or one given twice is `E_CHECK_FILE`
   (`value`) at its line. The patterns are part of `definition_digest`, and the digest of a check
   that declares none is unchanged. A build up to 0.13.0 refuses a file that names the key
-  (`unknown_key`). Nothing selects checks by their inputs yet: `check run` still runs every
-  check of its stage.
+  (`unknown_key`). `check plan` reads them (below); `check run` still runs every check of its
+  stage.
 - `check plan` and the MCP tool `check_plan` (M30-4): which of a tree's checks a change needs,
   and why. Each check is `run` or `not_applicable` with one reason (`input_changed`,
   `whole_tree`, `widened` or `no_input_changed`), from the paths the change changes matched

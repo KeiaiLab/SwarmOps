@@ -1,1 +1,1 @@
-show --signed and log --signed check a changeset's gpgsig header against the signing file's keys with the user's ssh-keygen or gpg, and report good, bad, unknown_key or none with the signer; an X.509 signature reads as unknown_key.
+show --signed and log --signed check a changeset's gpgsig header against the signing file's keys with the user's ssh-keygen or gpg, and report good, bad, unknown_key or none with the signer, the OpenPGP path tested against a stand-in for gpg only (the real gpg, run by SWARMOPS_HOST_GPG=1, has never run); an X.509 signature reads as unknown_key.
