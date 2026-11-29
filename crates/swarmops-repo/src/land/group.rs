@@ -18,7 +18,7 @@
 use std::collections::BTreeMap;
 use std::thread;
 
-use swarmops_core::{Changeset, ChangesetId, Signature, TreeId};
+use swarmops_core::{Changeset, ChangesetId, Hashed, ObjectKind, Signature, TreeId};
 use swarmops_store::ObjectStore;
 
 use crate::commit::{self, Draft};
@@ -30,6 +30,7 @@ use crate::staged::Staged;
 use super::landing::{self, Recorded, backoff, stored};
 use super::plan::{self, CleanPlan, PlanItem, PlanOutcome, Planned};
 use super::publish::{GroupPublication, Published};
+use super::seal::SealFn;
 
 /// The attempts a group land makes by default ([`LandGroupRequest::new`]).
 const MAX_ATTEMPTS: u32 = 8;
@@ -124,6 +125,22 @@ impl<O: ObjectStore> Repo<O> {
     /// [`RepoError::KeyReused`]; every attempt planned on a head the target no longer named,
     /// [`RepoError::RetryExhausted`]. Nothing is recorded unless the chain lands.
     pub fn land_group(&self, req: &LandGroupRequest) -> Result<LandGroup, RepoError> {
+        self.land_group_sealed(req, None)
+    }
+
+    /// [`Repo::land_group`] whose chain is sealed (M42), when `seal` is given: each attempt
+    /// writes the blobs and trees of its plan alone, then makes each link again on the sealed
+    /// link before it (the first on the head the plan read) and calls `seal` with it, outside
+    /// every lock; the sealed links go in one put and one flush, and are what the attempt
+    /// publishes. No unsigned link's object is written. A target that moved before the publish
+    /// makes the next attempt plan and seal again. A refusal of `seal` is
+    /// [`RepoError::SealRefused`], nothing of the group recorded. Without `seal` it is
+    /// [`Repo::land_group`].
+    pub fn land_group_sealed(
+        &self,
+        req: &LandGroupRequest,
+        mut seal: Option<&mut SealFn<'_>>,
+    ) -> Result<LandGroup, RepoError> {
         self.check_ref_name(&req.target)?;
         let seed = match req.items.first() {
             Some(item) => item.head.0.0.to_vec(),
@@ -137,7 +154,7 @@ impl<O: ObjectStore> Repo<O> {
             if attempt > 1 {
                 thread::sleep(backoff(attempt, &seed));
             }
-            match self.group_attempt(req, attempt)? {
+            match self.group_attempt(req, attempt, seal.as_deref_mut())? {
                 Attempt::Done(group) => return Ok(group),
                 Attempt::Moved(now) => actual = Some(now),
             }
@@ -149,8 +166,13 @@ impl<O: ObjectStore> Repo<O> {
     }
 
     /// One attempt of the group land `req`: the plan in a snapshot of its own, the chain
-    /// written, and its publish.
-    fn group_attempt(&self, req: &LandGroupRequest, attempt: u32) -> Result<Attempt, RepoError> {
+    /// written (sealed, with `seal`), and its publish.
+    fn group_attempt(
+        &self,
+        req: &LandGroupRequest,
+        attempt: u32,
+        seal: Option<&mut SealFn<'_>>,
+    ) -> Result<Attempt, RepoError> {
         // 1. The plan onto the target's head, in one snapshot.
         let read = self.snapshot()?;
         let theirs = read.get_ref(&req.target)?;
@@ -181,7 +203,6 @@ impl<O: ObjectStore> Repo<O> {
         }
         let next_seq = read.next_seq();
         drop(read);
-        let items = group_items(planned, landed);
 
         // 3. Nothing clean: decided under the lock, the target still where the plan read it.
         if chain.is_empty() {
@@ -193,14 +214,37 @@ impl<O: ObjectStore> Repo<O> {
             return Ok(Attempt::Done(LandGroup {
                 onto: onto.id,
                 landed: None,
-                items,
+                items: group_items(planned, landed),
                 attempts: attempt,
             }));
         }
 
-        // 4. Every object the chain names, one put and one flush, before the frame (I1).
-        self.objects.put_hashed_batch(staged.into_objects())?;
-        self.objects.flush()?;
+        // 4. Every object the chain names, one put and one flush, before the frame (I1). Sealed,
+        //    the plan's blobs and trees first, then each link made again on the sealed one before
+        //    it and sealed, outside every lock, and the sealed links put and flushed.
+        match seal {
+            None => {
+                self.objects.put_hashed_batch(staged.into_objects())?;
+                self.objects.flush()?;
+            }
+            Some(seal) => {
+                let blobs_and_trees: Vec<_> = (staged.into_objects().into_iter())
+                    .filter(|object| object.kind() != ObjectKind::Changeset)
+                    .collect();
+                self.objects.put_hashed_batch(blobs_and_trees)?;
+                self.objects.flush()?;
+                let (sealed, objects) = sealed_chain(onto.id, chain, seal)?;
+                self.objects.put_hashed_batch(objects)?;
+                self.objects.flush()?;
+                for id in landed.iter_mut().flatten() {
+                    if let Some((_, made)) = sealed.renamed.iter().find(|(was, _)| was == id) {
+                        *id = *made;
+                    }
+                }
+                chain = sealed.chain;
+            }
+        }
+        let items = group_items(planned, landed);
 
         // 5. The publish: k inserts and the one move, or nothing on a moved target.
         let g = GroupPublication {
@@ -277,6 +321,55 @@ pub(crate) fn link<O: ObjectStore>(
         ));
     }
     Ok((written.id, written.changeset))
+}
+
+/// A group's chain made again, sealed ([`sealed_chain`]).
+struct SealedChain {
+    /// The sealed links, oldest first, each on the one before, the first on the head.
+    chain: Vec<(ChangesetId, Changeset)>,
+    /// Each link's id before and after its seal.
+    renamed: Vec<(ChangesetId, ChangesetId)>,
+}
+
+/// The links of `chain`, staged on `onto`, made again sealed, in order: each with its first
+/// parent the sealed link before it (the first keeps `onto`), then `seal` applied, outside every
+/// lock. A seal changes no tree, so each link's root is the plan's. The objects of the sealed
+/// links are returned, unwritten.
+fn sealed_chain(
+    onto: ChangesetId,
+    chain: Vec<(ChangesetId, Changeset)>,
+    seal: &mut SealFn<'_>,
+) -> Result<(SealedChain, Vec<Hashed>), RepoError> {
+    let mut sealed = SealedChain {
+        chain: Vec::with_capacity(chain.len()),
+        renamed: Vec::with_capacity(chain.len()),
+    };
+    let mut objects = Vec::with_capacity(chain.len());
+    let mut parent = onto;
+    for (was, link) in chain {
+        let mut parents = link.parents;
+        parents[0] = parent;
+        let unsigned = Changeset::new(
+            parents,
+            link.root,
+            link.delta,
+            link.author,
+            link.committer,
+            link.message,
+            link.extra_headers,
+            link.metadata,
+        )?;
+        let made = seal(&unsigned)
+            .map_err(RepoError::SealRefused)?
+            .apply(&unsigned)?;
+        let (object, _) = made.encode_hashed()?;
+        let id = ChangesetId::new(object.id());
+        objects.push(object);
+        sealed.renamed.push((was, id));
+        sealed.chain.push((id, made));
+        parent = id;
+    }
+    Ok((sealed, objects))
 }
 
 /// The changeset a plan that is not clean names as landing it: a replay's.

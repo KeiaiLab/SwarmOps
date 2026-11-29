@@ -1141,12 +1141,15 @@ pub(super) struct Squash<'a> {
 
 /// Writes `L` and flushes it (step 5): its blobs, trees and object are durable on return, before
 /// anything names them (I1). A delta that changes nothing is [`NothingToLandReason::NoChanges`].
-/// The one writer of `L`, the land's and the detached land's.
+/// The one writer of `L`, the land's and the detached land's. With `seal`, `L` is the changeset
+/// the seal makes of the one staged, whose own object is never written
+/// ([`Repo::land_detached_sealed`]).
 pub(super) fn write_squash<O: ObjectStore>(
     repo: &Repo<O>,
     squash: Squash<'_>,
+    seal: Option<&mut SealFn<'_>>,
 ) -> Result<WrittenChangeset, RepoError> {
-    write_squash_with(repo, squash, Vec::new(), None)
+    write_squash_with(repo, squash, Vec::new(), seal)
 }
 
 /// [`write_squash`] with `beside`, objects nothing names yet, written in `L`'s batch once `L` is

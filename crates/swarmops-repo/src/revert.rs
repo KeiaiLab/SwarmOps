@@ -17,13 +17,14 @@
 //! range is [`RepoError::KeyReused`].
 
 use std::collections::BTreeSet;
+use std::convert::Infallible;
 
 use swarmops_core::{ChangesetId, EntryTarget, RepoPath, Signature};
 use swarmops_store::ObjectStore;
 
 use crate::commit::{Change, ChangeOp, CommitRequest};
 use crate::error::RepoError;
-use crate::land::{LandOutcome, LandRequest, NothingToLandReason};
+use crate::land::{Gated, LandOutcome, LandRequest, NothingToLandReason, SealFn};
 use crate::read::RepoRead;
 use crate::repo::Repo;
 
@@ -117,6 +118,19 @@ impl<O: ObjectStore> Repo<O> {
     /// since `X` is [`RepoError::Conflict`], and a range taken back already is
     /// [`RepoError::NothingToLand`].
     pub fn revert(&self, req: RevertRequest) -> Result<LandOutcome, RepoError> {
+        self.revert_sealed(req, None)
+    }
+
+    /// [`Repo::revert`] whose landed changeset is sealed (M42), when `seal` is given: the land
+    /// of the inverse is [`Repo::land_sealed`]'s, so each attempt's changeset is the one `seal`
+    /// makes of it, called outside every lock, and a refusal of `seal` is
+    /// [`RepoError::SealRefused`], nothing of the revert recorded. Without `seal` it is
+    /// [`Repo::revert`].
+    pub fn revert_sealed(
+        &self,
+        req: RevertRequest,
+        seal: Option<&mut SealFn<'_>>,
+    ) -> Result<LandOutcome, RepoError> {
         // 1. The range and its inverse, from one snapshot.
         self.check_ref_name(&req.target)?;
         let read = self.snapshot()?;
@@ -154,7 +168,12 @@ impl<O: ObjectStore> Repo<O> {
         land.max_attempts = req.max_attempts;
         land.expect_target = req.expect_target;
         land.commit = Some(commit);
-        self.land(land)
+        let open = |_| Ok::<(), Infallible>(());
+        match self.land_sealed(land, open, seal) {
+            Ok(outcome) => Ok(outcome),
+            Err(Gated::Repo(e)) => Err(e),
+            Err(Gated::Refused(never)) => match never {},
+        }
     }
 }
 

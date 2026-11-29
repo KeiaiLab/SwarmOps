@@ -19,9 +19,9 @@
 use swarmops_core::{ChangesetId, Signature};
 use swarmops_store::{InsertOutcome, ObjectStore, StoreError};
 
-use super::NothingToLandReason;
 use super::key::TargetWalk;
 use super::landing::{self, Recorded, Sides, Squash};
+use super::{NothingToLandReason, SealFn};
 use crate::commit::{self, WrittenChangeset};
 use crate::error::RepoError;
 use crate::repo::Repo;
@@ -96,6 +96,19 @@ impl<O: ObjectStore> Repo<O> {
     /// then. A failure after the commit point leaves `L` committed: the next write to the store
     /// repairs what is missing.
     pub fn land_detached(&self, req: DetachedLand) -> Result<DetachedOutcome, RepoError> {
+        self.land_detached_sealed(req, None)
+    }
+
+    /// [`Repo::land_detached`] whose `L` is sealed (M42), when `seal` is given: `L` is staged,
+    /// its blobs and trees written and flushed, `seal` called with it outside every lock, and the
+    /// changeset the seal makes of it written and flushed and inserted in its place; the unsigned
+    /// `L`'s object is never written. A refusal of `seal` is [`RepoError::SealRefused`], and
+    /// nothing is recorded. Without `seal` it is [`Repo::land_detached`].
+    pub fn land_detached_sealed(
+        &self,
+        req: DetachedLand,
+        seal: Option<&mut SealFn<'_>>,
+    ) -> Result<DetachedOutcome, RepoError> {
         // 1. The request, in one snapshot: three changesets the store holds, the base on the
         // head's first-parent chain, the caller's keys no reserved ones.
         commit::check_metadata(&req.extra_metadata)?;
@@ -154,7 +167,7 @@ impl<O: ObjectStore> Repo<O> {
             message: req.message,
             metadata,
         };
-        let written = match landing::write_squash(self, squash) {
+        let written = match landing::write_squash(self, squash, seal) {
             Ok(written) => written,
             Err(RepoError::NothingToLand(NothingToLandReason::NoChanges)) => {
                 return Ok(DetachedOutcome::NoChanges);
