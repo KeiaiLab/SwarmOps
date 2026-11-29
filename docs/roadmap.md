@@ -899,7 +899,7 @@ store and freezes nothing in the hash contract. 17 units.
 | M30-13 | `check import`: reads the GitHub workflow files of a tree and writes a check file for what it can express (commands, order, variants, timeouts, paths), listing every key it could not; schedules are listed as untranslated until M33-7 exists | M30-3, M30-7, M30-8 | planned |
 | M30-14 | Guide "Describe a repository's checks", with this repository's file as the example | M30-4 | planned |
 | M30-15 | Includes: a check file takes definitions from other files of the same tree by path; nothing crosses an include but definitions | M30-1 | planned |
-| M30-16 | `check lint`: reports definitions that cannot work: a need that names nothing, an input pattern that matches no path, a directory the tree lacks | M30-3, M30-7 | planned |
+| M30-16 | `check lint`: reports definitions that cannot work: a need that names nothing or that is not of its dependant's stages, an input pattern that matches no path, a directory the tree lacks | M30-3, M30-7 | on stable |
 | M30-17 | Parameters: a check declares named, typed parameters with defaults that a start by hand may set; each reaches the check as an environment variable | M30-1 | planned |
 
 #### M31: Checks run where the caller is

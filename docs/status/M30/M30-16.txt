@@ -1,0 +1,1 @@
+check lint reads a tree's check file, or a directory's, and reports each need that names no check or is not of its check's stages, each input pattern that matches no path and each directory the tree lacks, with its line, as E_CHECK_FILE with the reason lint, and just check runs it on this repository's file.
