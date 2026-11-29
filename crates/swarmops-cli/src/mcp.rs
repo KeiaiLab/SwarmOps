@@ -690,8 +690,8 @@ static TOOLS: [Spec; 39] = [
         request: "RemoteListReq",
         title: "List git remotes",
         description: "The git remotes the store records: each one's name, URL, followed branch \
-                      and the token variable it names, if any. Adding and removing remotes is \
-                      the CLI's.",
+                      and the token variable or file it names, if any. Adding and removing \
+                      remotes is the CLI's.",
         effect: Effect::Reads,
         result_chars: None,
     },

@@ -22,6 +22,9 @@ const URL: &str = "https://forge.example/acme/acme.git";
 /// The base of the forge's API.
 const API: &str = "https://forge.example/api";
 
+/// A token file's path, where no file is: `remote add` and `remote set` do not open it.
+const TOKEN_FILE: &str = "/nowhere/swarmops-test/forge-token";
+
 /// A fresh store whose commands run with [`GIT_ENV`].
 fn store() -> Store {
     Store::init().with_env(&GIT_ENV)
@@ -217,12 +220,219 @@ fn remote_forge_golden() {
             format!("remote set hub --forge github --api {API}"),
         ),
         ("list, both remotes", "remote list".to_owned()),
+        // The token's source.
+        (
+            "set, a forge and a token file",
+            format!("remote set origin --forge forgejo --api {API} --token-file {TOKEN_FILE}"),
+        ),
+        ("list, a token file", "remote list".to_owned()),
+        (
+            "set, a relative token file",
+            "remote set origin --token-file secrets/forge".to_owned(),
+        ),
+        (
+            "set, no forge beside a token file",
+            "remote set origin --no-forge".to_owned(),
+        ),
+        (
+            "set, a variable",
+            "remote set origin --token-env FORGE_TOKEN".to_owned(),
+        ),
+        ("set, no token", "remote set origin --no-token".to_owned()),
     ];
     for (step, line) in &steps {
         let words: Vec<&str> = line.split(' ').collect();
         record(step, store.read(&words));
     }
     insta::assert_json_snapshot!(golden);
+}
+
+/// `--token-env` and `--token-file` exclude each other at `remote add`, and the three token
+/// flags of `remote set` exclude each other: usage errors, nothing written.
+#[test]
+fn token_sources_exclude_each_other() {
+    let store = store();
+    let forge = ["--forge", "forgejo", "--api", API];
+    let mut add_both = forge.to_vec();
+    add_both.extend(["--token-env", "FORGE_TOKEN", "--token-file", TOKEN_FILE]);
+    let usage = add(&store, &add_both);
+    assert_eq!(usage.exit(), 2, "{usage}");
+    usage.err("E_INVALID_ARG");
+    assert!(!remotes_file(&store).exists());
+
+    add(&store, &forge).ok();
+    let before = remotes_text(&store);
+    let lines: [&[&str]; 3] = [
+        &["--token-env", "FORGE_TOKEN", "--token-file", TOKEN_FILE],
+        &["--token-env", "FORGE_TOKEN", "--no-token"],
+        &["--token-file", TOKEN_FILE, "--no-token"],
+    ];
+    for flags in lines {
+        let mut line = vec!["remote", "set", "origin"];
+        line.extend(flags);
+        let usage = store.read(&line);
+        assert_eq!(usage.exit(), 2, "{usage}");
+        usage.err("E_INVALID_ARG");
+    }
+    assert_eq!(remotes_text(&store), before);
+}
+
+/// A token file's path that is not absolute is refused by `remote add` and by `remote set`,
+/// as `token_file_path`, before anything is written.
+#[test]
+fn a_relative_token_file_is_refused_by_add_and_by_set() {
+    let store = store();
+    let forge = ["--forge", "forgejo", "--api", API];
+    let mut line = forge.to_vec();
+    line.extend(["--token-file", "secrets/forge"]);
+    let refused = add(&store, &line).err("E_INVALID_ARG");
+    assert_eq!(refused["details"]["reason"], "token_file_path");
+    assert!(!remotes_file(&store).exists());
+
+    add(&store, &forge).ok();
+    let before = remotes_text(&store);
+    for path in ["secrets/forge", "./forge", "~/forge"] {
+        let set = store.read(&["remote", "set", "origin", "--token-file", path]);
+        let refused = set.err("E_INVALID_ARG");
+        assert_eq!(refused["details"]["reason"], "token_file_path", "{path}");
+    }
+    assert_eq!(remotes_text(&store), before);
+}
+
+/// A token file that is not there is recorded by `remote add` and by `remote set`, which do not
+/// open it; `remote list` names it, and the file of remotes holds its path alone.
+#[test]
+fn a_token_file_that_is_not_there_is_recorded() {
+    let store = store();
+    let added = add(
+        &store,
+        &[
+            "--forge",
+            "forgejo",
+            "--api",
+            API,
+            "--token-file",
+            TOKEN_FILE,
+        ],
+    )
+    .ok();
+    assert_eq!(added["token_file"], TOKEN_FILE);
+    assert!(added.get("token_env").is_none(), "{added}");
+    assert_eq!(listed(&store)[0]["token_file"], TOKEN_FILE);
+    let text = remotes_text(&store);
+    assert!(
+        text.contains(&format!("token_file = \"{TOKEN_FILE}\"")),
+        "{text}"
+    );
+
+    let other = "/nowhere/swarmops-test/other-token";
+    let set = store
+        .read(&["remote", "set", "origin", "--token-file", other])
+        .ok();
+    assert_eq!(set["token_file"], other);
+    assert_eq!(listed(&store)[0]["token_file"], other);
+}
+
+/// A token file needs a forge: `remote add --token-file` without `--forge` is a usage error,
+/// and `remote set --no-forge` on a remote with a token file is `token_file_without_forge`.
+#[test]
+fn a_token_file_needs_a_forge() {
+    let store = store();
+    let usage = add(&store, &["--token-file", TOKEN_FILE]);
+    assert_eq!(usage.exit(), 2, "{usage}");
+    usage.err("E_INVALID_ARG");
+    assert!(!remotes_file(&store).exists());
+
+    add(
+        &store,
+        &["--forge", "gitea", "--api", API, "--token-file", TOKEN_FILE],
+    )
+    .ok();
+    let before = remotes_text(&store);
+    let cleared = store.read(&["remote", "set", "origin", "--no-forge"]);
+    let refused = cleared.err("E_INVALID_ARG");
+    assert_eq!(refused["details"]["reason"], "token_file_without_forge");
+    assert_eq!(remotes_text(&store), before);
+
+    // With the token's source changed in the same call, the forge goes.
+    let both = store
+        .read(&[
+            "remote",
+            "set",
+            "origin",
+            "--no-forge",
+            "--token-env",
+            "GH_TOKEN",
+        ])
+        .ok();
+    assert!(
+        both.get("forge").is_none() && both.get("token_file").is_none(),
+        "{both}"
+    );
+    assert_eq!(both["token_env"], "GH_TOKEN");
+}
+
+/// `remote set --no-token` forgets a variable and a file alike.
+#[test]
+fn remote_set_no_token_clears_both() {
+    let store = store();
+    add(&store, &["--token-env", "GH_TOKEN"]).ok();
+    let cleared = store.read(&["remote", "set", "origin", "--no-token"]).ok();
+    assert!(cleared.get("token_env").is_none(), "{cleared}");
+
+    store
+        .read(&[
+            "remote",
+            "set",
+            "origin",
+            "--forge",
+            "forgejo",
+            "--api",
+            API,
+            "--token-file",
+            TOKEN_FILE,
+        ])
+        .ok();
+    let cleared = store.read(&["remote", "set", "origin", "--no-token"]).ok();
+    assert!(cleared.get("token_file").is_none(), "{cleared}");
+    assert_eq!(cleared["forge"], "forgejo");
+    let text = remotes_text(&store);
+    assert!(!text.contains("token_"), "{text}");
+}
+
+/// `remote list` masks a user part of a hand-written `api` as it masks the URL's.
+#[test]
+fn remote_list_masks_the_api() {
+    let store = store();
+    let text = format!(
+        "version = 1\n\n[[remote]]\nname = \"origin\"\nurl = \"{URL}\"\nbranch = \"main\"\n\
+         forge = \"forgejo\"\napi = \"https://user:secret-pass@forge.example/api\"\n"
+    );
+    fs::write(remotes_file(&store), &text).expect("write remotes.toml");
+    let list = store.read(&["remote", "list"]);
+    assert!(!list.stdout.contains("secret-pass"), "{}", list.stdout);
+    let remotes = list.ok();
+    assert_eq!(
+        remotes["remotes"][0]["api"],
+        "https://***@forge.example/api"
+    );
+}
+
+/// A key of an entry that a later build wrote survives a rewrite by `remote set`.
+#[test]
+fn a_later_build_s_key_survives_remote_set() {
+    let store = store();
+    let text = format!(
+        "version = 1\n\n[[remote]]\nname = \"origin\"\nurl = \"{URL}\"\nbranch = \"main\"\n\
+         later_key = \"kept\"\n"
+    );
+    fs::write(remotes_file(&store), &text).expect("write remotes.toml");
+    store
+        .read(&["remote", "set", "origin", "--forge", "gitea", "--api", API])
+        .ok();
+    let text = remotes_text(&store);
+    assert!(text.contains("later_key = \"kept\""), "{text}");
+    assert!(text.contains("forge = \"gitea\""), "{text}");
 }
 
 /// A file of remotes an older build wrote is read by `remote list` and left as it is. (A guard.)

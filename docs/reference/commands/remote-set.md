@@ -2,13 +2,13 @@
 
 # swarmops remote set
 
-Name, change or clear the forge a remote lives on.
+Name, change or clear the forge a remote lives on, and its token's source.
 
---forge (github, forgejo or gitea) and --api, which come together, record the forge and the base address of its API: https, or http to a loopback address, with no user part, query or fragment, and at most 255 bytes. --no-forge forgets both, and the remote is a plain git remote again. Nothing else of the remote changes: its URL and its branch are changed by remote remove and remote add, which also drop the mirror's refs of it. A so:// remote takes no forge. No request is made. It needs no identity.
+--forge (github, forgejo or gitea) and --api, which come together, record the forge and the base address of its API: https, or http to a loopback address, with no user part, query or fragment, and at most 255 bytes. --no-forge forgets both, and the remote is a plain git remote again. --token-env names the variable that holds the remote's token, or --token-file the file, by an absolute path, in place of the source the remote names; --no-token forgets it. A token file serves the forge's API alone, so it needs a forge; the file is not opened here. Nothing else of the remote changes: its URL and its branch are changed by remote remove and remote add, which also drop the mirror's refs of it. A so:// remote takes no forge. No request is made. It needs no identity.
 
 ```yaml
 title: "swarmops remote set"
-description: "Name, change or clear the forge a remote lives on."
+description: "Name, change or clear the forge a remote lives on, and its token's source."
 group: "remotes"
 since: "0.14.0"
 mutates: true
@@ -56,6 +56,24 @@ Syntax: `--no-forge`.
 
 Forget the remote's forge and API address.
 
+### `--token-env`
+
+Syntax: `--token-env <VAR>`.
+
+The environment variable that holds the remote's token, by its name.
+
+### `--token-file`
+
+Syntax: `--token-file <PATH>`.
+
+The file that holds the token of the forge's API, by an absolute path.
+
+### `--no-token`
+
+Syntax: `--no-token`.
+
+Forget the remote's token variable or token file.
+
 ## Examples
 
 ### CLI
@@ -74,6 +92,7 @@ No recorded example yet.
 | `lossy` | `array of LossyClass` | yes | The classes of content the import of this remote's commits may drop or normalize. |
 | `name` | `string` | yes | The remote's name. |
 | `token_env` | `string or null` | no | The environment variable that holds a token for the remote, by its name; omitted when the remote names none. |
+| `token_file` | `string or null` | no | The file that holds the token of the forge's API, by its path on the caller's host; omitted when the remote names none. The token itself is in no result. |
 | `url` | `string` | yes | The remote's URL, as it was given. |
 | `warnings` | `array of string or null` | no | What adding the remote has to say that did not stop it, such as `default_branch_unknown` (the remote named no default branch, so `branch` is `main`). Omitted when there is nothing. |
 

@@ -88,7 +88,7 @@ expression: golden
         },
         "exit": 2,
         "hint": "swarmops remote set origin --forge <github|forgejo|gitea> --api <address>, or --no-forge",
-        "message": "remote set names no change: give --forge and --api, or --no-forge",
+        "message": "remote set names no change: give --forge and --api, --no-forge, or a token's source",
         "retryable": false
       }
     },
@@ -228,5 +228,109 @@ expression: golden
       }
     },
     "step": "list, both remotes"
+  },
+  {
+    "exit": 0,
+    "outcome": {
+      "result": {
+        "api": "https://forge.example/api",
+        "branch": "main",
+        "forge": "forgejo",
+        "lossy": [],
+        "name": "origin",
+        "token_file": "/nowhere/swarmops-test/forge-token",
+        "url": "https://forge.example/acme/acme.git"
+      }
+    },
+    "step": "set, a forge and a token file"
+  },
+  {
+    "exit": 0,
+    "outcome": {
+      "result": {
+        "remotes": [
+          {
+            "api": "https://forge.example/api",
+            "branch": "main",
+            "forge": "forgejo",
+            "lossy": [],
+            "name": "origin",
+            "token_file": "/nowhere/swarmops-test/forge-token",
+            "url": "https://forge.example/acme/acme.git"
+          },
+          {
+            "branch": "main",
+            "lossy": [],
+            "name": "hub",
+            "url": "so://ada@hub.example/acme"
+          }
+        ]
+      }
+    },
+    "step": "list, a token file"
+  },
+  {
+    "exit": 2,
+    "outcome": {
+      "error": {
+        "code": "E_INVALID_ARG",
+        "details": {
+          "key": "token_file",
+          "reason": "token_file_path"
+        },
+        "exit": 2,
+        "hint": "name the token file by an absolute path on this host, such as /run/secrets/forge",
+        "message": "the path of a token file is not absolute",
+        "retryable": false
+      }
+    },
+    "step": "set, a relative token file"
+  },
+  {
+    "exit": 2,
+    "outcome": {
+      "error": {
+        "code": "E_INVALID_ARG",
+        "details": {
+          "key": "token_file",
+          "reason": "token_file_without_forge",
+          "remote": "origin"
+        },
+        "exit": 2,
+        "hint": "name the forge with --forge and --api, or the token with --token-env",
+        "message": "a token file serves a forge's API alone, and the remote would name no forge",
+        "retryable": false
+      }
+    },
+    "step": "set, no forge beside a token file"
+  },
+  {
+    "exit": 0,
+    "outcome": {
+      "result": {
+        "api": "https://forge.example/api",
+        "branch": "main",
+        "forge": "forgejo",
+        "lossy": [],
+        "name": "origin",
+        "token_env": "FORGE_TOKEN",
+        "url": "https://forge.example/acme/acme.git"
+      }
+    },
+    "step": "set, a variable"
+  },
+  {
+    "exit": 0,
+    "outcome": {
+      "result": {
+        "api": "https://forge.example/api",
+        "branch": "main",
+        "forge": "forgejo",
+        "lossy": [],
+        "name": "origin",
+        "url": "https://forge.example/acme/acme.git"
+      }
+    },
+    "step": "set, no token"
   }
 ]

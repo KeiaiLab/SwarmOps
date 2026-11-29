@@ -42,6 +42,15 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
   build does not know, a forge without its API or the reverse, or a base the rules refuse with
   `forge_unknown`, `forge_pair` or `forge_api`. No request is made, and no command reads the
   forge yet.
+- A forge remote's token by reference (M41-2). A remote that names a forge may name the file that
+  holds its token, `token_file`, by an absolute path on the caller's host, in place of the
+  variable `token_env` names; never both. `remote add --token-file PATH` (with `--forge`, not with
+  `--token-env`) and `remote set --token-env VAR | --token-file PATH | --no-token` record it, and
+  `remote list` names it; neither opens the file, and no git transfer reads it. `RemoteAddReq`,
+  `RemoteInfo` and `RemoteSetReq` gain the fields. Refusals are `E_INVALID_ARG` `token_source`
+  (two sources), `token_file_path` (not absolute, a control character, over 4096 bytes) and
+  `token_file_without_forge`. `remote list` now masks a user part of `api` as it masks the URL's,
+  and a rewrite of `remotes.toml` keeps the keys of an entry this build does not know.
 - Intake by signature (M42-6). Onto a target `signing.toml` marks, with its `intake` on (the
   default), a ref move that is no land (`ref set`, each move of `ref txn`, a git push through
   `serve`, the native wire's move, either `sync`'s move of `main`, and the head a sync's

@@ -2,7 +2,7 @@
 
 # remote_list
 
-The git remotes the store records: each one's name, URL, followed branch and the token variable it names, if any. Adding and removing remotes is the CLI's.
+The git remotes the store records: each one's name, URL, followed branch and the token variable or file it names, if any. Adding and removing remotes is the CLI's.
 
 ```yaml
 title: "remote_list"

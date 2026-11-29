@@ -6,9 +6,11 @@
 //! `sync_status` are MCP tools too, and take a remote by its name only. A remote's URL, and the
 //! base address of its forge's API, appear only in the requests that write the store's remote
 //! configuration (`CloneReq`, `RemoteAddReq`, `RemoteSetReq`) and in [`RemoteInfo`]; a clone's
-//! directory is a client path, as `InitReq`'s is. No credential is ever a field: a remote may name the environment variable that holds a
-//! token (`token_env`), never the token, and the token of a login (`auth login`) is looked up by
-//! the remote's host when a call is made, and recorded nowhere in a store.
+//! directory is a client path, as `InitReq`'s is, and so is a remote's token file. No credential
+//! is ever a field: a remote may name the environment variable that holds a token (`token_env`)
+//! or, on a remote that names a forge, the file that holds it (`token_file`), never the token;
+//! the token of a login (`auth login`) is looked up by the remote's host when a git call is
+//! made, is never sent to a forge's API, and is recorded nowhere in a store.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -183,6 +185,11 @@ pub struct RemoteAddReq {
     /// The environment variable that holds a token for the remote, by its name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub token_env: Option<String>,
+    /// The file that holds a token for the forge's API, by an absolute path on the caller's
+    /// host; it is not opened here. Only with `forge`, and not with `token_env`. No git
+    /// transfer reads it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token_file: Option<String>,
     /// The classes of content the import of this remote's commits may drop or normalize.
     #[serde(default)]
     pub lossy: Vec<LossyClass>,
@@ -198,14 +205,15 @@ impl RemoteAddReq {
             forge: None,
             api: None,
             token_env: None,
+            token_file: None,
             lossy: Vec::new(),
         }
     }
 }
 
-/// `remote set`: change the forge a recorded remote names, or clear it. It changes nothing else
-/// of the remote: its URL and its branch stay, and are changed by `remote remove` and
-/// `remote add`. It needs no identity.
+/// `remote set`: change the forge a recorded remote names, or clear it, and the source of its
+/// token. It changes nothing else of the remote: its URL and its branch stay, and are changed by
+/// `remote remove` and `remote add`. It needs no identity.
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct RemoteSetReq {
@@ -220,6 +228,17 @@ pub struct RemoteSetReq {
     /// Forget the forge and its API address: the remote is a plain git remote again.
     #[serde(default)]
     pub no_forge: bool,
+    /// The environment variable that holds the remote's token, by its name, in place of the
+    /// source it names; not with `token_file` or `no_token`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token_env: Option<String>,
+    /// The file that holds the token of the forge's API, by an absolute path, in place of the
+    /// source it names; not with `token_env` or `no_token`. The remote must end with a forge.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token_file: Option<String>,
+    /// Forget the token's source, a variable or a file.
+    #[serde(default)]
+    pub no_token: bool,
 }
 
 impl RemoteSetReq {
@@ -230,6 +249,9 @@ impl RemoteSetReq {
             forge: None,
             api: None,
             no_forge: false,
+            token_env: None,
+            token_file: None,
+            no_token: false,
         }
     }
 }
@@ -255,6 +277,10 @@ pub struct RemoteInfo {
     /// the remote names none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub token_env: Option<String>,
+    /// The file that holds the token of the forge's API, by its path on the caller's host;
+    /// omitted when the remote names none. The token itself is in no result.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token_file: Option<String>,
     /// The classes of content the import of this remote's commits may drop or normalize.
     pub lossy: Vec<LossyClass>,
     /// What adding the remote has to say that did not stop it, such as
@@ -279,6 +305,7 @@ impl RemoteInfo {
             forge: None,
             api: None,
             token_env: None,
+            token_file: None,
             lossy,
             warnings: None,
         }

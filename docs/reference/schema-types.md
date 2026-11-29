@@ -180,7 +180,7 @@ The 248 request, response and value types of the API, as `swarmops schema` print
 | [`RemoteListReq`](#remotelistreq) | object | `remote list`: the remotes the store records. |
 | [`RemoteRemoveReq`](#remoteremovereq) | object | `remote remove`: forget a remote, and the mirror's refs of it. |
 | [`RemoteRemoveResp`](#remoteremoveresp) | object | `remote remove`: the remote forgotten. |
-| [`RemoteSetReq`](#remotesetreq) | object | `remote set`: change the forge a recorded remote names, or clear it. |
+| [`RemoteSetReq`](#remotesetreq) | object | `remote set`: change the forge a recorded remote names, or clear it, and the source of its token. |
 | [`RemovalReason`](#removalreason) | enumeration | Why an entry was taken out of the queue without landing. |
 | [`RepairAction`](#repairaction) | object | `repair`: one thing it did, or would do. |
 | [`RepairReq`](#repairreq) | object | `repair`: rebuild what the journal can rebuild (`journal.off`, the index, the ref files), quarantine damaged objects and drop damaged cache entries. |
@@ -2615,6 +2615,7 @@ Kind: object. `swarmops schema RemoteAddReq` prints its JSON Schema.
 | `lossy` | array of [`LossyClass`](#lossyclass) | no | The classes of content the import of this remote's commits may drop or normalize. Default: `[]`. |
 | `name` | `string` | yes | The remote's name: lowercase letters, digits, `.`, `_` and `-`, 1 to 63 of them, starting with a letter or a digit, not ending in `.`, and not `status`. |
 | `token_env` | `string` or `null` | no | The environment variable that holds a token for the remote, by its name. |
+| `token_file` | `string` or `null` | no | The file that holds a token for the forge's API, by an absolute path on the caller's host; it is not opened here. Only with `forge`, and not with `token_env`. No git transfer reads it. |
 | `url` | `string` | yes | The remote's URL, as a clone's `url` is. |
 
 ## RemoteHead
@@ -2642,6 +2643,7 @@ Kind: object. `swarmops schema RemoteInfo` prints its JSON Schema.
 | `lossy` | array of [`LossyClass`](#lossyclass) | yes | The classes of content the import of this remote's commits may drop or normalize. |
 | `name` | `string` | yes | The remote's name. |
 | `token_env` | `string` or `null` | no | The environment variable that holds a token for the remote, by its name; omitted when the remote names none. |
+| `token_file` | `string` or `null` | no | The file that holds the token of the forge's API, by its path on the caller's host; omitted when the remote names none. The token itself is in no result. |
 | `url` | `string` | yes | The remote's URL, as it was given. |
 | `warnings` | array of `string` or `null` | no | What adding the remote has to say that did not stop it, such as `default_branch_unknown` (the remote named no default branch, so `branch` is `main`). Omitted when there is nothing. |
 
@@ -2686,7 +2688,7 @@ Kind: object. `swarmops schema RemoteRemoveResp` prints its JSON Schema.
 
 ## RemoteSetReq
 
-`remote set`: change the forge a recorded remote names, or clear it. It changes nothing else of the remote: its URL and its branch stay, and are changed by `remote remove` and `remote add`. It needs no identity.
+`remote set`: change the forge a recorded remote names, or clear it, and the source of its token. It changes nothing else of the remote: its URL and its branch stay, and are changed by `remote remove` and `remote add`. It needs no identity.
 
 Kind: object. `swarmops schema RemoteSetReq` prints its JSON Schema.
 
@@ -2696,6 +2698,9 @@ Kind: object. `swarmops schema RemoteSetReq` prints its JSON Schema.
 | `forge` | [`ForgeKind`](#forgekind) or `null` | no | The forge to record; it comes with `api`, and not with `no_forge`. |
 | `name` | `string` | yes | The remote's name. |
 | `no_forge` | `boolean` | no | Forget the forge and its API address: the remote is a plain git remote again. Default: `false`. |
+| `no_token` | `boolean` | no | Forget the token's source, a variable or a file. Default: `false`. |
+| `token_env` | `string` or `null` | no | The environment variable that holds the remote's token, by its name, in place of the source it names; not with `token_file` or `no_token`. |
+| `token_file` | `string` or `null` | no | The file that holds the token of the forge's API, by an absolute path, in place of the source it names; not with `token_env` or `no_token`. The remote must end with a forge. |
 
 ## RemovalReason
 

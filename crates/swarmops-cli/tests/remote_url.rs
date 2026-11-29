@@ -333,3 +333,57 @@ fn token_env_half_is_used_for_fetch_and_push() {
     assert!(text.contains(VAR), "{text}");
     assert!(!text.contains(TOKEN) && !text.contains('@'), "{text}");
 }
+
+/// A token file serves a forge's API alone: a forge remote whose token file holds the very
+/// token the remote asks for fetches as a remote with no credential does, refused as `auth`,
+/// and the remote saw no `Authorization` header.
+#[test]
+fn a_token_file_is_not_sent_to_git() {
+    const TOKEN: &str = "ghp_secretTOKENvalue0123456789";
+    const USER: &str = "x-access-token";
+
+    let auth = HttpAuth::Basic {
+        user: USER.to_owned(),
+        token: TOKEN.to_owned(),
+    };
+    let remote = Remote::new(auth);
+    let store = remote.store();
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let token_file = dir.path().join("forge-token");
+    fs::write(&token_file, format!("{TOKEN}\n")).expect("write the token file");
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = fs::Permissions::from_mode(0o600);
+        fs::set_permissions(&token_file, mode).expect("set the mode");
+    }
+
+    let plain = format!("http://{}", remote.rest());
+    let token_file = path_text(&token_file);
+    let line = [
+        "remote",
+        "add",
+        ORIGIN,
+        &plain,
+        "--branch",
+        "main",
+        "--forge",
+        "forgejo",
+        "--api",
+        "http://127.0.0.1:9/api",
+        "--token-file",
+        &token_file,
+    ];
+    store.read(&line).ok();
+    let fetched = store.read(&["fetch", ORIGIN]);
+    let error = fetched.err("E_REMOTE_REJECTED");
+    assert_eq!(error["details"]["reason"], "auth", "{fetched}");
+    assert!(!fetched.stdout.contains(TOKEN), "{fetched}");
+
+    let requests = remote.http.requests();
+    assert!(!requests.is_empty(), "the fetch reached the remote");
+    for request in &requests {
+        assert_eq!(request.header("Authorization"), None, "{}", request.path());
+    }
+    let text = fs::read_to_string(remotes_file(&store)).expect("remotes.toml");
+    assert!(!text.contains(TOKEN), "{text}");
+}

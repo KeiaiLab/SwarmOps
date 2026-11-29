@@ -14,6 +14,7 @@ mod base;
 
 use swarmops_api::{ErrorCode, ForgeKind, OpError};
 
+use crate::auth::{self, TokenRef};
 use crate::error;
 use crate::local::{LocalOps, Recording, Resolved};
 use crate::native;
@@ -85,7 +86,8 @@ impl Recording<'_> {
     /// remote), `forge_pair` (a forge without its API address or the reverse, `details.key`
     /// naming the missing one), `forge_unknown` (a kind this build does not know,
     /// `details.forge`), `forge_api` (a base the rules refuse, `details.key`) and
-    /// `forge_native` (a `so://` remote).
+    /// `forge_native` (a `so://` remote), `token_source` (both a token variable and a token
+    /// file) and `token_file_path` (a token file's path that is not absolute).
     pub fn forge_remote(&self, remote: &str) -> Result<ForgeRemote, OpError> {
         let info = self.remote(remote)?;
         let name = info.name.as_str();
@@ -124,7 +126,29 @@ impl Recording<'_> {
         if native::url::is_native(&info.url) {
             return Err(in_remote(native()));
         }
-        Ok(ForgeRemote::new(info.name.clone(), known, base))
+
+        // 3. Where its token is: a variable or a file, one at most, the file by an absolute path.
+        let source = match (info.token_env.as_deref(), info.token_file.as_deref()) {
+            (Some(_), Some(_)) => {
+                let both = refused(
+                    "token_source",
+                    "token_file",
+                    format!("the remote {name:?} names both a token variable and a token file"),
+                );
+                let fix = format!(
+                    "swarmops remote set {} --token-env VAR, or --token-file PATH",
+                    error::shell_word(name)
+                );
+                return Err(in_remote(both).with_hint(error::hint(fix)));
+            }
+            (Some(var), None) => Some(TokenRef::Env(var.to_owned())),
+            (None, Some(path)) => {
+                auth::check_token_file_path(path).map_err(in_remote)?;
+                Some(TokenRef::File(path.into()))
+            }
+            (None, None) => None,
+        };
+        Ok(ForgeRemote::new(info.name.clone(), known, base, source))
     }
 }
 

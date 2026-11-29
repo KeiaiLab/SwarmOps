@@ -5248,6 +5248,13 @@ expression: s.redact(&all)
                 "null"
               ]
             },
+            "token_file": {
+              "description": "The file that holds the token of the forge's API, by its path on the caller's host;\nomitted when the remote names none. The token itself is in no result.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "url": {
               "description": "The remote's URL, as it was given.",
               "type": "string"
@@ -15301,6 +15308,13 @@ expression: s.redact(&all)
             "null"
           ]
         },
+        "token_file": {
+          "description": "The file that holds a token for the forge's API, by an absolute path on the caller's\nhost; it is not opened here. Only with `forge`, and not with `token_env`. No git\ntransfer reads it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "url": {
           "description": "The remote's URL, as a clone's `url` is.",
           "type": "string"
@@ -15410,6 +15424,13 @@ expression: s.redact(&all)
             "null"
           ]
         },
+        "token_file": {
+          "description": "The file that holds the token of the forge's API, by its path on the caller's host;\nomitted when the remote names none. The token itself is in no result.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "url": {
           "description": "The remote's URL, as it was given.",
           "type": "string"
@@ -15505,6 +15526,13 @@ expression: s.redact(&all)
             },
             "token_env": {
               "description": "The environment variable that holds a token for the remote, by its name; omitted when\nthe remote names none.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "token_file": {
+              "description": "The file that holds the token of the forge's API, by its path on the caller's host;\nomitted when the remote names none. The token itself is in no result.",
               "type": [
                 "string",
                 "null"
@@ -15618,7 +15646,7 @@ expression: s.redact(&all)
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "`remote set`: change the forge a recorded remote names, or clear it. It changes nothing else\nof the remote: its URL and its branch stay, and are changed by `remote remove` and\n`remote add`. It needs no identity.",
+      "description": "`remote set`: change the forge a recorded remote names, or clear it, and the source of its\ntoken. It changes nothing else of the remote: its URL and its branch stay, and are changed by\n`remote remove` and `remote add`. It needs no identity.",
       "properties": {
         "api": {
           "description": "The base address of the forge's API, as `RemoteAddReq`'s `api`.",
@@ -15646,6 +15674,25 @@ expression: s.redact(&all)
           "default": false,
           "description": "Forget the forge and its API address: the remote is a plain git remote again.",
           "type": "boolean"
+        },
+        "no_token": {
+          "default": false,
+          "description": "Forget the token's source, a variable or a file.",
+          "type": "boolean"
+        },
+        "token_env": {
+          "description": "The environment variable that holds the remote's token, by its name, in place of the\nsource it names; not with `token_file` or `no_token`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "token_file": {
+          "description": "The file that holds the token of the forge's API, by an absolute path, in place of the\nsource it names; not with `token_env` or `no_token`. The remote must end with a forge.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

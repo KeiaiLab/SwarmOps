@@ -1,6 +1,9 @@
-//! The base address of a forge's API, and a remote read as one that names a forge (M41-1).
+//! The base address of a forge's API, and a remote read as one that names a forge (M41-1),
+//! with where its token is (M41-2).
 
 use swarmops_api::{ForgeKind, OpError};
+
+use crate::auth::TokenRef;
 use swarmops_git::transport::{RemoteUrl, UrlRefused};
 
 use super::refused;
@@ -113,18 +116,30 @@ impl ApiBase {
 }
 
 /// A remote that names a forge, read and checked. It owns what it holds, so that a command
-/// reads its remote, releases every lock, and only then calls the forge.
+/// reads its remote, releases every lock, and only then calls the forge. It holds where the
+/// token is, never the token.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ForgeRemote {
     name: String,
     kind: ForgeKind,
     base: ApiBase,
+    source: Option<TokenRef>,
 }
 
 impl ForgeRemote {
-    /// The remote of `name` on a forge of `kind`, its API under `base`.
-    pub(super) fn new(name: String, kind: ForgeKind, base: ApiBase) -> ForgeRemote {
-        ForgeRemote { name, kind, base }
+    /// The remote of `name` on a forge of `kind`, its API under `base`, its token at `source`.
+    pub(super) fn new(
+        name: String,
+        kind: ForgeKind,
+        base: ApiBase,
+        source: Option<TokenRef>,
+    ) -> ForgeRemote {
+        ForgeRemote {
+            name,
+            kind,
+            base,
+            source,
+        }
     }
 
     /// The remote's name.
@@ -140,6 +155,11 @@ impl ForgeRemote {
     /// The base address of the forge's API.
     pub fn base(&self) -> &ApiBase {
         &self.base
+    }
+
+    /// Where the remote's token is; `None` when it names no source.
+    pub fn source(&self) -> Option<&TokenRef> {
+        self.source.as_ref()
     }
 }
 

@@ -7,6 +7,7 @@ use std::fs;
 use camino::Utf8PathBuf;
 use swarmops_api::{ErrorCode, ForgeKind, OpError, RemoteAddReq, RemoteListReq, RemoteSetReq};
 use swarmops_ops::LocalOps;
+use swarmops_ops::auth::TokenRef;
 use tempfile::TempDir;
 
 /// A fresh store in a temp dir of its own.
@@ -308,4 +309,157 @@ fn a_native_remote_takes_no_forge() {
 
     // And it is a plain remote to a bridge command.
     refused(ops.forge_remote("hub"), "forge_unset");
+}
+
+/// A remote whose file names both a token variable and a token file, by hand, is refused where
+/// it is used (`token_source`), and so is a token file's path that is not absolute
+/// (`token_file_path`); the list still answers, with both.
+#[test]
+fn both_token_keys_are_refused_at_use() {
+    let (_dir, root, ops) = new_store();
+    let forge = "forge = \"forgejo\"\napi = \"https://forge.example/api\"\n";
+
+    write_origin(
+        &root,
+        &format!("{forge}token_env = \"FORGE_TOKEN\"\ntoken_file = \"/run/secrets/forge\"\n"),
+    );
+    let error = refused(ops.forge_remote("origin"), "token_source");
+    assert_eq!(error.details["remote"], "origin");
+    let listed = ops.remote_list(RemoteListReq::default()).expect("a list");
+    assert_eq!(listed.remotes[0].token_env.as_deref(), Some("FORGE_TOKEN"));
+    assert_eq!(
+        listed.remotes[0].token_file.as_deref(),
+        Some("/run/secrets/forge")
+    );
+
+    write_origin(&root, &format!("{forge}token_file = \"secrets/forge\"\n"));
+    let error = refused(ops.forge_remote("origin"), "token_file_path");
+    assert_eq!(error.details["remote"], "origin");
+
+    // One source each: the variable, or the file, by reference; or none.
+    write_origin(
+        &root,
+        &format!("{forge}token_file = \"/run/secrets/forge\"\n"),
+    );
+    let remote = ops.forge_remote("origin").expect("a forge remote");
+    assert_eq!(
+        remote.source(),
+        Some(&TokenRef::File("/run/secrets/forge".into()))
+    );
+    write_origin(&root, &format!("{forge}token_env = \"FORGE_TOKEN\"\n"));
+    let remote = ops.forge_remote("origin").expect("a forge remote");
+    assert_eq!(
+        remote.source(),
+        Some(&TokenRef::Env("FORGE_TOKEN".to_owned()))
+    );
+    write_origin(&root, forge);
+    let remote = ops.forge_remote("origin").expect("a forge remote");
+    assert_eq!(remote.source(), None);
+}
+
+/// `remote set` names a token's source in place of the other, clears both, and refuses two
+/// sources, a relative path, and a token file on a remote that ends with no forge; a refusal
+/// writes nothing.
+#[test]
+fn remote_set_names_one_token_source() {
+    let (_dir, root, ops) = new_store();
+    write_origin(&root, "token_env = \"FORGE_TOKEN\"\n");
+    let before = remotes_text(&root);
+
+    // 1. Refusals, before anything is written.
+    let mut file = RemoteSetReq::new("origin");
+    file.token_file = Some("/run/secrets/forge".to_owned());
+    refused(ops.remote_set(file), "token_file_without_forge");
+    let mut two = RemoteSetReq::new("origin");
+    two.token_env = Some("OTHER".to_owned());
+    two.token_file = Some("/run/secrets/forge".to_owned());
+    refused(ops.remote_set(two), "token_source");
+    let mut two = RemoteSetReq::new("origin");
+    two.token_env = Some("OTHER".to_owned());
+    two.no_token = true;
+    refused(ops.remote_set(two), "token_source");
+    let mut relative = RemoteSetReq::new("origin");
+    relative.forge = Some(ForgeKind::Forgejo);
+    relative.api = Some("https://forge.example/api".to_owned());
+    relative.token_file = Some("secrets/forge".to_owned());
+    refused(ops.remote_set(relative), "token_file_path");
+    assert_eq!(remotes_text(&root), before);
+
+    // 2. A forge and a file, which is not opened (there is none), in place of the variable.
+    let mut req = RemoteSetReq::new("origin");
+    req.forge = Some(ForgeKind::Forgejo);
+    req.api = Some("https://forge.example/api".to_owned());
+    req.token_file = Some("/nowhere/forge-token".to_owned());
+    let set = ops.remote_set(req).expect("a forge and its token file");
+    assert_eq!(set.token_file.as_deref(), Some("/nowhere/forge-token"));
+    assert_eq!(set.token_env, None);
+
+    // 3. The forge cleared alone would leave a token file with no forge: refused.
+    let mut clear = RemoteSetReq::new("origin");
+    clear.no_forge = true;
+    refused(ops.remote_set(clear), "token_file_without_forge");
+
+    // 4. No token at all, then the forge cleared.
+    let mut none = RemoteSetReq::new("origin");
+    none.no_token = true;
+    let set = ops.remote_set(none).expect("no token");
+    assert_eq!((set.token_env, set.token_file), (None, None));
+    let mut clear = RemoteSetReq::new("origin");
+    clear.no_forge = true;
+    ops.remote_set(clear).expect("the forge cleared");
+    let text = remotes_text(&root);
+    assert!(!text.contains("token_"), "{text}");
+}
+
+/// `remote add` refuses both sources, a relative token file and a token file without a forge,
+/// before it writes anything; with a forge, the file is recorded unopened.
+#[test]
+fn remote_add_checks_the_token_file() {
+    let (_dir, root, ops) = new_store();
+    let req = |token_file: &str, forge: bool, token_env: bool| {
+        let mut req = RemoteAddReq::new("origin", "https://h/r.git");
+        req.branch = Some("main".to_owned());
+        if forge {
+            req.forge = Some(ForgeKind::Gitea);
+            req.api = Some("https://h/api".to_owned());
+        }
+        if token_env {
+            req.token_env = Some("FORGE_TOKEN".to_owned());
+        }
+        req.token_file = Some(token_file.to_owned());
+        req
+    };
+    let without = ops.remote_add(req("/run/secrets/forge", false, false));
+    refused(without, "token_file_without_forge");
+    let both = ops.remote_add(req("/run/secrets/forge", true, true));
+    refused(both, "token_source");
+    refused(ops.remote_add(req("forge", true, false)), "token_file_path");
+    assert!(!remotes_path(&root).exists());
+
+    let added = ops
+        .remote_add(req("/nowhere/forge-token", true, false))
+        .expect("recorded");
+    assert_eq!(added.token_file.as_deref(), Some("/nowhere/forge-token"));
+    let text = remotes_text(&root);
+    assert!(
+        text.contains("token_file = \"/nowhere/forge-token\""),
+        "{text}"
+    );
+}
+
+/// `remote list` masks a user part in a hand-written `api` as it masks one in the URL.
+#[test]
+fn remote_list_masks_the_api_s_user_part() {
+    let (_dir, root, ops) = new_store();
+    write_origin(
+        &root,
+        "forge = \"gitea\"\napi = \"https://user:pass@forge.example/api\"\n",
+    );
+    let listed = ops.remote_list(RemoteListReq::default()).expect("a list");
+    assert_eq!(
+        listed.remotes[0].api.as_deref(),
+        Some("https://***@forge.example/api")
+    );
+    let error = refused(ops.forge_remote("origin"), "forge_api");
+    assert!(!error.message.contains("pass"), "{}", error.message);
 }

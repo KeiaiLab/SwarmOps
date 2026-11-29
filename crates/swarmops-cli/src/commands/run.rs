@@ -1290,6 +1290,7 @@ fn run_remote(ctx: &Ctx<'_>, op: &'static str, command: RemoteCommand) -> Printe
             forge,
             api,
             token_env,
+            token_file,
             lossy,
         } => ctx.on_local(
             op,
@@ -1299,6 +1300,7 @@ fn run_remote(ctx: &Ctx<'_>, op: &'static str, command: RemoteCommand) -> Printe
                 req.forge = forge.map(ForgeArg::kind);
                 req.api = api;
                 req.token_env = token_env;
+                req.token_file = token_file;
                 req.lossy = cli::lossy_classes(&lossy, None);
                 Ok(req)
             },
@@ -1309,6 +1311,9 @@ fn run_remote(ctx: &Ctx<'_>, op: &'static str, command: RemoteCommand) -> Printe
             forge,
             api,
             no_forge,
+            token_env,
+            token_file,
+            no_token,
         } => ctx.on_local(
             op,
             || {
@@ -1316,6 +1321,9 @@ fn run_remote(ctx: &Ctx<'_>, op: &'static str, command: RemoteCommand) -> Printe
                 req.forge = forge.map(ForgeArg::kind);
                 req.api = api;
                 req.no_forge = no_forge;
+                req.token_env = token_env;
+                req.token_file = token_file;
+                req.no_token = no_token;
                 Ok(req)
             },
             |ops, req| ops.remote_set(req),

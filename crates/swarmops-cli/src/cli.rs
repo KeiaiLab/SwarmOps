@@ -1907,7 +1907,10 @@ pub enum RemoteCommand {
     /// the user is: a token there cannot be told from a name. An ssh URL keeps its user.
     /// --forge (github, forgejo or gitea) and --api, which come together, record the forge the
     /// remote lives on and the base address of its API: nothing is derived from the URL, and no
-    /// request is made. A remote that names none is a plain git remote. It needs no identity.
+    /// request is made. A remote that names none is a plain git remote. --token-file names the
+    /// file that holds the token of the forge's API, by an absolute path; it needs --forge, is
+    /// not opened here, and no git transfer reads it. A --token-env variable serves both git and
+    /// the forge's API. It needs no identity.
     Add {
         /// The remote's name.
         name: String,
@@ -1926,17 +1929,28 @@ pub enum RemoteCommand {
         /// The environment variable that holds a token for the remote, by its name.
         #[arg(long, value_name = "VAR")]
         token_env: Option<String>,
+        /// The file that holds the token of the forge's API, by an absolute path. Needs --forge.
+        #[arg(
+            long,
+            value_name = "PATH",
+            requires = "forge",
+            conflicts_with = "token_env"
+        )]
+        token_file: Option<String>,
         /// A class of content the import of the remote's commits may drop or normalize.
         #[arg(long, value_name = "CLASS")]
         lossy: Vec<LossyArg>,
     },
-    /// Name, change or clear the forge a remote lives on.
+    /// Name, change or clear the forge a remote lives on, and its token's source.
     ///
     /// --forge (github, forgejo or gitea) and --api, which come together, record the forge and
     /// the base address of its API: https, or http to a loopback address, with no user part,
     /// query or fragment, and at most 255 bytes. --no-forge forgets both, and the remote is a
-    /// plain git remote again. Nothing else of the remote changes: its URL and its branch are
-    /// changed by remote remove and remote add, which also drop the mirror's refs of it. A
+    /// plain git remote again. --token-env names the variable that holds the remote's token, or
+    /// --token-file the file, by an absolute path, in place of the source the remote names;
+    /// --no-token forgets it. A token file serves the forge's API alone, so it needs a forge;
+    /// the file is not opened here. Nothing else of the remote changes: its URL and its branch
+    /// are changed by remote remove and remote add, which also drop the mirror's refs of it. A
     /// so:// remote takes no forge. No request is made. It needs no identity.
     Set {
         /// The remote's name.
@@ -1961,6 +1975,15 @@ pub enum RemoteCommand {
         /// Forget the remote's forge and API address.
         #[arg(long)]
         no_forge: bool,
+        /// The environment variable that holds the remote's token, by its name.
+        #[arg(long, value_name = "VAR", conflicts_with_all = ["token_file", "no_token"])]
+        token_env: Option<String>,
+        /// The file that holds the token of the forge's API, by an absolute path.
+        #[arg(long, value_name = "PATH", conflicts_with = "no_token")]
+        token_file: Option<String>,
+        /// Forget the remote's token variable or token file.
+        #[arg(long)]
+        no_token: bool,
     },
     /// Forget a git remote, and the mirror's refs of it; no changeset is removed.
     Remove {

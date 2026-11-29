@@ -34,8 +34,10 @@
 //!
 //! `remotes.toml` is read and written whole, through the store's own filesystem seam
 //! ([`swarmops_repo::Repo::store_fs`]), and only under the mirror's lock when written, so two
-//! writers never lose each other's line. A key this build does not know is kept when read and
-//! dropped on the next write; a `version` other than 1 is `E_STORE_CORRUPT`.
+//! writers never lose each other's line. A key of an entry this build does not know is kept when
+//! read and written back, after the keys it knows, by every rewrite: a later build's key survives
+//! this build's `remote add`, `set` and `remove`. A `version` other than 1 is
+//! `E_STORE_CORRUPT`.
 //!
 //! A remote may name its forge (M41): `forge` (`github`, `forgejo` or `gitea`) and `api`, the
 //! base address of the forge's API, set by `remote add` and `remote set`. The file stays at
@@ -43,6 +45,10 @@
 //! them when it next writes the file, after which the remote is a plain git remote. No value of
 //! the two keys is checked where the file is read, so that a mistaken one stops no fetch, push or
 //! sync; [`crate::forge`] checks them where a bridge command opens its remote.
+//!
+//! A forge remote may name the file that holds its token (`token_file`, M41-2), by an absolute
+//! path on the caller's host, in place of a variable (`token_env`); never both. Nothing here
+//! opens the file: a forge request reads it ([`auth::TokenRef`]), and no git transfer does.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -120,8 +126,13 @@ struct Entry {
     api: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     token_env: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    token_file: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     lossy: Vec<LossyClass>,
+    /// The keys this build does not know, as read: written back after the others.
+    #[serde(flatten)]
+    unknown: toml::Table,
 }
 
 /// The `version` key alone, read before the rest so that another version is named as such.
@@ -142,14 +153,16 @@ impl Entry {
         out.forge.clone_from(&self.forge);
         out.api.clone_from(&self.api);
         out.token_env.clone_from(&self.token_env);
+        out.token_file.clone_from(&self.token_file);
         out.warnings = warnings;
         out
     }
 
-    /// The remote as `remote list` shows it: its URL [`masked`].
+    /// The remote as `remote list` shows it: its URL and its API base [`masked`].
     fn shown(&self) -> RemoteInfo {
         let mut out = self.info(None);
         out.url = masked(&self.url);
+        out.api = self.api.as_deref().map(masked);
         out
     }
 
@@ -162,7 +175,9 @@ impl Entry {
             forge: info.forge.clone(),
             api: info.api.clone(),
             token_env: info.token_env.clone(),
+            token_file: info.token_file.clone(),
             lossy: info.lossy.clone(),
+            unknown: toml::Table::new(),
         }
     }
 }
@@ -269,10 +284,11 @@ impl Recording<'_> {
     }
 
     /// `remote set`: names `req.name`'s forge and the base of its API, changes them, or clears
-    /// them (`no_forge`), under the mirror's lock, which it takes. It changes nothing else of
-    /// the remote: a URL or a branch is changed by `remote remove` and `remote add`, which
+    /// them (`no_forge`), and names the source of its token (`token_env`, `token_file`) or
+    /// forgets it (`no_token`), under the mirror's lock, which it takes. It changes nothing else
+    /// of the remote: a URL or a branch is changed by `remote remove` and `remote add`, which
     /// delete the mirror's refs and the lease the next push reads. The answer is the remote as
-    /// `remote list` shows it.
+    /// `remote list` shows it. A token file is not opened.
     ///
     /// It needs no identity: it writes remotes.toml and nothing else.
     pub fn remote_set(&self, req: RemoteSetReq) -> Result<RemoteInfo, OpError> {
@@ -281,10 +297,14 @@ impl Recording<'_> {
             forge,
             api,
             no_forge,
+            token_env,
+            token_file,
+            no_token,
             ..
         } = req;
 
-        // 1. The arguments: a pair or `no_forge`, one of the two.
+        // 1. The arguments: a pair or `no_forge` or neither, one token source or `no_token` or
+        //    none, and some change named.
         let named = if no_forge {
             if forge.is_some() || api.is_some() {
                 return Err(forge::refused(
@@ -295,12 +315,12 @@ impl Recording<'_> {
             }
             None
         } else {
-            let named = forge::named(forge, api.as_deref())?;
-            if named.is_none() {
-                return Err(nothing_to_set(&name));
-            }
-            named
+            forge::named(forge, api.as_deref())?
         };
+        let token = token_change(token_env, token_file, no_token)?;
+        if named.is_none() && !no_forge && token.is_none() {
+            return Err(nothing_to_set(&name));
+        }
 
         // 2. The remote, which must be there, under the mirror's lock.
         let mirror = self.mirror()?;
@@ -313,14 +333,20 @@ impl Recording<'_> {
             return Err(forge::native());
         }
 
-        // 3. Its keys, and its line written.
-        (entry.forge, entry.api) = match named {
-            Some((kind, base)) => (
-                Some(kind.as_str().to_owned()),
-                Some(base.as_str().to_owned()),
-            ),
-            None => (None, None),
-        };
+        // 3. Its keys, a token file only on a remote that ends with a forge, and its line
+        //    written.
+        if let Some((kind, base)) = named {
+            entry.forge = Some(kind.as_str().to_owned());
+            entry.api = Some(base.as_str().to_owned());
+        } else if no_forge {
+            (entry.forge, entry.api) = (None, None);
+        }
+        if let Some((token_env, token_file)) = token {
+            (entry.token_env, entry.token_file) = (token_env, token_file);
+        }
+        if entry.token_file.is_some() && entry.forge.is_none() {
+            return Err(token_file_without_forge(&name));
+        }
         let shown = entry.shown();
         self.write_remotes(&file)?;
         Ok(shown)
@@ -387,6 +413,7 @@ impl Recording<'_> {
             forge,
             api,
             token_env,
+            token_file,
             lossy,
             ..
         } = req;
@@ -395,12 +422,21 @@ impl Recording<'_> {
         check_name(&name)?;
         let native = check_url(&url)?;
         check_token_env(token_env.as_deref())?;
+        if let Some(path) = &token_file {
+            if token_env.is_some() {
+                return Err(token_source());
+            }
+            auth::check_token_file_path(path)?;
+        }
         if let Some(branch) = &branch {
             check_branch(branch)?;
         }
         let forge = forge::named(forge, api.as_deref())?;
         if forge.is_some() && matches!(native, Wire::Native) {
             return Err(forge::native());
+        }
+        if token_file.is_some() && forge.is_none() {
+            return Err(token_file_without_forge(&name));
         }
         let mut file = self.read_remotes()?;
         if file.remotes.iter().any(|entry| entry.name == name) {
@@ -423,6 +459,7 @@ impl Recording<'_> {
             info.api = Some(base.as_str().to_owned());
         }
         info.token_env = token_env;
+        info.token_file = token_file;
         info.warnings = (!warnings.is_empty()).then_some(warnings);
         file.remotes.push(Entry::of(&info));
         self.write_remotes(&file)?;
@@ -918,11 +955,57 @@ fn check_token_env(var: Option<&str>) -> Result<(), OpError> {
     Err(refused.with_details(error::details([("reason", "token_env".into())])))
 }
 
+/// A remote's token source as `remotes.toml` holds it: its `token_env` and its `token_file`.
+type TokenSource = (Option<String>, Option<String>);
+
+/// The change of a token's source that a `remote set` names: `None` for none, else the new
+/// `token_env` and `token_file`, of which one at most is set. `E_INVALID_ARG` `token_source` for
+/// two of the three, and a name's or a path's own refusal.
+fn token_change(
+    token_env: Option<String>,
+    token_file: Option<String>,
+    no_token: bool,
+) -> Result<Option<TokenSource>, OpError> {
+    let named = [token_env.is_some(), token_file.is_some(), no_token];
+    match named.into_iter().filter(|named| *named).count() {
+        0 => return Ok(None),
+        1 => {}
+        _ => return Err(token_source()),
+    }
+    check_token_env(token_env.as_deref())?;
+    if let Some(path) = &token_file {
+        auth::check_token_file_path(path)?;
+    }
+    Ok(Some((token_env, token_file)))
+}
+
+/// `E_INVALID_ARG` `token_source`: a remote names one source of its token at most.
+fn token_source() -> OpError {
+    forge::refused(
+        "token_source",
+        "token_file",
+        "a remote names one source of its token: a variable, a file, or neither",
+    )
+    .with_hint("give one of --token-env and --token-file, or --no-token")
+}
+
+/// `E_INVALID_ARG` `token_file_without_forge`: a token file on the remote `name`, which would
+/// name no forge, and only a forge's API reads one.
+fn token_file_without_forge(name: &str) -> OpError {
+    let mut refused = forge::refused(
+        "token_file_without_forge",
+        "token_file",
+        "a token file serves a forge's API alone, and the remote would name no forge",
+    );
+    refused.details.insert("remote".to_owned(), name.into());
+    refused.with_hint("name the forge with --forge and --api, or the token with --token-env")
+}
+
 /// `E_INVALID_ARG` `nothing_to_set`: a `remote set` of `name` that names no change.
 fn nothing_to_set(name: &str) -> OpError {
     error::error(
         ErrorCode::InvalidArg,
-        "remote set names no change: give --forge and --api, or --no-forge",
+        "remote set names no change: give --forge and --api, --no-forge, or a token's source",
     )
     .with_details(error::details([
         ("reason", "nothing_to_set".into()),
@@ -1089,6 +1172,55 @@ mod tests {
         assert_eq!(again.remotes[0].api, entry.api);
         assert_eq!(super::Entry::of(&info).forge, entry.forge);
         assert_eq!(super::Entry::of(&info).api, entry.api);
+    }
+
+    /// The keys of an entry this build does not know are written back by a rewrite, after the
+    /// ones it knows, with their values as read; the known keys keep their order, and the token
+    /// file's path is read and written after `token_env`.
+    #[test]
+    fn unknown_keys_survive_a_rewrite() {
+        let text = WITH_FORGE.replace(
+            "token_env = \"FORGE_TOKEN\"\n",
+            "token_file = \"/run/secrets/forge\"\nlater = \"kept\"\n\
+             counts = [1, 2]\nnested = { deep = true }\n",
+        );
+        let file = parse_remotes(&text).expect("the file reads");
+        let entry = &file.remotes[0];
+        assert_eq!(entry.token_file.as_deref(), Some("/run/secrets/forge"));
+        assert_eq!(entry.info(None).token_file, entry.token_file);
+        assert_eq!(
+            super::Entry::of(&entry.info(None)).token_file,
+            entry.token_file
+        );
+
+        let written = toml::to_string(&file).expect("the file writes");
+        let keys = keys(&written);
+        assert_eq!(
+            keys[..7],
+            [
+                "version",
+                "name",
+                "url",
+                "branch",
+                "forge",
+                "api",
+                "token_file"
+            ],
+            "{written}"
+        );
+        assert!(
+            keys.contains(&"later") && keys.contains(&"counts"),
+            "{written}"
+        );
+        let again = parse_remotes(&written).expect("the written file reads");
+        assert_eq!(again.remotes[0].unknown, entry.unknown);
+        assert_eq!(again.remotes[0].unknown["later"].as_str(), Some("kept"));
+        assert_eq!(
+            again.remotes[0].unknown["nested"]["deep"].as_bool(),
+            Some(true)
+        );
+        assert_eq!(again.remotes[0].lossy, entry.lossy);
+        assert_eq!(again.remotes[0].token_file, entry.token_file);
     }
 
     /// A kind this build does not know is read, listed and written back as it is: a later

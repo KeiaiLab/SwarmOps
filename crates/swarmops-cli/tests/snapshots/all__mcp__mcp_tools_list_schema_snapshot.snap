@@ -2087,7 +2087,7 @@ expression: listed
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "The git remotes the store records: each one's name, URL, followed branch and the token variable it names, if any. Adding and removing remotes is the CLI's.",
+      "description": "The git remotes the store records: each one's name, URL, followed branch and the token variable or file it names, if any. Adding and removing remotes is the CLI's.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "description": "`remote list`: the remotes the store records.",

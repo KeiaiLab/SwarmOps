@@ -326,7 +326,7 @@ pub(super) fn secret_for(file: &Utf8Path, host: &str) -> Result<Option<String>, 
 /// Refuses a token that is not 1 to [`MAX_TOKEN_BYTES`] visible ASCII characters
 /// (`E_INVALID_ARG`, `details.reason` `token`). The message says which rule it broke and never
 /// holds the token.
-fn check_token(token: &str) -> Result<(), OpError> {
+pub(super) fn check_token(token: &str) -> Result<(), OpError> {
     let why = if token.is_empty() {
         "is empty".to_owned()
     } else if token.len() > MAX_TOKEN_BYTES {

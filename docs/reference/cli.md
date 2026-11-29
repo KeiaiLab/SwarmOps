@@ -116,7 +116,7 @@ Bring history in from git, or send it back.
 Add, change, remove or list the store's git remotes.
 
 - [`swarmops remote add`](commands/remote-add.md): Record a git remote in the store.
-- [`swarmops remote set`](commands/remote-set.md): Name, change or clear the forge a remote lives on.
+- [`swarmops remote set`](commands/remote-set.md): Name, change or clear the forge a remote lives on, and its token's source.
 - [`swarmops remote remove`](commands/remote-remove.md): Forget a git remote, and the mirror's refs of it; no changeset is removed.
 - [`swarmops remote list`](commands/remote-list.md): List the store's git remotes.
 
