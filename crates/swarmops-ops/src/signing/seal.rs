@@ -2,7 +2,7 @@
 //! does at each attempt of a land onto a marked target, outside every lock.
 //!
 //! ```text
-//!   1. signing.toml, read again        invalid: signing_file_invalid
+//!   1. the gate's signing.toml         invalid: signing_file_invalid
 //!   2. the lander's listed keys        none: signer_not_listed; the first one chooses the tool
 //!   3. ssh: the configured key's public half (SWARMOPS_SIGNING_KEY)   none: signing_key_unset
 //!      one of the lander's keys        else: signer_not_listed, and no tool runs
@@ -57,13 +57,13 @@ pub(super) fn seal(gate: &Gate<'_>, unsigned: &Changeset) -> Result<Seal, OpErro
     let ops = gate.ops;
     let env = ops.signer_env();
 
-    // 1. The file again, and the lander's keys in it.
-    let Some(signing) = Signing::load(ops)? else {
+    // 1. The file as the gate read it, and the lander's keys in it.
+    let Some(signing) = gate.reading()? else {
         return Err(not_listed(gate.who.agent(), "is gone, and lists no key of"));
     };
 
     // 2. How the lander signs: the key, one of theirs, or no tool runs; then the tool.
-    let plan = plan(gate, &signing)?;
+    let plan = plan(gate, signing)?;
     let tool = match plan {
         Plan::Ssh { .. } => Tool::find(env)?,
         Plan::Openpgp { .. } => Tool::find_gpg(env)?,

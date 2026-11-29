@@ -11,8 +11,11 @@
 //!   a sync's move of main                       only when every new commit is good
 //! ```
 //!
-//! The file is read when the gate is asked, every time: an invalid file refuses every writer
-//! the gate is asked about, whichever ref it names (`signing_file_invalid`). No file, or no
+//! The file is read once per gate, the first time it is asked anything, and every answer of the
+//! gate (its rules, what is ready, a seal, who owns a key, a verdict) comes from that reading,
+//! so that one request, or one push hook, never mixes two versions of the file. An invalid file
+//! refuses every writer the gate is asked about, whichever ref it names, for the gate's whole
+//! life (`signing_file_invalid`). No file, or no
 //! `[[target]]` that names the ref, is no rule, and the writer goes on as it does without
 //! signing. The gate keeps for its request what it sealed, so that the land that published one
 //! of its seals records the commit's external id entry and its memos ([`Gate::landed`]).
@@ -65,9 +68,9 @@ pub(crate) struct Gate<'a> {
     /// Each changeset a judged move brought whose signature the tool found `good`: judged once
     /// per request ([`Gate::admit`]).
     pub(super) judged: RefCell<BTreeSet<ChangesetId>>,
-    /// The file as a reading request found it ([`Gate::owner`]): unset until it is read, then
-    /// `None` for no file.
-    read: OnceCell<Option<Signing>>,
+    /// The file as the gate first read it ([`Gate::reading`]): unset until it is read, then
+    /// `None` for no file, or the refusal of a file that does not read.
+    read: OnceCell<Result<Option<Signing>, OpError>>,
 }
 
 impl<'a> Gate<'a> {
@@ -85,8 +88,7 @@ impl<'a> Gate<'a> {
 
     /// Who the file says holds the key `key` of `format`: the `who` of its `[[signer]]` as
     /// written, or `store` for the `[store]` key; `None` when no table holds it, or with no file.
-    /// The file is read the first time a request asks and kept for the request, so that a page of
-    /// entries reads it once. An invalid file is `signing_file_invalid`.
+    /// An invalid file is `signing_file_invalid`.
     pub(crate) fn owner(&self, format: Format, key: &str) -> Result<Option<String>, OpError> {
         let file = self.reading()?;
         Ok(file.and_then(|file| verify::signer_of(file, format, key)))
@@ -101,20 +103,21 @@ impl<'a> Gate<'a> {
         Ok(file.and_then(|file| verify::signer_of_keyid(file, keyid)))
     }
 
-    /// The file as a reading request finds it: read the first time and kept for the request;
-    /// `None` for no file.
-    fn reading(&self) -> Result<Option<&Signing>, OpError> {
-        if self.read.get().is_none() {
-            let _ = self.read.set(Signing::load(self.ops)?);
+    /// The file as the gate first read it, every answer's one source: read the first time the
+    /// gate is asked and kept for its life; `None` for no file. A file that did not read is its
+    /// refusal, `signing_file_invalid`, every time.
+    pub(super) fn reading(&self) -> Result<Option<&Signing>, OpError> {
+        let read = self.read.get_or_init(|| Signing::load(self.ops));
+        match read {
+            Ok(file) => Ok(file.as_ref()),
+            Err(refused) => Err(refused.clone()),
         }
-        Ok(self.read.get().and_then(Option::as_ref))
     }
 
-    /// The rule for the ref `name`, the file read now: `None` with no file, or with no
-    /// `[[target]]` that names it. An invalid file is `E_POLICY_DENIED` `signing_file_invalid`,
-    /// whatever ref is asked about.
+    /// The rule for the ref `name`: `None` with no file, or with no `[[target]]` that names it.
+    /// An invalid file is `E_POLICY_DENIED` `signing_file_invalid`, whatever ref is asked about.
     pub(crate) fn rule(&self, name: &str) -> Result<Option<Rule>, OpError> {
-        Ok(Signing::load(self.ops)?.and_then(|file| file.rule(name).cloned()))
+        Ok(self.reading()?.and_then(|file| file.rule(name).cloned()))
     }
 
     /// Refuses a writer this build does not sign or judge, `op`, onto the ref `name` when the
@@ -149,7 +152,7 @@ impl<'a> Gate<'a> {
     /// configured ssh key, which must be one of those listed), and the tool, which must be
     /// there. No tool runs.
     pub(crate) fn ready(&self, name: &str, deep: bool) -> Result<Option<Rule>, OpError> {
-        let Some(signing) = Signing::load(self.ops)? else {
+        let Some(signing) = self.reading()? else {
             return Ok(None);
         };
         let Some(rule) = signing.rule(name).cloned() else {
@@ -162,7 +165,7 @@ impl<'a> Gate<'a> {
             return Err(seal::not_listed(self.who.agent(), "lists no key of"));
         }
         if deep {
-            seal::find_tool(self, &signing)?;
+            seal::find_tool(self, signing)?;
         }
         Ok(Some(rule))
     }
@@ -331,4 +334,69 @@ pub(crate) fn signed_land_not_served(name: &str) -> OpError {
     .with_hint("land on the store's host, enqueue for its runner, or push signed commits with git");
     error.details.insert("ref".to_owned(), name.into());
     error
+}
+
+#[cfg(test)]
+mod tests {
+    use camino::Utf8PathBuf;
+    use swarmops_api::Identity;
+    use swarmops_testkit::signer::public_key;
+
+    use super::{Format, Gate, LandBy};
+    use crate::LocalOps;
+
+    /// A file listing `key` for `agent/a`, and marking `refs`.
+    fn file(key: &str, refs: &str) -> String {
+        format!(
+            "version = 1\n\n[[signer]]\nwho = \"agent/a\"\nformat = \"ssh\"\nkey = \"{}\"\n\n\
+             [[target]]\nref = [{refs}]\nland = \"lander\"\n",
+            public_key(key)
+        )
+    }
+
+    /// One gate reads the file once: what is written after its first reading, a file that
+    /// marks nothing and then one that does not read, changes none of its answers.
+    #[test]
+    fn a_gate_answers_from_its_first_reading() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+        let (ops, _) = LocalOps::init(&root, "acme").unwrap();
+        let path = root.join("signing.toml");
+        std::fs::write(&path, file("a", "\"main\"")).unwrap();
+        let who = Identity::parse("agent/a").unwrap();
+        let key = public_key("a");
+
+        // 1. Asked who holds a key first, then about a rule after the file changed.
+        let gate = Gate::new(&ops, &who);
+        assert_eq!(
+            gate.owner(Format::Ssh, &key).unwrap().as_deref(),
+            Some("agent/a")
+        );
+        std::fs::write(&path, file("b", "\"release\"")).unwrap();
+        let rule = gate.rule("main").unwrap().expect("main is marked");
+        assert_eq!(rule.land(), LandBy::Lander);
+        assert!(gate.ready("main", false).unwrap().is_some());
+        assert_eq!(
+            gate.owner(Format::Ssh, &key).unwrap().as_deref(),
+            Some("agent/a")
+        );
+
+        // 2. Asked about a rule first, then who holds a key after the file stopped reading.
+        let gate = Gate::new(&ops, &who);
+        assert!(gate.rule("main").unwrap().is_none());
+        std::fs::write(&path, "version = 2\n").unwrap();
+        assert!(gate.rule("release").unwrap().is_some());
+        assert_eq!(gate.owner(Format::Ssh, &key).unwrap(), None);
+
+        // 3. A gate made now refuses every question, and keeps refusing when the file reads
+        //    again.
+        let gate = Gate::new(&ops, &who);
+        let refused = gate.rule("main").unwrap_err();
+        assert_eq!(refused.details["reason"], "signing_file_invalid");
+        std::fs::write(&path, file("a", "\"main\"")).unwrap();
+        let again = gate.owner(Format::Ssh, &key).unwrap_err();
+        assert_eq!(again.details["reason"], "signing_file_invalid");
+        let not_ready = gate.ready("main", false).unwrap_err();
+        assert_eq!(not_ready.details["reason"], "signing_file_invalid");
+    }
 }
