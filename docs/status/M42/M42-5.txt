@@ -1,0 +1,1 @@
+show --signed and log --signed check a changeset's gpgsig header against the signing file's keys with the user's ssh-keygen, and report good, bad, unknown_key or none with the signer; this build reads ssh signatures, and an OpenPGP or X.509 one reads as unknown_key.
