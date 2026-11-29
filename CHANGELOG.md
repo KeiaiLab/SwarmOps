@@ -69,7 +69,10 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
   before any tool runs. A push is judged in `pre-receive`, so its objects never leave git's
   quarantine, and again in `proc-receive`, both before `serve.lock`, and moved only from the
   head it was judged from (else `stale`). A sync checks each remote commit once. A `fetch`
-  moves only a tracking ref and is not judged. These moves are no longer `signing_required`.
+  writes only tracking refs (`remote/...`) and host tags (`tags/...`) and is not judged, so a
+  `[[target]]` whose `ref` pattern begins with `tags`, `remote`, `*` or `**`, and so can name
+  one of them, makes the file invalid (`signing_file_invalid` at its line); a target that means
+  every branch names them. These moves are no longer `signing_required`.
 - Signed rewriting (M42-4). Onto a target `signing.toml` marks, `revert` and `land-group` (and
   MCP's) sign what they land as `land` does, by the identity that asks, outside the writer lock:
   a group signs each link over the one before, and its store gains no unsigned changeset. A

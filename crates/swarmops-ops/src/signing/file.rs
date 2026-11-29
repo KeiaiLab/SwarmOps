@@ -17,7 +17,9 @@
 //! key = "ssh-ed25519 AAAA..."
 //!
 //! [[target]]                  # zero or more; the first table that matches a ref decides
-//! ref = ["main", "release/*"] # the same pattern grammar
+//! ref = ["main", "release/*"] # the same pattern grammar; a first segment tags, remote, * or
+//!                             # ** is refused: it can name a host tag or a tracking ref, which
+//!                             # a fetch writes and nothing judges
 //! land = "lander"             # "lander" | "store": who signs a land onto it
 //! intake = true               # optional, default true: other moves must bring good commits
 //! since = "0123456789abcdef0123456789abcdef01234567"
@@ -54,6 +56,11 @@ pub const MAX_SIGNING_BYTES: u64 = 1 << 20;
 
 /// The only `version` of `signing.toml` this build reads.
 const VERSION: i64 = 1;
+
+/// The first segments a target's pattern may not have: `tags` and `remote`, under which a fetch
+/// writes host tags and tracking refs with no judge, and `*` and `**`, which match those names
+/// too.
+const UNJUDGED: [&str; 4] = ["tags", "remote", "*", "**"];
 
 /// How a key signs and is named.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -395,8 +402,13 @@ fn target_of(text: &[u8], table: TargetText, has_store: bool) -> Result<Target, 
     let refs = (table.refs.get_ref().iter())
         .map(|item| {
             let line = line_of(text, item.span().start);
-            Pattern::parse(item.get_ref())
-                .ok_or_else(|| invalid(line, &format!("has a bad pattern {:?}", item.get_ref())))
+            let pattern = Pattern::parse(item.get_ref())
+                .ok_or_else(|| invalid(line, &format!("has a bad pattern {:?}", item.get_ref())))?;
+            let first = pattern.segments().first().map(String::as_str);
+            if first.is_some_and(|first| UNJUDGED.contains(&first)) {
+                return Err(unjudged(line, item.get_ref()));
+            }
+            Ok(pattern)
         })
         .collect::<Result<Vec<_>, _>>()?;
 
@@ -445,6 +457,16 @@ fn invalid(line: u64, what: &str) -> OpError {
     ));
     error.details.insert("line".to_owned(), line.into());
     error
+}
+
+/// `E_POLICY_DENIED` `signing_file_invalid`: a target's pattern `pattern`, at `line`, can name a
+/// host tag or a tracking ref, which this build does not judge ([`UNJUDGED`]).
+fn unjudged(line: u64, pattern: &str) -> OpError {
+    let what = format!("has a target ref {pattern:?} that can name a tag or a tracking ref");
+    invalid(line, &what).with_hint(format!(
+        "signed tags and tracking refs are not judged: name the branches the target means \
+         instead, in {SIGNING_TOML} in the store's root (line {line})"
+    ))
 }
 
 /// `E_POLICY_DENIED` `signing_file_invalid` for a file of `len` bytes, over the limit. It is not
@@ -917,7 +939,7 @@ land = "store"
 since = "{FINGERPRINT}"
 
 [[target]]
-ref = ["**"]
+ref = ["topic", "topic/**"]
 land = "lander"
 "#,
             public_key("s")
@@ -943,6 +965,44 @@ land = "lander"
         let narrow = narrow.unwrap().unwrap();
         assert_eq!(narrow.rule("mainline"), None);
         assert_eq!(narrow.rule("main/x"), None);
+    }
+
+    /// A target whose pattern can name a host tag (`tags/...`) or a tracking ref
+    /// (`remote/...`), which a fetch writes without a judge, makes the file invalid at the
+    /// pattern's line: a first segment `tags`, `remote`, `*` or `**`. A branch pattern reads.
+    #[test]
+    fn a_target_that_can_name_a_tag_or_a_tracking_ref_is_invalid() {
+        let refused = [
+            "tags/*",
+            "tags/v1",
+            "tags/**",
+            "remote/**",
+            "remote/origin/main",
+            "*",
+            "**",
+            "*/main",
+            "*/*",
+        ];
+        for pattern in refused {
+            let text = format!("version = 1\n[[target]]\nref = [\n\"main\",\n{pattern:?},\n]\n");
+            let text = format!("{text}land = \"lander\"\n");
+            let error = load(&text).expect_err(pattern);
+            assert_invalid(&error, 5);
+            assert!(error.message.contains(pattern), "{pattern}: {error:?}");
+            let hint = error.hint.as_deref().unwrap_or_default();
+            assert!(hint.contains("tags and tracking refs"), "{pattern}: {hint}");
+        }
+        for pattern in [
+            "main",
+            "release/*",
+            "feature/**",
+            "tagsx",
+            "release/tags/*",
+            "a/remote",
+        ] {
+            let text = format!("version = 1\n[[target]]\nref = [{pattern:?}]\nland = \"lander\"\n");
+            assert!(load(&text).unwrap().is_some(), "{pattern}");
+        }
     }
 
     #[test]
