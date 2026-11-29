@@ -509,9 +509,13 @@ pub enum CheckPlanReason {
     /// The check's definition or its stages differ from the target's, or the target has no such
     /// check (`run`).
     DefinitionChanged,
-    /// The plan could not tell, so the check runs (`run`); the plan's `widened_by` says why when
-    /// the whole plan could not.
+    /// The plan could not tell, so the check runs (`run`): the plan's `widened_by` says why when
+    /// the whole plan could not, and a check that needs one the file does not define, or one not
+    /// of the stage asked, runs for that.
     Widened,
+    /// A check that runs needs it: it would not be `run`, but what needs it is, so it runs for
+    /// it (`run`). `needed_by` names the check.
+    Needed,
     /// No changed path matches the check's `inputs`, or no path changed (`not_applicable`).
     NoInputChanged,
 }

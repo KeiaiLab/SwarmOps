@@ -776,7 +776,8 @@ Kind: enumeration. `swarmops schema CheckPlanReason` prints its JSON Schema.
 | `"input_changed"` | A changed path matches one of the check's `inputs` (`run`). |
 | `"whole_tree"` | The check declares no `inputs` and a path changed (`run`). |
 | `"definition_changed"` | The check's definition or its stages differ from the target's, or the target has no such check (`run`). |
-| `"widened"` | The plan could not tell, so the check runs (`run`); the plan's `widened_by` says why when the whole plan could not. |
+| `"widened"` | The plan could not tell, so the check runs (`run`): the plan's `widened_by` says why when the whole plan could not, and a check that needs one the file does not define, or one not of the stage asked, runs for that. |
+| `"needed"` | A check that runs needs it: it would not be `run`, but what needs it is, so it runs for it (`run`). `needed_by` names the check. |
 | `"no_input_changed"` | No changed path matches the check's `inputs`, or no path changed (`not_applicable`). |
 
 ## CheckPlanReq

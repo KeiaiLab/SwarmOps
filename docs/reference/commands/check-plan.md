@@ -4,9 +4,9 @@
 
 Say which checks a change needs, and why: a change in the store, a workspace or a directory.
 
-Each check of the tree the change lands comes with one state, run or not\_applicable, and the one reason, the first rule that holds: its definition or its stages are not those of the check of the same name in the target's file (definition\_changed), the plan could not tell (widened), it declares no inputs and a path changed (whole\_tree), a changed path is one of its inputs (input\_changed), or none is (no\_input\_changed). Nothing is run. HEAD plans landing the changeset HEAD onto --target (default main) as land --dry-run plans it, with --base and --key as land takes them: the tree it lands, the paths it changes, and the checks of that tree's .swarmops/checks.toml, read as check list reads them; a change that is already on the target, or whose --key landed, has no changed path. Without HEAD, the workspace (--ws, --ws-path, else the one around the working directory) plans its chain onto its target and adds the edits in its files, read as ws status reads them: nothing is written and no store lock is taken, and an answer with edits says vouched, since no changeset holds them. --dir DIR plans the files below DIR on this host and opens no store: give the changed paths with --changed PATH, repeatable, and --changed-from FILE (- is stdin), one path a line, or with --nul separated by NUL as git diff --name-only -z writes them; both together are one list, and the answer says vouched.
+Each check of the tree the change lands comes with one state, run or not\_applicable, and the one reason, the first rule that holds: its definition or its stages are not those of the check of the same name in the target's file (definition\_changed), the plan could not tell (widened; so is a need that is no check of the file or of the stage asked), it declares no inputs and a path changed (whole\_tree), a changed path is one of its inputs (input\_changed), or none is (no\_input\_changed); a check that none of these runs, and that a check that runs needs, runs too (needed, with needed\_by). Nothing is run. HEAD plans landing the changeset HEAD onto --target (default main) as land --dry-run plans it, with --base and --key as land takes them: the tree it lands, the paths it changes, and the checks of that tree's .swarmops/checks.toml, read as check list reads them; a change that is already on the target, or whose --key landed, has no changed path. Without HEAD, the workspace (--ws, --ws-path, else the one around the working directory) plans its chain onto its target and adds the edits in its files, read as ws status reads them: nothing is written and no store lock is taken, and an answer with edits says vouched, since no changeset holds them. --dir DIR plans the files below DIR on this host and opens no store: give the changed paths with --changed PATH, repeatable, and --changed-from FILE (- is stdin), one path a line, or with --nul separated by NUL as git diff --name-only -z writes them; both together are one list, and the answer says vouched.
 
-A plan fails closed: what it cannot read or tell makes the checks run, never skip. With no list of changed paths, an entry that is no repository path, a list cut at 16 MiB or past 100,000 paths, more than 1,000 changed paths in a land check, a change that conflicts, a check file that both the change and the target changed, or a sparse workspace's edits off its prefixes, every check runs (widened) and widened\_by says why. A check whose definition is not the target's runs whatever its inputs say, so a change that narrows its own inputs cannot skip itself; a target whose file does not read, and a directory with a changed check file, change every definition. removed names the checks the target's file defines that the tree planned for does not: a deleted check, a renamed check's old name, a check moved out of the stage. A file that does not read is E\_CHECK\_FILE, never an empty plan. --stage keeps the checks of one stage, --check only the named ones, each of the stage. It exits 0 whatever the plan says. Reads only: no identity, no store lock.
+A plan fails closed: what it cannot read or tell makes the checks run, never skip. With no list of changed paths, an entry that is no repository path, a list cut at 16 MiB or past 100,000 paths, more than 1,000 changed paths in a land check, a change that conflicts, a check file that both the change and the target changed, or a sparse workspace's edits off its prefixes, every check runs (widened) and widened\_by says why. A check whose definition is not the target's runs whatever its inputs say, so a change that narrows its own inputs cannot skip itself; a target whose file does not read, and a directory with a changed check file, change every definition. removed names the checks the target's file defines that the tree planned for does not: a deleted check, a renamed check's old name, a check moved out of the stage. A file that does not read is E\_CHECK\_FILE, never an empty plan. --stage keeps the checks of one stage, --check only the named ones, each of the stage, and the checks they need. It exits 0 whatever the plan says. Reads only: no identity, no store lock.
 
 ```yaml
 title: "swarmops check plan"
@@ -234,17 +234,26 @@ The first rule that holds decides each check:
 | Rule | State | Reason |
 | --- | --- | --- |
 | The check's definition, or its stages, are not those of the check of its name in the target's file | `run` | `definition_changed` |
-| The plan is widened (below) | `run` | `widened` |
+| The plan is widened (below), or a check it `needs` is no check of the file, or not of the stage asked | `run` | `widened` |
 | The check declares no `inputs`, and a path changed | `run` | `whole_tree` |
 | The check declares no `inputs`, and no path changed | `not_applicable` | `no_input_changed` |
 | A changed path matches one of the check's `inputs` | `run` | `input_changed` |
 | No changed path matches | `not_applicable` | `no_input_changed` |
 
+Then, whatever the rule: a check that is `not_applicable` and that a check that runs needs, directly
+or through the checks between, is `run`, with the reason `needed` and `needed_by` the first by name
+of the checks that run and need it directly. Nothing waits for a result that will not come: a
+check `run` for what it declares finds the checks it needs in the plan, `run` for it. A need that
+is no check of the file, or not of the stage asked, is no error in a plan: the check that names
+it is `run`, `widened`, and the need is not listed. `check run` refuses the same file, as
+`E_CHECK_FILE` with `reason` `need`.
+
 A plan never resolves a pattern against the tree: it matches each changed path against the
 patterns, which are read as [`check list`](../commands/check-list.md) gives them. An added, modified, deleted
 or merged path matches alike. Each check comes with its definition digest and its stages, as
 `check list` gives them. `--stage` keeps the checks of one stage, and leaves out the others
-rather than marking them; `--check NAME`, repeatable, keeps the named checks, each of the stage.
+rather than marking them; `--check NAME`, repeatable, keeps the named checks, each of the stage,
+and the checks they need, transitively, as `check run` selects them.
 A name the file does not define is `E_INVALID_ARG` with `details.reason` `check`, one not of the
 stage `stage`. `checks` is empty only when the file defines no check, or none of the stage.
 

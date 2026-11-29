@@ -1730,8 +1730,10 @@ pub enum CheckCommand {
     /// Each check of the tree the change lands comes with one state, run or not_applicable, and
     /// the one reason, the first rule that holds: its definition or its stages are not those of
     /// the check of the same name in the target's file (definition_changed), the plan could not
-    /// tell (widened), it declares no inputs and a path changed (whole_tree), a changed path is
-    /// one of its inputs (input_changed), or none is (no_input_changed). Nothing is run. HEAD
+    /// tell (widened; so is a need that is no check of the file or of the stage asked), it
+    /// declares no inputs and a path changed (whole_tree), a changed path is one of its inputs
+    /// (input_changed), or none is (no_input_changed); a check that none of these runs, and that a
+    /// check that runs needs, runs too (needed, with needed_by). Nothing is run. HEAD
     /// plans landing the changeset HEAD onto --target (default main) as land --dry-run
     /// plans it, with --base and --key as land takes them: the tree it lands, the paths it
     /// changes, and the checks of that tree's .swarmops/checks.toml, read as check list reads
@@ -1755,7 +1757,7 @@ pub enum CheckCommand {
     /// the target's file defines that the tree planned for does not: a deleted check, a renamed
     /// check's old name, a check moved out of the stage. A file that does not read is
     /// E_CHECK_FILE, never an empty plan. --stage keeps the checks of one stage, --check only
-    /// the named ones, each of the stage. It exits 0 whatever the plan says. Reads only: no
+    /// the named ones, each of the stage, and the checks they need. It exits 0 whatever the plan says. Reads only: no
     /// identity, no store lock.
     Plan(Box<PlanArgs>),
     /// Run the checks of one stage of a clean workspace, or of a directory with --dir.

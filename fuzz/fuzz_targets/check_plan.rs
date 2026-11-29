@@ -7,7 +7,8 @@
 //! <flags: bits 0 to 6 a stage's place from 1, none for 0; bit 7 a target that does not read>
 //! <the target's check file> 0x1f <the candidate's check file> 0x1f <the changed paths, lines>
 //!
-//! run             input_changed | whole_tree | definition_changed | widened
+//! run             input_changed | whole_tree | definition_changed | widened | needed (a check
+//!                 that runs needs it, and `needed_by` names the first of those by name)
 //! not_applicable  no_input_changed, only when the target's file reads, the check's definition
 //!                 and the stage are the target's, the plan is not widened, and no changed path
 //!                 is one of its inputs (or it has none, and no path changed)
@@ -64,12 +65,24 @@ fuzz_target!(|data: &[u8]| {
                     | CheckPlanReason::WholeTree
                     | CheckPlanReason::DefinitionChanged
                     | CheckPlanReason::Widened
+                    | CheckPlanReason::Needed
             ) | (
                 CheckPlanState::NotApplicable,
                 CheckPlanReason::NoInputChanged
             )
         );
         assert!(allowed, "{:?} {:?}", out.state, out.reason);
+        assert_eq!(
+            out.needed_by.is_some(),
+            out.reason == CheckPlanReason::Needed
+        );
+        if let Some(by) = &out.needed_by {
+            let first = (decided.checks.iter())
+                .filter(|d| d.state == CheckPlanState::Run && d.needs.contains(&out.name))
+                .map(|d| &d.name)
+                .min();
+            assert_eq!(first, Some(by), "{:?}", out.name);
+        }
         if out.state == CheckPlanState::Run {
             continue;
         }

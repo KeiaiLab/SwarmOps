@@ -14,10 +14,15 @@
 //!
 //! ```text
 //!   1. its definition or stages differ from the target's      run  definition_changed
-//!   2. the plan is widened (a cause it names)                  run  widened
+//!   2. the plan is widened (a cause it names), or a need of    run  widened
+//!      the check is no check of the file or of the stage asked
 //!   3. no inputs: a path changed / none                        run  whole_tree / not_applicable
 //!   4. a changed path matches an input / none does             run  input_changed / not_applicable
 //! ```
+//!
+//! Then each `not_applicable` check that a check that runs needs, transitively, is `run`,
+//! `needed`, and `needed_by` names the first by name of the checks that run and need it
+//! directly. A named check (`names`) brings the checks it needs, as `check run` selects them.
 //!
 //! A plan fails closed: whatever it cannot read or tell makes the checks `run`, never
 //! `not_applicable`, and a file that does not read is an error, never an empty plan. The causes
@@ -261,10 +266,10 @@ pub struct Decided {
 }
 
 /// The plan: each check of `candidate` of `stage` (every stage when none), those `names` names if
-/// any, `run` or `not_applicable` as the first rule that holds says, against `target`'s
-/// definitions and the `changed` paths; and the checks `target` defines of the stage that
-/// `candidate` does not. The names must be those of checks of the file: [`check_names`] says.
-/// Pure.
+/// any and the checks they need, `run` or `not_applicable` as the first rule that holds says,
+/// against `target`'s definitions and the `changed` paths, and then `run` for what a check that
+/// runs needs; and the checks `target` defines of the stage that `candidate` does not. The names
+/// must be those of checks of the file: [`check_names`] says. Pure.
 pub fn decide(
     target: Target<'_>,
     candidate: &[Check],
@@ -273,20 +278,22 @@ pub fn decide(
     names: &[String],
 ) -> Decided {
     // 1. The checks asked for, each judged.
-    let wanted: BTreeSet<&str> = names.iter().map(String::as_str).collect();
     let of_stage = |check: &&Check| stage.is_none_or(|stage| check.is_of(stage));
+    let wanted = with_needs(candidate, stage, names);
     let mut checks: Vec<CheckPlanCheckOut> = (candidate.iter())
         .filter(of_stage)
         .filter(|check| wanted.is_empty() || wanted.contains(check.name.as_str()))
         .map(|check| {
-            let (mark, why) = judge(target, check, changed, stage);
+            let (mark, why) = judge(target, candidate, check, changed, stage);
             let digest = check.definition_digest();
             let mut out = CheckPlanCheckOut::new(check.name.clone(), mark, why, digest);
             out.stages.clone_from(&check.stages);
+            out.needs.clone_from(&check.needs);
             out
         })
         .collect();
     checks.sort_by(|a, b| a.name.cmp(&b.name));
+    bring_needed(&mut checks);
 
     // 2. What the target defines of the stage and the candidate no longer does.
     let mut removed: Vec<String> = match target {
@@ -306,9 +313,75 @@ pub fn decide(
     Decided { checks, removed }
 }
 
+/// The names a plan covers: those of `names` and, transitively, the checks they need that are
+/// checks of `candidate` of `stage` (every stage when none); none when no name is given, which
+/// covers every check. A need that is no such check is left out: its dependant is widened.
+fn with_needs<'c>(
+    candidate: &'c [Check],
+    stage: Option<CheckStage>,
+    names: &'c [String],
+) -> BTreeSet<&'c str> {
+    let mut wanted: BTreeSet<&str> = names.iter().map(String::as_str).collect();
+    let mut todo: Vec<&str> = wanted.iter().copied().collect();
+    while let Some(name) = todo.pop() {
+        let Some(check) = candidate.iter().find(|check| check.name == name) else {
+            continue;
+        };
+        for need in &check.needs {
+            let known = candidate.iter().find(|c| c.name == *need);
+            if known.is_some_and(|c| stage.is_none_or(|stage| c.is_of(stage)))
+                && wanted.insert(need.as_str())
+            {
+                todo.push(need.as_str());
+            }
+        }
+    }
+    wanted
+}
+
+/// Makes `run` for `needed` each `not_applicable` check of `checks` that a check that runs needs,
+/// transitively (a check made to run counts), with `needed_by` the first by name of the checks
+/// that run and need it directly.
+fn bring_needed(checks: &mut [CheckPlanCheckOut]) {
+    // 1. Until no check is left that a check that runs needs.
+    loop {
+        let brought: Vec<usize> = (checks.iter().enumerate())
+            .filter(|(_, check)| check.state == CheckPlanState::NotApplicable)
+            .filter(|(_, check)| {
+                (checks.iter())
+                    .any(|d| d.state == CheckPlanState::Run && d.needs.contains(&check.name))
+            })
+            .map(|(at, _)| at)
+            .collect();
+        if brought.is_empty() {
+            break;
+        }
+        for at in brought {
+            checks[at].state = CheckPlanState::Run;
+            checks[at].reason = CheckPlanReason::Needed;
+        }
+    }
+
+    // 2. Who needs each, by name.
+    let needed_by: Vec<(usize, Option<String>)> = (checks.iter().enumerate())
+        .filter(|(_, check)| check.reason == CheckPlanReason::Needed)
+        .map(|(at, check)| {
+            let first = (checks.iter())
+                .filter(|d| d.state == CheckPlanState::Run && d.needs.contains(&check.name))
+                .map(|d| d.name.clone())
+                .min();
+            (at, first)
+        })
+        .collect();
+    for (at, first) in needed_by {
+        checks[at].needed_by = first;
+    }
+}
+
 /// The state and the reason of `check`: the first rule that holds.
 fn judge(
     target: Target<'_>,
+    candidate: &[Check],
     check: &Check,
     changed: &Changed,
     stage: Option<CheckStage>,
@@ -321,10 +394,17 @@ fn judge(
         return (Run, Why::DefinitionChanged);
     }
 
-    // 2. A plan that could not tell.
+    // 2. A plan that could not tell, or a need that is no check of the file or of the stage
+    //    asked: what the check waits for is not known.
     let (Some(paths), None) = (&changed.paths, changed.widened) else {
         return (Run, Why::Widened);
     };
+    let resolved = |need: &String| {
+        (candidate.iter()).any(|c| c.name == *need && stage.is_none_or(|stage| c.is_of(stage)))
+    };
+    if !check.needs.iter().all(resolved) {
+        return (Run, Why::Widened);
+    }
 
     // 3. No inputs: the whole tree is the input.
     if check.inputs.is_empty() {

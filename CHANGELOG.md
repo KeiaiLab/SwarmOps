@@ -198,6 +198,13 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
   either key (`unknown_key`). `CheckOut.needs`, `CheckOut.always`, `CheckRunOut.need` and
   `CheckOutcome::Skipped` are new, and the hints of an unknown key and of a refused value name
   the keys.
+- `check plan` knows `needs` (M30-7). A check that is `not_applicable` and that a check that runs
+  needs, directly or through the checks between, is `run` with the new reason `needed` and
+  `needed_by` naming the first by name of the checks that run and need it; a check that needs
+  one the file does not define, or one not of the stage asked, is `run` with the reason
+  `widened`, and no error; `--check NAME` brings the checks the named ones need, as `check run`
+  selects them. `CheckPlanReason::Needed` is new, and `CheckPlanCheckOut.needs` and `needed_by`,
+  which the plan's answer already held, are filled in.
 
 ### Changed
 

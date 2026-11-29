@@ -2885,7 +2885,12 @@ expression: s.redact(&all)
             },
             {
               "const": "widened",
-              "description": "The plan could not tell, so the check runs (`run`); the plan's `widened_by` says why when\nthe whole plan could not.",
+              "description": "The plan could not tell, so the check runs (`run`): the plan's `widened_by` says why when\nthe whole plan could not, and a check that needs one the file does not define, or one not\nof the stage asked, runs for that.",
+              "type": "string"
+            },
+            {
+              "const": "needed",
+              "description": "A check that runs needs it: it would not be `run`, but what needs it is, so it runs for\nit (`run`). `needed_by` names the check.",
               "type": "string"
             },
             {
@@ -3020,7 +3025,12 @@ expression: s.redact(&all)
         },
         {
           "const": "widened",
-          "description": "The plan could not tell, so the check runs (`run`); the plan's `widened_by` says why when\nthe whole plan could not.",
+          "description": "The plan could not tell, so the check runs (`run`): the plan's `widened_by` says why when\nthe whole plan could not, and a check that needs one the file does not define, or one not\nof the stage asked, runs for that.",
+          "type": "string"
+        },
+        {
+          "const": "needed",
+          "description": "A check that runs needs it: it would not be `run`, but what needs it is, so it runs for\nit (`run`). `needed_by` names the check.",
           "type": "string"
         },
         {
@@ -3202,7 +3212,12 @@ expression: s.redact(&all)
             },
             {
               "const": "widened",
-              "description": "The plan could not tell, so the check runs (`run`); the plan's `widened_by` says why when\nthe whole plan could not.",
+              "description": "The plan could not tell, so the check runs (`run`): the plan's `widened_by` says why when\nthe whole plan could not, and a check that needs one the file does not define, or one not\nof the stage asked, runs for that.",
+              "type": "string"
+            },
+            {
+              "const": "needed",
+              "description": "A check that runs needs it: it would not be `run`, but what needs it is, so it runs for\nit (`run`). `needed_by` names the check.",
               "type": "string"
             },
             {

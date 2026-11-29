@@ -1095,3 +1095,213 @@ fn arb_path() -> impl Strategy<Value = String> {
     ])
     .prop_map(str::to_owned)
 }
+
+// Needs (M30-7).
+
+/// A file whose checks need one another: `build` reads `src/**`, `test` needs `build` and reads
+/// `tests/**`, `docs` needs `test` and reads `docs/**`, `lint` needs `build` and reads `lint/**`,
+/// `site` reads `site/**`.
+const NEEDING: &str = r#"version = 1
+[check.build]
+argv = ["true"]
+inputs = ["src/**"]
+[check.docs]
+argv = ["true"]
+inputs = ["docs/**"]
+needs = ["test"]
+[check.lint]
+argv = ["true"]
+inputs = ["lint/**"]
+needs = ["build"]
+[check.site]
+argv = ["true"]
+inputs = ["site/**"]
+[check.test]
+argv = ["true"]
+inputs = ["tests/**"]
+needs = ["build"]
+"#;
+
+/// What a plan says of a check: its name, state, reason and `needed_by`.
+type Row = (String, CheckPlanState, CheckPlanReason, Option<String>);
+
+/// The plan of `text` over `paths`, against itself.
+fn needing(text: &str, paths: &[&str], stage: Option<CheckStage>, names: &[&str]) -> Vec<Row> {
+    let checks = checks(text);
+    let names: Vec<String> = names.iter().map(|name| (*name).to_owned()).collect();
+    let decided = decide(Target::Unchecked, &checks, &changed(paths), stage, &names);
+    (decided.checks.into_iter())
+        .map(|c| (c.name, c.state, c.reason, c.needed_by))
+        .collect()
+}
+
+/// The `(name, state, reason)` of each row.
+fn triples(rows: &[Row]) -> Vec<(&str, CheckPlanState, CheckPlanReason)> {
+    rows.iter().map(|c| (c.0.as_str(), c.1, c.2)).collect()
+}
+
+/// A check that a `run` check needs is `run` too, `needed`, whatever it reads: what it needs,
+/// transitively, as well; `needed_by` names the first by name of the checks that need it
+/// directly, among those that run.
+#[test]
+fn a_needed_check_runs_with_its_dependant() {
+    use CheckPlanReason::{InputChanged, Needed, NoInputChanged};
+    use CheckPlanState::{NotApplicable, Run};
+    let row = |name: &str, state, reason, by: Option<&str>| -> Row {
+        (name.to_owned(), state, reason, by.map(str::to_owned))
+    };
+
+    // 1. `docs` reads a changed path: `test` runs for it, and `build` for `test`.
+    assert_eq!(
+        needing(NEEDING, &["docs/a.md"], None, &[]),
+        [
+            row("build", Run, Needed, Some("test")),
+            row("docs", Run, InputChanged, None),
+            row("lint", NotApplicable, NoInputChanged, None),
+            row("site", NotApplicable, NoInputChanged, None),
+            row("test", Run, Needed, Some("docs")),
+        ]
+    );
+
+    // 2. Two checks that run need `build`: the smaller name is named.
+    assert_eq!(
+        needing(NEEDING, &["lint/x", "tests/y"], None, &[]),
+        [
+            row("build", Run, Needed, Some("lint")),
+            row("docs", NotApplicable, NoInputChanged, None),
+            row("lint", Run, InputChanged, None),
+            row("site", NotApplicable, NoInputChanged, None),
+            row("test", Run, InputChanged, None),
+        ]
+    );
+
+    // 3. A check that needs nothing that runs is not brought in: nothing changed, nothing runs,
+    //    and a change that only `site` reads runs `site` alone.
+    let none = needing(NEEDING, &[], None, &[]);
+    assert!(
+        none.iter().all(|c| c.1 == NotApplicable && c.3.is_none()),
+        "{none:?}"
+    );
+    let site = needing(NEEDING, &["site/a"], None, &[]);
+    let runs: Vec<&str> = (site.iter())
+        .filter(|c| c.1 == Run)
+        .map(|c| c.0.as_str())
+        .collect();
+    assert_eq!(runs, ["site"]);
+
+    // 4. A check that runs for its own reason keeps that reason, though another needs it.
+    let both = needing(NEEDING, &["docs/a.md", "tests/b"], None, &[]);
+    assert_eq!(both[4], row("test", Run, InputChanged, None), "{both:?}");
+    assert_eq!(both[0], row("build", Run, Needed, Some("test")), "{both:?}");
+
+    // 5. Each check lists the checks it needs, sorted; `needed_by` is on the wire, an empty
+    //    `needs` is not.
+    let checks = checks(NEEDING);
+    let paths = changed(&["docs/a.md"]);
+    let decided = decide(Target::Unchecked, &checks, &paths, None, &[]);
+    let needs: Vec<(&str, Vec<&str>)> = (decided.checks.iter())
+        .map(|c| {
+            (
+                c.name.as_str(),
+                c.needs.iter().map(String::as_str).collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        needs,
+        [
+            ("build", vec![]),
+            ("docs", vec!["test"]),
+            ("lint", vec!["build"]),
+            ("site", vec![]),
+            ("test", vec!["build"]),
+        ]
+    );
+    let wire = serde_json::to_value(&decided.checks[0]).unwrap();
+    assert_eq!(wire["needed_by"], "test", "{wire}");
+    assert!(wire.get("needs").is_none(), "{wire}");
+}
+
+/// A need the file does not define leaves its dependant `run`, `widened`: the plan cannot say
+/// what the dependant waits for, and the missing check is not listed. It is no error.
+#[test]
+fn a_need_that_names_nothing_widens_its_dependant() {
+    use CheckPlanReason::{InputChanged, NoInputChanged, Widened};
+    use CheckPlanState::{NotApplicable, Run};
+    let text = NEEDING.replace(
+        "needs = [\"build\"]\n[check.site]",
+        "needs = [\"ghost\"]\n[check.site]",
+    );
+    let plan = needing(&text, &["site/a"], None, &[]);
+    assert_eq!(
+        triples(&plan),
+        [
+            ("build", NotApplicable, NoInputChanged),
+            ("docs", NotApplicable, NoInputChanged),
+            ("lint", Run, Widened),
+            ("site", Run, InputChanged),
+            ("test", NotApplicable, NoInputChanged),
+        ]
+    );
+}
+
+/// A need that is not of the stage asked widens its dependant as well; without a stage, a need of
+/// any stage is a check of the file.
+#[test]
+fn a_need_outside_the_stage_widens_its_dependant() {
+    use CheckPlanReason::{InputChanged, NoInputChanged, WholeTree, Widened};
+    use CheckPlanState::{NotApplicable, Run};
+    let text = "version = 1\n\
+        [check.build]\nargv = [\"true\"]\nstages = [\"manual\"]\n\
+        [check.docs]\nargv = [\"true\"]\ninputs = [\"docs/**\"]\nneeds = [\"build\"]\n\
+        [check.site]\nargv = [\"true\"]\ninputs = [\"site/**\"]\n";
+    let stage = Some(CheckStage::BeforeLand);
+    let plan = needing(text, &["site/a"], stage, &[]);
+    assert_eq!(
+        triples(&plan),
+        [("docs", Run, Widened), ("site", Run, InputChanged)]
+    );
+
+    // Without the stage: `build` is a check of the file, and `docs` reads nothing that changed.
+    let all = needing(text, &["site/a"], None, &[]);
+    assert_eq!(
+        triples(&all),
+        [
+            ("build", Run, WholeTree),
+            ("docs", NotApplicable, NoInputChanged),
+            ("site", Run, InputChanged),
+        ]
+    );
+
+    // In the stage that holds `build`, nothing needs it, and it reads the whole tree.
+    let manual = needing(text, &["site/a"], Some(CheckStage::Manual), &[]);
+    assert_eq!(triples(&manual), [("build", Run, WholeTree)]);
+}
+
+/// A named check's plan brings the checks it needs, transitively, as `check run` selects them:
+/// `--check docs` lists `test` and `build` too; a check it does not need is left out.
+#[test]
+fn a_named_check_s_plan_brings_what_it_needs() {
+    let names = |wanted: &[&str]| -> Vec<String> {
+        let plan = needing(NEEDING, &["docs/a.md"], None, wanted);
+        plan.into_iter().map(|c| c.0).collect()
+    };
+    assert_eq!(names(&["docs"]), ["build", "docs", "test"]);
+    assert_eq!(names(&["lint", "site"]), ["build", "lint", "site"]);
+    assert_eq!(names(&["build"]), ["build"]);
+
+    // They are judged as in the whole plan: `build` is needed by `test`, which `docs` needs and
+    // `docs` reads a changed path.
+    let plan = needing(NEEDING, &["docs/a.md"], None, &["docs"]);
+    assert_eq!(plan[0].1, CheckPlanState::Run);
+    assert_eq!(plan[0].2, CheckPlanReason::Needed);
+    assert_eq!(plan[0].3.as_deref(), Some("test"));
+
+    // A need not of the stage asked is not brought: its dependant is widened instead.
+    let text = "version = 1\n\
+        [check.build]\nargv = [\"true\"]\nstages = [\"manual\"]\n\
+        [check.docs]\nargv = [\"true\"]\nneeds = [\"build\"]\n";
+    let plan = needing(text, &[], Some(CheckStage::BeforeLand), &["docs"]);
+    assert_eq!(plan.len(), 1, "{plan:?}");
+    assert_eq!(plan[0].2, CheckPlanReason::Widened);
+}

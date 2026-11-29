@@ -49,17 +49,26 @@ The first rule that holds decides each check:
 | Rule | State | Reason |
 | --- | --- | --- |
 | The check's definition, or its stages, are not those of the check of its name in the target's file | `run` | `definition_changed` |
-| The plan is widened (below) | `run` | `widened` |
+| The plan is widened (below), or a check it `needs` is no check of the file, or not of the stage asked | `run` | `widened` |
 | The check declares no `inputs`, and a path changed | `run` | `whole_tree` |
 | The check declares no `inputs`, and no path changed | `not_applicable` | `no_input_changed` |
 | A changed path matches one of the check's `inputs` | `run` | `input_changed` |
 | No changed path matches | `not_applicable` | `no_input_changed` |
 
+Then, whatever the rule: a check that is `not_applicable` and that a check that runs needs, directly
+or through the checks between, is `run`, with the reason `needed` and `needed_by` the first by name
+of the checks that run and need it directly. Nothing waits for a result that will not come: a
+check `run` for what it declares finds the checks it needs in the plan, `run` for it. A need that
+is no check of the file, or not of the stage asked, is no error in a plan: the check that names
+it is `run`, `widened`, and the need is not listed. `check run` refuses the same file, as
+`E_CHECK_FILE` with `reason` `need`.
+
 A plan never resolves a pattern against the tree: it matches each changed path against the
 patterns, which are read as [`check list`](../../commands/check-list.md) gives them. An added, modified, deleted
 or merged path matches alike. Each check comes with its definition digest and its stages, as
 `check list` gives them. `--stage` keeps the checks of one stage, and leaves out the others
-rather than marking them; `--check NAME`, repeatable, keeps the named checks, each of the stage.
+rather than marking them; `--check NAME`, repeatable, keeps the named checks, each of the stage,
+and the checks they need, transitively, as `check run` selects them.
 A name the file does not define is `E_INVALID_ARG` with `details.reason` `check`, one not of the
 stage `stage`. `checks` is empty only when the file defines no check, or none of the stage.
 
