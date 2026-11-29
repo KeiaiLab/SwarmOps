@@ -33,7 +33,7 @@ swarmops-git = { path = "../crates/swarmops-git", version = "0.13.0" }
 # of findings (`check_findings`); the JUnit and SARIF reports a check declares (`check_junit`,
 # `check_sarif`); the run lines' reader, its page and its cursor (`check_runs`); the patterns of
 # a check's inputs and their matcher (`check_inputs`); the changed paths `check plan` is given
-# (`check_changed`); the signing file's reader and an ssh
+# (`check_changed`, `check_plan`); the signing file's reader and an ssh
 # signature's armor (`signing_file`, `sshsig_armor`); the status lines of `gpg --verify`
 # (`gpg_status`); what a curl printed for a forge's request and the forge seam's address rules
 # (`forge_answer`, `forge_address`).
@@ -205,6 +205,15 @@ bench = false
 [[bin]]
 name = "check_changed"
 path = "fuzz_targets/check_changed.rs"
+test = false
+doc = false
+bench = false
+
+# The plan of a change's checks (M30-5): two check files and a list of changed paths, through the
+# readers above and the decision, which must keep every check its definition and its inputs.
+[[bin]]
+name = "check_plan"
+path = "fuzz_targets/check_plan.rs"
 test = false
 doc = false
 bench = false

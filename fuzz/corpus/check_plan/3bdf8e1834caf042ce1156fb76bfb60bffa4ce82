@@ -1,0 +1,15 @@
+version = 1
+[check.a]
+argv = ["x"]
+inputs = ["docs/**"]
+[check.b]
+argv = ["y"]
+version = 1
+[check.a]
+argv = ["x"]
+inputs = ["other/**"]
+[check.c]
+argv = ["z"]
+stages = ["manual"]
+src/lib.rs
+README.md
