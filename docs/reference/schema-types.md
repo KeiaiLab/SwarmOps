@@ -2,7 +2,7 @@
 
 # Schema types
 
-The 248 request, response and value types of the API, as `swarmops schema` prints their JSON Schemas (2020-12); `swarmops schema <TYPE>` prints one. The command line, the MCP tools and the store exchange exactly this JSON.
+The 254 request, response and value types of the API, as `swarmops schema` prints their JSON Schemas (2020-12); `swarmops schema <TYPE>` prints one. The command line, the MCP tools and the store exchange exactly this JSON.
 
 ## Index
 
@@ -43,6 +43,12 @@ The 248 request, response and value types of the API, as `swarmops schema` print
 | [`CheckNotStarted`](#checknotstarted) | enumeration | Why a check did not start. |
 | [`CheckOut`](#checkout) | object | One check: a command run with no shell, in a directory of the tree, for at most its time. |
 | [`CheckOutcome`](#checkoutcome) | enumeration | How a check of a run ended. |
+| [`CheckPlanCheckOut`](#checkplancheckout) | object | One check of a plan: whether it is to run, and the one reason. |
+| [`CheckPlanReason`](#checkplanreason) | enumeration | Why a plan makes a check `run` or `not_applicable`: the first rule that holds. |
+| [`CheckPlanReq`](#checkplanreq) | object | `check_plan` (CLI `check plan HEAD`): which of the checks of the tree that landing `head` onto `target` would make a change needs, and why. |
+| [`CheckPlanResp`](#checkplanresp) | object | `check_plan`: each check of the tree the change would land, `run` or `not_applicable`, with its one reason. |
+| [`CheckPlanState`](#checkplanstate) | enumeration | What a plan makes of one check. |
+| [`CheckPlanWidened`](#checkplanwidened) | enumeration | Why a whole plan widened every check to `run`. |
 | [`CheckReportFault`](#checkreportfault) | enumeration | Why a report was not read. |
 | [`CheckReportFormat`](#checkreportformat) | enumeration | The format of a report a check's findings come from. |
 | [`CheckReportOut`](#checkreportout) | object | A report a check declares: a file in its tree, of a format `check run` reads into findings. |
@@ -718,7 +724,7 @@ Kind: object. `swarmops schema CheckOut` prints its JSON Schema.
 | `argv` | array of `string` | yes | The program and its arguments, run with no shell: at least the program. |
 | `definition_digest` | `string` | yes | The digest of its definition (`argv`, `dir`, `timeout_s`, `reports`, `inputs`, the defaults filled in; not its name, nor its stages): 64 hex digits. Two checks that differ only in name share it. Provisional: the recipe may change in a later release, so compare digests of one release only. |
 | `dir` | `string` | yes | The directory of the tree it runs in, as a repository path; `.` is the root. |
-| `inputs` | array of `string` | no | The paths it reads, as the patterns its `inputs` declares, sorted bytewise whatever order the file wrote them in: `/`-separated segments, each a name or `*` (one whole segment), the last one possibly `**` (every depth below). A pattern is matched against a path from the tree's root, whatever the check's `dir`. It matches files, executables and symbolic links, a link by its own path. Omitted when it declares none: it reads the whole tree. |
+| `inputs` | array of `string` | no | The patterns of the paths it reads, sorted bytewise whatever order the file wrote them in. A pattern is names between `/`: a name stands for itself, `*` for any one name, and a last `**` for everything below that point, never the directory itself. A pattern is read from the tree's root, whatever the check's `dir`, and meets files, executables and symbolic links, a link at its own path. Omitted when it declares none: it reads the whole tree. |
 | `line` | `integer` (uint64) or `null` | no | The line of `.swarmops/checks.toml` that starts its table. Omitted for the check `default` read from `.swarmops/workspaces.json`. |
 | `name` | `string` | yes | Its name: 1 to 64 bytes of `a-z`, `0-9`, `-` and `_`, starting with a letter or digit. |
 | `reports` | array of [`CheckReportOut`](#checkreportout) | no | The JUnit and SARIF reports it leaves in its tree, which `check run` reads into findings once it has ended, in the order the file declares them. Omitted when it declares none. |
@@ -739,6 +745,100 @@ Kind: enumeration. `swarmops schema CheckOutcome` prints its JSON Schema.
 | `"not_started"` | Its directory is missing, or its program did not start. |
 | `"cancelled"` | It was running when a signal stopped the run, and its process group was killed. |
 | `"not_run"` | The run was stopped before it started: no process, no log. |
+
+## CheckPlanCheckOut
+
+One check of a plan: whether it is to run, and the one reason.
+
+Kind: object. `swarmops schema CheckPlanCheckOut` prints its JSON Schema.
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `definition_digest` | `string` | yes | The digest of its definition, as `check list` gives it. |
+| `name` | `string` | yes | Its name. |
+| `needed_by` | `string` or `null` | no | The check that needs it, when that is the reason it runs. Omitted otherwise. |
+| `needs` | array of `string` | no | The checks it needs, sorted by name. Omitted when it needs none. |
+| `reason` | [`CheckPlanReason`](#checkplanreason) | yes | Why: the first of the plan's rules that holds. |
+| `stages` | array of [`CheckStage`](#checkstage) | no | When its answer is wanted, as `check list` gives them. Default: `["before-land"]`. |
+| `state` | [`CheckPlanState`](#checkplanstate) | yes | Whether it is to run. |
+
+## CheckPlanReason
+
+Why a plan makes a check `run` or `not_applicable`: the first rule that holds.
+
+Kind: enumeration. `swarmops schema CheckPlanReason` prints its JSON Schema.
+
+| Value | Description |
+| --- | --- |
+| `"input_changed"` | A changed path matches one of the check's `inputs` (`run`). |
+| `"whole_tree"` | The check declares no `inputs` and a path changed (`run`). |
+| `"definition_changed"` | The check's definition or its stages differ from the target's, or the target has no such check (`run`). |
+| `"widened"` | The plan could not tell, so the check runs (`run`); the plan's `widened_by` says why when the whole plan could not. |
+| `"no_input_changed"` | No changed path matches the check's `inputs`, or no path changed (`not_applicable`). |
+
+## CheckPlanReq
+
+`check_plan` (CLI `check plan HEAD`): which of the checks of the tree that landing `head` onto `target` would make a change needs, and why. It plans as `land_check` plans one change (a head or base not found, a base that is no ancestor or a merge in the chain fails it, as it fails there). It takes no lock, writes nothing and runs nothing.
+
+Kind: object. `swarmops schema CheckPlanReq` prints its JSON Schema.
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `base` | [`Rev`](#rev) or `null` | no | Where the change starts, as a land's `base`. When omitted, the merge base of `head` and the target's head, along first parents. |
+| `checks` | array of `string` | no | Only these checks, each of the stage; empty (the default): every check. A name given twice counts once. |
+| `head` | [`Rev`](#rev) | yes | The change's head. |
+| `idempotency_key` | `string` or `null` | no | The change's land key, as a land's: a change the target holds a land of is `replayed`, and needs no check. |
+| `stage` | [`CheckStage`](#checkstage) or `null` | no | Only the checks of this stage; every check when omitted. |
+| `target` | `string` | no | The ref the change would land on: `main` or `release/<name>`, which must exist. Default: `"main"`. |
+
+## CheckPlanResp
+
+`check_plan`: each check of the tree the change would land, `run` or `not_applicable`, with its one reason. A plan informs: it answers whatever the states, and what it cannot read is an error, never an answer with no check.
+
+Kind: object. `swarmops schema CheckPlanResp` prints its JSON Schema.
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `changed` | `integer` (uint64) or `null` | no | How many changed paths the plan read. Omitted when they are not known. |
+| `checks` | array of [`CheckPlanCheckOut`](#checkplancheckout) | yes | The checks, sorted by name, bytewise; empty when the file defines none (of `stage`). |
+| `file` | `string` or `null` | no | The file the checks came from, as `check list` names it. Omitted when the tree holds no check file. |
+| `head` | `string` or `null` | no | The change's head, a full id. Omitted for a directory. |
+| `onto` | `string` or `null` | no | The target's head the plan was made on, a full id: a land with `expect_target` set to it lands the tree planned for, or nothing. Omitted for a directory. |
+| `outcome` | [`ItemOutcome`](#itemoutcome) or `null` | no | What landing the change would come to, as `land_check` says it. Omitted for a directory. |
+| `removed` | array of `string` | no | The checks the target's file defines (of `stage`) that the tree planned for does not: a deleted check, a renamed check's old name, a check moved out of the stage. Sorted by name. Omitted when there are none. |
+| `stage` | [`CheckStage`](#checkstage) or `null` | no | The stage asked for: `checks` holds only the checks of it. Omitted when every check is planned. |
+| `target` | `string` or `null` | no | The ref the change would land on. Omitted for a directory. |
+| `tree` | `string` or `null` | no | The root tree the plan is for: 64 hex digits. Omitted for a directory, for a workspace holding edits, and for a change that conflicts. |
+| `version` | `integer` (uint32) or `null` | no | The check file's `version`, 1. Omitted unless `file` is `.swarmops/checks.toml`. |
+| `vouched` | `boolean` | yes | Whether only the caller stands behind what the plan read: `true` for a directory the caller named, and for a workspace holding edits that no changeset records; `false` for a change in the store, whose files are those of `tree`. |
+| `widened_by` | [`CheckPlanWidened`](#checkplanwidened) or `null` | no | Why the whole plan widened every check to `run`, when it could not tell what changed or what the files at the target are. When several causes apply, the first of `conflict`, `definitions_merged`, `changes_unknown`, `changes_truncated`, `path_unreadable` and `edits_outside`. Omitted when the plan was not widened as a whole. |
+| `workspace` | `string` or `null` | no | The workspace the plan is of, in the workspace form. |
+
+## CheckPlanState
+
+What a plan makes of one check.
+
+Kind: enumeration. `swarmops schema CheckPlanState` prints its JSON Schema.
+
+| Value | Description |
+| --- | --- |
+| `"run"` | The check is to run. |
+| `"not_applicable"` | The change touches nothing the check reads, and its definition is the target's: its answer at the target holds. |
+
+## CheckPlanWidened
+
+Why a whole plan widened every check to `run`.
+
+Kind: enumeration. `swarmops schema CheckPlanWidened` prints its JSON Schema.
+
+| Value | Description |
+| --- | --- |
+| `"changes_unknown"` | The directory form was given no list of changed paths. |
+| `"path_unreadable"` | A changed path is not a repository path, holds a control character, or is a quoted line of a list that was not NUL separated. |
+| `"changes_truncated"` | More changed paths than the plan reads: a land check lists at most 1,000, a plan reads at most 100,000, and a list read from a file is cut at 16 MiB. |
+| `"conflict"` | The change conflicts with the target. |
+| `"definitions_merged"` | The check file, or a file it is read through, was changed on both sides and merges into content no changeset holds. |
+| `"edits_outside"` | A sparse workspace holds edits off its prefixes. |
 
 ## CheckReportFault
 

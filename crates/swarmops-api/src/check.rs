@@ -9,6 +9,16 @@
 //!   CheckOut {name, argv, dir, timeout_s, definition_digest, stages, reports, inputs, line}
 //! ```
 //!
+//! `check plan` says which of a tree's checks a change needs, and why ([`CheckPlanResp`]):
+//!
+//! ```text
+//!   CheckPlanReq {head, base?, target, idempotency_key?, stage?, checks}
+//!   CheckPlanResp {vouched, file?, version?, stage?, target?, onto?, head?, workspace?, outcome?,
+//!                  tree?, changed?, widened_by?,
+//!                  checks: [CheckPlanCheckOut {name, state, reason, …} sorted by name],
+//!                  removed}
+//! ```
+//!
 //! `check run` runs one stage's checks, one at a time, and answers one [`CheckRunResp`]: an
 //! outcome per check ([`CheckRunOut`]), each check's log, its findings ([`CheckFindingOut`]) and
 //! the reports they came from ([`CheckReportReadOut`]), and, for a check that did not pass, the
@@ -62,6 +72,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::ops::{ItemOutcome, default_target};
 use crate::rev::Rev;
 
 /// `check_list` (CLI `check list`): the checks the tree of `rev` describes. Reads only: no lock,
@@ -169,11 +180,12 @@ pub struct CheckOut {
     /// once it has ended, in the order the file declares them. Omitted when it declares none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reports: Vec<CheckReportOut>,
-    /// The paths it reads, as the patterns its `inputs` declares, sorted bytewise whatever order
-    /// the file wrote them in: `/`-separated segments, each a name or `*` (one whole segment),
-    /// the last one possibly `**` (every depth below). A pattern is matched against a path from
-    /// the tree's root, whatever the check's `dir`. It matches files, executables and symbolic
-    /// links, a link by its own path. Omitted when it declares none: it reads the whole tree.
+    /// The patterns of the paths it reads, sorted bytewise whatever order the file wrote them
+    /// in. A pattern is names between `/`: a name stands for itself, `*` for any one name, and a
+    /// last `**` for everything below that point, never the directory itself. A pattern is read
+    /// from the tree's root, whatever the check's `dir`, and meets files, executables and
+    /// symbolic links, a link at its own path. Omitted when it declares none: it reads the whole
+    /// tree.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inputs: Vec<String>,
     /// The line of `.swarmops/checks.toml` that starts its table. Omitted for the check
@@ -290,6 +302,226 @@ impl std::fmt::Display for CheckStage {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.as_str())
     }
+}
+
+/// `check_plan` (CLI `check plan HEAD`): which of the checks of the tree that landing `head`
+/// onto `target` would make a change needs, and why. It plans as `land_check` plans one change
+/// (a head or base not found, a base that is no ancestor or a merge in the chain fails it, as it
+/// fails there). It takes no lock, writes nothing and runs nothing.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CheckPlanReq {
+    /// The change's head.
+    pub head: Rev,
+    /// Where the change starts, as a land's `base`. When omitted, the merge base of `head` and
+    /// the target's head, along first parents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<Rev>,
+    /// The ref the change would land on: `main` or `release/<name>`, which must exist.
+    #[serde(default = "default_target")]
+    pub target: String,
+    /// The change's land key, as a land's: a change the target holds a land of is `replayed`,
+    /// and needs no check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idempotency_key: Option<String>,
+    /// Only the checks of this stage; every check when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage: Option<CheckStage>,
+    /// Only these checks, each of the stage; empty (the default): every check. A name given
+    /// twice counts once.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<String>,
+}
+
+impl CheckPlanReq {
+    /// The plan of landing `head` onto `main`, every check.
+    pub fn new(head: impl Into<Rev>) -> Self {
+        Self {
+            head: head.into(),
+            base: None,
+            target: default_target(),
+            idempotency_key: None,
+            stage: None,
+            checks: Vec::new(),
+        }
+    }
+}
+
+/// `check_plan`: each check of the tree the change would land, `run` or `not_applicable`, with
+/// its one reason. A plan informs: it answers whatever the states, and what it cannot read is an
+/// error, never an answer with no check.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CheckPlanResp {
+    /// Whether only the caller stands behind what the plan read: `true` for a directory the
+    /// caller named, and for a workspace holding edits that no changeset records; `false` for a
+    /// change in the store, whose files are those of `tree`.
+    pub vouched: bool,
+    /// The file the checks came from, as `check list` names it. Omitted when the tree holds no
+    /// check file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    /// The check file's `version`, 1. Omitted unless `file` is `.swarmops/checks.toml`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<u32>,
+    /// The stage asked for: `checks` holds only the checks of it. Omitted when every check is
+    /// planned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage: Option<CheckStage>,
+    /// The ref the change would land on. Omitted for a directory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    /// The target's head the plan was made on, a full id: a land with `expect_target` set to it
+    /// lands the tree planned for, or nothing. Omitted for a directory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub onto: Option<String>,
+    /// The change's head, a full id. Omitted for a directory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
+    /// The workspace the plan is of, in the workspace form.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
+    /// What landing the change would come to, as `land_check` says it. Omitted for a directory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<ItemOutcome>,
+    /// The root tree the plan is for: 64 hex digits. Omitted for a directory, for a workspace
+    /// holding edits, and for a change that conflicts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tree: Option<String>,
+    /// How many changed paths the plan read. Omitted when they are not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed: Option<u64>,
+    /// Why the whole plan widened every check to `run`, when it could not tell what changed or
+    /// what the files at the target are. When several causes apply, the first of `conflict`,
+    /// `definitions_merged`, `changes_unknown`, `changes_truncated`, `path_unreadable` and
+    /// `edits_outside`. Omitted when the plan was not widened as a whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub widened_by: Option<CheckPlanWidened>,
+    /// The checks, sorted by name, bytewise; empty when the file defines none (of `stage`).
+    pub checks: Vec<CheckPlanCheckOut>,
+    /// The checks the target's file defines (of `stage`) that the tree planned for does not: a
+    /// deleted check, a renamed check's old name, a check moved out of the stage. Sorted by name.
+    /// Omitted when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<String>,
+}
+
+impl CheckPlanResp {
+    /// `checks`, vouched for by the caller or not, and nothing else known.
+    pub fn new(vouched: bool, checks: Vec<CheckPlanCheckOut>) -> Self {
+        Self {
+            vouched,
+            file: None,
+            version: None,
+            stage: None,
+            target: None,
+            onto: None,
+            head: None,
+            workspace: None,
+            outcome: None,
+            tree: None,
+            changed: None,
+            widened_by: None,
+            checks,
+            removed: Vec::new(),
+        }
+    }
+}
+
+/// One check of a plan: whether it is to run, and the one reason.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CheckPlanCheckOut {
+    /// Its name.
+    pub name: String,
+    /// Whether it is to run.
+    pub state: CheckPlanState,
+    /// Why: the first of the plan's rules that holds.
+    pub reason: CheckPlanReason,
+    /// The digest of its definition, as `check list` gives it.
+    pub definition_digest: String,
+    /// When its answer is wanted, as `check list` gives them.
+    #[serde(default = "default_stages")]
+    pub stages: Vec<CheckStage>,
+    /// The checks it needs, sorted by name. Omitted when it needs none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<String>,
+    /// The check that needs it, when that is the reason it runs. Omitted otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needed_by: Option<String>,
+}
+
+impl CheckPlanCheckOut {
+    /// Takes the required fields; `stages` is `before-land` alone, and it needs nothing.
+    pub fn new(
+        name: impl Into<String>,
+        state: CheckPlanState,
+        reason: CheckPlanReason,
+        definition_digest: impl Into<String>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            state,
+            reason,
+            definition_digest: definition_digest.into(),
+            stages: default_stages(),
+            needs: Vec::new(),
+            needed_by: None,
+        }
+    }
+}
+
+/// What a plan makes of one check.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum CheckPlanState {
+    /// The check is to run.
+    Run,
+    /// The change touches nothing the check reads, and its definition is the target's: its answer
+    /// at the target holds.
+    NotApplicable,
+}
+
+/// Why a plan makes a check `run` or `not_applicable`: the first rule that holds.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum CheckPlanReason {
+    /// A changed path matches one of the check's `inputs` (`run`).
+    InputChanged,
+    /// The check declares no `inputs` and a path changed (`run`).
+    WholeTree,
+    /// The check's definition or its stages differ from the target's, or the target has no such
+    /// check (`run`).
+    DefinitionChanged,
+    /// The plan could not tell, so the check runs (`run`); the plan's `widened_by` says why when
+    /// the whole plan could not.
+    Widened,
+    /// No changed path matches the check's `inputs`, or no path changed (`not_applicable`).
+    NoInputChanged,
+}
+
+/// Why a whole plan widened every check to `run`.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum CheckPlanWidened {
+    /// The directory form was given no list of changed paths.
+    ChangesUnknown,
+    /// A changed path is not a repository path, holds a control character, or is a quoted line of
+    /// a list that was not NUL separated.
+    PathUnreadable,
+    /// More changed paths than the plan reads: a land check lists at most 1,000, a plan reads at
+    /// most 100,000, and a list read from a file is cut at 16 MiB.
+    ChangesTruncated,
+    /// The change conflicts with the target.
+    Conflict,
+    /// The check file, or a file it is read through, was changed on both sides and merges into
+    /// content no changeset holds.
+    DefinitionsMerged,
+    /// A sparse workspace holds edits off its prefixes.
+    EditsOutside,
 }
 
 /// `check_run` (CLI `check run`): run the checks of one stage of a workspace's tree, one at a

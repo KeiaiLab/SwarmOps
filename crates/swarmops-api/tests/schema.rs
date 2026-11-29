@@ -25,6 +25,7 @@ const REQUESTS: &[&str] = &[
     "ChangeInput",
     "CheckListReq",
     "CheckLogReq",
+    "CheckPlanReq",
     "CheckRunReq",
     "CheckRunsReq",
     "CloneReq",
@@ -118,6 +119,8 @@ const RESPONSES: &[&str] = &[
     "CheckLogMoreOut",
     "CheckLogResp",
     "CheckOut",
+    "CheckPlanCheckOut",
+    "CheckPlanResp",
     "CheckFindingOut",
     "CheckReportOut",
     "CheckReportReadOut",
@@ -230,6 +233,9 @@ const SCALARS: &[&str] = &[
     "CheckFindingLevel",
     "CheckNotStarted",
     "CheckOutcome",
+    "CheckPlanReason",
+    "CheckPlanState",
+    "CheckPlanWidened",
     "CheckReportFault",
     "CheckReportFormat",
     "CheckReportState",
@@ -2192,10 +2198,12 @@ mod check {
     use swarmops_api::{
         CheckFindingLevel, CheckFindingOut, CheckListReq, CheckListResp, CheckLogEnd,
         CheckLogLineOut, CheckLogReq, CheckLogResp, CheckLogStream, CheckNotStarted, CheckOut,
-        CheckOutcome, CheckReportFault, CheckReportFormat, CheckReportOut, CheckReportReadOut,
-        CheckReportState, CheckRunLine, CheckRunOut, CheckRunReq, CheckRunResp, CheckRunsReq,
-        CheckRunsResp, CheckRunsSource, CheckSectionOut, CheckStage, DEFAULT_CHECK_RUNS_LIMIT,
-        MAX_CHECK_RUNS_LIMIT, MAX_FAILED_LOGS, Rev, schema_for_all,
+        CheckOutcome, CheckPlanCheckOut, CheckPlanReason, CheckPlanReq, CheckPlanResp,
+        CheckPlanState, CheckPlanWidened, CheckReportFault, CheckReportFormat, CheckReportOut,
+        CheckReportReadOut, CheckReportState, CheckRunLine, CheckRunOut, CheckRunReq, CheckRunResp,
+        CheckRunsReq, CheckRunsResp, CheckRunsSource, CheckSectionOut, CheckStage,
+        DEFAULT_CHECK_RUNS_LIMIT, ItemOutcome, MAX_CHECK_RUNS_LIMIT, MAX_FAILED_LOGS, Rev,
+        schema_for_all,
     };
 
     /// A request for the run lines names a workspace; no filter, the first page of 100 when it
@@ -2284,6 +2292,127 @@ mod check {
         assert_ignores_unknown_fields::<CheckRunsResp>(
             "CheckRunsResp",
             json!({"vouched": true, "source": "run_lines", "dir": "/l", "runs": [], "scanned": 0}),
+        );
+    }
+
+    /// A plan's request names a head and nothing else: `main`, every stage and every check when
+    /// it names no more.
+    #[test]
+    fn a_check_plan_request_names_a_head() {
+        let read: CheckPlanReq = serde_json::from_value(json!({"head": "h"})).unwrap();
+        assert_eq!(read, CheckPlanReq::new("h"));
+        assert_eq!(read.target, "main");
+        assert_eq!(
+            serde_json::to_string(&read).unwrap(),
+            r#"{"head":"h","target":"main"}"#
+        );
+        assert_eq!(
+            schema_for_all()["CheckPlanReq"]["required"],
+            json!(["head"])
+        );
+        let mut asked = CheckPlanReq::new("h");
+        asked.base = Some(Rev::from("b"));
+        asked.idempotency_key = Some("k".to_owned());
+        asked.stage = Some(CheckStage::Manual);
+        asked.checks = vec!["docs".to_owned()];
+        let text = serde_json::to_string(&asked).unwrap();
+        assert_eq!(
+            text,
+            [
+                r#"{"head":"h","base":"b","target":"main","idempotency_key":"k","#,
+                r#""stage":"manual","checks":["docs"]}"#,
+            ]
+            .concat()
+        );
+        assert_eq!(serde_json::from_str::<CheckPlanReq>(&text).unwrap(), asked);
+        assert_ignores_unknown_fields::<CheckPlanReq>("CheckPlanReq", json!({"head": "h"}));
+    }
+
+    /// A plan's answer writes what it knows in the documented order and omits the rest; the
+    /// states, the reasons and the causes of a widening are the words the roadmap names.
+    #[test]
+    fn a_check_plan_result_omits_what_it_lacks() {
+        let least = CheckPlanResp::new(true, Vec::new());
+        assert_eq!(
+            serde_json::to_string(&least).unwrap(),
+            r#"{"vouched":true,"checks":[]}"#
+        );
+        let mut check = CheckPlanCheckOut::new(
+            "docs",
+            CheckPlanState::NotApplicable,
+            CheckPlanReason::NoInputChanged,
+            "ab",
+        );
+        assert_eq!(
+            serde_json::to_string(&check).unwrap(),
+            [
+                r#"{"name":"docs","state":"not_applicable","reason":"no_input_changed","#,
+                r#""definition_digest":"ab","stages":["before-land"]}"#,
+            ]
+            .concat()
+        );
+        check.needs = vec!["build".to_owned()];
+        check.needed_by = Some("site".to_owned());
+        let mut plan = CheckPlanResp::new(false, vec![check]);
+        plan.file = Some(".swarmops/checks.toml".to_owned());
+        plan.version = Some(1);
+        plan.stage = Some(CheckStage::BeforeLand);
+        plan.target = Some("main".to_owned());
+        plan.onto = Some("o".to_owned());
+        plan.head = Some("h".to_owned());
+        plan.workspace = Some("w".to_owned());
+        plan.outcome = Some(ItemOutcome::Clean);
+        plan.tree = Some("t".to_owned());
+        plan.changed = Some(3);
+        plan.widened_by = Some(CheckPlanWidened::EditsOutside);
+        plan.removed = vec!["old".to_owned()];
+        let text = serde_json::to_string(&plan).unwrap();
+        let head = [
+            r#"{"vouched":false,"file":".swarmops/checks.toml","version":1,"#,
+            r#""stage":"before-land","target":"main","onto":"o","head":"h","workspace":"w","#,
+            r#""outcome":"clean","tree":"t","changed":3,"widened_by":"edits_outside","#,
+            r#""checks":[{"#,
+        ]
+        .concat();
+        assert!(text.starts_with(&head), "{text}");
+        assert!(text.ends_with(r#"],"removed":["old"]}"#), "{text}");
+        assert_eq!(serde_json::from_str::<CheckPlanResp>(&text).unwrap(), plan);
+        assert_eq!(
+            schema_for_all()["CheckPlanResp"]["required"],
+            json!(["vouched", "checks"])
+        );
+        for (state, word) in [
+            (CheckPlanState::Run, "run"),
+            (CheckPlanState::NotApplicable, "not_applicable"),
+        ] {
+            assert_eq!(serde_json::to_value(state).unwrap(), json!(word));
+        }
+        for (reason, word) in [
+            (CheckPlanReason::InputChanged, "input_changed"),
+            (CheckPlanReason::WholeTree, "whole_tree"),
+            (CheckPlanReason::DefinitionChanged, "definition_changed"),
+            (CheckPlanReason::Widened, "widened"),
+            (CheckPlanReason::NoInputChanged, "no_input_changed"),
+        ] {
+            assert_eq!(serde_json::to_value(reason).unwrap(), json!(word));
+        }
+        for (cause, word) in [
+            (CheckPlanWidened::ChangesUnknown, "changes_unknown"),
+            (CheckPlanWidened::PathUnreadable, "path_unreadable"),
+            (CheckPlanWidened::ChangesTruncated, "changes_truncated"),
+            (CheckPlanWidened::Conflict, "conflict"),
+            (CheckPlanWidened::DefinitionsMerged, "definitions_merged"),
+            (CheckPlanWidened::EditsOutside, "edits_outside"),
+        ] {
+            assert_eq!(serde_json::to_value(cause).unwrap(), json!(word));
+        }
+        assert_ignores_unknown_fields::<CheckPlanResp>(
+            "CheckPlanResp",
+            json!({"vouched": true, "checks": []}),
+        );
+        assert_ignores_unknown_fields::<CheckPlanCheckOut>(
+            "CheckPlanCheckOut",
+            json!({"name": "a", "state": "run", "reason": "widened", "definition_digest": "ab"}),
         );
     }
 

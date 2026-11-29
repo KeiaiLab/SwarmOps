@@ -33,7 +33,8 @@ use swarmops_api::{
 };
 use swarmops_api::{
     CheckFindingLevel, CheckFindingOut, CheckListReq, CheckListResp, CheckLogLineOut, CheckLogReq,
-    CheckLogResp, CheckLogStream, CheckOut, CheckOutcome, CheckReportFormat, CheckReportOut,
+    CheckLogResp, CheckLogStream, CheckOut, CheckOutcome, CheckPlanCheckOut, CheckPlanReason,
+    CheckPlanReq, CheckPlanResp, CheckPlanState, CheckReportFormat, CheckReportOut,
     CheckReportReadOut, CheckReportState, CheckRunLine, CheckRunOut, CheckRunReq, CheckRunResp,
     CheckRunsReq, CheckRunsResp, CheckSectionOut, CheckStage,
 };
@@ -77,6 +78,7 @@ fn every_request_new_fills_the_serde_defaults() {
     reads_back(&BlobHasReq::new(Vec::new()));
     reads_back(&BlobPutReq::new(ContentInput::Inline("x".to_owned())));
     reads_back(&ChangeInput::new("x", ChangeOp::Put));
+    reads_back(&CheckPlanReq::new("x"));
     reads_back(&CheckRunReq::new("x"));
     reads_back(&CheckRunsReq::new("x"));
     // `check_log` asks for a check's log or for the failed checks' logs, and the type requires
@@ -182,6 +184,7 @@ fn every_response_new_fills_the_serde_defaults() {
     reads_back(&AuthLogout::new("x", "x", true));
     reads_back(&UpdateOut::new("x", true, AutoUpdate::On));
     reads_back(&CheckListResp::new(true, Vec::new()));
+    reads_back(&CheckPlanResp::new(true, Vec::new()));
     reads_back(&CheckRunResp::new(true, "x", CheckStage::Manual, "x", "x"));
     reads_back(&CheckLogResp::new(true, "x", "x"));
     reads_back(&CheckRunsResp::new(true, "x"));
@@ -226,6 +229,12 @@ fn every_item_new_fills_the_serde_defaults() {
     reads_back(&BlobOut::new("x", 7, ContentEncoding::Utf8, "x"));
     reads_back(&ChangeOut::new("x", ChangeOp::Put));
     reads_back(&CheckOut::new("x", Vec::new(), "x", 7, "x"));
+    reads_back(&CheckPlanCheckOut::new(
+        "x",
+        CheckPlanState::Run,
+        CheckPlanReason::Widened,
+        "x",
+    ));
     reads_back(&CheckRunOut::new("x", CheckOutcome::NotRun, "x", 7));
     reads_back(&CheckRunLine::new(
         7,

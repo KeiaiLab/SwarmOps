@@ -3205,6 +3205,7 @@ mod tests {
                     && *name != "CheckRunReq"
                     && *name != "CheckLogReq"
                     && *name != "CheckRunsReq"
+                    && *name != "CheckPlanReq"
                     && !client_side.contains(name)
                     && !no_tool.contains(name)
                     && !queue.contains(name)

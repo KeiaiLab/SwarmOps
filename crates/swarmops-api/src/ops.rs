@@ -2783,7 +2783,7 @@ pub const DEFAULT_OP_LOG_LIMIT: usize = 50;
 /// The default [`OpLogReq::max_changesets`]: 20 changesets listed for each operation.
 pub const DEFAULT_MAX_CHANGESETS: usize = 20;
 
-fn default_target() -> String {
+pub(crate) fn default_target() -> String {
     "main".to_owned()
 }
 

@@ -1780,7 +1780,7 @@ expression: s.redact(&all)
               "type": "string"
             },
             "inputs": {
-              "description": "The paths it reads, as the patterns its `inputs` declares, sorted bytewise whatever order\nthe file wrote them in: `/`-separated segments, each a name or `*` (one whole segment),\nthe last one possibly `**` (every depth below). A pattern is matched against a path from\nthe tree's root, whatever the check's `dir`. It matches files, executables and symbolic\nlinks, a link by its own path. Omitted when it declares none: it reads the whole tree.",
+              "description": "The patterns of the paths it reads, sorted bytewise whatever order the file wrote them\nin. A pattern is names between `/`: a name stands for itself, `*` for any one name, and a\nlast `**` for everything below that point, never the directory itself. A pattern is read\nfrom the tree's root, whatever the check's `dir`, and meets files, executables and\nsymbolic links, a link at its own path. Omitted when it declares none: it reads the whole\ntree.",
               "items": {
                 "type": "string"
               },
@@ -2736,7 +2736,7 @@ expression: s.redact(&all)
           "type": "string"
         },
         "inputs": {
-          "description": "The paths it reads, as the patterns its `inputs` declares, sorted bytewise whatever order\nthe file wrote them in: `/`-separated segments, each a name or `*` (one whole segment),\nthe last one possibly `**` (every depth below). A pattern is matched against a path from\nthe tree's root, whatever the check's `dir`. It matches files, executables and symbolic\nlinks, a link by its own path. Omitted when it declares none: it reads the whole tree.",
+          "description": "The patterns of the paths it reads, sorted bytewise whatever order the file wrote them\nin. A pattern is names between `/`: a name stands for itself, `*` for any one name, and a\nlast `**` for everything below that point, never the directory itself. A pattern is read\nfrom the tree's root, whatever the check's `dir`, and meets files, executables and\nsymbolic links, a link at its own path. Omitted when it declares none: it reads the whole\ntree.",
           "items": {
             "type": "string"
           },
@@ -2825,6 +2825,642 @@ expression: s.redact(&all)
         }
       ],
       "title": "CheckOutcome"
+    },
+    "CheckPlanCheckOut": {
+      "$defs": {
+        "CheckPlanReason": {
+          "description": "Why a plan makes a check `run` or `not_applicable`: the first rule that holds.",
+          "oneOf": [
+            {
+              "const": "input_changed",
+              "description": "A changed path matches one of the check's `inputs` (`run`).",
+              "type": "string"
+            },
+            {
+              "const": "whole_tree",
+              "description": "The check declares no `inputs` and a path changed (`run`).",
+              "type": "string"
+            },
+            {
+              "const": "definition_changed",
+              "description": "The check's definition or its stages differ from the target's, or the target has no such\ncheck (`run`).",
+              "type": "string"
+            },
+            {
+              "const": "widened",
+              "description": "The plan could not tell, so the check runs (`run`); the plan's `widened_by` says why when\nthe whole plan could not.",
+              "type": "string"
+            },
+            {
+              "const": "no_input_changed",
+              "description": "No changed path matches the check's `inputs`, or no path changed (`not_applicable`).",
+              "type": "string"
+            }
+          ]
+        },
+        "CheckPlanState": {
+          "description": "What a plan makes of one check.",
+          "oneOf": [
+            {
+              "const": "run",
+              "description": "The check is to run.",
+              "type": "string"
+            },
+            {
+              "const": "not_applicable",
+              "description": "The change touches nothing the check reads, and its definition is the target's: its answer\nat the target holds.",
+              "type": "string"
+            }
+          ]
+        },
+        "CheckStage": {
+          "description": "When a check's answer is wanted. A check names one or more; `check run` runs one stage's\nchecks.",
+          "oneOf": [
+            {
+              "const": "before-land",
+              "description": "Before a change lands: the gate. The default.",
+              "type": "string"
+            },
+            {
+              "const": "after-land",
+              "description": "After a change has landed.",
+              "type": "string"
+            },
+            {
+              "const": "scheduled",
+              "description": "On a schedule.",
+              "type": "string"
+            },
+            {
+              "const": "release",
+              "description": "Before a release is cut.",
+              "type": "string"
+            },
+            {
+              "const": "manual",
+              "description": "Only when someone asks for it.",
+              "type": "string"
+            },
+            {
+              "const": "deploy",
+              "description": "Before a deployment.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One check of a plan: whether it is to run, and the one reason.",
+      "properties": {
+        "definition_digest": {
+          "description": "The digest of its definition, as `check list` gives it.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Its name.",
+          "type": "string"
+        },
+        "needed_by": {
+          "description": "The check that needs it, when that is the reason it runs. Omitted otherwise.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "needs": {
+          "description": "The checks it needs, sorted by name. Omitted when it needs none.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "reason": {
+          "$ref": "#/$defs/CheckPlanReason",
+          "description": "Why: the first of the plan's rules that holds."
+        },
+        "stages": {
+          "default": [
+            "before-land"
+          ],
+          "description": "When its answer is wanted, as `check list` gives them.",
+          "items": {
+            "$ref": "#/$defs/CheckStage"
+          },
+          "type": "array"
+        },
+        "state": {
+          "$ref": "#/$defs/CheckPlanState",
+          "description": "Whether it is to run."
+        }
+      },
+      "required": [
+        "name",
+        "state",
+        "reason",
+        "definition_digest"
+      ],
+      "title": "CheckPlanCheckOut",
+      "type": "object"
+    },
+    "CheckPlanReason": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Why a plan makes a check `run` or `not_applicable`: the first rule that holds.",
+      "oneOf": [
+        {
+          "const": "input_changed",
+          "description": "A changed path matches one of the check's `inputs` (`run`).",
+          "type": "string"
+        },
+        {
+          "const": "whole_tree",
+          "description": "The check declares no `inputs` and a path changed (`run`).",
+          "type": "string"
+        },
+        {
+          "const": "definition_changed",
+          "description": "The check's definition or its stages differ from the target's, or the target has no such\ncheck (`run`).",
+          "type": "string"
+        },
+        {
+          "const": "widened",
+          "description": "The plan could not tell, so the check runs (`run`); the plan's `widened_by` says why when\nthe whole plan could not.",
+          "type": "string"
+        },
+        {
+          "const": "no_input_changed",
+          "description": "No changed path matches the check's `inputs`, or no path changed (`not_applicable`).",
+          "type": "string"
+        }
+      ],
+      "title": "CheckPlanReason"
+    },
+    "CheckPlanReq": {
+      "$defs": {
+        "CheckStage": {
+          "description": "When a check's answer is wanted. A check names one or more; `check run` runs one stage's\nchecks.",
+          "oneOf": [
+            {
+              "const": "before-land",
+              "description": "Before a change lands: the gate. The default.",
+              "type": "string"
+            },
+            {
+              "const": "after-land",
+              "description": "After a change has landed.",
+              "type": "string"
+            },
+            {
+              "const": "scheduled",
+              "description": "On a schedule.",
+              "type": "string"
+            },
+            {
+              "const": "release",
+              "description": "Before a release is cut.",
+              "type": "string"
+            },
+            {
+              "const": "manual",
+              "description": "Only when someone asks for it.",
+              "type": "string"
+            },
+            {
+              "const": "deploy",
+              "description": "Before a deployment.",
+              "type": "string"
+            }
+          ]
+        },
+        "Rev": {
+          "description": "A revision as the caller wrote it, for the store to resolve: a ref name (`main`,\n`release/1.2`), a full 64-hex changeset id or a unique prefix of at least 12 hex digits, or a\nref's earlier value: `<ref>@{N}` the value it held N moves before its current one (`@{0}`\nis the current value), `<ref>@{at=<unix seconds>}` the value set by its newest move\nrecorded at or before that instant (the writer's clock, moves read in journal order);\noptionally followed by `~N` for the N-th first-parent ancestor.",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`check_plan` (CLI `check plan HEAD`): which of the checks of the tree that landing `head`\nonto `target` would make a change needs, and why. It plans as `land_check` plans one change\n(a head or base not found, a base that is no ancestor or a merge in the chain fails it, as it\nfails there). It takes no lock, writes nothing and runs nothing.",
+      "properties": {
+        "base": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rev"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where the change starts, as a land's `base`. When omitted, the merge base of `head` and\nthe target's head, along first parents."
+        },
+        "checks": {
+          "description": "Only these checks, each of the stage; empty (the default): every check. A name given\ntwice counts once.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "head": {
+          "$ref": "#/$defs/Rev",
+          "description": "The change's head."
+        },
+        "idempotency_key": {
+          "description": "The change's land key, as a land's: a change the target holds a land of is `replayed`,\nand needs no check.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckStage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Only the checks of this stage; every check when omitted."
+        },
+        "target": {
+          "default": "main",
+          "description": "The ref the change would land on: `main` or `release/<name>`, which must exist.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "head"
+      ],
+      "title": "CheckPlanReq",
+      "type": "object"
+    },
+    "CheckPlanResp": {
+      "$defs": {
+        "CheckPlanCheckOut": {
+          "description": "One check of a plan: whether it is to run, and the one reason.",
+          "properties": {
+            "definition_digest": {
+              "description": "The digest of its definition, as `check list` gives it.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Its name.",
+              "type": "string"
+            },
+            "needed_by": {
+              "description": "The check that needs it, when that is the reason it runs. Omitted otherwise.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "needs": {
+              "description": "The checks it needs, sorted by name. Omitted when it needs none.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "reason": {
+              "$ref": "#/$defs/CheckPlanReason",
+              "description": "Why: the first of the plan's rules that holds."
+            },
+            "stages": {
+              "default": [
+                "before-land"
+              ],
+              "description": "When its answer is wanted, as `check list` gives them.",
+              "items": {
+                "$ref": "#/$defs/CheckStage"
+              },
+              "type": "array"
+            },
+            "state": {
+              "$ref": "#/$defs/CheckPlanState",
+              "description": "Whether it is to run."
+            }
+          },
+          "required": [
+            "name",
+            "state",
+            "reason",
+            "definition_digest"
+          ],
+          "type": "object"
+        },
+        "CheckPlanReason": {
+          "description": "Why a plan makes a check `run` or `not_applicable`: the first rule that holds.",
+          "oneOf": [
+            {
+              "const": "input_changed",
+              "description": "A changed path matches one of the check's `inputs` (`run`).",
+              "type": "string"
+            },
+            {
+              "const": "whole_tree",
+              "description": "The check declares no `inputs` and a path changed (`run`).",
+              "type": "string"
+            },
+            {
+              "const": "definition_changed",
+              "description": "The check's definition or its stages differ from the target's, or the target has no such\ncheck (`run`).",
+              "type": "string"
+            },
+            {
+              "const": "widened",
+              "description": "The plan could not tell, so the check runs (`run`); the plan's `widened_by` says why when\nthe whole plan could not.",
+              "type": "string"
+            },
+            {
+              "const": "no_input_changed",
+              "description": "No changed path matches the check's `inputs`, or no path changed (`not_applicable`).",
+              "type": "string"
+            }
+          ]
+        },
+        "CheckPlanState": {
+          "description": "What a plan makes of one check.",
+          "oneOf": [
+            {
+              "const": "run",
+              "description": "The check is to run.",
+              "type": "string"
+            },
+            {
+              "const": "not_applicable",
+              "description": "The change touches nothing the check reads, and its definition is the target's: its answer\nat the target holds.",
+              "type": "string"
+            }
+          ]
+        },
+        "CheckPlanWidened": {
+          "description": "Why a whole plan widened every check to `run`.",
+          "oneOf": [
+            {
+              "const": "changes_unknown",
+              "description": "The directory form was given no list of changed paths.",
+              "type": "string"
+            },
+            {
+              "const": "path_unreadable",
+              "description": "A changed path is not a repository path, holds a control character, or is a quoted line of\na list that was not NUL separated.",
+              "type": "string"
+            },
+            {
+              "const": "changes_truncated",
+              "description": "More changed paths than the plan reads: a land check lists at most 1,000, a plan reads at\nmost 100,000, and a list read from a file is cut at 16 MiB.",
+              "type": "string"
+            },
+            {
+              "const": "conflict",
+              "description": "The change conflicts with the target.",
+              "type": "string"
+            },
+            {
+              "const": "definitions_merged",
+              "description": "The check file, or a file it is read through, was changed on both sides and merges into\ncontent no changeset holds.",
+              "type": "string"
+            },
+            {
+              "const": "edits_outside",
+              "description": "A sparse workspace holds edits off its prefixes.",
+              "type": "string"
+            }
+          ]
+        },
+        "CheckStage": {
+          "description": "When a check's answer is wanted. A check names one or more; `check run` runs one stage's\nchecks.",
+          "oneOf": [
+            {
+              "const": "before-land",
+              "description": "Before a change lands: the gate. The default.",
+              "type": "string"
+            },
+            {
+              "const": "after-land",
+              "description": "After a change has landed.",
+              "type": "string"
+            },
+            {
+              "const": "scheduled",
+              "description": "On a schedule.",
+              "type": "string"
+            },
+            {
+              "const": "release",
+              "description": "Before a release is cut.",
+              "type": "string"
+            },
+            {
+              "const": "manual",
+              "description": "Only when someone asks for it.",
+              "type": "string"
+            },
+            {
+              "const": "deploy",
+              "description": "Before a deployment.",
+              "type": "string"
+            }
+          ]
+        },
+        "ItemOutcome": {
+          "description": "What landing one change would come to: a `land_check` item's `outcome`.",
+          "oneOf": [
+            {
+              "const": "clean",
+              "description": "It merges cleanly: `root` and `paths` say what it lands.",
+              "type": "string"
+            },
+            {
+              "const": "replayed",
+              "description": "A land with its `idempotency_key` landed it before: landing it again replays.",
+              "type": "string"
+            },
+            {
+              "const": "nothing_to_land",
+              "description": "It has nothing to land: its head is on the target, or the target holds its change.",
+              "type": "string"
+            },
+            {
+              "const": "conflict",
+              "description": "It conflicts: `report` says where.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`check_plan`: each check of the tree the change would land, `run` or `not_applicable`, with\nits one reason. A plan informs: it answers whatever the states, and what it cannot read is an\nerror, never an answer with no check.",
+      "properties": {
+        "changed": {
+          "description": "How many changed paths the plan read. Omitted when they are not known.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "checks": {
+          "description": "The checks, sorted by name, bytewise; empty when the file defines none (of `stage`).",
+          "items": {
+            "$ref": "#/$defs/CheckPlanCheckOut"
+          },
+          "type": "array"
+        },
+        "file": {
+          "description": "The file the checks came from, as `check list` names it. Omitted when the tree holds no\ncheck file.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "head": {
+          "description": "The change's head, a full id. Omitted for a directory.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "onto": {
+          "description": "The target's head the plan was made on, a full id: a land with `expect_target` set to it\nlands the tree planned for, or nothing. Omitted for a directory.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "outcome": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ItemOutcome"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What landing the change would come to, as `land_check` says it. Omitted for a directory."
+        },
+        "removed": {
+          "description": "The checks the target's file defines (of `stage`) that the tree planned for does not: a\ndeleted check, a renamed check's old name, a check moved out of the stage. Sorted by name.\nOmitted when there are none.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "stage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckStage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The stage asked for: `checks` holds only the checks of it. Omitted when every check is\nplanned."
+        },
+        "target": {
+          "description": "The ref the change would land on. Omitted for a directory.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tree": {
+          "description": "The root tree the plan is for: 64 hex digits. Omitted for a directory, for a workspace\nholding edits, and for a change that conflicts.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "description": "The check file's `version`, 1. Omitted unless `file` is `.swarmops/checks.toml`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "vouched": {
+          "description": "Whether only the caller stands behind what the plan read: `true` for a directory the\ncaller named, and for a workspace holding edits that no changeset records; `false` for a\nchange in the store, whose files are those of `tree`.",
+          "type": "boolean"
+        },
+        "widened_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckPlanWidened"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the whole plan widened every check to `run`, when it could not tell what changed or\nwhat the files at the target are. When several causes apply, the first of `conflict`,\n`definitions_merged`, `changes_unknown`, `changes_truncated`, `path_unreadable` and\n`edits_outside`. Omitted when the plan was not widened as a whole."
+        },
+        "workspace": {
+          "description": "The workspace the plan is of, in the workspace form.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "vouched",
+        "checks"
+      ],
+      "title": "CheckPlanResp",
+      "type": "object"
+    },
+    "CheckPlanState": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What a plan makes of one check.",
+      "oneOf": [
+        {
+          "const": "run",
+          "description": "The check is to run.",
+          "type": "string"
+        },
+        {
+          "const": "not_applicable",
+          "description": "The change touches nothing the check reads, and its definition is the target's: its answer\nat the target holds.",
+          "type": "string"
+        }
+      ],
+      "title": "CheckPlanState"
+    },
+    "CheckPlanWidened": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Why a whole plan widened every check to `run`.",
+      "oneOf": [
+        {
+          "const": "changes_unknown",
+          "description": "The directory form was given no list of changed paths.",
+          "type": "string"
+        },
+        {
+          "const": "path_unreadable",
+          "description": "A changed path is not a repository path, holds a control character, or is a quoted line of\na list that was not NUL separated.",
+          "type": "string"
+        },
+        {
+          "const": "changes_truncated",
+          "description": "More changed paths than the plan reads: a land check lists at most 1,000, a plan reads at\nmost 100,000, and a list read from a file is cut at 16 MiB.",
+          "type": "string"
+        },
+        {
+          "const": "conflict",
+          "description": "The change conflicts with the target.",
+          "type": "string"
+        },
+        {
+          "const": "definitions_merged",
+          "description": "The check file, or a file it is read through, was changed on both sides and merges into\ncontent no changeset holds.",
+          "type": "string"
+        },
+        {
+          "const": "edits_outside",
+          "description": "A sparse workspace holds edits off its prefixes.",
+          "type": "string"
+        }
+      ],
+      "title": "CheckPlanWidened"
     },
     "CheckReportFault": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",

@@ -26,7 +26,8 @@ pub use auth::{AuthEntry, AuthLogin, AuthLogout, AuthStatus};
 pub use check::{
     CheckFindingLevel, CheckFindingOut, CheckListReq, CheckListResp, CheckLogEnd, CheckLogLineOut,
     CheckLogMoreOut, CheckLogReq, CheckLogResp, CheckLogStream, CheckNotStarted, CheckOut,
-    CheckOutcome, CheckReportFault, CheckReportFormat, CheckReportOut, CheckReportReadOut,
+    CheckOutcome, CheckPlanCheckOut, CheckPlanReason, CheckPlanReq, CheckPlanResp, CheckPlanState,
+    CheckPlanWidened, CheckReportFault, CheckReportFormat, CheckReportOut, CheckReportReadOut,
     CheckReportState, CheckRunLine, CheckRunOut, CheckRunReq, CheckRunResp, CheckRunsReq,
     CheckRunsResp, CheckRunsSource, CheckSectionOut, CheckStage, DEFAULT_CHECK_LOG_TAIL,
     DEFAULT_CHECK_RUNS_LIMIT, MAX_CHECK_LOG_TAIL, MAX_CHECK_RUNS_LIMIT, MAX_FAILED_LOGS,
