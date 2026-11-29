@@ -103,6 +103,7 @@ pub mod schema_check;
 pub mod serve;
 #[cfg(all(feature = "cli", feature = "repo"))]
 pub mod served_load;
+pub mod signer;
 pub mod stop;
 pub mod store;
 #[cfg(all(feature = "cli", feature = "repo"))]
