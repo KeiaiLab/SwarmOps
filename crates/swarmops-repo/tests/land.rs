@@ -2215,7 +2215,11 @@ fn a_sealed_land_writes_only_the_sealed_changeset() {
     assert_eq!(landed.message, b"Sealed\n");
     let unsigned_id = ChangesetId::new(unsigned.encode_hashed().unwrap().0.id());
     assert_ne!(unsigned_id, out.landed);
-    assert_eq!(repo.changeset(unsigned_id).unwrap(), None, "U is never written");
+    assert_eq!(
+        repo.changeset(unsigned_id).unwrap(),
+        None,
+        "U is never written"
+    );
 }
 
 /// A sealed land whose target moves between its seal and its publish is not made anew under the
