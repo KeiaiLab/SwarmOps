@@ -1,0 +1,1 @@
+Planning fails closed: a check whose definition or stage is not the target's runs whatever its inputs say, a plan that cannot read or tell what changed makes every check run and names why, a definition the change deletes is named in removed, and a check file that does not read is an error, not an empty plan.

@@ -887,7 +887,7 @@ store and freezes nothing in the hash contract. 17 units.
 | M30-2 | `check list`: the checks of a changeset's file, or of a directory's, each with the digest of its definition | M30-1 | in 0.13.0 |
 | M30-3 | Declared inputs: a check's path patterns, in the access file's `*` and `**` grammar, resolve against a tree to the entries they match; no pattern means the whole tree | M30-1 | on stable |
 | M30-4 | `check plan`: for a changeset against its target, a workspace's edits, a `land-check` item or, in the directory form, a list of changed paths, each check marked `run` or `not_applicable` with one reason from a closed set; no store lock, nothing written to a store; the workspace form reads the workspace as `ws status` does and leaves its index as it was | M30-3, M18 | on stable |
-| M30-5 | Planning fails closed: unresolvable inputs, an unreadable path, a renamed or deleted definition, or a definition that differs from the one at the target's head widen the check to `run`, with the reason `widened` or `definition_changed`; a check whose definition changed is never `not_applicable` or `reused` for that land; an error never yields an empty plan | M30-4 | planned |
+| M30-5 | Planning fails closed: unresolvable inputs, an unreadable path, a renamed definition, or a definition or a stage that differs from the one at the target's head widen the check to `run`, with the reason `widened` or `definition_changed`; a definition the candidate deleted is named in the plan's `removed` list; a check whose definition changed is never `not_applicable` or `reused` for that land; an error never yields an empty plan | M30-4 | on stable |
 | M30-6 | Stages: a check names when its answer is needed, `before-land`, `after-land`, `scheduled`, `release`, `manual` or `deploy`; `check plan --stage` | M30-1 | in 0.13.0 (`check plan --stage` on stable) |
 | M30-7 | Order between checks: `needs` lists the checks that go first; a failed need skips its dependants unless they say `always`; a cycle is refused at parse | M30-1 | planned |
 | M30-8 | Variants: a check expands over declared value lists into named variants, with exclusions, added combinations, a cap on the count and a stop-at-first-failure switch | M30-1 | planned |
@@ -1305,7 +1305,8 @@ Each runs in CI, offline. They are the exit criteria of M30 to M40; the goal row
 in [Targets](#targets-3).
 
 1. A plan is the same for the same tree and fails closed, and this repository's gate is described
-   in its own check file (M30).
+   in its own check file (M30). A plan that is widened may differ from the plan of the same tree
+   that is not, and then names every check `run`.
 2. The tree landed is the tree every named check ran on, and this repository's gate starts through
    `check run` (M31).
 3. Every land onto a gated target names the results that admitted it, no check runs under the
