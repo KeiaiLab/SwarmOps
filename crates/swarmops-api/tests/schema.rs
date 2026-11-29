@@ -2392,6 +2392,7 @@ mod check {
             (CheckPlanReason::WholeTree, "whole_tree"),
             (CheckPlanReason::DefinitionChanged, "definition_changed"),
             (CheckPlanReason::Widened, "widened"),
+            (CheckPlanReason::Needed, "needed"),
             (CheckPlanReason::NoInputChanged, "no_input_changed"),
         ] {
             assert_eq!(serde_json::to_value(reason).unwrap(), json!(word));
