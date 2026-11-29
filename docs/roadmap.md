@@ -1499,7 +1499,7 @@ branch protection. 9 units.
 | Slice | Deliverable | Depends on | State |
 | --- | --- | --- | --- |
 | M41-1 | The forge kind: a remote in `remotes.toml` names its forge (`github`, `forgejo` or `gitea`) and the base address of its API; a remote that names none stays a plain git remote, and every bridge command refuses it with `E_INVALID_ARG` | M13 | on stable |
-| M41-2 | A forge credential by reference: the remote names a file or an environment variable that holds the token; the token is read at each call, sent only to the remote's own API base, and never written to a record, a log line or an envelope | M41-1 | planned |
+| M41-2 | A forge credential by reference: the remote names a file or an environment variable that holds the token; the token is read at each call, sent only to the remote's own API base, and never written to a record, a log line or an envelope | M41-1 | on stable |
 | M41-3 | `check publish` to Forgejo and Gitea: a tree's roll-up as a commit status on the exported commit | M32-10, M41-2 | planned |
 | M41-4 | `check fetch` from Forgejo and Gitea: the exported commit's statuses and its Actions runs, recorded as results under a name of their own | M32-11, M41-2 | planned |
 | M41-5 | `check offer` to Forgejo and Gitea: the candidate branch, removed when the attempt ends | M32-12, M41-2 | planned |
