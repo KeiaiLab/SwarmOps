@@ -650,7 +650,8 @@ pub enum Command {
     /// DIR names another.
     #[command(subcommand)]
     Ws(WsCommand),
-    /// List the checks a tree names in .swarmops/checks.toml, run one stage of them, read a log.
+    /// List the checks a tree names in .swarmops/checks.toml, plan which a change needs, run one
+    /// stage of them, read a log.
     #[command(subcommand)]
     Check(CheckCommand),
     /// Name the changeset REV names, and whether REV is a ref's name.
@@ -882,10 +883,10 @@ pub enum Command {
     ///
     /// One tool per operation (repo_info, resolve_rev, read_file, read_tree, show, log, ancestry,
     /// path_history, diff, merge_base, op_log, ref_list, ref_set, ref_delete, ref_log, ref_txn,
-    /// undo, commit, land, revert, land_check, land_group, check_list, rebase, blob_put,
-    /// blob_has, verify, the maintenance's gc, repair and upgrade, the git remotes' remote_list,
-    /// fetch, push, sync and sync_status, the landing queue's queue_enqueue, queue_status,
-    /// queue_withdraw and queue_wait, and the workspaces' ws_create, ws_status, ws_diff,
+    /// undo, commit, land, revert, land_check, land_group, check_list, check_plan, rebase,
+    /// blob_put, blob_has, verify, the maintenance's gc, repair and upgrade, the git remotes'
+    /// remote_list, fetch, push, sync and sync_status, the landing queue's queue_enqueue,
+    /// queue_status, queue_withdraw and queue_wait, and the workspaces' ws_create, ws_status, ws_diff,
     /// ws_commit, ws_rebase, ws_resolve, ws_land, ws_materialize, ws_discard, ws_snapshot,
     /// ws_list, ws_info, check_run, check_log and check_runs), each
     /// taking the operation's request as its arguments and returning the envelope the other
@@ -1721,6 +1722,32 @@ pub enum CheckCommand {
         #[arg(long, value_enum, value_name = "STAGE")]
         stage: Option<StageArg>,
     },
+    /// Say which checks a change needs, and why: a change in the store, a workspace or a directory.
+    ///
+    /// Each check of the tree the change lands comes with one state, run or not_applicable, and
+    /// the one reason, the first rule that holds: its inputs match a changed path
+    /// (input_changed), it declares no inputs and a path changed (whole_tree), the plan could not
+    /// tell (widened), or no changed path is one of its inputs (no_input_changed). Nothing is
+    /// run. HEAD plans landing the changeset HEAD onto --target (default main) as land --dry-run
+    /// plans it, with --base and --key as land takes them: the tree it lands, the paths it
+    /// changes, and the checks of that tree's .swarmops/checks.toml, read as check list reads
+    /// them; a change that is already on the target, or whose --key landed, has no changed path.
+    /// Without HEAD, the workspace (--ws, --ws-path, else the one around the working directory)
+    /// plans its chain onto its target and adds the edits in its files, read as ws status reads
+    /// them: nothing is written and no store lock is taken, and an answer with edits says
+    /// vouched, since no changeset holds them. --dir DIR plans the files below DIR on this host
+    /// and opens no store: give the changed paths with --changed PATH, repeatable, and
+    /// --changed-from FILE (- is stdin), one path a line, or with --nul separated by NUL as git
+    /// diff --name-only -z writes them; both together are one list, and the answer says vouched.
+    ///
+    /// A plan fails closed: what it cannot read or tell makes the checks run, never skip. With
+    /// no list of changed paths, an entry that is no repository path, a list cut at 16 MiB or
+    /// past 100,000 paths, more than 1,000 changed paths in a land check, a change that
+    /// conflicts, or a sparse workspace's edits off its prefixes, every check runs (widened) and
+    /// widened_by says why. A file that does not read is E_CHECK_FILE, never an empty plan.
+    /// --stage keeps the checks of one stage, --check only the named ones, each of the stage. It
+    /// exits 0 whatever the plan says. Reads only: no identity, no store lock.
+    Plan(Box<PlanArgs>),
     /// Run the checks of one stage of a clean workspace, or of a directory with --dir.
     ///
     /// Runs the checks of STAGE (default before-land) that .swarmops/checks.toml names, or the
@@ -1891,6 +1918,72 @@ pub struct RunsArgs {
     /// Resume a list: the previous page's cursor, exactly as it was returned.
     #[arg(long)]
     pub cursor: Option<String>,
+}
+
+/// What `check plan` takes: the change, where it is, and the checks asked for. Boxed in its
+/// command, so that the commands stay of one size.
+#[derive(Args, Debug)]
+pub struct PlanArgs {
+    /// The changeset to plan landing: the change's head. Without it, the workspace or --dir.
+    #[arg(value_name = "HEAD", conflicts_with_all = ["dir", "name", "ws_path"])]
+    pub head: Option<String>,
+    #[command(flatten)]
+    pub at: WsAt,
+    /// Plan the files below DIR on this host, with the changed paths you give.
+    #[arg(long, value_name = "DIR", conflicts_with_all = ["head", "name", "ws_path"])]
+    pub dir: Option<Utf8PathBuf>,
+    /// Where the change starts: a first-parent ancestor of HEAD (default: the merge base of HEAD
+    /// and the target's head, along first parents).
+    #[arg(
+        long,
+        value_name = "REV",
+        requires = "head",
+        conflicts_with_all = ["dir", "name", "ws_path"]
+    )]
+    pub base: Option<String>,
+    /// The ref the change would land on: main (the default), a release ref such as release/1.0,
+    /// and in a FORMAT 2 store a branch (feature/x).
+    #[arg(
+        long,
+        value_name = "REF",
+        requires = "head",
+        conflicts_with_all = ["dir", "name", "ws_path"]
+    )]
+    pub target: Option<String>,
+    /// The change's land key, as land --key: a change the target holds a land of with it is
+    /// replayed, and needs no check.
+    #[arg(
+        long,
+        value_name = "KEY",
+        requires = "head",
+        conflicts_with_all = ["dir", "name", "ws_path"]
+    )]
+    pub key: Option<String>,
+    /// Only the checks of this stage.
+    #[arg(long, value_enum, value_name = "STAGE")]
+    pub stage: Option<StageArg>,
+    /// Only this check, which must be of the stage; repeatable.
+    #[arg(long = "check", value_name = "NAME")]
+    pub checks: Vec<String>,
+    /// A changed path; repeatable. With --dir.
+    #[arg(
+        long = "changed",
+        value_name = "PATH",
+        requires = "dir",
+        conflicts_with_all = ["head", "name", "ws_path"]
+    )]
+    pub changed: Vec<String>,
+    /// A file of changed paths, one a line; - is stdin. With --dir.
+    #[arg(
+        long,
+        value_name = "FILE",
+        requires = "dir",
+        conflicts_with_all = ["head", "name", "ws_path"]
+    )]
+    pub changed_from: Option<String>,
+    /// The entries of --changed-from are separated by NUL, not by a newline.
+    #[arg(long, requires = "changed_from")]
+    pub nul: bool,
 }
 
 /// `remote`'s operations.
@@ -2369,6 +2462,7 @@ pub fn op_name<S: AsRef<str>>(path: &[S]) -> Option<&'static str> {
         ["ws", "delete"] => "ws_delete",
         ["ws", "hook"] => "ws_hook",
         ["check", "list"] => "check_list",
+        ["check", "plan"] => "check_plan",
         ["check", "run"] => "check_run",
         ["check", "runs"] => "check_runs",
         ["check", "log"] => "check_log",
@@ -2553,10 +2647,10 @@ mod tests {
             .iter()
             .map(|path| op_name(path).unwrap_or_else(|| panic!("{path:?} names no op")))
             .collect();
-        assert_eq!(ops.len(), 75);
+        assert_eq!(ops.len(), 76);
         ops.sort_unstable();
         ops.dedup();
-        assert_eq!(ops.len(), 75, "two subcommands name one op");
+        assert_eq!(ops.len(), 76, "two subcommands name one op");
         assert_eq!(op_name(&["remote", "set"]), Some("remote_set"));
 
         // Automatic update follows every operation but these, and not `serve --prepare`,

@@ -153,6 +153,23 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
   that declares none is unchanged. A build up to 0.13.0 refuses a file that names the key
   (`unknown_key`). Nothing selects checks by their inputs yet: `check run` still runs every
   check of its stage.
+- `check plan` and the MCP tool `check_plan` (M30-4): which of a tree's checks a change needs,
+  and why. Each check is `run` or `not_applicable` with one reason (`input_changed`,
+  `whole_tree`, `widened` or `no_input_changed`), from the paths the change changes matched
+  against its `inputs`. `check plan HEAD [--base REV] [--target REF] [--key KEY]` plans landing a
+  change in the store as `land --dry-run` plans it; without `HEAD`, the workspace (`--ws`,
+  `--ws-path`, or the one around the working directory) plans its chain and adds its edits, read
+  as `ws status` reads them, writing nothing and taking no store lock; `--dir DIR` plans a
+  directory of this host with the changed paths given by `--changed PATH` and `--changed-from
+  FILE` (`-` is standard input; `--nul` for NUL-separated entries), opens no store and says
+  `vouched: true`. `--stage` keeps one stage's checks and `--check NAME` the named ones. It
+  exits 0 whatever the plan says. A plan fails closed: with no list of changed paths, a path
+  that is no repository path, more changed paths than it reads, a conflict or a sparse
+  workspace's edits off its prefixes, every check runs and `widened_by` says why; a check file
+  that does not read is `E_CHECK_FILE`, never an empty plan. The answer is `CheckPlanResp`;
+  `CheckPlanReq`, `CheckPlanCheckOut`, `CheckPlanState`, `CheckPlanReason` and
+  `CheckPlanWidened` are new, and the MCP tool has the store form only. The doc of
+  `CheckOut.inputs` is reworded; nothing on the wire changes.
 
 ### Changed
 

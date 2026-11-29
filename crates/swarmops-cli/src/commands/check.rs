@@ -13,6 +13,12 @@
 //! flag is set and the run ends with its outcomes (`cancelled`, then `not_run`).
 //!
 //! ```text
+//! so check plan HEAD [--base --target --key] ─▶ check::plan::plan (the store, through StoreOps)
+//! so check plan [--ws N | --ws-path DIR]     ─▶ ws::on_named ─▶ check::plan::plan_ws
+//! so check plan --dir DIR [--changed PATH…] [--changed-from FILE [--nul]]
+//!                                            ─▶ check::plan::plan_dir (no store opened);
+//!                          the list in FILE (`-` is stdin, read here, bounded) is read by
+//!                          check::plan::Changed::from_parts
 //! so check run [NAME…] --dir DIR ─▶ check::run::run_dir(DIR, stage, names, opts)
 //! so check run [NAME…] [--ws N]  ─▶ ws::on_named ─▶ check::run::run_ws(&WsCtx, req, opts)
 //!                          opts: --pass names, the stop flag, the environment, the runs root,
@@ -35,7 +41,7 @@
 //! checks' logs, a line `==> NAME <==` before each.
 
 use std::collections::BTreeMap;
-use std::io::{self, Write as _};
+use std::io::{self, Read as _, Write as _};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
@@ -43,11 +49,12 @@ use std::time::Duration;
 use camino::{Utf8Path, Utf8PathBuf};
 use serde_json::Value;
 use swarmops_api::{
-    CheckListReq, CheckLogLineOut, CheckLogResp, CheckLogStream, CheckRunReq, CheckRunsReq,
-    CheckRunsResp, ErrorCode, OpError, Rev,
+    CheckListReq, CheckLogLineOut, CheckLogResp, CheckLogStream, CheckPlanReq, CheckRunReq,
+    CheckRunsReq, CheckRunsResp, ErrorCode, OpError, Rev,
 };
 use swarmops_ops::check::follow::{self, Follower};
 use swarmops_ops::check::lines as check_lines;
+use swarmops_ops::check::plan::{self, Changed, ChangedFile};
 use swarmops_ops::check::run::{self as check_run, RunOpts, WS_RUNS_DIR};
 use swarmops_ops::check::runs;
 use swarmops_ws::RealFs;
@@ -55,7 +62,7 @@ use swarmops_ws::registry::Registry;
 use swarmops_ws::workspace::{self, Locate};
 
 use super::{Ctx, run as commands_run, ws};
-use crate::cli::{CheckCommand, OutcomeArg, RunsArgs, StageArg, WsAt};
+use crate::cli::{CheckCommand, OutcomeArg, PlanArgs, RunsArgs, StageArg, WsAt};
 use crate::context;
 use crate::output::{self, Format, Printed};
 
@@ -86,10 +93,107 @@ pub(super) fn run(ctx: &Ctx<'_>, op: &'static str, command: CheckCommand) -> Pri
             },
             |ops, req| swarmops_ops::check::list(ops, req),
         ),
+        plan @ CheckCommand::Plan(_) => plan_checks(ctx, op, plan),
         run @ CheckCommand::Run { .. } => run_checks(ctx, op, run),
         runs @ CheckCommand::Runs(_) => list_runs(ctx, op, runs),
         log @ CheckCommand::Log { .. } => read_log(ctx, op, log),
     }
+}
+
+/// `check plan`, which names operation `op`: the plan of a change in the store, of a workspace
+/// through the `ws` commands' store opening, or of a directory, with no store.
+fn plan_checks(ctx: &Ctx<'_>, op: &'static str, command: CheckCommand) -> Printed {
+    let CheckCommand::Plan(args) = command else {
+        unreachable!("run passes check plan its own command alone");
+    };
+    let PlanArgs {
+        head,
+        at,
+        dir,
+        base,
+        target,
+        key,
+        stage,
+        checks,
+        changed,
+        changed_from,
+        nul,
+    } = *args;
+    let stage = stage.map(StageArg::stage);
+
+    // 1. A directory: no store, and the changed paths from the caller.
+    if let Some(dir) = dir {
+        let planned = read_changed(&changed, changed_from.as_deref(), nul)
+            .and_then(|changed| plan::plan_dir(&dir, &changed, stage, &checks));
+        return ctx.finish(op, (None, BTreeMap::new(), None), planned);
+    }
+
+    // 2. A change in the store, by its head.
+    if let Some(head) = head {
+        return ctx.on_store(
+            op,
+            || {
+                let mut req = CheckPlanReq::new(Rev::from(head));
+                req.base = base.map(Rev::from);
+                if let Some(target) = target {
+                    req.target = target;
+                }
+                req.idempotency_key = key;
+                req.stage = stage;
+                req.checks = checks;
+                Ok(req)
+            },
+            |ops, req| plan::plan(ops, req),
+        );
+    }
+
+    // 3. A workspace: its store, as the `ws` commands open it.
+    ws::on_named(
+        ctx,
+        op,
+        at,
+        |name| name,
+        |wctx, name| plan::plan_ws(wctx, &Locate::Name(name), stage, &checks),
+    )
+}
+
+/// The changed paths of the directory form: `listed`, and the file `from` names, `-` being
+/// standard input, read as `nul` says. `E_INVALID_ARG` for a file that is none.
+fn read_changed(listed: &[String], from: Option<&str>, nul: bool) -> Result<Changed, OpError> {
+    let Some(from) = from else {
+        return Ok(Changed::from_parts(listed, None));
+    };
+    let (bytes, cut) = if from == "-" {
+        read_stdin()?
+    } else {
+        plan::changed_file(Utf8Path::new(from))?
+    };
+    let mut file = ChangedFile::new(&bytes);
+    file.nul = nul;
+    file.cut = cut;
+    Ok(Changed::from_parts(listed, Some(file)))
+}
+
+/// Standard input, at most [`plan::MAX_PLAN_CHANGED_BYTES`] of it, and whether it held more.
+fn read_stdin() -> Result<(Vec<u8>, bool), OpError> {
+    let limit = plan::MAX_PLAN_CHANGED_BYTES;
+    let mut bytes = Vec::new();
+    let stdin = io::stdin();
+    if let Err(e) = stdin
+        .lock()
+        .take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+    {
+        return Err(OpError::new(
+            ErrorCode::Io,
+            format!("cannot read the changed paths from standard input: {e}"),
+        ));
+    }
+    let cut = u64::try_from(bytes.len()).is_ok_and(|read| read > limit);
+    if cut {
+        bytes.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+    }
+    Ok((bytes, cut))
 }
 
 /// `check run`, which names operation `op`: the checks of a directory, with no store, or of a

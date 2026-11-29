@@ -164,9 +164,10 @@ Queue changes to land on a ref once a check of them passes.
 
 ### swarmops check
 
-List the checks a tree names in .swarmops/checks.toml, run one stage of them, read a log.
+List the checks a tree names in .swarmops/checks.toml, plan which a change needs, run one stage of them, read a log.
 
 - [`swarmops check list`](commands/check-list.md): List the checks REV's tree describes, or those of a directory with --dir.
+- [`swarmops check plan`](commands/check-plan.md): Say which checks a change needs, and why: a change in the store, a workspace or a directory.
 - [`swarmops check run`](commands/check-run.md): Run the checks of one stage of a clean workspace, or of a directory with --dir.
 - [`swarmops check runs`](commands/check-runs.md): List the run lines of a workspace's or a directory's checks, newest first.
 - [`swarmops check log`](commands/check-log.md): Read a check's log of a run, or with --failed the logs of its checks that did not pass.

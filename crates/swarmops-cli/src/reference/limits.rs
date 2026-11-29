@@ -139,6 +139,9 @@ const API: &str = "crates/swarmops-api/src/ops.rs";
 /// The file that declares the check file's limits (M30).
 const CHECK: &str = "crates/swarmops-ops/src/check.rs";
 
+/// The file that declares the plan of a change's checks and its bounds (M30-4).
+const CHECK_PLAN: &str = "crates/swarmops-ops/src/check/plan.rs";
+
 /// The file that declares the environment a check gets (M31).
 const CHECK_ENV: &str = "crates/swarmops-ops/src/check/env.rs";
 
@@ -199,7 +202,7 @@ const fn internal_value(
 // ---- The tables ----
 
 /// The limits a request is refused past, with the error it gets.
-static CONTRACT: [Limit; 31] = [
+static CONTRACT: [Limit; 33] = [
     Limit {
         name: "Request text",
         constant: code(
@@ -504,7 +507,7 @@ static CONTRACT: [Limit; 31] = [
             || swarmops_ops::check::MAX_CHECK_FILE_BYTES,
         ),
         unit: Unit::Bytes,
-        commands: &["check list", "check run"],
+        commands: &["check list", "check plan", "check run"],
         errors: &[ErrorCode::CheckFile],
         what: "A tree's `.swarmops/checks.toml`: a longer one is refused by its size, not \
                    read, with `details.reason` `too_large`, `bytes` and `limit`.",
@@ -518,7 +521,7 @@ static CONTRACT: [Limit; 31] = [
             || bytes::to_u64(swarmops_ops::check::MAX_CHECKS),
         ),
         unit: Unit::Count("checks"),
-        commands: &["check list", "check run"],
+        commands: &["check list", "check plan", "check run"],
         errors: &[ErrorCode::CheckFile],
         what: "The `[check.<name>]` tables of one check file: one more is refused with \
                    `details.reason` `too_many`, at its line.",
@@ -532,7 +535,7 @@ static CONTRACT: [Limit; 31] = [
             || bytes::to_u64(swarmops_ops::check::MAX_CHECK_NAME_BYTES),
         ),
         unit: Unit::Bytes,
-        commands: &["check list", "check run"],
+        commands: &["check list", "check plan", "check run"],
         errors: &[ErrorCode::CheckFile],
         what: "A check's name, of `a-z`, `0-9`, `-` and `_`: a longer one is refused with \
                    `details.reason` `name`.",
@@ -546,7 +549,7 @@ static CONTRACT: [Limit; 31] = [
             || bytes::to_u64(swarmops_ops::check::MAX_ARGV_ITEMS),
         ),
         unit: Unit::Count("strings"),
-        commands: &["check list", "check run"],
+        commands: &["check list", "check plan", "check run"],
         errors: &[ErrorCode::CheckFile],
         what: "A check's `argv`, the program and its arguments: more are refused with \
                    `details.reason` `value`.",
@@ -560,7 +563,7 @@ static CONTRACT: [Limit; 31] = [
             || swarmops_ops::check::MAX_ARGV_BYTES,
         ),
         unit: Unit::Bytes,
-        commands: &["check list", "check run"],
+        commands: &["check list", "check plan", "check run"],
         errors: &[ErrorCode::CheckFile],
         what: "A check's `argv` strings together: more are refused with `details.reason` \
                    `value`.",
@@ -574,7 +577,7 @@ static CONTRACT: [Limit; 31] = [
             || swarmops_ops::check::MAX_CHECK_TIMEOUT_S,
         ),
         unit: Unit::Seconds,
-        commands: &["check list", "check run"],
+        commands: &["check list", "check plan", "check run"],
         errors: &[ErrorCode::CheckFile],
         what: "A check's `timeout_s`, from 1: a longer one, or 0, is refused with \
                    `details.reason` `value`. `check run` kills a check's process group past it.",
@@ -588,7 +591,7 @@ static CONTRACT: [Limit; 31] = [
             || bytes::to_u64(swarmops_ops::check::MAX_CHECK_REPORTS),
         ),
         unit: Unit::Count("reports"),
-        commands: &["check list", "check run"],
+        commands: &["check list", "check plan", "check run"],
         errors: &[ErrorCode::CheckFile],
         what: "The reports one check's `reports` declares, from 1: more are refused with \
                    `details.reason` `value` at the line of the first past it.",
@@ -602,7 +605,7 @@ static CONTRACT: [Limit; 31] = [
             || bytes::to_u64(swarmops_ops::check::MAX_CHECK_INPUTS),
         ),
         unit: Unit::Count("patterns"),
-        commands: &["check list", "check run"],
+        commands: &["check list", "check plan", "check run"],
         errors: &[ErrorCode::CheckFile],
         what: "The path patterns one check's `inputs` declares, from 1: more are refused with \
                    `details.reason` `value` at the line of the first past it.",
@@ -616,10 +619,39 @@ static CONTRACT: [Limit; 31] = [
             || bytes::to_u64(swarmops_ops::check::MAX_INPUT_PATTERN_BYTES),
         ),
         unit: Unit::Bytes,
-        commands: &["check list", "check run"],
+        commands: &["check list", "check plan", "check run"],
         errors: &[ErrorCode::CheckFile],
         what: "One pattern of a check's `inputs`: a longer one is refused with \
                    `details.reason` `value`, at its line.",
+    },
+    Limit {
+        name: "Changed paths of a plan",
+        constant: code(
+            "swarmops_ops::check::plan::MAX_PLAN_CHANGED_PATHS",
+            CHECK_PLAN,
+            "pub const MAX_PLAN_CHANGED_PATHS: usize = 100_000;",
+            || bytes::to_u64(swarmops_ops::check::plan::MAX_PLAN_CHANGED_PATHS),
+        ),
+        unit: Unit::Count("paths"),
+        commands: &["check plan"],
+        errors: &[],
+        what: "The changed paths one plan reads: more are not read, and every check of the plan \
+                   runs, `widened_by` `changes_truncated`.",
+    },
+    Limit {
+        name: "Changed paths file",
+        constant: code(
+            "swarmops_ops::check::plan::MAX_PLAN_CHANGED_BYTES",
+            CHECK_PLAN,
+            "pub const MAX_PLAN_CHANGED_BYTES: u64 = 16 << 20;",
+            || swarmops_ops::check::plan::MAX_PLAN_CHANGED_BYTES,
+        ),
+        unit: Unit::Bytes,
+        commands: &["check plan"],
+        errors: &[],
+        what: "The list of changed paths `--changed-from` reads, from a file or standard input: \
+                   more is not read, and every check of the plan runs, `widened_by` \
+                   `changes_truncated`.",
     },
     Limit {
         name: "Variables passed",

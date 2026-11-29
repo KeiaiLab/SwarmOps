@@ -122,7 +122,7 @@ SwarmOps records an identity and does not verify it: every envelope's `meta.auth
 treats every agent that runs against a store as a trusted local user acting for the same owner, and
 the store directory's permissions are the access boundary.
 
-## The 54 MCP tools
+## The 55 MCP tools
 
 A changeset is what a commit records, and a ref, such as `main`, is a name that points at one.
 `swarmops mcp` lists one tool for each store operation but `derive`, which `swarmops derive` runs
@@ -206,6 +206,12 @@ annotations say whether it changes the store and how.
   The checks a changeset's tree names in `.swarmops/checks.toml`, sorted by name: each with its
   argv, its directory, its timeout, the JUnit and SARIF reports it declares and the digest of
   its definition. Nothing runs them.
+
+- **`check_plan`**
+
+  Which of those checks landing a head onto a target would make a change need: each is `run` or
+  `not_applicable` with one reason, from the paths the change changes against the check's inputs.
+  A plan that cannot tell what changed makes every check `run`. Nothing runs them.
 
 - **`blob_has`**
 

@@ -786,6 +786,126 @@ fn check_list_golden() {
     insta::assert_json_snapshot!(s.transcript());
 }
 
+/// `check plan` (M30-4), its pinned JSON form: the plan's fixture at main, and a change off main
+/// that edits a doc: the check that reads docs runs, `input_changed`; the two that declare no
+/// input run, `whole_tree`; a change of a file nothing reads leaves the first `not_applicable`;
+/// `--stage` leaves out the checks of the other stages; the directory form is vouched for, and
+/// with no list of changed paths every check runs, widened, saying why; a check the file does
+/// not define is `E_INVALID_ARG`, reason `check`; a file that does not read is `E_CHECK_FILE`,
+/// never an empty plan.
+#[test]
+fn check_plan_golden() {
+    let mut s = Session::new();
+    let store = s.store();
+    let init = Session::run_raw(&[], &["init", &store], None);
+    assert_eq!(init.exit, 0, "{}", init.stdout);
+
+    // 1. The fixture and a doc on main; two changes off it, one of a doc and one of a file no
+    //    check names.
+    let fixture = json!([
+        {"path": ".swarmops/checks.toml", "op": "put", "content": {"inline": CHECK_FIXTURE}},
+        {"path": "docs/guide.md", "op": "put", "content": {"inline": "guide\n"}},
+    ]);
+    let c0 = commit_to_main(&mut s, &store, &fixture, "c0");
+    let mut side = |name: &str, path: &str, content: &str| -> String {
+        let change = json!([{"path": path, "op": "put", "content": {"inline": content}}]);
+        let file = s.file(&format!("{name}.json"), &change.to_string());
+        let args = [
+            "--repo",
+            &store,
+            "--as",
+            AGENT,
+            "commit",
+            "-m",
+            name,
+            "--changes",
+            &file,
+            "--parent",
+            &c0,
+        ];
+        let output = Session::run_raw(&[], &args, None);
+        assert_eq!(output.exit, 0, "{}", output.stdout);
+        let reply: Value = serde_json::from_str(&output.stdout).expect("an envelope");
+        let id = reply["result"]["changeset"].as_str().expect("a changeset");
+        s.name(id, name);
+        id.to_owned()
+    };
+    let doc = side("doc", "docs/guide.md", "guide v2\n");
+    let readme = side("readme", "README.md", "# acme\n");
+
+    // 2. The change of a doc: docs runs, the checks that read the whole tree run.
+    let planned = s.run(&["--repo", &store, "check", "plan", &doc]);
+    assert_eq!(planned.exit, 0, "{}", planned.json);
+    s.name_at(&planned, "/result/tree", "tree_doc");
+    for (at, name) in ["docs", "lint", "unit"].iter().enumerate() {
+        let pointer = format!("/result/checks/{at}/definition_digest");
+        s.name_at(&planned, &pointer, &format!("{name}_digest"));
+    }
+    let marks: Vec<(&str, &str)> = (planned["result"]["checks"].as_array().unwrap().iter())
+        .map(|c| (c["state"].as_str().unwrap(), c["reason"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        marks,
+        [
+            ("run", "input_changed"),
+            ("run", "whole_tree"),
+            ("run", "whole_tree")
+        ]
+    );
+    assert_eq!(planned["result"]["vouched"], false);
+
+    // 3. The change of a file nothing names: docs is not applicable.
+    let other = s.run(&["--repo", &store, "check", "plan", &readme]);
+    assert_eq!(other.exit, 0, "{}", other.json);
+    s.name_at(&other, "/result/tree", "tree_readme");
+    assert_eq!(other["result"]["checks"][0]["state"], "not_applicable");
+    assert_eq!(other["result"]["checks"][0]["reason"], "no_input_changed");
+
+    // 4. One stage: after-land is docs' alone.
+    let after = s.run(&[
+        "--repo",
+        &store,
+        "check",
+        "plan",
+        &doc,
+        "--stage",
+        "after-land",
+    ]);
+    assert_eq!(after.exit, 0, "{}", after.json);
+    assert_eq!(after["result"]["checks"].as_array().unwrap().len(), 1);
+
+    // 5. The directory form: the same file, the changed paths given; vouched for, no store.
+    let dir = format!("{}/tree", s.tmp());
+    fs::create_dir_all(format!("{dir}/.swarmops")).unwrap();
+    fs::write(format!("{dir}/.swarmops/checks.toml"), CHECK_FIXTURE).unwrap();
+    let listed = s.run(&["check", "plan", "--dir", &dir, "--changed", "docs/guide.md"]);
+    assert_eq!(listed.exit, 0, "{}", listed.json);
+    assert_eq!(listed["result"]["vouched"], true);
+    assert_eq!(listed["result"]["checks"], planned["result"]["checks"]);
+    assert!(listed["meta"].get("repo").is_none(), "{}", listed.json);
+
+    // 6. No list of changed paths: every check runs, widened.
+    let unknown = s.run(&["check", "plan", "--dir", &dir]);
+    assert_eq!(unknown.exit, 0, "{}", unknown.json);
+    assert_eq!(unknown["result"]["widened_by"], "changes_unknown");
+    assert!(
+        (unknown["result"]["checks"].as_array().unwrap().iter())
+            .all(|c| c["state"] == "run" && c["reason"] == "widened")
+    );
+
+    // 7. A check the file does not define.
+    let missing = s.run(&["check", "plan", "--dir", &dir, "--check", "nope"]);
+    assert_eq!((missing.exit, missing.code()), (2, "E_INVALID_ARG"));
+    assert_eq!(missing["error"]["details"]["reason"], "check");
+
+    // 8. A check file that does not read is an error, never an empty plan.
+    fs::write(format!("{dir}/.swarmops/checks.toml"), CHECK_REFUSED).unwrap();
+    let refused = s.run(&["check", "plan", "--dir", &dir, "--changed", "docs/guide.md"]);
+    assert_eq!((refused.exit, refused.code()), (1, "E_CHECK_FILE"));
+    assert_eq!(refused["error"]["details"]["vouched"], true);
+    insta::assert_json_snapshot!(s.transcript());
+}
+
 /// The harness names a login file where nothing is (the kit's `isolation`), so a run of the
 /// binary finds no login whatever the developer's home directory holds; only a test that names
 /// a file of its own reads one.

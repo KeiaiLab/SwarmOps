@@ -4,10 +4,13 @@
 
 use std::fs;
 use std::path::Path;
+use std::time::Duration;
 
 use serde_json::{Value, json};
+use swarmops_store::MetaLock;
+use swarmops_testkit::store::layout_of;
 
-use crate::ws::{Lab, Out, inside, main_of, run_in, write};
+use crate::ws::{AGENT, Lab, Out, inside, main_of, run_in, write};
 
 /// The plan's fixture, and the same file with a key version 1 does not take on line 11.
 const FIXTURE: &str = include_str!("fixtures/check/checks.toml");
@@ -602,4 +605,158 @@ fn joined(lines: Vec<String>) -> Vec<String> {
         open = continued;
     }
     commands
+}
+
+/// Three checks for the plan's tests: `all` declares no input, `docs` reads the files below
+/// `docs`, `rust` those below `src` and the manifest.
+const PLAN_CHECKS: &str = "version = 1\n[check.all]\nargv = [\"true\"]\n\
+    [check.docs]\nargv = [\"true\"]\ninputs = [\"docs/**\"]\n\
+    [check.rust]\nargv = [\"true\"]\ninputs = [\"src/**\", \"Cargo.toml\"]\n";
+
+/// The `checks` of a plan as `name state reason`.
+fn plan_marks(plan: &Value) -> Vec<String> {
+    (plan["checks"].as_array().unwrap().iter())
+        .map(|c| {
+            let field = |key: &str| c[key].as_str().unwrap().to_owned();
+            format!("{} {} {}", field("name"), field("state"), field("reason"))
+        })
+        .collect()
+}
+
+/// A change of a source file, planned in the store, in a workspace holding the same edit and in
+/// a directory given the same path, gives the same checks the same states for the same reasons.
+#[test]
+fn the_three_forms_agree_on_one_change() {
+    // 1. The check file on main, a workspace of it, and a change off main that edits a source.
+    let lab = Lab::new();
+    lab.publish(".swarmops/checks.toml", PLAN_CHECKS);
+    let dir = lab.workspace("w");
+    let base = main_of(&lab);
+    let head = lab
+        .store
+        .commit(AGENT, "src/lib.rs", "pub fn f() { 2 }\n", Some(&base));
+
+    // 2. The store form: the change's head named.
+    let stored = lab.so(&["check", "plan", &head]).ok();
+    assert_eq!(stored["vouched"], false, "{stored}");
+    assert_eq!(stored["outcome"], "clean", "{stored}");
+    assert_eq!(stored["changed"], 1, "{stored}");
+    let expected = [
+        "all run whole_tree",
+        "docs not_applicable no_input_changed",
+        "rust run input_changed",
+    ];
+    assert_eq!(plan_marks(&stored), expected);
+
+    // 3. The workspace form: the edit on disk; vouched for, no tree, the workspace named.
+    write(&dir, "src/lib.rs", "pub fn f() { 2 }\n");
+    let edited = inside(&dir, &["check", "plan"]).ok();
+    assert_eq!(plan_marks(&edited), expected);
+    assert_eq!(edited["vouched"], true, "{edited}");
+    assert_eq!(edited["workspace"], "w", "{edited}");
+    assert!(edited.get("tree").is_none(), "{edited}");
+    assert_eq!(edited["checks"], stored["checks"]);
+
+    // 4. The directory form: the same file and the path given.
+    let tree = lab.beside("tree");
+    write(&tree, ".swarmops/checks.toml", PLAN_CHECKS);
+    let dir_arg = tree.to_str().unwrap();
+    let line = ["check", "plan", "--dir", dir_arg, "--changed", "src/lib.rs"];
+    let given = run_in(lab.store.tmp(), &[], &line, None).ok();
+    assert_eq!(given["vouched"], true, "{given}");
+    assert_eq!(given["checks"], stored["checks"]);
+}
+
+/// The directory form opens no store: a store named that is not there changes nothing, and the
+/// envelope names none; the changed paths come from a file or from standard input, by line or by
+/// NUL; and a head with `--dir`, or paths with no `--dir`, is a usage error.
+#[test]
+fn the_directory_form_of_plan_opens_no_store() {
+    let lab = Lab::new();
+    let tree = lab.beside("tree");
+    write(&tree, ".swarmops/checks.toml", PLAN_CHECKS);
+    let dir_arg = tree.to_str().unwrap();
+    let elsewhere = [("SWARMOPS_REPO", "/nonexistent/other")];
+    let plan = |args: &[&str], stdin: Option<&str>| {
+        let line = [&["check", "plan", "--dir", dir_arg][..], args].concat();
+        run_in(lab.store.tmp(), &elsewhere, &line, stdin)
+    };
+
+    // 1. A file of lines, then standard input, then NUL entries.
+    let lines = lab.beside("lines");
+    write(&lines, "changed.txt", "docs/a.md\nREADME.md\n");
+    let file = lines.join("changed.txt");
+    let by_file = plan(&["--changed-from", file.to_str().unwrap()], None);
+    assert!(
+        by_file.envelope()["meta"].get("repo").is_none(),
+        "{by_file}"
+    );
+    let by_file = by_file.ok();
+    assert_eq!(by_file["changed"], 2, "{by_file}");
+    assert_eq!(
+        plan_marks(&by_file),
+        [
+            "all run whole_tree",
+            "docs run input_changed",
+            "rust not_applicable no_input_changed"
+        ]
+    );
+    let by_stdin = plan(&["--changed-from", "-"], Some("docs/a.md\nREADME.md\n")).ok();
+    assert_eq!(by_stdin["checks"], by_file["checks"]);
+    let by_nul = plan(
+        &["--changed-from", "-", "--nul"],
+        Some("docs/a.md\0README.md\0"),
+    )
+    .ok();
+    assert_eq!(by_nul["checks"], by_file["checks"]);
+
+    // 2. Both forms at once is a usage error; so are paths with no directory.
+    lab.so(&["check", "plan", "main", "--dir", dir_arg])
+        .err("E_INVALID_ARG", 2);
+    lab.so(&["check", "plan", "main", "--changed", "a"])
+        .err("E_INVALID_ARG", 2);
+    lab.so(&["check", "plan", "--changed", "a"])
+        .err("E_INVALID_ARG", 2);
+    lab.so(&["check", "plan", "--base", "main"])
+        .err("E_INVALID_ARG", 2);
+    lab.so(&["check", "plan", "--dir", dir_arg, "--key", "k"])
+        .err("E_INVALID_ARG", 2);
+}
+
+/// A plan reads the store and the workspace while another process holds the store's writer
+/// lock: it answers, and does not wait for it.
+#[test]
+fn a_plan_answers_while_the_writer_lock_is_held() {
+    let lab = Lab::new();
+    lab.publish(".swarmops/checks.toml", PLAN_CHECKS);
+    let dir = lab.workspace("w");
+    write(&dir, "src/lib.rs", "pub fn f() { 3 }\n");
+    let base = main_of(&lab);
+    let head = lab.store.commit(AGENT, "docs/new.md", "new\n", Some(&base));
+
+    let root = camino::Utf8PathBuf::from(lab.path());
+    let layout = layout_of(root);
+    let writer = MetaLock::acquire(&layout, Duration::from_secs(1)).expect("take meta/lock");
+    let stored = lab.so(&["check", "plan", &head]);
+    let edited = inside(&dir, &["check", "plan"]);
+    drop(writer);
+
+    assert_eq!(stored.ok()["changed"], 1, "{stored}");
+    assert_eq!(edited.ok()["vouched"], true, "{edited}");
+}
+
+/// A `--changed-from` that names no file is `E_INVALID_ARG`, reason `changed_from`, exit 2; so
+/// is one that names a directory.
+#[test]
+fn a_changed_from_file_that_is_missing_is_refused() {
+    let lab = Lab::new();
+    let tree = lab.beside("tree");
+    write(&tree, ".swarmops/checks.toml", PLAN_CHECKS);
+    let dir_arg = tree.to_str().unwrap();
+    let missing = lab.beside("missing.txt");
+    for from in [missing.to_str().unwrap(), dir_arg] {
+        let line = ["check", "plan", "--dir", dir_arg, "--changed-from", from];
+        let refused = run_in(lab.store.tmp(), &[], &line, None).err("E_INVALID_ARG", 2);
+        assert_eq!(refused["details"]["reason"], "changed_from", "{refused}");
+    }
 }

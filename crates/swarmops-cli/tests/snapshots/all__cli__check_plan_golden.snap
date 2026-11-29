@@ -1,0 +1,322 @@
+---
+source: crates/swarmops-cli/tests/cli.rs
+expression: s.transcript()
+---
+[
+  {
+    "args": "--repo [tmp]/store check plan [doc]",
+    "exit": 0,
+    "stdout": {
+      "ok": true,
+      "op": "check_plan",
+      "api": 1,
+      "result": {
+        "vouched": false,
+        "file": ".swarmops/checks.toml",
+        "version": 1,
+        "target": "main",
+        "onto": "[c0]",
+        "head": "[doc]",
+        "outcome": "clean",
+        "tree": "[tree_doc]",
+        "changed": 1,
+        "checks": [
+          {
+            "name": "docs",
+            "state": "run",
+            "reason": "input_changed",
+            "definition_digest": "[docs_digest]",
+            "stages": [
+              "before-land",
+              "after-land"
+            ]
+          },
+          {
+            "name": "lint",
+            "state": "run",
+            "reason": "whole_tree",
+            "definition_digest": "[lint_digest]",
+            "stages": [
+              "before-land"
+            ]
+          },
+          {
+            "name": "unit",
+            "state": "run",
+            "reason": "whole_tree",
+            "definition_digest": "[unit_digest]",
+            "stages": [
+              "before-land"
+            ]
+          }
+        ]
+      },
+      "meta": {
+        "repo": "[tmp]/store",
+        "elapsed_ms": "[elapsed_ms]",
+        "resolved": {
+          "[c0]": "[c0]",
+          "[doc]": "[doc]",
+          "main": "[c0]"
+        },
+        "auth": "trust"
+      }
+    }
+  },
+  {
+    "args": "--repo [tmp]/store check plan [readme]",
+    "exit": 0,
+    "stdout": {
+      "ok": true,
+      "op": "check_plan",
+      "api": 1,
+      "result": {
+        "vouched": false,
+        "file": ".swarmops/checks.toml",
+        "version": 1,
+        "target": "main",
+        "onto": "[c0]",
+        "head": "[readme]",
+        "outcome": "clean",
+        "tree": "[tree_readme]",
+        "changed": 1,
+        "checks": [
+          {
+            "name": "docs",
+            "state": "not_applicable",
+            "reason": "no_input_changed",
+            "definition_digest": "[docs_digest]",
+            "stages": [
+              "before-land",
+              "after-land"
+            ]
+          },
+          {
+            "name": "lint",
+            "state": "run",
+            "reason": "whole_tree",
+            "definition_digest": "[lint_digest]",
+            "stages": [
+              "before-land"
+            ]
+          },
+          {
+            "name": "unit",
+            "state": "run",
+            "reason": "whole_tree",
+            "definition_digest": "[unit_digest]",
+            "stages": [
+              "before-land"
+            ]
+          }
+        ]
+      },
+      "meta": {
+        "repo": "[tmp]/store",
+        "elapsed_ms": "[elapsed_ms]",
+        "resolved": {
+          "[c0]": "[c0]",
+          "[readme]": "[readme]",
+          "main": "[c0]"
+        },
+        "auth": "trust"
+      }
+    }
+  },
+  {
+    "args": "--repo [tmp]/store check plan [doc] --stage after-land",
+    "exit": 0,
+    "stdout": {
+      "ok": true,
+      "op": "check_plan",
+      "api": 1,
+      "result": {
+        "vouched": false,
+        "file": ".swarmops/checks.toml",
+        "version": 1,
+        "stage": "after-land",
+        "target": "main",
+        "onto": "[c0]",
+        "head": "[doc]",
+        "outcome": "clean",
+        "tree": "[tree_doc]",
+        "changed": 1,
+        "checks": [
+          {
+            "name": "docs",
+            "state": "run",
+            "reason": "input_changed",
+            "definition_digest": "[docs_digest]",
+            "stages": [
+              "before-land",
+              "after-land"
+            ]
+          }
+        ]
+      },
+      "meta": {
+        "repo": "[tmp]/store",
+        "elapsed_ms": "[elapsed_ms]",
+        "resolved": {
+          "[c0]": "[c0]",
+          "[doc]": "[doc]",
+          "main": "[c0]"
+        },
+        "auth": "trust"
+      }
+    }
+  },
+  {
+    "args": "check plan --dir [tmp]/tree --changed docs/guide.md",
+    "exit": 0,
+    "stdout": {
+      "ok": true,
+      "op": "check_plan",
+      "api": 1,
+      "result": {
+        "vouched": true,
+        "file": ".swarmops/checks.toml",
+        "version": 1,
+        "changed": 1,
+        "checks": [
+          {
+            "name": "docs",
+            "state": "run",
+            "reason": "input_changed",
+            "definition_digest": "[docs_digest]",
+            "stages": [
+              "before-land",
+              "after-land"
+            ]
+          },
+          {
+            "name": "lint",
+            "state": "run",
+            "reason": "whole_tree",
+            "definition_digest": "[lint_digest]",
+            "stages": [
+              "before-land"
+            ]
+          },
+          {
+            "name": "unit",
+            "state": "run",
+            "reason": "whole_tree",
+            "definition_digest": "[unit_digest]",
+            "stages": [
+              "before-land"
+            ]
+          }
+        ]
+      },
+      "meta": {
+        "elapsed_ms": "[elapsed_ms]",
+        "resolved": {},
+        "auth": "trust"
+      }
+    }
+  },
+  {
+    "args": "check plan --dir [tmp]/tree",
+    "exit": 0,
+    "stdout": {
+      "ok": true,
+      "op": "check_plan",
+      "api": 1,
+      "result": {
+        "vouched": true,
+        "file": ".swarmops/checks.toml",
+        "version": 1,
+        "widened_by": "changes_unknown",
+        "checks": [
+          {
+            "name": "docs",
+            "state": "run",
+            "reason": "widened",
+            "definition_digest": "[docs_digest]",
+            "stages": [
+              "before-land",
+              "after-land"
+            ]
+          },
+          {
+            "name": "lint",
+            "state": "run",
+            "reason": "widened",
+            "definition_digest": "[lint_digest]",
+            "stages": [
+              "before-land"
+            ]
+          },
+          {
+            "name": "unit",
+            "state": "run",
+            "reason": "widened",
+            "definition_digest": "[unit_digest]",
+            "stages": [
+              "before-land"
+            ]
+          }
+        ]
+      },
+      "meta": {
+        "elapsed_ms": "[elapsed_ms]",
+        "resolved": {},
+        "auth": "trust"
+      }
+    }
+  },
+  {
+    "args": "check plan --dir [tmp]/tree --check nope",
+    "exit": 2,
+    "stdout": {
+      "ok": false,
+      "op": "check_plan",
+      "api": 1,
+      "error": {
+        "code": "E_INVALID_ARG",
+        "message": "no check is named \"nope\" in the directory",
+        "retryable": false,
+        "exit": 2,
+        "details": {
+          "check": "nope",
+          "reason": "check"
+        },
+        "hint": "swarmops check list shows each check and its stages"
+      },
+      "meta": {
+        "elapsed_ms": "[elapsed_ms]",
+        "resolved": {},
+        "auth": "trust"
+      }
+    }
+  },
+  {
+    "args": "check plan --dir [tmp]/tree --changed docs/guide.md",
+    "exit": 1,
+    "stdout": {
+      "ok": false,
+      "op": "check_plan",
+      "api": 1,
+      "error": {
+        "code": "E_CHECK_FILE",
+        "message": ".swarmops/checks.toml has an unknown key check.lint.stage (line 11)",
+        "retryable": false,
+        "exit": 1,
+        "details": {
+          "file": ".swarmops/checks.toml",
+          "key": "check.lint.stage",
+          "line": 11,
+          "reason": "unknown_key",
+          "vouched": true
+        },
+        "hint": "version 1 of .swarmops/checks.toml takes version and [check.<name>] tables of argv, dir, timeout_s, stages, inputs and reports (of format and path); a newer swarmops may read this key"
+      },
+      "meta": {
+        "elapsed_ms": "[elapsed_ms]",
+        "resolved": {},
+        "auth": "trust"
+      }
+    }
+  }
+]

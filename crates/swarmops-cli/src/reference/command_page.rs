@@ -141,6 +141,10 @@ const UPDATE_SINCE: &str = "0.12.0";
 const CHECK_COMMANDS: [&str; 4] = ["check list", "check run", "check runs", "check log"];
 const CHECK_SINCE: &str = "0.13.0";
 
+/// The plan of a change's checks (M30-4), and the release it first ships in: the one after 0.13.0.
+const CHECK_PLAN_COMMANDS: [&str; 1] = ["check plan"];
+const CHECK_PLAN_SINCE: &str = "0.14.0";
+
 /// The release the command at `path` first shipped in.
 fn since(path: &str) -> &'static str {
     if path == SERVE_COMMAND {
@@ -175,6 +179,9 @@ fn since(path: &str) -> &'static str {
     }
     if CHECK_COMMANDS.contains(&path) {
         return CHECK_SINCE;
+    }
+    if CHECK_PLAN_COMMANDS.contains(&path) {
+        return CHECK_PLAN_SINCE;
     }
     SINCE
 }
@@ -300,7 +307,7 @@ struct Meta {
 
 /// Every command, in the grammar's order. `meta_matches_the_code` checks each column it can
 /// against the code.
-const META: [Meta; 75] = [
+const META: [Meta; 76] = [
     meta("init", Group::Store, true, false, Returns::Type("RepoInfo")),
     meta(
         "info",
@@ -507,6 +514,13 @@ const META: [Meta; 75] = [
         false,
         false,
         Returns::Type("CheckListResp"),
+    ),
+    meta(
+        "check plan",
+        Group::Checks,
+        false,
+        false,
+        Returns::Type("CheckPlanResp"),
     ),
     meta(
         "check run",
@@ -1576,7 +1590,7 @@ fn source(path: &str) -> String {
 }
 
 /// Where each result type is returned: the file, and the function whose signature names it.
-const RETURN_SITES: [(&str, &str, &str); 70] = [
+const RETURN_SITES: [(&str, &str, &str); 71] = [
     ("init", "src/commands/run.rs", "fn init("),
     ("info", "../swarmops-api/src/ops.rs", "fn repo_info("),
     (
@@ -1638,6 +1652,11 @@ const RETURN_SITES: [(&str, &str, &str); 70] = [
     ("ws list", "../swarmops-ws/src/list.rs", "pub fn list("),
     ("ws info", "../swarmops-ws/src/info.rs", "pub fn info("),
     ("check list", "../swarmops-ops/src/check.rs", "pub fn list("),
+    (
+        "check plan",
+        "../swarmops-ops/src/check/plan.rs",
+        "pub fn plan(",
+    ),
     (
         "check run",
         "../swarmops-ops/src/check/run.rs",

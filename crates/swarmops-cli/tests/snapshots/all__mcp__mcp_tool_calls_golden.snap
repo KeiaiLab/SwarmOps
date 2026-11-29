@@ -2791,6 +2791,56 @@ expression: transcript
         "method": "tools/call",
         "params": {
           "arguments": {
+            "head": "[grouped]"
+          },
+          "name": "check_plan"
+        }
+      },
+      "response": {
+        "id": 49,
+        "jsonrpc": "2.0",
+        "result": {
+          "content": [
+            {
+              "text": "{\"api\":1,\"meta\":{\"auth\":\"trust\",\"elapsed_ms\":\"[elapsed_ms]\",\"repo\":\"[tmp]/store\",\"resolved\":{\"[grouped]\":\"[grouped]\",\"main\":\"[grouped]\"}},\"ok\":true,\"op\":\"check_plan\",\"result\":{\"changed\":0,\"checks\":[],\"head\":\"[grouped]\",\"onto\":\"[grouped]\",\"outcome\":\"nothing_to_land\",\"target\":\"main\",\"tree\":\"[id20]\",\"vouched\":false}}",
+              "type": "text"
+            }
+          ],
+          "isError": false,
+          "structuredContent": {
+            "api": 1,
+            "meta": {
+              "auth": "trust",
+              "elapsed_ms": "[elapsed_ms]",
+              "repo": "[tmp]/store",
+              "resolved": {
+                "[grouped]": "[grouped]",
+                "main": "[grouped]"
+              }
+            },
+            "ok": true,
+            "op": "check_plan",
+            "result": {
+              "changed": 0,
+              "checks": [],
+              "head": "[grouped]",
+              "onto": "[grouped]",
+              "outcome": "nothing_to_land",
+              "target": "main",
+              "tree": "[id20]",
+              "vouched": false
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "id": 50,
+        "jsonrpc": "2.0",
+        "method": "tools/call",
+        "params": {
+          "arguments": {
             "moves": [
               {
                 "name": "release/a",
@@ -2806,7 +2856,7 @@ expression: transcript
         }
       },
       "response": {
-        "id": 49,
+        "id": 50,
         "jsonrpc": "2.0",
         "result": {
           "content": [
@@ -2852,7 +2902,7 @@ expression: transcript
     },
     {
       "request": {
-        "id": 50,
+        "id": 51,
         "jsonrpc": "2.0",
         "method": "tools/call",
         "params": {
@@ -2873,7 +2923,7 @@ expression: transcript
         }
       },
       "response": {
-        "id": 50,
+        "id": 51,
         "jsonrpc": "2.0",
         "result": {
           "content": [
@@ -2921,7 +2971,7 @@ expression: transcript
     },
     {
       "request": {
-        "id": 51,
+        "id": 52,
         "jsonrpc": "2.0",
         "method": "tools/call",
         "params": {
@@ -2930,7 +2980,7 @@ expression: transcript
         }
       },
       "response": {
-        "id": 51,
+        "id": 52,
         "jsonrpc": "2.0",
         "result": {
           "content": [

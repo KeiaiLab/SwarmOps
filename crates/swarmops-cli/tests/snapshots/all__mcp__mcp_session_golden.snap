@@ -1709,6 +1709,106 @@ expression: golden.transcript()
             {
               "annotations": {
                 "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false,
+                "readOnlyHint": true
+              },
+              "description": "Says which of the checks of the tree that landing head onto target, main by default, would make a change needs: each is run or not_applicable with its one reason, from the paths the change would change (as land_check plans it, with base and idempotency_key as land takes them) against each check's inputs. A plan fails closed: a conflict, more than 1,000 changed paths or a path it cannot read makes every check run, and widened_by says why. Reads only: nothing runs a check. A check file that does not read is E_CHECK_FILE with its line and key.",
+              "inputSchema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "description": "`check_plan` (CLI `check plan HEAD`): which of the checks of the tree that landing `head`\nonto `target` would make a change needs, and why. It plans as `land_check` plans one change\n(a head or base not found, a base that is no ancestor or a merge in the chain fails it, as it\nfails there). It takes no lock, writes nothing and runs nothing.",
+                "properties": {
+                  "base": {
+                    "anyOf": [
+                      {
+                        "description": "A revision as the caller wrote it, for the store to resolve: a ref name (`main`,\n`release/1.2`), a full 64-hex changeset id or a unique prefix of at least 12 hex digits, or a\nref's earlier value: `<ref>@{N}` the value it held N moves before its current one (`@{0}`\nis the current value), `<ref>@{at=<unix seconds>}` the value set by its newest move\nrecorded at or before that instant (the writer's clock, moves read in journal order);\noptionally followed by `~N` for the N-th first-parent ancestor.",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Where the change starts, as a land's `base`. When omitted, the merge base of `head` and\nthe target's head, along first parents."
+                  },
+                  "checks": {
+                    "description": "Only these checks, each of the stage; empty (the default): every check. A name given\ntwice counts once.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "head": {
+                    "description": "The change's head. A revision as the caller wrote it, for the store to resolve: a ref name (`main`,\n`release/1.2`), a full 64-hex changeset id or a unique prefix of at least 12 hex digits, or a\nref's earlier value: `<ref>@{N}` the value it held N moves before its current one (`@{0}`\nis the current value), `<ref>@{at=<unix seconds>}` the value set by its newest move\nrecorded at or before that instant (the writer's clock, moves read in journal order);\noptionally followed by `~N` for the N-th first-parent ancestor.",
+                    "type": "string"
+                  },
+                  "idempotency_key": {
+                    "description": "The change's land key, as a land's: a change the target holds a land of is `replayed`,\nand needs no check.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "stage": {
+                    "anyOf": [
+                      {
+                        "description": "When a check's answer is wanted. A check names one or more; `check run` runs one stage's\nchecks.",
+                        "oneOf": [
+                          {
+                            "const": "before-land",
+                            "description": "Before a change lands: the gate. The default.",
+                            "type": "string"
+                          },
+                          {
+                            "const": "after-land",
+                            "description": "After a change has landed.",
+                            "type": "string"
+                          },
+                          {
+                            "const": "scheduled",
+                            "description": "On a schedule.",
+                            "type": "string"
+                          },
+                          {
+                            "const": "release",
+                            "description": "Before a release is cut.",
+                            "type": "string"
+                          },
+                          {
+                            "const": "manual",
+                            "description": "Only when someone asks for it.",
+                            "type": "string"
+                          },
+                          {
+                            "const": "deploy",
+                            "description": "Before a deployment.",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Only the checks of this stage; every check when omitted."
+                  },
+                  "target": {
+                    "default": "main",
+                    "description": "The ref the change would land on: `main` or `release/<name>`, which must exist.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "head"
+                ],
+                "title": "CheckPlanReq",
+                "type": "object"
+              },
+              "name": "check_plan",
+              "title": "Plan which checks a change needs"
+            },
+            {
+              "annotations": {
+                "destructiveHint": false,
                 "idempotentHint": false,
                 "openWorldHint": false,
                 "readOnlyHint": false

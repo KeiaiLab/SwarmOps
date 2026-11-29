@@ -427,6 +427,10 @@ pub(crate) const FAMILIES: [Family; 9] = [
                 "List the checks of a changeset's tree, or of a directory",
             ),
             entry(
+                "plan",
+                "Say which checks a change needs, from its changed paths",
+            ),
+            entry(
                 "run",
                 "Run one stage's checks of a clean workspace or a directory",
             ),
