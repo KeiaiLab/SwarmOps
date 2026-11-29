@@ -159,20 +159,23 @@ enum Sign<'a> {
     WithSha256(&'a str),
 }
 
-/// The commit, with `parent`, its `message` and the tree `tree`, as `sign` says, written by
+/// The commit, with `parents`, its `message` and the tree `tree`, as `sign` says, written by
 /// `write`: its id, and the bytes a check of it is sent (the commit without its headers).
 fn signed_commit(
     signer: &FakeSigner,
     write: impl Fn(&[u8]) -> String,
-    (tree, parent): (&str, Option<&str>),
+    (tree, parents): (&str, &[&str]),
     message: &str,
     sign: Sign<'_>,
 ) -> (String, String) {
-    let parent = parent.map(|parent| format!("parent {parent}\n"));
-    let unsigned = format!(
-        "tree {tree}\n{}author {WHO} {WHEN}\ncommitter {WHO} {WHEN}\n\n{message}\n",
-        parent.unwrap_or_default()
-    );
+    let mut unsigned = format!("tree {tree}\n");
+    for parent in parents {
+        unsigned.push_str("parent ");
+        unsigned.push_str(parent);
+        unsigned.push('\n');
+    }
+    let rest = format!("author {WHO} {WHEN}\ncommitter {WHO} {WHEN}\n\n{message}\n");
+    unsigned.push_str(&rest);
     let armor = |key: &str, bytes: &str| signer.sign(&signer.key(key), bytes.as_bytes());
     let bytes = match sign {
         Sign::Not => unsigned.clone(),
@@ -231,11 +234,11 @@ impl Source {
         git_in(git, args, stdin)
     }
 
-    /// A commit on `parent` as `sign` says: its id, and the bytes a check of it is sent.
+    /// A commit on `parents` as `sign` says: its id, and the bytes a check of it is sent.
     fn commit(
         &self,
         signer: &FakeSigner,
-        parent: Option<&str>,
+        parents: &[&str],
         message: &str,
         sign: Sign<'_>,
     ) -> (String, String) {
@@ -250,7 +253,7 @@ impl Source {
             ];
             self.git(&line, bytes)
         };
-        signed_commit(signer, write, (&self.tree, parent), message, sign)
+        signed_commit(signer, write, (&self.tree, parents), message, sign)
     }
 }
 
@@ -302,7 +305,16 @@ impl Intake {
 
     /// A commit on `parent` as `sign` says, in the source: its id and what a check is sent.
     fn commit(&self, parent: Option<&str>, message: &str, sign: Sign<'_>) -> (String, String) {
-        self.source.commit(&self.signer, parent, message, sign)
+        self.source
+            .commit(&self.signer, parent.as_slice(), message, sign)
+    }
+
+    /// A commit on `parents` as `sign` says, imported: its oid, its changeset and the bytes a
+    /// check of it is sent.
+    fn merged(&self, parents: &[&str], message: &str, sign: Sign<'_>) -> (String, String, String) {
+        let (oid, payload) = self.source.commit(&self.signer, parents, message, sign);
+        let id = self.import(&oid);
+        (oid, id, payload)
     }
 
     /// The commit `oid` of the source imported into a ref no signing file marks: its changeset.
@@ -517,6 +529,53 @@ fn a_release_cut_from_main_brings_nothing_new() {
     assert!(
         s.signer.calls().iter().all(|run| run.args[1] == "sign"),
         "no verify ran"
+    );
+}
+
+/// A forced move of a marked branch from a merge to a chain above the merge's other parent
+/// judges only what is above that parent: the old head reaches it over its second parent, so
+/// the unsigned commit there, and the root below it, are not new and run no tool.
+#[test]
+fn a_forced_move_is_judged_down_to_what_the_old_head_reaches_over_any_parent() {
+    let s = Intake::new(true);
+    let (root_oid, _) = s.root.clone();
+    let (first_oid, _, _) = s.made(&root_oid, "first", Sign::Not);
+    let (side_oid, _, _) = s.made(&root_oid, "side", Sign::Not);
+    let (_, merge, _) = s.merged(&[&first_oid, &side_oid], "merge", Sign::Not);
+    s.run(&["ref", "set", "feature/x", &merge, "--create"]).ok();
+    s.mark("\"feature/*\"", "");
+
+    let (one_oid, _, one) = s.made(&side_oid, "one", Sign::By("lander"));
+    let (_, two, two_payload) = s.made(&one_oid, "two", Sign::By("lander"));
+    s.run(&["ref", "set", "feature/x", &two, "--expect", &merge])
+        .ok();
+    let stdins: Vec<Vec<u8>> = verifies(&s.signer)
+        .into_iter()
+        .map(|run| run.stdin)
+        .collect();
+    assert_eq!(stdins, [two_payload.into_bytes(), one.into_bytes()]);
+}
+
+/// Only first parents are judged: an unsigned commit that a signed merge brings by its second
+/// parent is not checked, and the move passes, as the rule of first parents says.
+#[test]
+fn a_merge_s_other_parent_is_not_judged() {
+    let s = Intake::new(true);
+    let (root_oid, root) = s.root.clone();
+    s.mark("\"main\"", "");
+    let (good_oid, _, good) = s.made(&root_oid, "good", Sign::By("lander"));
+    let (side_oid, _, side) = s.made(&root_oid, "side", Sign::Not);
+    let (_, merge, merge_payload) = s.merged(&[&good_oid, &side_oid], "merge", Sign::By("lander"));
+    s.run(&["ref", "set", "main", &merge, "--expect", &root])
+        .ok();
+    let stdins: Vec<Vec<u8>> = verifies(&s.signer)
+        .into_iter()
+        .map(|run| run.stdin)
+        .collect();
+    assert_eq!(stdins, [merge_payload.into_bytes(), good.into_bytes()]);
+    assert!(
+        !stdins.iter().any(|stdin| *stdin == side.as_bytes()),
+        "the side commit is never sent"
     );
 }
 
@@ -760,7 +819,13 @@ impl Pushed {
                 bytes,
             )
         };
-        let made = signed_commit(&self.signer, write, (&tree, Some(&head)), message, sign);
+        let made = signed_commit(
+            &self.signer,
+            write,
+            (&tree, &[head.as_str()]),
+            message,
+            sign,
+        );
         self.git(dir, &["update-ref", "HEAD", &made.0]);
         made
     }
@@ -856,6 +921,28 @@ fn a_push_s_tool_never_runs_under_serve_lock() {
     let store = path_text(&p.served.store(SERVED));
     let shown = run(&["--repo", &store, "show", "feature/x"], &[]).ok();
     assert_eq!(shown["metadata"]["git.oid"], feature.as_str());
+}
+
+/// An invalid signing file refuses a push too, whatever it brings: the push is declined in
+/// `pre-receive`, and no tool runs.
+#[test]
+fn an_invalid_file_refuses_a_push() {
+    let p = Pushed::new();
+    fs::write(p.served.store(SERVED).join("signing.toml"), "version = 2\n").expect("signing");
+    let work = p.clone("work");
+    let before = p.main_oid();
+    let (oid, _) = p.commit(&work, "signed", Sign::By("ada"));
+    let pushed = p.git_as(ADA, &work, &["push", "origin", "main"]);
+    let stderr = String::from_utf8_lossy(&pushed.stderr);
+    assert!(!pushed.status.success(), "{stderr}");
+    assert!(stderr.contains("pre-receive hook declined"), "{stderr}");
+    assert!(
+        stderr.contains("signing_file_invalid") || stderr.contains("signing.toml"),
+        "{stderr}"
+    );
+    assert!(!p.serves_object(&oid));
+    assert_eq!(p.main_oid(), before);
+    assert_eq!(verifies(&p.signer).len(), 0, "no verify ran");
 }
 
 /// The native wire's move onto a marked `main` is `ref set`'s: refused for an unsigned commit,
@@ -1016,7 +1103,13 @@ impl GitSync {
                 bytes,
             )
         };
-        let made = signed_commit(&self.signer, write, (&tree, Some(&head)), message, sign);
+        let made = signed_commit(
+            &self.signer,
+            write,
+            (&tree, &[head.as_str()]),
+            message,
+            sign,
+        );
         git_in(
             git(),
             &["update-ref", "refs/heads/main", &made.0, &head],

@@ -169,7 +169,7 @@ fn reached_over_merges(
             found.insert(id);
             continue;
         }
-        if reads == MAX_REACH_READS {
+        if reads == reach_limit() {
             break;
         }
         reads += 1;
@@ -244,4 +244,107 @@ fn signature_chain_too_long(name: &str) -> OpError {
         u64::try_from(MAX_JUDGED).unwrap_or(u64::MAX).into(),
     );
     error
+}
+
+/// How many changesets the walk over every parent reads at most: [`MAX_REACH_READS`], or in a
+/// test the limit its thread set.
+fn reach_limit() -> usize {
+    #[cfg(test)]
+    if let Some(limit) = tests::REACH_LIMIT.with(std::cell::Cell::get) {
+        return limit;
+    }
+    MAX_REACH_READS
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use camino::Utf8PathBuf;
+    use swarmops_api::{ErrorCode, Identity};
+    use swarmops_core::{ChangesetId, Signature};
+    use swarmops_git::GitOid;
+    use swarmops_repo::CommitRequest;
+
+    use super::Gate;
+    use crate::LocalOps;
+
+    thread_local! {
+        /// The read limit of this thread's walks, when a test set one.
+        pub(super) static REACH_LIMIT: Cell<Option<usize>> = const { Cell::new(None) };
+    }
+
+    /// Runs `f` with the walk over every parent reading at most `limit` changesets.
+    fn with_reach_limit<T>(limit: usize, f: impl FnOnce() -> T) -> T {
+        REACH_LIMIT.with(|cell| cell.set(Some(limit)));
+        let out = f();
+        REACH_LIMIT.with(|cell| cell.set(None));
+        out
+    }
+
+    /// A changeset on `parents`, changing nothing, its message `message`.
+    fn made(ops: &LocalOps, parents: &[ChangesetId], message: &str) -> ChangesetId {
+        let who = Signature::new(
+            b"T".to_vec(),
+            b"t@example.test".to_vec(),
+            1_700_000_000,
+            0,
+            false,
+        )
+        .unwrap();
+        let req = CommitRequest::new(
+            parents.to_vec(),
+            Vec::new(),
+            who.clone(),
+            who,
+            format!("{message}\n").into_bytes(),
+            Vec::new(),
+            true,
+            None,
+        );
+        ops.repo.commit(req).unwrap().id
+    }
+
+    /// A walk over every parent cut short by its read limit judges more, never less: a forced
+    /// move of a marked branch from a merge to a chain above the merge's other parent, the chain
+    /// the gate's own seals. With the walk whole, the other parent is reached and nothing but the
+    /// seals is new: the move passes. With it cut at no read, the other parent (not signed) is
+    /// judged too, and refuses the move.
+    #[test]
+    fn a_walk_cut_short_judges_more() {
+        // 1. root, first and side on it, a merge of them; one and two above side.
+        let dir = tempfile::tempdir().unwrap();
+        let path = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+        let (ops, _) = LocalOps::init(&path, "acme").unwrap();
+        let root = made(&ops, &[], "root");
+        let first = made(&ops, &[root], "first");
+        let side = made(&ops, &[root], "side");
+        let merge = made(&ops, &[first, side], "merge");
+        let one = made(&ops, &[side], "one");
+        let two = made(&ops, &[one], "two");
+        let signing = format!(
+            "version = 1\n\n[[signer]]\nwho = \"agent/a\"\nformat = \"ssh\"\nkey = \"{}\"\n\n\
+             [[target]]\nref = [\"feature/*\"]\nland = \"lander\"\n",
+            swarmops_testkit::signer::public_key("a")
+        );
+        std::fs::write(path.join("signing.toml"), signing).unwrap();
+
+        // 2. The gate that sealed one and two.
+        let who = Identity::parse("agent/a").unwrap();
+        let gate = Gate::new(&ops, &who);
+        for id in [one, two] {
+            let oid = GitOid::from_hex(&[b'0'; 40]).unwrap();
+            gate.sealed.borrow_mut().push((id, oid));
+        }
+
+        // 3. The whole walk reaches side over the merge's other parent: nothing else is new.
+        assert!(gate.admit("feature/x", Some(merge), two).is_ok());
+
+        // 4. Cut at no read: side is judged, and it is not signed.
+        let cut = with_reach_limit(0, || gate.admit("feature/x", Some(merge), two));
+        let refused = cut.unwrap_err();
+        assert_eq!(refused.code, ErrorCode::PolicyDenied.as_str());
+        assert_eq!(refused.details["reason"], "unsigned_commit", "{refused:?}");
+        assert_eq!(refused.details["changeset"], side.to_string().as_str());
+    }
 }
