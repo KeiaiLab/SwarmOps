@@ -260,7 +260,9 @@ left).
   in a changeset made with it, and `main` moves only forward, so a changeset put on a target
   before `signing.toml` marked it, while its `intake` was off, or by an older build that knows no
   signing file, cannot be signed afterwards. From the build that signs lands on, no writer puts
-  one there unasked: the others onto a marked target are `signing_required`. While it is
+  one there unasked: a ref move that is no land is refused unless each new commit it brings is
+  `good` (`unsigned_commit`), and `commit --advance` and `git import` are `signing_required`.
+  While it is
   unpublished to this remote, the git `sync` makes it again, signed by the syncing identity, with
   every changeset above it (the old ones stay unreferenced; one already pushed to another remote
   or exported is made again under a new commit id). A merge changeset that a sync onto a marked
@@ -276,6 +278,16 @@ left).
   store's memo key (a host with no state directory) that walk reads the whole history once per
   land, as `push` does there. *Target: a memo key source for the commands that sign. Found:
   M42-3.*
+- **A judged ref move runs the tool once per new commit.** A move onto a marked target that is
+  no land checks each new first-parent commit with the user's `ssh-keygen` or `gpg`, one run
+  each, at most 1,000 (`signature_chain_too_long` past it, before any run), each run killed at
+  its bound (10 s): a move of 1,000 commits whose tool answers slowly can take 1,000 such runs.
+  `ref set`, `ref txn`, the native wire's move and a push hold no lock meanwhile; a push is
+  judged in each of its two hooks, so its commits are checked twice; a sync holds `git/lock`,
+  as it does over git's own network work, and checks each remote commit once. The walk that
+  finds what the old head reaches over a merge's other parents reads at most 10,000 changesets;
+  past that a commit it did not come to is judged, and may refuse a move that brings nothing
+  new by those parents. *Unscheduled. Found: M42-6.*
 
 - **A retried commit that omits its parent can record a second changeset.** `commit --key` (a
   uuid v7) makes a retry of the same request replay the first attempt: the commit signs at the

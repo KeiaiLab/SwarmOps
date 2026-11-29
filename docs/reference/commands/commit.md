@@ -14,7 +14,7 @@ identity_required: true
 mcp_tool: "commit"
 envelope_op: "commit"
 exit_codes: [0, 1, 2, 4, 5]
-errors: [E_IDENTITY_REQUIRED, E_TOO_LARGE, E_EMPTY_COMMIT, E_TYPE_CONFLICT, E_CAS_MISMATCH, E_INVALID_ARG]
+errors: [E_IDENTITY_REQUIRED, E_TOO_LARGE, E_EMPTY_COMMIT, E_TYPE_CONFLICT, E_CAS_MISMATCH, E_INVALID_ARG, E_POLICY_DENIED]
 syntax: "swarmops commit [OPTIONS] --message <MESSAGE> --changes <FILE>"
 ```
 
@@ -280,6 +280,7 @@ Exit codes:
 - [`E_TYPE_CONFLICT`](../errors.md#e_type_conflict) (exit 1): A change puts an entry below a file, or a file onto a directory.
 - [`E_CAS_MISMATCH`](../errors.md#e_cas_mismatch) (exit 4): The ref no longer holds the expected target (or, with `create`, exists at another one); `details.actual` holds what it does, `null` when the ref does not exist.
 - [`E_INVALID_ARG`](../errors.md#e_invalid_arg) (exit 2): A malformed argument or request, including a command-line usage error.
+- [`E_POLICY_DENIED`](../errors.md#e_policy_denied) (exit 5): The store's access file grants this identity no such action (`details.reason` `not_granted`, with `identity`, `action` and `ref`), or the file is not valid, so that it grants no one anything (`access_file_invalid`, with the `line`, or `bytes` and `limit` for a file past its size limit), or a fetch wants an object that is no commit a served ref reaches (`not_served`).
 
 Any command that opens a store may also fail with a store error, such as [`E_NOT_A_REPO`](../errors.md#e_not_a_repo), [`E_IO`](../errors.md#e_io) or [`E_STORE_CORRUPT`](../errors.md#e_store_corrupt); a command line the grammar refuses is [`E_INVALID_ARG`](../errors.md#e_invalid_arg) (exit 2).
 

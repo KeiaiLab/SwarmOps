@@ -22,6 +22,19 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
 
 ### Added
 
+- Intake by signature (M42-6). Onto a target `signing.toml` marks, with its `intake` on (the
+  default), a ref move that is no land (`ref set`, each move of `ref txn`, a git push through
+  `serve`, the native wire's move, either `sync`'s move of `main`, and the head a sync's
+  relocation lands onto) is made only when every new commit on its first-parent chain is `good`
+  for a listed signer (or one the request signed itself): down to the ref's old head, else to
+  what that head or `main` reaches over every parent, else to the root, and never below the
+  target's `since`. The first that is not refuses the move with `E_POLICY_DENIED`
+  `unsigned_commit` (`details.ref`, `details.changeset`, `details.commit`, `details.status`);
+  more than 1,000 new commits is `signature_chain_too_long` (`details.ref`, `details.limit`),
+  before any tool runs. A push is judged in `pre-receive`, so its objects never leave git's
+  quarantine, and again in `proc-receive`, both before `serve.lock`, and moved only from the
+  head it was judged from (else `stale`). A sync checks each remote commit once. A `fetch`
+  moves only a tracking ref and is not judged. These moves are no longer `signing_required`.
 - Signed rewriting (M42-4). Onto a target `signing.toml` marks, `revert` and `land-group` (and
   MCP's) sign what they land as `land` does, by the identity that asks, outside the writer lock:
   a group signs each link over the one before, and its store gains no unsigned changeset. A
