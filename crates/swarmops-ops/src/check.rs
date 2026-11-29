@@ -40,6 +40,7 @@ mod intake;
 pub mod junit;
 pub mod lines;
 pub mod log;
+pub mod plan;
 pub mod run;
 pub mod runs;
 pub mod sarif;
@@ -144,21 +145,8 @@ pub fn list(store: &dyn StoreOps, req: CheckListReq) -> Result<CheckListResp, Op
     show.max_changes = 1;
     let tree = store.show(show)?.root;
 
-    // 2. The check file, or else the legacy one; with neither, a `.swarmops` that is a link,
-    //    through which neither path is found, is refused as the directory form refuses it.
-    let (file, version, checks) = match stored(store, &id, CHECK_FILE, MAX_CHECK_FILE_BYTES)? {
-        Some(bytes) => {
-            let read = parse(&bytes).map_err(|refusal| refusal.into_error(false))?;
-            (Some(CHECK_FILE), Some(read.version), read.checks)
-        }
-        None => match stored(store, &id, LEGACY_FILE, MAX_LEGACY_BYTES)? {
-            Some(bytes) => legacy(&bytes, false)?,
-            None if linked_in_store(store, &id)? => {
-                return Err(Refusal::linked_dir(CHECK_FILE).into_error(false));
-            }
-            None => (None, None, Vec::new()),
-        },
-    };
+    // 2. The check file, or else the legacy one, both at that changeset.
+    let (file, version, checks) = read_from(&Sources::at(store, &id))?;
     let mut resp = answer(false, file, version, &checks, req.stage);
     resp.tree = Some(tree);
     Ok(resp)
@@ -169,6 +157,13 @@ pub fn list(store: &dyn StoreOps, req: CheckListReq) -> Result<CheckListResp, Op
 /// stands behind them. Neither `.swarmops` nor a file in it is followed if it is a symbolic
 /// link.
 pub fn list_dir(dir: &Utf8Path, stage: Option<CheckStage>) -> Result<CheckListResp, OpError> {
+    let (file, version, checks) = read_dir(dir)?;
+    Ok(answer(true, file, version, &checks, stage))
+}
+
+/// The check file of the directory `dir` of the caller's host, or else the legacy one, read as
+/// `check list --dir` reads them.
+pub(crate) fn read_dir(dir: &Utf8Path) -> Result<Listed, OpError> {
     // 1. A directory.
     if !std::fs::metadata(dir).is_ok_and(|meta| meta.is_dir()) {
         let mut error = error::error(
@@ -182,37 +177,111 @@ pub fn list_dir(dir: &Utf8Path, stage: Option<CheckStage>) -> Result<CheckListRe
     }
 
     // 2. `.swarmops`, never through a link; then the check file, or else the legacy one.
-    let swarmops = dir.join(SWARMOPS_DIR);
-    let held = match std::fs::symlink_metadata(&swarmops) {
+    let held = host_swarmops(dir)?;
+    read_from(&Sources::host(dir, held))
+}
+
+/// Whether `.swarmops` below `dir`, a directory of the caller's host, is a directory; a symbolic
+/// link there is refused (`E_CHECK_FILE`, `not_a_file`), since a file below it would be read
+/// through it.
+pub(crate) fn host_swarmops(dir: &Utf8Path) -> Result<bool, OpError> {
+    match std::fs::symlink_metadata(dir.join(SWARMOPS_DIR)) {
         Ok(meta) if meta.file_type().is_symlink() => {
-            return Err(Refusal::linked_dir(CHECK_FILE).into_error(true));
+            Err(Refusal::linked_dir(CHECK_FILE).into_error(true))
         }
-        Ok(meta) => meta.is_dir(),
-        Err(e) if e.kind() == ErrorKind::NotFound => false,
-        Err(e) => return Err(host_failed(SWARMOPS_DIR, &e)),
-    };
-    let read = |name: &'static str, limit| {
-        if held {
-            on_host(dir, name, limit)
-        } else {
-            Ok(None)
+        Ok(meta) => Ok(meta.is_dir()),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(host_failed(SWARMOPS_DIR, &e)),
+    }
+}
+
+/// Where each file the checks are read from is: the check file, the legacy file, and the
+/// directory `.swarmops` that holds them, each of its own, since a plan reads the tree it plans
+/// for from the places that hold each of them.
+#[derive(Clone, Copy)]
+pub(crate) struct Sources<'a> {
+    /// `.swarmops`: only a link there is looked for, and only in a store.
+    pub(crate) dir: Src<'a>,
+    /// [`CHECK_FILE`].
+    pub(crate) file: Src<'a>,
+    /// [`LEGACY_FILE`].
+    pub(crate) legacy: Src<'a>,
+}
+
+/// Where one file is read from.
+#[derive(Clone, Copy)]
+pub(crate) enum Src<'a> {
+    /// A changeset of a store, by its full id.
+    At(&'a dyn StoreOps, &'a str),
+    /// The files below a directory of the caller's host, `.swarmops` of it already looked at.
+    Host(&'a Utf8Path),
+    /// Nothing: the path is not there.
+    Absent,
+}
+
+impl<'a> Sources<'a> {
+    /// Every file at changeset `id` of `store`.
+    pub(crate) fn at(store: &'a dyn StoreOps, id: &'a str) -> Sources<'a> {
+        let src = Src::At(store, id);
+        Sources {
+            dir: src,
+            file: src,
+            legacy: src,
         }
-    };
-    let (file, version, checks) = match read(CHECK_FILE, MAX_CHECK_FILE_BYTES)? {
+    }
+
+    /// Every file below `dir` on the host: `held` says whether `.swarmops` is a directory there,
+    /// and no file is when it is not.
+    pub(crate) fn host(dir: &'a Utf8Path, held: bool) -> Sources<'a> {
+        let src = if held { Src::Host(dir) } else { Src::Absent };
+        Sources {
+            dir: Src::Absent,
+            file: src,
+            legacy: src,
+        }
+    }
+}
+
+impl Src<'_> {
+    /// Whether only the caller stands behind what is read from here.
+    fn vouched(&self) -> bool {
+        matches!(self, Src::Host(_))
+    }
+
+    /// The bytes of `name`, at most `limit` of them; none when nothing is there.
+    fn read(&self, name: &'static str, limit: u64) -> Result<Option<Vec<u8>>, OpError> {
+        match *self {
+            Src::At(store, id) => stored(store, id, name, limit),
+            Src::Host(dir) => on_host(dir, name, limit),
+            Src::Absent => Ok(None),
+        }
+    }
+}
+
+/// The check file of `sources`, or else the legacy one; with neither, a `.swarmops` that is a
+/// link in a store, through which neither path is found, is refused as the directory form
+/// refuses it. A file that does not read is `E_CHECK_FILE`.
+pub(crate) fn read_from(sources: &Sources<'_>) -> Result<Listed, OpError> {
+    match sources.file.read(CHECK_FILE, MAX_CHECK_FILE_BYTES)? {
         Some(bytes) => {
-            let read = parse(&bytes).map_err(|refusal| refusal.into_error(true))?;
-            (Some(CHECK_FILE), Some(read.version), read.checks)
+            let vouched = sources.file.vouched();
+            let read = parse(&bytes).map_err(|refusal| refusal.into_error(vouched))?;
+            Ok((Some(CHECK_FILE), Some(read.version), read.checks))
         }
-        None => match read(LEGACY_FILE, MAX_LEGACY_BYTES)? {
-            Some(bytes) => legacy(&bytes, true)?,
-            None => (None, None, Vec::new()),
+        None => match sources.legacy.read(LEGACY_FILE, MAX_LEGACY_BYTES)? {
+            Some(bytes) => legacy(&bytes, sources.legacy.vouched()),
+            None => match sources.dir {
+                Src::At(store, id) if linked_in_store(store, id)? => {
+                    Err(Refusal::linked_dir(CHECK_FILE).into_error(false))
+                }
+                _ => Ok((None, None, Vec::new())),
+            },
         },
-    };
-    Ok(answer(true, file, version, &checks, stage))
+    }
 }
 
 /// What a file and its version gave: the file's name, its version, its checks.
-type Listed = (Option<&'static str>, Option<u32>, Vec<Check>);
+pub(crate) type Listed = (Option<&'static str>, Option<u32>, Vec<Check>);
 
 /// The legacy file's `bytes`, read: its one check, or none.
 fn legacy(bytes: &[u8], vouched: bool) -> Result<Listed, OpError> {
