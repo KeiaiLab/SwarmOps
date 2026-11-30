@@ -7,7 +7,8 @@
 //!               Bounded ─ SERVE_LOCK_WAIT, then E_BUSY
 //! 2 Seed::GitDir: the imported tip's objects fetched from it, kept as a pack, no ref written;
 //!   a fetch that fails is a warning, and the refresh exports instead
-//! 3 the refresh (gc --auto in it), serve.lock let go around its committed snapshot
+//! 3 the refresh (gc --auto in it), serve.lock let go around its committed snapshot (kept by
+//!   its 8th round, after 7 lost to other exports)
 //!   after a seed's first round: one full repack with a bitmap, and a commit-graph layer
 //!   serve.lock let go at the round's end
 //! 4 git/serve.dirty there? serve.lock again, zero wait (busy ─▶ marked, done), removed, 3

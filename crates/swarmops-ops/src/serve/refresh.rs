@@ -292,7 +292,8 @@ fn refresh_rounds(
 
 /// [`refresh`] with `lock`, which the caller holds and gets back, held: a preparation's round.
 /// It is let go around the committed snapshot and around git's housekeeping, and taken again
-/// each time within [`SERVE_LOCK_WAIT`].
+/// each time within [`SERVE_LOCK_WAIT`]; the last of the [`SERVE_REFRESH_ATTEMPTS`] rounds, after
+/// the others lost to other exports, keeps it around its snapshot, as a push's export does.
 pub(crate) fn refresh_locked(
     ops: &LocalOps,
     repo: &ServeRepo,
