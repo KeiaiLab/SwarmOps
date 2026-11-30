@@ -2175,6 +2175,77 @@ fn a_marked_queue_runner_killed_before_its_publish_lands_and_removes_once() {
     store.assert_clean("after the next run");
 }
 
+/// A marked queue's runner (M22-C3) SIGKILLed after it judged its tip passed and before its
+/// publish (the publish's signing tool, held, is the kill point); then a `failed` result is
+/// recorded for the tip's tree. The kill left no `passed` verdict standing for that tree, and the
+/// next run does not land the entry: it removes it, `check_failed`. Every command runs at one
+/// `SWARMOPS_TEST_NOW`.
+#[test]
+fn a_marked_queue_runner_killed_after_its_judgement_lands_nothing_failed_since() {
+    use crate::support::queue::{TARGET, enqueued, listed, marked, recorded, recorder};
+
+    const RUNNER: &str = "swarmops/queue-runner";
+    const NOW: &str = "1760000000";
+    let signer = swarmops_testkit::signer::FakeSigner::new();
+    let (tool, key) = (signer.path(), signer.key("runner"));
+    let env = [
+        (swarmops_ops::NOW_ENV, NOW),
+        ("SWARMOPS_SSH_KEYGEN", tool.to_str().unwrap()),
+        ("SWARMOPS_SIGNING_KEY", key.to_str().unwrap()),
+    ];
+    let store = Store::init().with_env(&env);
+    let base = marked(&store);
+    mark_signed(&store, "runner", RUNNER);
+    let entries = enqueued(&store, &base, 1);
+    let trees = recorded(&store, &["passed"], NOW);
+
+    // 1. The runner, killed once its publish's tool has recorded its run: it judged the tip.
+    signer.hold();
+    let run = store.args(&agent(2), &["queue", "run", TARGET]);
+    let mut child = Child::spawn(&mut swarmops(&run, &env));
+    tool_started(&signer);
+    let (output, killed) = child.finish(Instant::now());
+    assert!(killed, "the runner ended before its kill: {output:?}");
+    assert_eq!(output.status.signal(), Some(SIGKILL), "{output:?}");
+    signer.release();
+    assert_eq!(main_head(&store), base, "nothing landed");
+
+    // 2. A failed result for the tip's tree, the lane held so that the record starts no runner;
+    //    no passed verdict stands for that tree.
+    let lane = swarmops_store::LaneLock::try_acquire(&store.layout(), TARGET).unwrap();
+    assert!(lane.is_some(), "the killed runner's lane is free");
+    let args = [
+        "check",
+        "record",
+        "--tree",
+        trees[0].as_str(),
+        "tests",
+        "--state",
+        "failed",
+        "--summary",
+        "failed since",
+        "--completed-at",
+        NOW,
+    ];
+    store.run_as(&recorder(), &args, &[]).ok();
+    let open = listed(&store);
+    let state = &open[0]["state"];
+    assert!(state != "landed" && state != "removed", "{open:?}");
+    assert_ne!(open[0]["verdict"], "passed", "{open:?}");
+    drop(lane);
+    store.assert_clean("after the kill");
+
+    // 3. The next run: not landed, removed on the failure.
+    store.run_as(&agent(2), &["queue", "run", TARGET], &[]).ok();
+    let after = listed(&store);
+    let entry = after.iter().find(|e| e["id"] == entries[0].as_str());
+    let entry = entry.unwrap_or_else(|| panic!("not queued: {after:?}"));
+    assert_eq!(entry["state"], "removed", "{entry}");
+    assert_eq!(entry["removal"], "check_failed", "{entry}");
+    assert_eq!(main_head(&store), base, "nothing landed");
+    store.assert_clean("after the next run");
+}
+
 /// A land killed while its tool runs (M42-3) has moved nothing: `main` is where it was and the
 /// store verifies clean; the same keyed land run again lands once, signed, on that head.
 #[test]
