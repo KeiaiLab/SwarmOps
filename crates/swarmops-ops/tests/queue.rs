@@ -245,6 +245,107 @@ fn queue_publish_is_judged() {
     assert_ne!(entry[0].state, QueueEntryState::Landed, "{entry:?}");
 }
 
+/// Commits `path` holding `text` on `parent`, moving `advance` if given: its changeset.
+fn commit_text(ops: &LocalOps, parent: &str, path: &str, text: &str, advance: bool) -> String {
+    let mut change = ChangeInput::new(path.to_owned(), ChangeOp::Put);
+    change.content = Some(ContentInput::Inline(text.to_owned()));
+    change.mode = Some(ModeInput::File);
+    let mut req = CommitReq::new(vec![change], format!("put {path}"));
+    req.parent = Some(parent.into());
+    req.advance = advance.then(|| MAIN.to_owned());
+    ops.commit(&who(), req).expect("commit").changeset
+}
+
+/// M22-C3: the runner's judgement of a tree is the landing gate's, each answer mapped: a pass,
+/// a missing result, a failure and a time-out of the required check `tests`, a change to its
+/// definition (which cannot land), a refusal no result can lift (the run's error), and a target
+/// the rules no longer mark (pending). Results are recorded and judged at the same clock.
+#[test]
+fn queue_driver_judge_maps_the_gate() {
+    use swarmops_api::{CheckRecordReq, CheckRecordState, ShowReq};
+    use swarmops_ws::Judged;
+
+    // 1. `main` defines `tests`; the rules mark it, requiring `tests`; the recorder granted.
+    let _queue: Guard = supported_for_tests(&["queue"]);
+    let (dir, ops, base) = store(3);
+    let checks = "version = 1\n[check.tests]\nargv = [\"true\"]\n";
+    let head = commit_text(&ops, &base, ".swarmops/checks.toml", checks, true);
+    let root = dir.path().join("store");
+    let rules = "version = 1\n[[target]]\nref = [\"main\"]\nrequire = [\"tests\"]\n";
+    std::fs::write(root.join("rules.toml"), rules).expect("write rules.toml");
+    swarmops_testkit::store::grant_checks(&root, who().agent());
+
+    // 2. Five changes on the head, the first four with a result each but the fourth.
+    let tree = |rev: &str| ops.show(ShowReq::new(rev)).expect("show").root;
+    let record = |rev: &str, state| {
+        let req = CheckRecordReq::new(rev, "tests", state, "summary");
+        ops.check_record(&who(), req).expect("record");
+    };
+    let mut trees = Vec::new();
+    for (path, state) in [
+        ("a.txt", Some(CheckRecordState::Passed)),
+        ("b.txt", Some(CheckRecordState::Failed)),
+        ("c.txt", Some(CheckRecordState::TimedOut)),
+        ("d.txt", None),
+    ] {
+        let change = commit_text(&ops, &head, path, "x\n", false);
+        if let Some(state) = state {
+            record(&change, state);
+        }
+        trees.push(tree(&change));
+    }
+    let redefined = "version = 1\n[check.tests]\nargv = [\"false\"]\n";
+    let change = commit_text(&ops, &head, ".swarmops/checks.toml", redefined, false);
+    trees.push(tree(&change));
+
+    // 3. Each answer, in order.
+    let judged = ops.judge(MAIN, &head, &trees).expect("judged");
+    let failing = |judged: &Judged| match judged {
+        Judged::Failed {
+            check,
+            state,
+            message,
+        } => {
+            assert!(!message.is_empty(), "{judged:?}");
+            Some((check.clone(), *state))
+        }
+        _ => None,
+    };
+    assert_eq!(judged[0], Judged::Passed);
+    let tests = "tests".to_owned();
+    assert_eq!(
+        failing(&judged[1]),
+        Some((tests.clone(), VerdictState::Failed))
+    );
+    assert_eq!(
+        failing(&judged[2]),
+        Some((tests.clone(), VerdictState::TimedOut))
+    );
+    assert_eq!(judged[3], Judged::Pending);
+    assert_eq!(failing(&judged[4]), Some((tests, VerdictState::Failed)));
+
+    // 4. No grant: no result can count, and the call fails with the gate's refusal.
+    std::fs::remove_file(root.join("access.toml")).expect("remove access.toml");
+    let err = ops.judge(MAIN, &head, &trees[..1]).unwrap_err();
+    assert_eq!(
+        refusal(&err),
+        (ErrorCode::PolicyDenied.as_str(), Some("results_uncounted")),
+        "{err:?}"
+    );
+
+    // 5. A file that does not read refuses; no rule is pending, never a pass.
+    std::fs::write(root.join("rules.toml"), "version = 2\n").expect("write rules.toml");
+    let err = ops.judge(MAIN, &head, &trees[..1]).unwrap_err();
+    assert_eq!(
+        refusal(&err),
+        (ErrorCode::PolicyDenied.as_str(), Some("rules_file_invalid")),
+        "{err:?}"
+    );
+    std::fs::remove_file(root.join("rules.toml")).expect("remove rules.toml");
+    let judged = ops.judge(MAIN, &head, &trees[..1]).expect("judged");
+    assert_eq!(judged, [Judged::Pending]);
+}
+
 /// M7-C2: a `rules.toml` this build does not read refuses the publish with a tip, whatever the
 /// target: never read as no rules. Nothing is written; `main` stays.
 #[test]

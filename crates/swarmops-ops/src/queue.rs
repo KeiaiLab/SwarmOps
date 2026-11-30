@@ -6,6 +6,8 @@
 //!   enqueue / status / withdraw ──▶ Repo::queue_enqueue / queue_fold / queue_withdraw
 //!   runner (swarmops-ws) ──▶ QueueDriver for LocalOps
 //!       try_lane, lane_free ──▶ LaneLock (meta/lanes/)
+//!       marked, judge       ──▶ the landing gate: its rule, and each tree's judgement onto
+//!                               the head, with one reading of rules.toml
 //!       plan_round          ──▶ Repo::queue_round, signed at the head's time
 //!       record_verdict      ──▶ Repo::queue_verdict
 //!       publish             ──▶ the tip's tree judged by the landing gate onto a target
@@ -31,11 +33,11 @@ use swarmops_repo::queue::{
 };
 use swarmops_store::meta::lanes::LaneGroup;
 use swarmops_store::{LaneLock, Layout};
-use swarmops_ws::{LaneGuard, QueueDriver};
+use swarmops_ws::{Judged, LaneGuard, QueueDriver};
 
-use crate::check::gate::LandGate;
+use crate::check::gate::{Judgement, LandGate};
 use crate::error;
-use crate::local::{LocalOps, Recording, RefUse, check_ref_use};
+use crate::local::{LocalOps, Recording, RefUse, check_ref_use, now_secs};
 use crate::signing::gate::Gate;
 
 /// The identity a queue runner writes its facts and signs its chains as.
@@ -172,6 +174,25 @@ impl QueueDriver for LocalOps {
 
     fn marked(&self, target: &str) -> Result<bool, OpError> {
         Ok(LandGate::new(self).rule(target)?.is_some())
+    }
+
+    fn judge(&self, target: &str, onto: &str, trees: &[String]) -> Result<Vec<Judged>, OpError> {
+        // 1. One gate, so one reading of the rules for every tree; a target no longer marked
+        //    lands nothing until a runner sees it unmarked.
+        let gate = LandGate::new(self);
+        if gate.rule(target)?.is_none() {
+            return Ok(trees.iter().map(|_| Judged::Pending).collect());
+        }
+
+        // 2. Each tree, judged onto `onto` at one time, as the publish's own judgement does.
+        let onto = changeset_id(onto)?;
+        let now = now_secs();
+        (trees.iter())
+            .map(|tree| {
+                let tree = TreeId::new(object_id(tree)?);
+                judged(gate.judge_at(target, tree, Some(onto), now)?)
+            })
+            .collect()
     }
 
     fn plan_round(&self, req: QueueRoundReq) -> Result<QueueRoundResp, OpError> {
@@ -403,6 +424,50 @@ fn entry_out(fold: &QueueFold, entry: &Entry) -> Result<QueueEntryOut, OpError> 
         out.report = removal.report.or(output).map(|blob| blob.to_string());
     }
     Ok(out)
+}
+
+/// The runner's answer for the gate's `judgement` of a tree: a pass and a pending result as
+/// they are; a failure as the first failed required check (else the first removed one), timed
+/// out when its result is; a refusal for a changed definition of a required check as a failure
+/// of the first such check, since the tree can never land; every other refusal as the error.
+fn judged(judgement: Judgement) -> Result<Judged, OpError> {
+    let word = |value: &serde_json::Value| value.as_str().map(str::to_owned);
+    match judgement {
+        Judgement::Passed(_) => Ok(Judged::Passed),
+        Judgement::Pending(_) => Ok(Judged::Pending),
+        Judgement::Failed(e) => {
+            let first = e.details.get("failed").and_then(|failed| failed.get(0));
+            let removed = e.details.get("removed").and_then(|removed| removed.get(0));
+            let check = (first.and_then(|one| one.get("name")).and_then(word))
+                .or_else(|| removed.and_then(word))
+                .unwrap_or_default();
+            let timed_out = first
+                .and_then(|one| one.get("state"))
+                .is_some_and(|state| state == "timed_out");
+            let state = if timed_out {
+                VerdictState::TimedOut
+            } else {
+                VerdictState::Failed
+            };
+            Ok(Judged::Failed {
+                check,
+                state,
+                message: e.message,
+            })
+        }
+        Judgement::Refused(e)
+            if e.details.get("reason").and_then(|reason| reason.as_str())
+                == Some("definition_changed") =>
+        {
+            let first = e.details.get("checks").and_then(|checks| checks.get(0));
+            Ok(Judged::Failed {
+                check: first.and_then(word).unwrap_or_default(),
+                state: VerdictState::Failed,
+                message: e.message,
+            })
+        }
+        Judgement::Refused(e) => Err(e),
+    }
 }
 
 /// The API's verdict state for the repository's `state`.

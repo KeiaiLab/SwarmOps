@@ -19,8 +19,22 @@
 //!
 //! On a target the store's rules mark (`QueueDriver::marked`), the runner runs no check and
 //! makes no workspace: it prepares each open entry's attempt (the candidate and tree the land
-//! would produce, which no ref names), once, and returns.
+//! would produce, which no ref names), and judges each attempt's tree onto the head through the
+//! landing gate (`QueueDriver::judge`), on the results recorded for it:
+//!
+//! ```text
+//!  prepare (attempts on head H) ─▶ judge each tree onto H ─▶ decide ─▶ publish ─▶ again
+//!                                     passed  ─ green          the passed prefix's tip, from H,
+//!                                     failed  ─ red            judged again by the publish;
+//!                                     pending ─ open           the blamed entry: its verdict,
+//!                                                              then its removal
+//!  a round that publishes nothing ─▶ lane dropped ─▶ its trees judged again: changed? again
+//! ```
+//!
+//! A head that moved makes another chain on the new head, whose trees are judged before any
+//! lands: a tree judged onto one head never lands onto another.
 
+use std::collections::HashMap;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
@@ -35,7 +49,7 @@ use swarmops_api::{
 };
 
 use crate::probe::{self, End, Known};
-use crate::{Ctx, LaneGuard, QueueDriver, check, create, delete};
+use crate::{Ctx, Judged, LaneGuard, QueueDriver, check, create, delete};
 
 /// How many candidates a runner checks at once unless told otherwise (the prototype's batch).
 pub const QUEUE_INFLIGHT_DEFAULT: u32 = 4;
@@ -117,9 +131,10 @@ pub fn enqueue(ctx: &Ctx<'_>, req: QueueEnqueueReq) -> Result<QueueEnqueueResp, 
 }
 
 /// `queue run`: drains `req.target`'s queue while it holds its lane; returns at once when
-/// another runner holds it. On a target the store's rules mark it prepares each entry's attempt
-/// once and returns, with entries still open. `E_INVALID_ARG` when the context has no queue driver, or for an
-/// `inflight` outside 1 to [`QUEUE_INFLIGHT_MAX`].
+/// another runner holds it. On a target the store's rules mark it prepares each entry's attempt,
+/// lands the entries whose results passed and removes the one whose result failed, and returns
+/// with the others still open; a judgement the gate refuses is its error. `E_INVALID_ARG` when
+/// the context has no queue driver, or for an `inflight` outside 1 to [`QUEUE_INFLIGHT_MAX`].
 pub fn run(ctx: &Ctx<'_>, req: &RunReq) -> Result<RunResp, OpError> {
     // 1. A driver, a width, the workspaces' directory.
     let Some(driver) = ctx.queue else {
@@ -137,7 +152,9 @@ pub fn run(ctx: &Ctx<'_>, req: &RunReq) -> Result<RunResp, OpError> {
     std::fs::create_dir_all(&req.dir).map_err(|e| host_failed(&req.dir, &e))?;
 
     // 2. Drain while the lane is held; after it is dropped, look again (I-6): an entry
-    //    enqueued while it was held found it taken and started no runner.
+    //    enqueued while it was held found it taken and started no runner. On a marked target,
+    //    a result recorded while it was held found it taken too: the last round's trees are
+    //    judged again, and a judgement that changed is another round.
     let mut out = RunResp::default();
     loop {
         let Some(lane) = driver.try_lane(&req.target)? else {
@@ -145,17 +162,33 @@ pub fn run(ctx: &Ctx<'_>, req: &RunReq) -> Result<RunResp, OpError> {
         };
         // The rules as they are now, asked once for this round.
         let marked = driver.marked(&req.target)?;
-        let drained = Runner {
+        let mut runner = Runner {
             ctx,
             driver,
             lane: &*lane,
             req,
             out: &mut out,
+        };
+        if marked {
+            let last = runner.land_marked();
+            drop(lane);
+            let Some(last) = last? else {
+                return Ok(out);
+            };
+            let again = driver.judge(&req.target, &last.head, &last.trees)?;
+            if again
+                .iter()
+                .map(known_of_judged)
+                .eq(last.known.iter().copied())
+            {
+                return Ok(out);
+            }
+            continue;
         }
-        .drain(marked);
+        let drained = runner.drain();
         drop(lane);
         drained?;
-        if marked || !has_open(ctx, &req.target)? {
+        if !has_open(ctx, &req.target)? {
             return Ok(out);
         }
     }
@@ -214,13 +247,30 @@ struct Job {
     dir: Utf8PathBuf,
 }
 
+/// What a marked target's round got ready ([`Runner::prepare`]).
+enum Prepared {
+    /// No chain: the target is gone, or its queue has no open entry.
+    Empty,
+    /// The head or the chain moved while the attempts were recorded: a round to make again.
+    Moved,
+    /// The chain on `head`, every place's attempt recorded.
+    Ready {
+        head: String,
+        items: Vec<QueueRoundItem>,
+    },
+}
+
+/// The judgement a marked target's last round ended on, once it landed and removed what it
+/// could: the head, the distinct trees judged onto it, and what each was found.
+struct Judging {
+    head: String,
+    trees: Vec<String>,
+    known: Vec<Known>,
+}
+
 impl Runner<'_, '_> {
-    /// Rounds until the target's queue has no open entry, or the target is gone; on a `marked`
-    /// target, the one round that prepares the attempts.
-    fn drain(&mut self, marked: bool) -> Result<(), OpError> {
-        if marked {
-            return self.prepare();
-        }
+    /// Rounds until the target's queue has no open entry, or the target is gone.
+    fn drain(&mut self) -> Result<(), OpError> {
         let mut suspect: Option<Suspect> = None;
         loop {
             // 1. The chain on the target's head; none left, or the target gone, ends it.
@@ -270,17 +320,65 @@ impl Runner<'_, '_> {
         }
     }
 
-    /// A marked target's round: the chain on its head, then one round recording the candidate
-    /// of each place whose entry's recorded one is not the chain's (none when all are current).
-    /// No workspace is made, no command runs and no verdict is recorded.
-    fn prepare(&mut self) -> Result<(), OpError> {
+    /// A marked target's rounds: each prepares the chain's attempts on the head, judges each
+    /// distinct tree onto that head through the landing gate ([`QueueDriver::judge`]), then
+    /// publishes what the judgements decide, as [`probe::decide`] decides it from them: the
+    /// passed prefix lands (its tip judged again by the publish), and the entry after it, when
+    /// its prefix failed, gets a verdict naming the failed check, then is removed. A round that
+    /// published or removed is followed by another; the first that does neither ends it, with
+    /// its judgement. No workspace is made and no command runs; a pending judgement writes
+    /// nothing, and of the passed ones only the tip the round publishes gets a verdict, which
+    /// the store asks of a publish. A publish the gate refuses with `E_CHECK_PENDING` or `E_CHECK_FAILED` (a
+    /// result expired or recorded since) ends it quietly.
+    fn land_marked(&mut self) -> Result<Option<Judging>, OpError> {
+        loop {
+            // 1. The chain on the head, every attempt recorded.
+            let (head, items) = match self.prepare()? {
+                Prepared::Empty => return Ok(None),
+                Prepared::Moved => continue,
+                Prepared::Ready { head, items } => (head, items),
+            };
+
+            // 2. Each tree once, judged onto the head the publish moves from.
+            let mut trees: Vec<String> = Vec::new();
+            for item in &items {
+                if !trees.contains(&item.tree) {
+                    trees.push(item.tree.clone());
+                }
+            }
+            let judged = self.driver.judge(&self.req.target, &head, &trees)?;
+            if judged.len() != trees.len() {
+                return Err(OpError::new(
+                    ErrorCode::Internal,
+                    format!("the gate judged {} of {} trees", judged.len(), trees.len()),
+                ));
+            }
+            let by_tree: HashMap<&str, &Judged> =
+                (trees.iter().map(String::as_str)).zip(&judged).collect();
+            let known: Vec<Known> = (items.iter())
+                .map(|item| known_of_judged(by_tree[item.tree.as_str()]))
+                .collect();
+
+            // 3. What the judgements decide; a round that did nothing ends it.
+            let found = probe::decide(&known);
+            if !self.publish_marked(&head, &items, &found, &by_tree)? {
+                let known = judged.iter().map(known_of_judged).collect();
+                return Ok(Some(Judging { head, trees, known }));
+            }
+        }
+    }
+
+    /// A marked target's chain on its head, with the candidate of each place whose entry's
+    /// recorded one is not the chain's recorded in one round on that head (none when all are
+    /// current). No workspace is made, no command runs and no verdict is recorded.
+    fn prepare(&mut self) -> Result<Prepared, OpError> {
         // 1. The chain on the head, as the store builds it now.
         let round = (self.driver).plan_round(QueueRoundReq::new(&self.req.target))?;
         let Some(head) = round.head else {
-            return Ok(());
+            return Ok(Prepared::Empty);
         };
         if round.items.is_empty() {
-            return Ok(());
+            return Ok(Prepared::Empty);
         }
 
         // 2. The places whose entry's latest recorded candidate is another.
@@ -295,15 +393,113 @@ impl Runner<'_, '_> {
             .map(|(at, _)| place(at))
             .collect();
         if probes.is_empty() {
-            return Ok(());
+            return Ok(Prepared::Ready {
+                head,
+                items: round.items,
+            });
         }
 
-        // 3. Recorded on the same head; a head that moved meanwhile is the next run's.
+        // 3. Recorded on the same head; a head or a chain that moved meanwhile is a round to
+        //    make again.
         let mut ask = QueueRoundReq::new(&self.req.target);
-        ask.expect_head = Some(head);
+        ask.expect_head = Some(head.clone());
         ask.probes = probes;
-        self.driver.plan_round(ask)?;
-        Ok(())
+        let planned = self.driver.plan_round(ask)?;
+        let link = |item: &QueueRoundItem| (item.entry.clone(), item.candidate.clone());
+        let same = planned.head.as_deref() == Some(head.as_str())
+            && (planned.items.iter().map(link)).eq(round.items.iter().map(link));
+        if !same {
+            return Ok(Prepared::Moved);
+        }
+        Ok(Prepared::Ready {
+            head,
+            items: planned.items,
+        })
+    }
+
+    /// Publishes what `found` decides of a marked target's chain `items` on `head`, from the
+    /// judgements `judged` of their trees: the passed prefix, and the entry after it when its
+    /// prefix failed and the one before passed, its verdict recorded first. Whether it asked; a
+    /// publish the gate refuses as pending or failed asked nothing.
+    fn publish_marked(
+        &mut self,
+        head: &str,
+        items: &[QueueRoundItem],
+        found: &probe::Interval,
+        judged: &HashMap<&str, &Judged>,
+    ) -> Result<bool, OpError> {
+        // 1. The entry after the passed prefix, blamed only when its own prefix failed: its
+        //    verdict names the failed check, and its output is the gate's message.
+        let green = usize::try_from(found.green).unwrap_or(usize::MAX);
+        let mut removed = Vec::new();
+        if let Some(next) = items.get(green)
+            && found.red == End::Red
+            && found.end == found.green + 1
+            && let Some(Judged::Failed {
+                check,
+                state,
+                message,
+            }) = judged.get(next.tree.as_str()).copied()
+        {
+            let mut verdict = QueueVerdictReq::new(
+                &self.req.target,
+                next.entry.clone(),
+                next.tree.clone(),
+                *state,
+                check.clone(),
+            );
+            verdict.output.clone_from(message);
+            self.driver.record_verdict(verdict)?;
+            let mut removal = QueueRemovalIn::new(next.entry.clone(), blame(Some(*state)));
+            removal.tree = Some(next.tree.clone());
+            removal.check = Some(check.clone());
+            removed.push(removal);
+        }
+        if green == 0 && removed.is_empty() {
+            return Ok(false);
+        }
+
+        // 2. One frame: the target to the passed prefix's tip, judged again by the publish
+        //    against this head, its entries landed, the removal. The store publishes only a tip
+        //    whose tree has a passed verdict in the queue: the tip's alone is recorded, just
+        //    before, naming the roll-up that passed it; it admits nothing by itself, since the
+        //    publish judges the tree again.
+        let mut req = QueuePublishReq::new(&self.req.target, head);
+        if green > 0 {
+            let tip = &items[green - 1];
+            let check = format!(
+                "check status --tree {} --target {}",
+                tip.tree, self.req.target
+            );
+            let passed = QueueVerdictReq::new(
+                &self.req.target,
+                tip.entry.clone(),
+                tip.tree.clone(),
+                VerdictState::Passed,
+                check,
+            );
+            self.driver.record_verdict(passed)?;
+            req.tip = Some(tip.candidate.clone());
+            req.landed = (items[..green].iter())
+                .map(|item| item.entry.clone())
+                .collect();
+        }
+        req.removed = removed;
+        let done = match self.driver.publish(req) {
+            Ok(done) => done,
+            Err(e)
+                if e.code == ErrorCode::CheckPending.as_str()
+                    || e.code == ErrorCode::CheckFailed.as_str() =>
+            {
+                return Ok(false);
+            }
+            Err(e) => return Err(e),
+        };
+        if done.status == QueuePublishStatus::Published {
+            self.out.publishes += 1;
+        }
+        self.out.warnings.extend(done.warnings);
+        Ok(true)
     }
 
     /// Publishes what `found` decides on `head`: the green prefix, and the next entry when its
@@ -579,6 +775,15 @@ fn known_of(verdict: Option<VerdictState>) -> Known {
         Some(VerdictState::Passed) => Known::Green,
         Some(VerdictState::Failed | VerdictState::TimedOut) => Known::Red,
         _ => Known::Open,
+    }
+}
+
+/// What the landing gate's judgement says of a prefix of a marked target's chain.
+fn known_of_judged(judged: &Judged) -> Known {
+    match judged {
+        Judged::Passed => Known::Green,
+        Judged::Failed { .. } => Known::Red,
+        Judged::Pending => Known::Open,
     }
 }
 

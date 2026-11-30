@@ -5,7 +5,7 @@ use std::sync::Arc;
 use camino::Utf8PathBuf;
 use swarmops_api::{
     Identity, OpError, QueuePublishReq, QueuePublishResp, QueueRoundReq, QueueRoundResp,
-    QueueVerdictReq, StoreOps,
+    QueueVerdictReq, StoreOps, VerdictState,
 };
 use swarmops_store::FsOps;
 
@@ -60,9 +60,18 @@ pub trait QueueDriver {
     /// Whether no runner holds `target`'s lane.
     fn lane_free(&self, target: &str) -> Result<bool, OpError>;
 
-    /// Whether the store's rules mark `target`: its queue then runs no check and only prepares
-    /// each entry's attempt. A rules file that does not read is the call's error.
+    /// Whether the store's rules mark `target`: its queue then runs no check, prepares each
+    /// entry's attempt and lands it on the results recorded for its tree. A rules file that does
+    /// not read is the call's error.
     fn marked(&self, target: &str) -> Result<bool, OpError>;
+
+    /// The landing gate's judgement of each of `trees`, the tree a land onto `target` from its
+    /// head `onto` would publish, on the results recorded for it: one answer per tree, in order,
+    /// all made with one reading of the store's rules. A target the rules no longer mark is
+    /// [`Judged::Pending`] for every tree: nothing lands until a runner sees it unmarked. A
+    /// refusal that no result can lift (no grants, an unreadable file, results that cannot be
+    /// read) is the call's error, and nothing is written.
+    fn judge(&self, target: &str, onto: &str, trees: &[String]) -> Result<Vec<Judged>, OpError>;
 
     /// Builds the target's open entries into a chain on its head, and records the candidates
     /// `req.probes` names.
@@ -74,6 +83,26 @@ pub trait QueueDriver {
     /// Moves the target to a checked prefix and records its entries landed and the removals,
     /// in one frame or not at all.
     fn publish(&self, req: QueuePublishReq) -> Result<QueuePublishResp, OpError>;
+}
+
+/// What the landing gate found of a tree for a marked target ([`QueueDriver::judge`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Judged {
+    /// Every required result passed.
+    Passed,
+    /// A required result is missing, pending or expired.
+    Pending,
+    /// A required result is final and not a pass, a required check was removed, or the tree
+    /// changes a required check's definition where the rules refuse that: it cannot land.
+    Failed {
+        /// The failing check's name.
+        check: String,
+        /// `timed_out` when that check's result ran out of time, else `failed`.
+        state: VerdictState,
+        /// The gate's message.
+        message: String,
+    },
 }
 
 impl<'a> Ctx<'a> {
