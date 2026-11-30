@@ -1155,7 +1155,7 @@ rows are accepted and read `planned` (2026-11-28): M7-C1, M7-C2, M22-C1 and M22-
 
 | Slice | Deliverable | Depends on | State |
 | --- | --- | --- | --- |
-| M22-C1 | An attempt prepares the land: a queue attempt writes the changeset the land would produce and an attempt record, and moves no ref, so that the tree can be written out, exported and checked before anything lands; the core's Candidate fact is the attempt record, and exporting an attempt waits for M32-12 | M22, M18 | planned |
+| M22-C1 | An attempt prepares the land: a queue attempt writes the changeset the land would produce and an attempt record, and moves no ref, so that the tree can be written out, exported and checked before anything lands; the core's Candidate fact is the attempt record, and exporting an attempt waits for M32-12 | M22, M18 | on stable |
 | M22-C2 | An attempt asks for its checks: the attempt and the wanted runs of its tree's `before-land` plan are one operation, so a land in the queue waits on no trigger pass; a push to `refs/land/` on a queued target enters the queue | M22-C1, M33-1, M30-4 | proposed |
 | M22-C3 | Land when the results are final: an entry lands by itself once every required result for its attempt's tree counts, and leaves the queue with a reason when one fails; whoever enqueued it need not wait | M22-C1, M7-C2 | planned |
 | M22-C4 | Stacked attempts: the queue prepares each entry on the target plus the entries ahead of it; a failed entry leaves, and those behind are prepared again | M22-C1 | proposed |
@@ -1661,7 +1661,7 @@ does. MCP server units sit under M21, which already checks MCP results against t
 
 | Slice | Deliverable | Depends on | State |
 | --- | --- | --- | --- |
-| M22-A1 | Who enqueued an entry, and when: `queue status` gives each entry's `enqueued_by` and `enqueued_at`, read from the entry's own record | M22 | planned |
+| M22-A1 | Who enqueued an entry, and when: `queue status` gives each entry's `enqueued_by` and `enqueued_at`, read from the entry's own record | M22 | on stable |
 
 ## Milestones
 
