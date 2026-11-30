@@ -52,7 +52,9 @@ The hint is the `check status` line that shows the roll-up.
 - `reason` `timeout` or `stalled`, `tree`, `target` when one was asked, and `stage`;
 - `waiting`: the required checks that are not final (`pending`, `missing` or `expired`), each
   `name` and `state`, at most 32, and `waiting_omitted` when there were more;
-- `timeout_s` and `stall_s`, the bounds in force.
+- `timeout_s` and `stall_s`, the bounds in force;
+- `uncounted_because`, as in `check status`, when no result can count (no usable `access.toml`):
+  the wait can then never succeed, and the hint names the reason.
 
 The hint is the same `check wait` line again; `check status` shows what each check waits on.
 

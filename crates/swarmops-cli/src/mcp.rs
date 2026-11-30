@@ -2112,7 +2112,8 @@ impl Refuse for swarmops_api::CheckRecordReq {}
 impl Refuse for swarmops_api::CheckStatusReq {}
 impl Refuse for swarmops_api::CheckWaitReq {
     fn refuse(&self) -> Result<(), OpError> {
-        refuse_long_wait(self.timeout_s)
+        refuse_long_wait(self.timeout_s)?;
+        refuse_long_stall(self.stall_s)
     }
 }
 impl Refuse for UndoReq {}
@@ -2159,6 +2160,25 @@ fn refuse_long_wait(timeout_s: Option<u64>) -> Result<(), OpError> {
     .with_hint(format!(
         "pass a timeout_s of {MCP_WAIT_MAX_S} or less and call again"
     )))
+}
+
+/// `E_INVALID_ARG` (`details.reason` `stall_s`, `details.max`) for a `stall_s` over
+/// [`swarmops_ops::check::CHECK_WAIT_MAX_S`], as the wait itself refuses it, but before the store
+/// is opened.
+fn refuse_long_stall(stall_s: Option<u64>) -> Result<(), OpError> {
+    let max = swarmops_ops::check::CHECK_WAIT_MAX_S;
+    let Some(seconds) = stall_s.filter(|seconds| *seconds > max) else {
+        return Ok(());
+    };
+    let mut details = serde_json::Map::new();
+    details.insert("reason".to_owned(), "stall_s".into());
+    details.insert("max".to_owned(), max.into());
+    Err(OpError::new(
+        ErrorCode::InvalidArg,
+        format!("stall_s of {seconds}: at most {max}"),
+    )
+    .with_details(details)
+    .with_hint(format!("pass a stall_s of {max} or less and call again")))
 }
 
 /// A commit that advances a ref names its parent by its full id ([`full_parent`]). A change's

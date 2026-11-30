@@ -11126,7 +11126,7 @@ expression: s.redact(&all)
         },
         {
           "const": "E_CHECK_FAILED",
-          "description": "A check failed or ran past its time: `ws land --check`'s or the bootstrap of `ws create`\n(`details.stage`: `check` or `bootstrap`; `exit_code`, `timed_out`, the tails of its\noutput, `log`, `changeset`; nothing was landed), or one or more of `check run`'s\n(`details.run`: the run's whole result, every check's outcome and each check's findings,\nor `cancelled` after a signal).",
+          "description": "A check failed or ran past its time: `ws land --check`'s or the bootstrap of `ws create`\n(`details.stage`: `check` or `bootstrap`; `exit_code`, `timed_out`, the tails of its\noutput, `log`, `changeset`; nothing was landed), or one or more of `check run`'s\n(`details.run`: the run's whole result, every check's outcome and each check's findings,\nor `cancelled` after a signal), or `check wait`'s (`details.reason` `checks_failed`,\nwith `failed`, the required checks whose result is final and not a pass, and `removed`, the\nchecks the target defines and the tree dropped).",
           "type": "string"
         },
         {
@@ -20661,7 +20661,7 @@ expression: s.redact(&all)
             },
             {
               "const": "E_CHECK_FAILED",
-              "description": "A check failed or ran past its time: `ws land --check`'s or the bootstrap of `ws create`\n(`details.stage`: `check` or `bootstrap`; `exit_code`, `timed_out`, the tails of its\noutput, `log`, `changeset`; nothing was landed), or one or more of `check run`'s\n(`details.run`: the run's whole result, every check's outcome and each check's findings,\nor `cancelled` after a signal).",
+              "description": "A check failed or ran past its time: `ws land --check`'s or the bootstrap of `ws create`\n(`details.stage`: `check` or `bootstrap`; `exit_code`, `timed_out`, the tails of its\noutput, `log`, `changeset`; nothing was landed), or one or more of `check run`'s\n(`details.run`: the run's whole result, every check's outcome and each check's findings,\nor `cancelled` after a signal), or `check wait`'s (`details.reason` `checks_failed`,\nwith `failed`, the required checks whose result is final and not a pass, and `removed`, the\nchecks the target defines and the tree dropped).",
               "type": "string"
             },
             {

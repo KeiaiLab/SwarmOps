@@ -1,7 +1,7 @@
 //! `check wait` (M32-4): block until every required check of a tree's stage has a final result.
 //!
 //! ```text
-//!   look = check_status ─▶ passed | none ─▶ the roll-up
+//!   look = check_status ─▶ passed | none ─▶ the roll-up (narrowed to --check)
 //!                          failed        ─▶ E_CHECK_FAILED (the failing checks)
 //!                          pending       ─▶ timeout passed      ─▶ E_CHECK_PENDING timeout
 //!                                           nothing changed for the stall ─▶ E_CHECK_PENDING stalled
@@ -271,15 +271,22 @@ impl Errors {
         }
         details.insert("timeout_s".to_owned(), self.timeout_s.into());
         details.insert("stall_s".to_owned(), self.stall_s.into());
+        let mut hint = format!("swarmops check wait{}", self.line(resp, true));
+        if let Some(off) = &resp.uncounted_because {
+            // No result can count, so no wait can end well: say why.
+            details.insert("uncounted_because".to_owned(), word(off));
+            let _ = write!(
+                hint,
+                " (no result counts: {}; see check status)",
+                off.reason
+            );
+        }
         error::error(
             ErrorCode::CheckPending,
             format!("required checks of {} are not final: {why}", resp.tree),
         )
         .with_details(details)
-        .with_hint(error::hint(format!(
-            "swarmops check wait{}",
-            self.line(resp, true)
-        )))
+        .with_hint(error::hint(hint))
     }
 
     /// The tree, the target when asked and the stage of `resp`, as details.

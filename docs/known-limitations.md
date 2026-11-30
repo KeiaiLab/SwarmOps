@@ -1676,7 +1676,8 @@ These do not change what SwarmOps does, only how well the tests can see it.
   envelope of 44, the nine workspace codes (M5), `E_WS_OUTSIDE_PREFIXES` and `E_WS_STALE` (M15),
   `E_FORMAT_REQUIRED` (M6), `E_AUTH` and `E_POLICY_DENIED` (M14), `E_REF_NOT_FOUND` (`ref log`
   of a name that never moved, M18) and `E_CHECK_FILE` (`check list --dir` of a file with a key
-  version 1 does not take, M30) among them; `remote_error_codes_golden` the four `E_REMOTE_*`
+  version 1 does not take, M30) among them; `check_status::check_wait_envelope` `E_CHECK_PENDING`
+  (`check wait` of a check no result was recorded for, M32-4); `remote_error_codes_golden` the four `E_REMOTE_*`
   codes over smart HTTP and ssh (M13); the FORMAT 2 goldens `E_TAG_IMMUTABLE` and
   `E_MAINTENANCE_BUSY` (M6); `too_new_maps_to_its_code_and_hint` `E_STORE_TOO_NEW` (M20); and goldens
   of their own six the first test cannot raise (M15):

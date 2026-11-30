@@ -445,7 +445,7 @@ fn the_look_is_the_requests_status() {
     assert_eq!(looks[0].target.as_deref(), Some("release/1"));
     assert_eq!(looks[0].stage, Some(CheckStage::AfterLand));
     // Every look is of every required check: the request's names narrow only the answer.
-    assert!(looks[0].checks.is_empty());
+    assert_eq!(looks[0].checks, Vec::<String>::new());
 }
 
 /// A roll-up of the two required checks `unit` and `lint`, in the given states, with `verdict`.
@@ -481,7 +481,7 @@ fn the_tree_is_resolved_once_at_the_first_look() {
         assert_eq!(look.tree.as_deref(), Some(TREE));
         assert_eq!(look.target.as_deref(), Some("main"));
         assert_eq!(look.stage, Some(CheckStage::AfterLand));
-        assert!(look.checks.is_empty());
+        assert_eq!(look.checks, Vec::<String>::new());
     }
 }
 
@@ -567,4 +567,25 @@ fn an_unknown_check_is_refused_as_check_status_refuses_it() {
     assert_eq!(error.code, "E_INVALID_ARG");
     assert_eq!(detail_map(&error)["reason"], "no_such_check");
     assert_eq!(store.looks(), 1);
+}
+
+#[test]
+fn a_wait_that_can_never_succeed_says_why() {
+    let mut resp = pending();
+    resp.uncounted_because = Some(swarmops_api::CheckUncountedOut::new(
+        "no_access_file",
+        "no access.toml",
+    ));
+    let store = Script::new(vec![resp.clone()]);
+    let error = wait(&store, req(0, 60), &StepClock::new()).unwrap_err();
+    assert_eq!(
+        detail_map(&error)["uncounted_because"],
+        json!({"reason": "no_access_file", "message": "no access.toml"})
+    );
+    let hint = error.hint.unwrap();
+    assert!(hint.contains("no result counts: no_access_file"), "{hint}");
+    // Without the reason, no such detail.
+    let store = Script::new(vec![pending()]);
+    let error = wait(&store, req(0, 60), &StepClock::new()).unwrap_err();
+    assert!(detail_map(&error).get("uncounted_because").is_none());
 }

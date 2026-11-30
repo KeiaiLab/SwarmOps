@@ -326,7 +326,9 @@ error_codes! {
     /// (`details.stage`: `check` or `bootstrap`; `exit_code`, `timed_out`, the tails of its
     /// output, `log`, `changeset`; nothing was landed), or one or more of `check run`'s
     /// (`details.run`: the run's whole result, every check's outcome and each check's findings,
-    /// or `cancelled` after a signal).
+    /// or `cancelled` after a signal), or `check wait`'s (`details.reason` `checks_failed`,
+    /// with `failed`, the required checks whose result is final and not a pass, and `removed`, the
+    /// checks the target defines and the tree dropped).
     CheckFailed => "E_CHECK_FAILED", EXIT_ERROR, false;
     // FORMAT 3 (M20): a store this build cannot read.
     /// The store is of a later format than this build reads, or lists a feature it lacks

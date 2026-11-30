@@ -25,7 +25,9 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
 - `so check wait` (M32-4) and the MCP tool `check_wait`: wait until a tree's required checks are
   final; the roll-up when they passed, `E_CHECK_FAILED` when one failed, and the new
   `E_CHECK_PENDING` (exit 4, retryable) when the timeout passes or no result changed for `--stall`
-  seconds. Golden envelopes now pin 58 of the 59 error codes.
+  seconds. The tree is resolved once, at the first look; `--check` narrows only the checks a pass
+  lists, never the verdict, the failures, the waits or the stall; `E_CHECK_PENDING` carries
+  `uncounted_because` when no result can count. Golden envelopes now pin 58 of the 59 error codes.
 - `so check status` (M32-3, M32-9, M32-13): the roll-up of a tree's checks for a stage, by revision,
   tree or git commit, each check's latest counting result with who recorded it and its age; a tree
   with no required check is `none`, never `passed`, and with `--target` a check the target defines
@@ -310,7 +312,6 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
 - Over MCP, `queue_wait` waits 60 seconds when `timeout_s` is omitted and refuses more than 600
   (M21-A4): a wait no longer holds the MCP server without bound. The command line's `queue wait`
   is unchanged.
-
 - `git export`, and so `push` and `sync`, also records in the external id index a commit that
   its changeset holds as its `git.oid` and exports to, where the index has no entry for it: a
   signed land's, or that of a changeset another store sent over `so://`. Before, it recorded the
