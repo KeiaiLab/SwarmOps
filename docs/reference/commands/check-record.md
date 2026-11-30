@@ -124,11 +124,13 @@ The record also holds who recorded it (`--as` or `SWARMOPS_AGENT`; without one,
 
 ### Once only
 
-The same record twice is written once: a record under the key with the same actor, tree, stage,
-state, summary, report, completion time and origin answers as it is, `replayed: true`, and writes
-nothing. A different result for the key is a record of its own, after the first; a `pending` is
-always taken. The answer gives the `record` id (64 hex digits), the `tree`, the `check`, the
-`key`, the `state`, the `stage`, `replayed` and `counted`.
+The same record twice in a row is written once: when the last record under the key by the same
+actor, on the same tree and stage, has the same state, summary, report, completion time and
+origin, the answer is that record, `replayed: true`, and nothing is written. Any other record is
+a record of its own, after the last: a result that returns after another (passed, failed, passed
+again) is written again, so the key's latest is always the newest, and a `pending` after a
+final result is written like any other. The answer gives the `record` id (64 hex digits), the
+`tree`, the `check`, the `key`, the `state`, the `stage`, `replayed` and `counted`.
 
 ### The store
 

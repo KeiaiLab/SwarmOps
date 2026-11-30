@@ -485,9 +485,11 @@ impl<O: ObjectStore> Repo<O> {
     ///
     /// A store before FORMAT 3 is [`StoreError::FormatRequired`] (`check`), nothing written.
     /// The report, if any, is stored as a blob and flushed first, outside the lock (W9). Then,
-    /// under the lock: a record under the key with the same actor, tree, stage, state, summary,
+    /// under the lock: the last record under the key with the same actor, tree, stage, state, summary,
     /// report blob, completed_at, run and origin is answered, replayed, writing nothing (the
-    /// blob stays for gc); otherwise one frame with the one fact. The first Check fact enables
+    /// blob stays for gc); otherwise one frame with the one fact. Only the last record held for
+    /// the actor, tree, stage and key counts: an earlier equal record, with another result after
+    /// it, is not a replay. The first Check fact enables
     /// the store's `check` feature, which no build without it opens after.
     pub fn check_record(&self, req: &RecordRequest) -> Result<Recorded, RepoError> {
         // 1. A FORMAT 3 store, and the fact as it will be, before anything is written.
@@ -508,7 +510,15 @@ impl<O: ObjectStore> Repo<O> {
         let read = self.snapshot()?;
         let held = read.check_records_by_key(req.key)?;
         drop(read);
-        if let Some(held) = held.into_iter().find(|held| same(held, req, report)) {
+        // Only the LAST record of this actor, tree, stage and key (journal order) can be
+        // replayed: the same content after a different result is a new record, so the key's
+        // latest is always the newest result.
+        let last = (held.into_iter())
+            .rfind(|held| {
+                held.actor == req.actor && held.tree == req.tree && held.stage == req.stage
+            })
+            .filter(|held| same(held, req, report));
+        if let Some(held) = last {
             return Ok(Recorded {
                 record: held,
                 replayed: true,

@@ -291,6 +291,39 @@ fn check_record_takes_a_tree_by_its_id() {
     invalid(ops.check_record(&who(), neither), "target");
 }
 
+/// A result that comes back after another is a new record, not a replay of the first: passed,
+/// failed, passed again with the same report is written, written, written; the same call once
+/// more is then the replay of the last.
+#[test]
+fn check_record_replays_only_the_last_record() {
+    let (_dir, ops, root) = store(3);
+    let mut report = CheckReportBlob::new(Vec::new());
+    report.log_digest = Some("ab".repeat(32));
+    let mut ok = passed();
+    ok.report = Some(report);
+    let mut red = ok.clone();
+    red.state = CheckRecordState::Failed;
+    red.summary = "1 test failed".to_owned();
+
+    let first = record_at(&ops, &who(), ok.clone(), NOW).expect("passed");
+    let second = record_at(&ops, &who(), red, NOW + 1).expect("failed");
+    let third = record_at(&ops, &who(), ok.clone(), NOW + 2).expect("passed again");
+    assert_eq!(
+        [first.replayed, second.replayed, third.replayed],
+        [false, false, false]
+    );
+    assert_ne!(third.record, first.record);
+    let records = records_under(&root, &first.key);
+    assert_eq!(records.len(), 3);
+    assert_eq!(records[2].state, CheckState::Passed);
+    assert_eq!(hex(&records[2].record), third.record);
+
+    let again = record_at(&ops, &who(), ok, NOW + 3).expect("again");
+    assert!(again.replayed);
+    assert_eq!(again.record, third.record);
+    assert_eq!(records_under(&root, &first.key).len(), 3);
+}
+
 #[test]
 fn check_record_on_format_2_is_format_required() {
     let (_dir, ops, _root) = store(2);

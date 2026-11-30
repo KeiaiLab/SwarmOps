@@ -244,6 +244,49 @@ fn a_second_final_result_is_appended() {
     assert_eq!(records[1], failed.record);
 }
 
+/// A replay is the LAST record held for the actor, tree, stage and key, not any earlier one: a
+/// result that comes back after another is a record of its own, and the latest is the newest.
+#[test]
+fn a_result_after_another_is_not_a_replay_of_the_first() {
+    let (_dir, root, repo) = v3_store();
+    let first = repo.check_record(&request()).expect("passed");
+    let mut failed = request();
+    failed.state = CheckState::Failed;
+    failed.summary = "1 test failed".to_owned();
+    failed.ts = NOW + 30;
+    let failed = repo.check_record(&failed).expect("failed");
+    assert!(!failed.replayed);
+    let length = journal_len(&root);
+
+    // The first's content again, later: not a replay of the first.
+    let mut again = request();
+    again.ts = NOW + 60;
+    let third = repo.check_record(&again).expect("passed again");
+    assert!(!third.replayed);
+    assert!(third.op.is_some());
+    assert_ne!(
+        third.record.record, first.record.record,
+        "their times differ"
+    );
+    assert!(journal_len(&root) > length, "a frame");
+
+    let read = repo.snapshot().expect("a snapshot");
+    let records = read.check_records_by_key(key(1)).expect("by key");
+    let states: Vec<CheckState> = records.iter().map(|r| r.state).collect();
+    assert_eq!(
+        states,
+        [CheckState::Passed, CheckState::Failed, CheckState::Passed]
+    );
+    assert_eq!(records.last().expect("a latest"), &third.record);
+
+    // And now that one is the last: its content once more is its replay.
+    let mut replay = request();
+    replay.ts = NOW + 90;
+    let replay = repo.check_record(&replay).expect("replay");
+    assert!(replay.replayed);
+    assert_eq!(replay.record, third.record);
+}
+
 #[test]
 fn unknown_origin_reads_as_unknown() {
     let (_dir, _root, repo) = v3_store();
