@@ -326,6 +326,73 @@ fn another_recorders_result_between_is_not_skipped_by_a_replay() {
     assert!(repo.check_record(&replay).expect("replay").replayed);
 }
 
+/// The last record under a key for a stage is the last of ANY tree: A passed, B failed (an equal
+/// key), A passed again with the same content is a record of its own, so the key's latest final
+/// is A's `passed`, which is what a status of A reads.
+#[test]
+fn a_result_for_another_tree_with_an_equal_key_is_not_skipped_by_a_replay() {
+    let (_dir, root, repo) = v3_store();
+    let first = repo.check_record(&request()).expect("A passed");
+    let mut failed = request();
+    failed.tree = tree(2);
+    failed.state = CheckState::Failed;
+    failed.summary = "1 test failed".to_owned();
+    failed.ts = NOW + 30;
+    assert!(!repo.check_record(&failed).expect("B failed").replayed);
+    let length = journal_len(&root);
+
+    let mut again = request();
+    again.ts = NOW + 60;
+    let third = repo.check_record(&again).expect("A passed again");
+    assert!(!third.replayed, "the last under the key is B's");
+    assert!(third.op.is_some());
+    assert_ne!(third.record.record, first.record.record);
+    assert!(journal_len(&root) > length, "a frame");
+
+    let read = repo.snapshot().expect("a snapshot");
+    let records = read.check_records_by_key(key(1)).expect("by key");
+    let states: Vec<(TreeId, CheckState)> = records.iter().map(|r| (r.tree, r.state)).collect();
+    assert_eq!(
+        states,
+        [
+            (tree(1), CheckState::Passed),
+            (tree(2), CheckState::Failed),
+            (tree(1), CheckState::Passed)
+        ]
+    );
+    assert_eq!(records.last().expect("a latest"), &third.record);
+
+    // A's content once more is now the replay of that last record.
+    let mut replay = request();
+    replay.ts = NOW + 90;
+    assert!(repo.check_record(&replay).expect("replay").replayed);
+}
+
+/// A record id names a record's content: two equal records written in the same second have the
+/// same id, and journal order, not the id, says which is later.
+#[test]
+fn equal_records_in_the_same_second_share_an_id_and_keep_their_order() {
+    let (_dir, _root, repo) = v3_store();
+    let first = repo.check_record(&request()).expect("passed");
+    let mut failed = request();
+    failed.state = CheckState::Failed;
+    failed.summary = "1 test failed".to_owned();
+    assert!(!repo.check_record(&failed).expect("failed").replayed);
+    let again = repo.check_record(&request()).expect("passed again");
+    assert!(!again.replayed);
+    assert_eq!(again.record.record, first.record.record, "one content");
+
+    let read = repo.snapshot().expect("a snapshot");
+    let records = read.check_records_by_key(key(1)).expect("by key");
+    let states: Vec<CheckState> = records.iter().map(|r| r.state).collect();
+    assert_eq!(
+        states,
+        [CheckState::Passed, CheckState::Failed, CheckState::Passed]
+    );
+    assert_eq!(records[0].record, records[2].record, "equal ids, in order");
+    assert_ne!(records[0].record, records[1].record);
+}
+
 #[test]
 fn unknown_origin_reads_as_unknown() {
     let (_dir, _root, repo) = v3_store();

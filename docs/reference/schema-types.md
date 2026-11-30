@@ -1007,7 +1007,7 @@ Kind: object. `swarmops schema CheckRecordOut` prints its JSON Schema.
 
 ## CheckRecordReq
 
-`check_record`: write a check's result on a tree as a check record, under the check key the store computes for that check of the tree's check file. The same record twice is written once: the second answer is the first record, `replayed`. Give `rev` or `tree`, not both.
+`check_record`: write a check's result on a tree as a check record, under the check key the store computes for that check of the tree's check file. The same record again, when it is the last under its key for its stage, is written once: the answer is that record, `replayed`. Give `rev` or `tree`, not both.
 
 Kind: object. `swarmops schema CheckRecordReq` prints its JSON Schema.
 

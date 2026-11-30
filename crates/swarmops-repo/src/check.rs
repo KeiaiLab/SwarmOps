@@ -485,12 +485,12 @@ impl<O: ObjectStore> Repo<O> {
     ///
     /// A store before FORMAT 3 is [`StoreError::FormatRequired`] (`check`), nothing written.
     /// The report, if any, is stored as a blob and flushed first, outside the lock (W9). Then,
-    /// under the lock: the last record under the key for the same tree and stage, whoever
-    /// recorded it, is answered, replayed, writing nothing (the blob stays for gc), when it has
-    /// the same actor, state, summary, report blob, completed_at, run and origin; otherwise one
-    /// frame with the one fact. An earlier equal record, with another result after it (another
-    /// recorder's too), is not a replay. The first Check fact enables the store's `check`
-    /// feature, which no build without it opens after.
+    /// under the lock: the last record under the key for the same stage, by anyone and for any
+    /// tree, is answered, replayed, writing nothing (the blob stays for gc), when it has the
+    /// same actor, tree, stage, key, state, summary, report blob, completed_at, run and origin;
+    /// otherwise one frame with the one fact. An earlier equal record, with another result after
+    /// it (another recorder's or another tree's too), is not a replay. The first Check fact
+    /// enables the store's `check` feature, which no build without it opens after.
     pub fn check_record(&self, req: &RecordRequest) -> Result<Recorded, RepoError> {
         // 1. A FORMAT 3 store, and the fact as it will be, before anything is written.
         self.require_check()?;
@@ -510,12 +510,13 @@ impl<O: ObjectStore> Repo<O> {
         let read = self.snapshot()?;
         let held = read.check_records_by_key(req.key)?;
         drop(read);
-        // Only the LAST record of this tree, stage and key (journal order), whoever recorded it,
-        // can be replayed, and only when it is equal in every field, the actor included: the
-        // same content after another result, another recorder's too, is a new record, so the
-        // key's latest is always the newest result.
+        // Only the LAST record under this key for this stage (journal order), whoever recorded
+        // it and for whatever tree, can be replayed, and only when it is equal in every field,
+        // the tree and the actor included: the same content after another result, another
+        // recorder's or another tree's too, is a new record, so the key's latest is always the
+        // newest result.
         let last = (held.into_iter())
-            .rfind(|held| held.tree == req.tree && held.stage == req.stage)
+            .rfind(|held| held.stage == req.stage)
             .filter(|held| same(held, req, report));
         if let Some(held) = last {
             return Ok(Recorded {

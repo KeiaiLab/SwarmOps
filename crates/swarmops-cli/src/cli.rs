@@ -1996,8 +1996,8 @@ pub enum CheckCommand {
     /// Unix seconds, no later than now; default the record's own time), and the --report, a
     /// version 1 report file of at most 1 MiB (at most 1,000 findings), stored as a blob beside
     /// the record. --expect-key HEX refuses another key (E_INVALID_ARG key_mismatch,
-    /// details.key the store's). The same record twice is written once: the second answer is
-    /// the first record, replayed, and writes nothing. The first record turns on the store's
+    /// details.key the store's). The same record again, when it is the last under its key
+    /// for its stage, is written once: the answer is that record, replayed, and writes nothing. The first record turns on the store's
     /// check feature, after which an older build refuses the store. A store below FORMAT 3 is
     /// E_FORMAT_REQUIRED. Needs an identity (--as or SWARMOPS_AGENT). Runs no check.
     Record {

@@ -175,6 +175,34 @@ fn status_rolls_up_what_was_recorded() {
     assert_eq!(by_tree, same);
 }
 
+/// Two trees share a key (a change outside the check's inputs). A passed, B failed, A passed
+/// again with the same content: A's status reads `passed`, not B's `failed`.
+#[test]
+fn a_rerun_on_one_tree_after_another_trees_result_reads_passed() {
+    let (_dir, ops, _root) = store(3);
+    let tree_a = ops.show(ShowReq::new("main")).expect("show").root;
+    let mut req = CommitReq::new(vec![put("README.md", "hello\n")], "readme".to_owned());
+    req.advance = Some("main".to_owned());
+    ops.commit(&who(), req).expect("commit");
+    let tree_b = ops.show(ShowReq::new("main")).expect("show").root;
+    assert_ne!(tree_a, tree_b);
+
+    let on = |tree: &str, state, summary: &str, at| {
+        let mut req = CheckRecordReq::new("main", "unit", state, summary);
+        req.rev = None;
+        req.tree = Some(tree.to_owned());
+        record_at(&ops, &who(), req, at).expect("record")
+    };
+    on(&tree_a, CheckRecordState::Passed, "ok", NOW - 30);
+    on(&tree_b, CheckRecordState::Failed, "broken", NOW - 20);
+    on(&tree_a, CheckRecordState::Passed, "ok", NOW - 10);
+
+    let mut req = CheckStatusReq::new();
+    req.tree = Some(tree_a);
+    let resp = status_at(&ops, req, NOW).expect("a roll-up");
+    assert_eq!(state_of(&resp, "unit"), CheckStatusState::Passed);
+}
+
 #[test]
 fn a_read_changes_nothing_and_needs_no_check_feature() {
     let (_dir, ops, root) = store(3);

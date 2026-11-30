@@ -4,7 +4,7 @@
 
 Write a check's result on a tree as a check record, under the key the store computes.
 
-REV CHECK names the check CHECK of the check file of REV's tree; --tree TREE CHECK names it in the tree TREE (a full id) instead. The store computes the check's key from the tree, the check's definition and the keys of the checks it needs, and writes one Check record under it: the --state (pending, passed, failed, timed\_out, cancelled, error or neutral), the --stage (default before-land, one of the check's stages), the --summary (one line of 1 to 255 bytes, no control character), when the check completed (--completed-at, Unix seconds, no later than now; default the record's own time), and the --report, a version 1 report file of at most 1 MiB (at most 1,000 findings), stored as a blob beside the record. --expect-key HEX refuses another key (E\_INVALID\_ARG key\_mismatch, details.key the store's). The same record twice is written once: the second answer is the first record, replayed, and writes nothing. The first record turns on the store's check feature, after which an older build refuses the store. A store below FORMAT 3 is E\_FORMAT\_REQUIRED. Needs an identity (--as or SWARMOPS\_AGENT). Runs no check.
+REV CHECK names the check CHECK of the check file of REV's tree; --tree TREE CHECK names it in the tree TREE (a full id) instead. The store computes the check's key from the tree, the check's definition and the keys of the checks it needs, and writes one Check record under it: the --state (pending, passed, failed, timed\_out, cancelled, error or neutral), the --stage (default before-land, one of the check's stages), the --summary (one line of 1 to 255 bytes, no control character), when the check completed (--completed-at, Unix seconds, no later than now; default the record's own time), and the --report, a version 1 report file of at most 1 MiB (at most 1,000 findings), stored as a blob beside the record. --expect-key HEX refuses another key (E\_INVALID\_ARG key\_mismatch, details.key the store's). The same record again, when it is the last under its key for its stage, is written once: the answer is that record, replayed, and writes nothing. The first record turns on the store's check feature, after which an older build refuses the store. A store below FORMAT 3 is E\_FORMAT\_REQUIRED. Needs an identity (--as or SWARMOPS\_AGENT). Runs no check.
 
 ```yaml
 title: "swarmops check record"
@@ -127,12 +127,12 @@ The record also holds who recorded it (`--as` or `SWARMOPS_AGENT`; without one,
 
 ### Once only
 
-The same record twice in a row is written once: when the last record under the key on the same
-tree and stage, whoever recorded it, has the same actor, state, summary, report, completion time
-and origin, the answer is that record, `replayed: true`, and nothing is written. Any other record
-is a record of its own, after the last: a result that returns after another, another recorder's
-too (passed, failed, passed again), is written again, so the key's latest is always the newest, and a `pending` after a
-final result is written like any other. The answer gives the `record` id (64 hex digits), the
+A record is written once when it equals the last record under its key for its stage: the last by
+anyone, for any tree. Equal means the same actor, tree, stage, key, state, summary, report,
+completion time, run and origin; then the answer is that record, `replayed: true`, and nothing is
+written. After another result, the same content is a new record: a result that returns after
+another, another recorder's or another tree's with an equal key too (passed, failed, passed
+again), is written again, and a `pending` after a final result is written like any other. The answer gives the `record` id (64 hex digits), the
 `tree`, the `check`, the `key`, the `state`, the `stage`, `replayed` and `counted`.
 
 ### The store
