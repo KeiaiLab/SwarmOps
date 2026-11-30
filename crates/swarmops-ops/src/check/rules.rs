@@ -22,15 +22,13 @@ use std::collections::BTreeSet;
 
 use serde::Deserialize;
 use swarmops_api::{CheckStage, ErrorCode, OpError};
-use swarmops_repo::RepoError;
-use swarmops_store::{IoFailure, StoreError};
 use toml::Spanned;
 
 use super::{MAX_RULE_NAME_BYTES, MAX_RULE_REFS, MAX_RULE_REQUIRE, MAX_RULES_BYTES};
 use crate::LocalOps;
 use crate::error::{self, line_of};
 use crate::pattern::Pattern;
-use crate::serve::access::{Capped, read_capped};
+use crate::serve::access::{Capped, read_present};
 use crate::serve::refused;
 use crate::signing::file::UNJUDGED;
 
@@ -83,21 +81,17 @@ pub(crate) struct Rules {
 
 impl Rules {
     /// The rules of the store `ops` serves, read now: measured through the store's filesystem
-    /// seam, its bytes read on a handle of its own, at most one past the limit. No file is
-    /// `Ok(None)`; a file this build does not read is `E_POLICY_DENIED` `rules_file_invalid`,
-    /// with its line and no path.
+    /// seam, its bytes read on a handle of its own, at most one past the limit. Nothing at the
+    /// path is `Ok(None)`; anything there that does not read as a regular file (a dangling
+    /// symlink, a directory, a read error) is the store's I/O refusal (`E_IO`, or
+    /// `E_STORE_CORRUPT` for a path that is no regular file; `details.store_file`); a file this build does not read is `E_POLICY_DENIED`
+    /// `rules_file_invalid`, with its line and no path.
     pub(crate) fn load(ops: &LocalOps) -> Result<Option<Rules>, OpError> {
-        // 1. The bytes, bounded before and while they are read; no file is no rule.
+        // 1. The bytes, bounded before and while they are read. Only nothing at the path is no
+        // rule: whatever is there and does not read is refused.
         let fs = ops.repo.store_fs();
         let path = fs.root().join(RULES_TOML);
-        if !fs.exists(&path).map_err(io)? {
-            return Ok(None);
-        }
-        let len = fs.file_len(&path).map_err(io)?;
-        if len > MAX_RULES_BYTES {
-            return Err(too_large(len));
-        }
-        let Some(bytes) = read_capped(&fs, &path, &CAPPED)? else {
+        let Some(bytes) = read_present(&fs, &path, &CAPPED)? else {
             return Ok(None);
         };
 
@@ -300,12 +294,6 @@ fn too_large(len: u64) -> OpError {
         .details
         .insert("limit".to_owned(), MAX_RULES_BYTES.into());
     error
-}
-
-/// The operations-spec error for a filesystem failure on `rules.toml`: its path relative to the
-/// store's root.
-fn io(e: IoFailure) -> OpError {
-    error::op(RepoError::from(StoreError::from(e)))
 }
 
 #[cfg(test)]

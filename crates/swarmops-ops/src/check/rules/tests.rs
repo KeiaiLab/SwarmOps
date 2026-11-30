@@ -82,8 +82,48 @@ fn first_matching_table_decides() {
 
 #[test]
 fn no_file_marks_nothing() {
-    let (_dir, _root, ops) = store();
+    let (_dir, root, _ops) = store();
+    let (fs, calls) = RecordingFs::new();
+    let ops = LocalOps::open_on(&root, fs);
+    calls();
     assert_eq!(Rules::load(&ops).unwrap(), None);
+    // The absence was decided by looking at the path alone: nothing was measured or read, so
+    // dropping the look would show here as a read of a file that is not there.
+    let calls = calls();
+    assert!(calls.iter().all(|c| !c.contains("rules.toml")), "{calls:?}");
+
+    // A file there is read; the same store without it is no rules again.
+    std::fs::write(root.join("rules.toml"), "version = 1\n").unwrap();
+    assert!(Rules::load(&ops).unwrap().is_some());
+    std::fs::remove_file(root.join("rules.toml")).unwrap();
+    assert_eq!(Rules::load(&ops).unwrap(), None);
+}
+
+/// `error` is the store's I/O refusal of a file that is there and does not read, never a pass.
+fn assert_unreadable(error: &OpError) {
+    let codes = [ErrorCode::Io.as_str(), ErrorCode::StoreCorrupt.as_str()];
+    assert!(codes.contains(&error.code.as_str()), "{error:?}");
+    assert_eq!(error.details["store_file"], "rules.toml", "{error:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_dangling_symlink_is_not_no_rules() {
+    let (_dir, root, ops) = store();
+    std::os::unix::fs::symlink("nowhere", root.join("rules.toml")).unwrap();
+    assert_unreadable(&Rules::load(&ops).unwrap_err());
+
+    // A loop is no different.
+    std::fs::remove_file(root.join("rules.toml")).unwrap();
+    std::os::unix::fs::symlink("rules.toml", root.join("rules.toml")).unwrap();
+    assert_unreadable(&Rules::load(&ops).unwrap_err());
+}
+
+#[test]
+fn a_directory_named_rules_toml_is_not_no_rules() {
+    let (_dir, root, ops) = store();
+    std::fs::create_dir(root.join("rules.toml")).unwrap();
+    assert_unreadable(&Rules::load(&ops).unwrap_err());
 }
 
 #[test]

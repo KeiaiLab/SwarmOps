@@ -266,7 +266,10 @@ Until the landing gate reads it, only [`check status --target`](../reference/com
 cannot read refuses every `check status --target`, and from the landing gate on every land:
 [`E_POLICY_DENIED`](../reference/errors.md#e_policy_denied) `details.reason` `rules_file_invalid`,
 with the line (`details.line`), or with `details.bytes` and `details.limit` for a file over 1 MiB.
-A store with no `rules.toml` requires every check of the stage, as before.
+A store with no `rules.toml` requires every check of the stage, as before. "No `rules.toml`" means
+nothing at all at that path: a path that is there and cannot be read as a regular file (a dangling
+symlink, a symlink loop, a directory, a read error) is refused with the store's I/O error, never
+read as no rules. `signing.toml` is read the same way.
 
 ## Add a key line
 

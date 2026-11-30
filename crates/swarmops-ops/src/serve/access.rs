@@ -435,6 +435,33 @@ pub(crate) fn read_capped(
     Ok(Some(bytes))
 }
 
+/// The file `capped` names, at `path`, for a reader a gate trusts: `None` only when nothing is at
+/// `path` itself (`NotFound` of `symlink_metadata`, which does not follow a link). Whatever is
+/// there must read as a regular file within the limit: a dangling symlink, a symlink loop, a
+/// directory, a read error, or a file gone between the look and the read is the store's I/O
+/// refusal, never "no file". `rules.toml` and `signing.toml` are both read through this.
+pub(crate) fn read_present(
+    fs: &StoreFs,
+    path: &Utf8Path,
+    capped: &Capped,
+) -> Result<Option<Vec<u8>>, OpError> {
+    let failed = |e: std::io::Error| io(fs.locate(FileOp::Fs(FsMethod::Read), path, e));
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => {}
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(failed(e)),
+    }
+    let len = fs.file_len(path).map_err(io)?;
+    if len > capped.limit {
+        return Err((capped.too_large)(len));
+    }
+    let Some(bytes) = read_capped(fs, path, capped)? else {
+        let what = format!("{} is there and cannot be read", capped.name);
+        return Err(failed(std::io::Error::new(ErrorKind::NotFound, what)));
+    };
+    Ok(Some(bytes))
+}
+
 /// What `from` gives, up to `cap + 1` bytes: one more than `cap` says there is more.
 fn take_capped(from: impl Read, cap: u64) -> std::io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
