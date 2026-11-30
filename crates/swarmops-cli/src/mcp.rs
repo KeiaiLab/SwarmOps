@@ -1753,7 +1753,7 @@ fn operate<O: Operate>(tool: Tool, how: O) -> O::Done {
         Tool::CheckRecord => how.mutate(|ops, who, req| ops.check_record(who, req)),
         Tool::CheckStatus => how.read(|ops, req| ops.check_status(req)),
         Tool::CheckWait => how.read(|ops, mut req: swarmops_api::CheckWaitReq| {
-            req.timeout_s.get_or_insert(MCP_WAIT_DEFAULT_S);
+            mcp_wait_timeout(&mut req.timeout_s);
             swarmops_ops::check::wait::wait(ops, req, &swarmops_ops::check::wait::RealClock::new())
         }),
         Tool::Rebase => how.mutate(|ops, who, req| ops.rebase(who, req)),
@@ -1787,7 +1787,7 @@ fn operate_queue<O: Operate>(tool: QueueTool, how: O) -> O::Done {
             how.workspace(|ops, root, who, _, req| commands::queue::withdraw(ops, root, who, req))
         }
         QueueTool::Wait => how.workspace(|ops, root, _, _, mut req: swarmops_api::QueueWaitReq| {
-            req.timeout_s.get_or_insert(MCP_WAIT_DEFAULT_S);
+            mcp_wait_timeout(&mut req.timeout_s);
             commands::queue::wait(ops, root, &req)
         }),
     }
@@ -2133,6 +2133,12 @@ impl Refuse for swarmops_api::QueueWaitReq {
     fn refuse(&self) -> Result<(), OpError> {
         refuse_long_wait(self.timeout_s)
     }
+}
+
+/// The `timeout_s` of a wait over MCP: the one named, else [`MCP_WAIT_DEFAULT_S`]. The one place
+/// both waiting tools take their default from.
+fn mcp_wait_timeout(timeout_s: &mut Option<u64>) {
+    timeout_s.get_or_insert(MCP_WAIT_DEFAULT_S);
 }
 
 /// `E_INVALID_ARG` (`details.reason` `timeout_s`, `details.max`) for a `timeout_s` over
@@ -3343,6 +3349,20 @@ mod tests {
 
     use super::probe::Probe;
     use super::*;
+
+    /// A wait that names no `timeout_s` is bound to the default; one that names it keeps it, 0
+    /// included.
+    #[test]
+    fn a_wait_without_timeout_gets_the_default() {
+        let mut none = None;
+        mcp_wait_timeout(&mut none);
+        assert_eq!(none, Some(60));
+        for named in [0, 5, 600] {
+            let mut some = Some(named);
+            mcp_wait_timeout(&mut some);
+            assert_eq!(some, Some(named));
+        }
+    }
 
     /// Each operation's request type has exactly one tool, and each tool runs exactly the
     /// `StoreOps` method of its name, or the client-side operation of its name ([`RemoteOps`]),

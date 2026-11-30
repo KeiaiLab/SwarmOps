@@ -631,6 +631,28 @@ fn mcp_waits_are_bounded() {
     server.finish_clean();
 }
 
+/// `check_wait` over MCP names no `timeout_s`: the call is bound to 60 seconds, and the error says
+/// so (`details.timeout_s` 60, not the command line's hour). `stall_s` of 0 ends the one look.
+#[test]
+fn mcp_check_wait_without_timeout_is_bound_to_60() {
+    let store = Store::init();
+    let checks = "version = 1\n[check.unit]\nargv = [\"true\"]\n";
+    let c1 = store.commit(AGENT, ".swarmops/checks.toml", checks, None);
+    let mut server = Server::start(&["--repo", store.path(), "--as", AGENT], &[]);
+    server.initialize();
+    server.ok(
+        "ref_set",
+        json!({"name": "main", "new": c1, "create": true}),
+    );
+    let pending = server.err(
+        "check_wait",
+        json!({"rev": "main", "stall_s": 0}),
+        "E_CHECK_PENDING",
+    );
+    assert_eq!(pending["error"]["details"]["timeout_s"], 60, "{pending}");
+    server.finish_clean();
+}
+
 /// Every tool's result goes through [`check_tool_result`], which checks it against the schema
 /// `schema_for_all` publishes (the M21 design §2.5): sessions call each of [`TOOLS`] at least
 /// once, the golden calls and the maintenance's on one store, the git remotes' on a clone of a
