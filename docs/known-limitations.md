@@ -1268,6 +1268,12 @@ check file with its stages, `check list` and `check run` are built
   facts, so the access file's `check` grant ("counts only if granted") defends only the records
   that arrive through `serve` with the recorder's own key. The record's `origin` (`local` today)
   lets a later gate count only `serve` records. *Target: M34-3, M37-6. Found: the M32-8 plan.*
+- **A check record's id need not be unique.** The id of a record is a hash of its content, its
+  time in whole seconds included, and the same content can be recorded again after another
+  result (passed, failed, passed again). Two such records written in the same second have the
+  same id, so an id names a record's content and not one record; journal order, not the id, says
+  which is later, and a reader that keeps records by id keeps one of the two. *Found: the M32-2
+  review.*
 - **Every land's push starts a run on GitHub, even for an unchanged tree.** Where the checks run
   on GitHub (topology 2), a pushed commit is checked again although the same tree already passed,
   because nothing keys a result by tree (issue #43). *Target: M32. Found: requirement CD-E20.*

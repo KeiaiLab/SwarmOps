@@ -681,6 +681,11 @@ impl Fact {
 /// The record id of a Check fact (M7-C1), frozen: `blake3("swarmops:check-record:v1\0" ‖
 /// u64le(len) ‖ fact)`, `fact` the `len` bytes the fact encodes to. A fact of another kind is
 /// [`StoreError::BadCall`].
+///
+/// The id names a record's content (kind, type, subject, other, time in whole seconds, actor and
+/// body), not the record: two records with the same content written in the same second, which
+/// the same content after another result makes possible, have the same id. Journal order, not
+/// the id, says which is later.
 pub fn check_record_id(fact: &Fact) -> Result<[u8; 32], StoreError> {
     if fact.kind != FactKind::Check {
         return Err(StoreError::BadCall(format!(

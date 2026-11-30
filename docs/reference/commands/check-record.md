@@ -135,6 +135,11 @@ another, another recorder's or another tree's with an equal key too (passed, fai
 again), is written again, and a `pending` after a final result is written like any other. The answer gives the `record` id (64 hex digits), the
 `tree`, the `check`, the `key`, the `state`, the `stage`, `replayed` and `counted`.
 
+A record id names a record's content: it is a hash of the record's kind, tree, key, time in whole
+seconds, recorder and body. Two records with the same content recorded in the same second (passed,
+failed, passed again, all within one second) have the same id; journal order, not the id, says
+which is later.
+
 ### The store
 
 The store must be FORMAT 3 (`E_FORMAT_REQUIRED` otherwise, after the checks above). The report
