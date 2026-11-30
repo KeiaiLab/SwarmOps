@@ -81,8 +81,10 @@ or newer as `python3`.
 
 A full build of this workspace keeps tens of gigabytes in `target/`, one per worktree. The
 maintainers' cluster runs it instead: `devspace.yaml` deploys the chart
-`packaging/helm/swarmops-dev` into the namespace `swarmops-dev` and nowhere else (the chart
-refuses any other namespace, and `just dev-check` proves it), syncs the tree into the pod's `/src`
+`packaging/helm/swarmops-dev` as the release `swarmops-dev` into the namespace `swarmops`, apart
+from the production workload by name, the `keiailab.dev/plane: dev` label, its own ServiceAccount
+and a deny policy (the chart refuses any other namespace or release name, and `just dev-check`
+proves it), syncs the tree into the pod's `/src`
 (not `.git`, `target/`, `fuzz/target`, `fuzz/corpus-new` or `node_modules`) and builds there:
 
 ```sh

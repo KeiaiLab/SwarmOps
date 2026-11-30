@@ -535,8 +535,9 @@ fuzz target="codec_roundtrip":
         -max_total_time=60 -timeout=30
 
 # The dev pod's boundary, as ci.yml's `dev-check` job runs it: the chart guard of
-# packaging/helm/swarmops-dev refuses values-dev.yaml outside swarmops-dev and production values in a
-# -dev namespace, and the devspace.yaml surface gate refuses each broken copy. Needs helm.
+# packaging/helm/swarmops-dev refuses values-dev.yaml outside the production namespace or under a release
+# name not ending in -dev, and production values under a -dev release; the devspace.yaml surface gate
+# refuses each broken copy. Needs helm.
 # The dev chart's namespace guard and the devspace.yaml surface, offline.
 dev-check:
     sh scripts/test-dev-chart.sh
