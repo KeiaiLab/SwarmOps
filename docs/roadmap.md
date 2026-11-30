@@ -956,7 +956,7 @@ M7-C2. 16 units.
 | M32-12 | `check offer --remote <name>`: pushes a queue attempt's prepared changeset to a candidate branch on the remote, so that the remote's checks run on the tree the land would have, and removes the branch when the attempt ends | M22-C1, M13 | planned |
 | M32-13 | Result retention: results older than `retention_days` of the access file's `[checks]` table (90 by default) leave the roll-ups; the records stay until M23 erases them | M32-3 | on stable |
 | M32-14 | Guide "Gate a land on recorded checks", which says where the gate defends and where it only guides (D12) | M32-7 | planned |
-| M32-15 | The required list: `rules.toml` beside the access file, `version = 1`: per target pattern, the stage and the names of the checks a land needs, a name no check file defines being an outside result; an invalid file refuses every land with its line | M14 | planned |
+| M32-15 | The required list: `rules.toml` beside the access file, `version = 1`: per target pattern, the stage and the names of the checks a land needs, a name no check file defines being an outside result; an invalid file refuses every land with its line | M14 | on stable |
 | M32-16 | The required list's timeout bound: a `[[target]]` of `rules.toml` may set the longest `timeout_s` a check of that target's file may set; a check over it fails `check lint` and its plan | M32-15 | planned |
 
 #### M33: Triggers and admission
