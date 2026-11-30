@@ -106,16 +106,35 @@ impl Site {
 
     /// The served store with no ref.
     fn bare() -> Site {
+        let site = Site::unserved();
+        site.grant();
+        site
+    }
+
+    /// The store with no ref and no `access.toml`: nobody is served yet, so a ref move on it
+    /// starts no detached `serve --prepare`.
+    fn unserved() -> Site {
         let served = ServeSite::new::<Swarmops>();
         served.init(STORE);
-        let site = Site {
+        Site {
             served,
             git: GitServer::new(),
             home: tempfile::tempdir().expect("a temp HOME"),
             work: tempfile::tempdir().expect("a temp dir"),
             files: AtomicU64::new(0),
-        };
-        site.grant();
+        }
+    }
+
+    /// [`Site::writable`] whose store no preparation ever writes: its `access.toml` is written
+    /// after its one land, so that the land's ref move spawns no detached `serve --prepare`
+    /// (only a ref move on a store holding the file does). A crash sweep copies the store again
+    /// and again, and a preparation still writing `git/` and `meta/derived/` would make each
+    /// copy a different store, or fail it on a file renamed away under it.
+    #[cfg(feature = "test-hooks")]
+    fn unprepared() -> Site {
+        let site = Site::unserved();
+        site.land("README.md", "hello\n");
+        site.grant_writes();
         site
     }
 
@@ -1608,7 +1627,8 @@ struct Seen {
 #[cfg(feature = "test-hooks")]
 fn kill_sweep(step: Step) {
     // 1. An upstream and a host with two changes of its own, one of a large file.
-    let site = Site::writable();
+    //    No preparation writes the upstream while the cases copy it (`Site::unprepared`).
+    let site = Site::unprepared();
     let (template, _) = site.cloned();
     let large: String = (0..LARGE)
         .map(|i| char::from(b'a' + u8::try_from(i % 26).expect("a letter")))
@@ -1678,6 +1698,12 @@ fn kill_sweep(step: Step) {
     assert!(
         seen.fetched,
         "no crash left the landed head fetched, main unmoved (H4): {seen:?}"
+    );
+
+    // 3. No preparation wrote the store each case copied: one makes its `git/` first.
+    assert!(
+        !upstream.join("git").exists(),
+        "a detached serve --prepare wrote the store the sweep copies"
     );
 }
 
