@@ -2043,7 +2043,7 @@ expression: s.transcript()
         "details": {
           "reason": "unknown_identity"
         },
-        "hint": "the operator writes access.toml in the store's root: version = 1, then one [[grant]] per set of callers (who, read, push, force, land)"
+        "hint": "the operator writes access.toml in the store's root: version = 1, then one [[grant]] per set of callers (who, read, push, force, land, check)"
       },
       "meta": {
         "elapsed_ms": "[elapsed_ms]",
@@ -2103,7 +2103,7 @@ expression: s.transcript()
           "line": 1,
           "reason": "access_file_invalid"
         },
-        "hint": "the operator writes access.toml in the store's root: version = 1, then one [[grant]] per set of callers (who, read, push, force, land)"
+        "hint": "the operator writes access.toml in the store's root: version = 1, then one [[grant]] per set of callers (who, read, push, force, land, check)"
       },
       "meta": {
         "elapsed_ms": "[elapsed_ms]",
@@ -2131,7 +2131,7 @@ expression: s.transcript()
         "details": {
           "reason": "no_access_file"
         },
-        "hint": "the operator writes access.toml in the store's root: version = 1, then one [[grant]] per set of callers (who, read, push, force, land)"
+        "hint": "the operator writes access.toml in the store's root: version = 1, then one [[grant]] per set of callers (who, read, push, force, land, check)"
       },
       "meta": {
         "elapsed_ms": "[elapsed_ms]",

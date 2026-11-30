@@ -224,11 +224,13 @@ pub mod check {
     /// The report every record carries.
     pub const REPORT: &str = r#"{"version":1,"findings":[],"findings_total":0,"counts":{"error":0,"warning":0,"note":0},"duration_ms":7}"#;
 
-    /// Commits [`CHECKS`] and points a new `main` at it: the changeset.
+    /// Commits [`CHECKS`] and points a new `main` at it, and writes an access file that lets
+    /// every identity record any check: the changeset.
     pub fn checked(store: &Store) -> String {
         let id = store.commit(&agent(0), ".swarmops/checks.toml", CHECKS, None);
         let create = ["ref", "set", "main", id.as_str(), "--create"];
         store.run_as(&agent(0), &create, &[]).ok();
+        swarmops_testkit::store::grant_checks(store.path(), "**");
         id
     }
 

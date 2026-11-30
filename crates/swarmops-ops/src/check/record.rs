@@ -29,6 +29,7 @@ use super::{
 use crate::LocalOps;
 use crate::error;
 use crate::local::{Recording, Resolved, now_secs};
+use crate::serve::access::Access;
 
 /// The longest stage a record names, in bytes: the record's `str(32)`.
 const MAX_STAGE_BYTES: usize = 32;
@@ -56,7 +57,9 @@ pub fn record_at(
     record_in(&ops.recording(&resolved), who, req, now)
 }
 
-/// `check_record` as `who`, at `now`. The refusals, in order: no check of that name in the
+/// `check_record` as `who`, at `now`. The refusals, in order: no access file (`E_AUTH`
+/// `no_access_file`), no grant that names `who` (`E_AUTH` `unknown_identity`), none that gives
+/// `who` this check name (`E_POLICY_DENIED` `not_granted`); no check of that name in the
 /// tree's file (`E_INVALID_ARG` `no_such_check`); a need no key can be made of
 /// (`E_CHECK_FILE`); the summary, stage and completion time (`E_INVALID_ARG` `summary`,
 /// `stage`, `completed_at`); the report (`report`); another key than the one expected
@@ -67,6 +70,13 @@ fn record_in(
     req: CheckRecordReq,
     now: i64,
 ) -> Result<CheckRecordResp, OpError> {
+    // 0. Who may record: the access file as it is now, before the tree is read or anything is
+    // written. No file grants nothing; a caller no grant covers for this name is refused whether
+    // or not the store has such a check.
+    let access = Access::load(ops.ops)?;
+    access.check_record(who, &req.check)?;
+    let counted = access.grants_check(who.agent(), &req.check);
+
     // 1. The tree, its check file, the check and its key: needs first, before the lock.
     let (root, check, key) = keyed(ops, &req)?;
 
@@ -123,7 +133,9 @@ fn record_in(
     write.completed_at = req.completed_at;
     write.summary = req.summary;
     let recorded = repo.check_record(&write).map_err(error::op)?;
-    answer(&recorded.record, recorded.replayed)
+    let mut resp = answer(&recorded.record, recorded.replayed)?;
+    resp.counted = counted;
+    Ok(resp)
 }
 
 /// The answer of `record`, `replayed` or new.

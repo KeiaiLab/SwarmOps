@@ -552,6 +552,7 @@ fn call_the_store_tools(golden: &mut Golden, store: &Store) {
     });
     let checked = golden.ok("commit", checked);
     let checked = golden.name_at(&checked, "/result/changeset", "checked");
+    swarmops_testkit::store::grant_checks(store.path(), AGENT);
     let record = json!({"rev": checked, "check": "unit", "state": "passed", "summary": "ok"});
     let recorded = golden.ok("check_record", record.clone());
     golden.name_at(&recorded, "/result/record", "record");

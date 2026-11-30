@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use swarmops_store::MetaLock;
-use swarmops_testkit::store::layout_of;
+use swarmops_testkit::store::{grant_checks, layout_of};
 
 use crate::ws::{AGENT, Lab, Out, inside, main_of, run_in, write};
 
@@ -792,6 +792,7 @@ fn check_record_envelope() {
         ".swarmops/checks.toml",
         "version = 1\n[check.unit]\nargv = [\"true\"]\ninputs = [\"src/**\"]\n",
     );
+    grant_checks(lab.path(), AGENT);
     let line = |extra: &[&str]| {
         let mut line = vec![
             "check",
@@ -889,6 +890,62 @@ fn check_record_envelope() {
         "s",
     ];
     run_in(lab.store.tmp(), &[], &anonymous, None).err("E_IDENTITY_REQUIRED", 5);
+}
+
+/// `check record` in a store with no access file, or by an identity its grants do not cover for
+/// that check, is refused before anything is written: `E_AUTH` `no_access_file`, then
+/// `E_POLICY_DENIED` `not_granted`, each with exit 5; the journal is as it was and the store's
+/// features do not list `check`.
+#[test]
+fn check_record_is_refused_without_a_grant_writing_nothing() {
+    let lab = Lab::new();
+    lab.publish(
+        ".swarmops/checks.toml",
+        "version = 1\n[check.unit]\nargv = [\"true\"]\n[check.docs]\nargv = [\"true\"]\n",
+    );
+    let layout = layout_of(camino::Utf8PathBuf::from(lab.path()));
+    let journal = || fs::read(layout.journal_log()).unwrap();
+    let before = journal();
+    let nothing_written = || {
+        assert!(journal() == before, "the journal is unchanged");
+        let features = fs::read_to_string(layout.features_file()).unwrap_or_default();
+        assert!(
+            !features.lines().any(|line| line == "check"),
+            "{features:?}"
+        );
+    };
+    let line = |check: &str| {
+        lab.so(&[
+            "check",
+            "record",
+            "main",
+            check,
+            "--state",
+            "passed",
+            "--summary",
+            "ok",
+        ])
+    };
+
+    // 1. No access file.
+    let refused = line("unit").err("E_AUTH", 5);
+    assert_eq!(refused["details"]["reason"], "no_access_file", "{refused}");
+    nothing_written();
+
+    // 2. A file that grants the lab's agent `unit` only.
+    fs::write(
+        Path::new(lab.path()).join("access.toml"),
+        format!("version = 1\n[[grant]]\nwho = [{AGENT:?}]\ncheck = [\"unit\"]\n"),
+    )
+    .unwrap();
+    let refused = line("docs").err("E_POLICY_DENIED", 5);
+    assert_eq!(refused["details"]["reason"], "not_granted", "{refused}");
+    assert_eq!(refused["details"]["check"], "docs", "{refused}");
+    assert_eq!(refused["details"]["action"], "check", "{refused}");
+    nothing_written();
+
+    // 3. The granted check is recorded, and counts.
+    assert_eq!(line("unit").ok()["counted"], true);
 }
 
 /// No identity: `check record` is refused before the store is touched. In a store with no record

@@ -140,8 +140,25 @@ final result is written like any other. The answer gives the `record` id (64 hex
 The store must be FORMAT 3 (`E_FORMAT_REQUIRED` otherwise, after the checks above). The report
 blob is durable before the record; the writer lock is held only to look for the same record and
 write one frame. The first record turns on the store's `check` feature, which cannot be turned
-off: a build without it refuses the store with `E_STORE_TOO_NEW`. Who may record comes with the
-`check` grant (M32-8).
+off: a build without it refuses the store with `E_STORE_TOO_NEW`.
+
+### Who may record
+
+The store's `access.toml` says: a grant's `check` lists the check names its `who` may record (the
+patterns of the other lists; `*` is every name of a check file). `check record` reads the file
+first, before the tree or anything else, and refuses:
+
+- a store with no `access.toml`: `E_AUTH`, `details.reason` `no_access_file`, as `serve` answers;
+- a caller no grant names: `E_AUTH`, `unknown_identity`;
+- a caller whose grants do not list the check: `E_POLICY_DENIED`, `not_granted`, with
+  `details.identity`, `details.action` `check` and `details.check`.
+
+A refusal writes nothing, not a record, not the report's blob, and does not turn on the `check`
+feature. The answer's `counted` is true for a record that was taken. A record already in the
+journal counts only while the access file, as it is when read, grants its recorder that name: a
+revoked grant stops it counting and a grant added later starts it, and with no file nothing
+counts. On the store's host the identity is self-asserted, so this defends only records that
+arrive through `serve` ([known limitations](../../known-limitations.md#checks-and-delivery)).
 
 ## Return information
 

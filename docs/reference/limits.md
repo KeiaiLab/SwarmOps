@@ -38,6 +38,8 @@ The limits of the SwarmOps contract: what a request may hold, with the error a r
 | [Check inputs](#check-inputs) | 256 patterns | `swarmops_ops::check::MAX_CHECK_INPUTS` | [`E_CHECK_FILE`](errors.md#e_check_file) |
 | [Check record summary](#check-record-summary) | 255 bytes | `swarmops_ops::check::MAX_CHECK_SUMMARY_BYTES` | [`E_INVALID_ARG`](errors.md#e_invalid_arg) |
 | [Check record report](#check-record-report) | 1,048,576 bytes (1 MiB) | `swarmops_ops::check::MAX_CHECK_REPORT_BLOB_BYTES` | [`E_INVALID_ARG`](errors.md#e_invalid_arg) |
+| [Check retention](#check-retention) | 3,650 days | `swarmops_ops::check::MAX_RETENTION_DAYS` | [`E_POLICY_DENIED`](errors.md#e_policy_denied) |
+| [Check retention default](#check-retention-default) | 90 days | `swarmops_ops::check::DEFAULT_RETENTION_DAYS` | git's own |
 | [Check record findings](#check-record-findings) | 1,000 findings | `swarmops_ops::check::MAX_RECORD_FINDINGS` | [`E_INVALID_ARG`](errors.md#e_invalid_arg) |
 | [Check input pattern](#check-input-pattern) | 4,096 bytes (4 KiB) | `swarmops_ops::check::MAX_INPUT_PATTERN_BYTES` | [`E_CHECK_FILE`](errors.md#e_check_file) |
 | [Check needs](#check-needs) | 32 checks | `swarmops_ops::check::MAX_CHECK_NEEDS` | [`E_CHECK_FILE`](errors.md#e_check_file) |
@@ -317,6 +319,23 @@ A check record's report, as its file holds it (measured before it is read) and a
 - Constant: `swarmops_ops::check::MAX_CHECK_REPORT_BLOB_BYTES`, in `crates/swarmops-ops/src/check.rs`.
 - Commands: [`check record`](commands/check-record.md).
 - Error: [`E_INVALID_ARG`](errors.md#e_invalid_arg).
+
+### Check retention
+
+`[checks] retention_days` of the access file, from 1: a larger value, or 0, makes the file invalid (`access_file_invalid`, with its line).
+
+- Value: 3,650 days.
+- Constant: `swarmops_ops::check::MAX_RETENTION_DAYS`, in `crates/swarmops-ops/src/check.rs`.
+- Commands: [`serve`](commands/serve.md), [`check record`](commands/check-record.md).
+- Error: [`E_POLICY_DENIED`](errors.md#e_policy_denied).
+
+### Check retention default
+
+The days results stay in the roll-ups when the access file names no `retention_days`.
+
+- Value: 90 days.
+- Constant: `swarmops_ops::check::DEFAULT_RETENTION_DAYS`, in `crates/swarmops-ops/src/check.rs`.
+- Commands: [`serve`](commands/serve.md), [`check record`](commands/check-record.md).
 
 ### Check record findings
 

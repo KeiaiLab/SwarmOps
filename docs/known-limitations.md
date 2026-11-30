@@ -1263,6 +1263,11 @@ check file with its stages, `check list` and `check run` are built
 - **A check result is not recorded.** A checked land's result is in the command's envelope and
   nowhere in the store: no record says which tree passed which check, so no gate and no later
   land can read it. *Target: M7, M32. Found: requirement CD-E20.*
+- **A check result's recorder is self-asserted on the store's host.** `check record` takes the
+  recorder's identity from `--as` or `SWARMOPS_AGENT`, and anyone with the store's files can append
+  facts, so the access file's `check` grant ("counts only if granted") defends only the records
+  that arrive through `serve` with the recorder's own key. The record's `origin` (`local` today)
+  lets a later gate count only `serve` records. *Target: M34-3, M37-6. Found: the M32-8 plan.*
 - **Every land's push starts a run on GitHub, even for an unchanged tree.** Where the checks run
   on GitHub (topology 2), a pushed commit is checked again although the same tree already passed,
   because nothing keys a result by tree (issue #43). *Target: M32. Found: requirement CD-E20.*

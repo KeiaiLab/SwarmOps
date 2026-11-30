@@ -208,7 +208,7 @@ const fn internal_value(
 // ---- The tables ----
 
 /// The limits a request is refused past, with the error it gets.
-static CONTRACT: [Limit; 41] = [
+static CONTRACT: [Limit; 43] = [
     Limit {
         name: "Request text",
         constant: code(
@@ -672,6 +672,34 @@ static CONTRACT: [Limit; 41] = [
         errors: &[ErrorCode::InvalidArg],
         what: "A check record's report, as its file holds it (measured before it is read) and as \
                    its blob is encoded: a larger one is refused with `details.reason` `report`.",
+    },
+    Limit {
+        name: "Check retention",
+        constant: code(
+            "swarmops_ops::check::MAX_RETENTION_DAYS",
+            CHECK,
+            "pub const MAX_RETENTION_DAYS: u32 = 3_650;",
+            || u64::from(swarmops_ops::check::MAX_RETENTION_DAYS),
+        ),
+        unit: Unit::Count("days"),
+        commands: &["serve", "check record"],
+        errors: &[ErrorCode::PolicyDenied],
+        what: "`[checks] retention_days` of the access file, from 1: a larger value, or 0, makes \
+                   the file invalid (`access_file_invalid`, with its line).",
+    },
+    Limit {
+        name: "Check retention default",
+        constant: code(
+            "swarmops_ops::check::DEFAULT_RETENTION_DAYS",
+            CHECK,
+            "pub const DEFAULT_RETENTION_DAYS: u32 = 90;",
+            || u64::from(swarmops_ops::check::DEFAULT_RETENTION_DAYS),
+        ),
+        unit: Unit::Count("days"),
+        commands: &["serve", "check record"],
+        errors: &[],
+        what: "The days results stay in the roll-ups when the access file names no \
+                   `retention_days`.",
     },
     Limit {
         name: "Check record findings",

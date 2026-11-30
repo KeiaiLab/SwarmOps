@@ -169,6 +169,12 @@ pub const MAX_CHECK_SUMMARY_BYTES: usize = 255;
 /// against it before it is read.
 pub const MAX_CHECK_REPORT_BLOB_BYTES: u64 = 1 << 20;
 
+/// The most days `[checks] retention_days` of the access file may name (M32-8): ten years.
+pub const MAX_RETENTION_DAYS: u32 = 3_650;
+
+/// The days results stay in the roll-ups when the access file names no `retention_days`.
+pub const DEFAULT_RETENTION_DAYS: u32 = 90;
+
 /// The most findings a check record's report lists.
 pub const MAX_RECORD_FINDINGS: usize = 1_000;
 

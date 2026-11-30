@@ -652,7 +652,11 @@ static TOOLS: [Spec; 42] = [
                       an optional version 1 report (at most 1,000 findings, 1 MiB), as this \
                       server's identity. The same record twice is written once (replayed). A \
                       check the file does not name is E_INVALID_ARG (no_such_check); \
-                      expect_key refuses another key (key_mismatch). Runs no check.",
+                      expect_key refuses another key (key_mismatch). Needs the check grant of \
+                      the store's access.toml for that check: no file is E_AUTH \
+                      (no_access_file), no grant that names the identity E_AUTH \
+                      (unknown_identity), none that covers the check E_POLICY_DENIED \
+                      (not_granted), and nothing is written. Runs no check.",
         effect: Effect::Adds,
         result_chars: None,
     },

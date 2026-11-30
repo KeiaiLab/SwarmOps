@@ -22,6 +22,11 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
 
 ### Added
 
+- The `check` grant (M32-8). A grant of `access.toml` names, in `check`, the check names its
+  identities may record results for; `check record` is refused in a store without an access file
+  and for an identity no grant covers. A recorded result counts only while the access file grants
+  its recorder. `[checks] retention_days` sets how long results stay in the roll-ups (90 days by
+  default). A build before this one refuses an access file that holds either key.
 - Check records (M7-C1, M32-2). `so check record` writes a check's result on a tree as a Check
   record: its state (pending, passed, failed, timed out, cancelled, error or neutral), its stage, a
   one-line summary and a report blob, under the check key the store computes; the same record twice

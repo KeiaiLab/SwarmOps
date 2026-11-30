@@ -2,7 +2,7 @@
 
 # check_record
 
-Writes a check's result on a tree (rev's, or tree by its full id) as a check record, under the key the store computes for that check of the tree's .swarmops/checks.toml: its state (pending, passed, failed, timed\_out, cancelled, error or neutral), its stage (before-land by default, one of the check's), a one-line summary of 1 to 255 bytes and an optional version 1 report (at most 1,000 findings, 1 MiB), as this server's identity. The same record twice is written once (replayed). A check the file does not name is E\_INVALID\_ARG (no\_such\_check); expect\_key refuses another key (key\_mismatch). Runs no check.
+Writes a check's result on a tree (rev's, or tree by its full id) as a check record, under the key the store computes for that check of the tree's .swarmops/checks.toml: its state (pending, passed, failed, timed\_out, cancelled, error or neutral), its stage (before-land by default, one of the check's), a one-line summary of 1 to 255 bytes and an optional version 1 report (at most 1,000 findings, 1 MiB), as this server's identity. The same record twice is written once (replayed). A check the file does not name is E\_INVALID\_ARG (no\_such\_check); expect\_key refuses another key (key\_mismatch). Needs the check grant of the store's access.toml for that check: no file is E\_AUTH (no\_access\_file), no grant that names the identity E\_AUTH (unknown\_identity), none that covers the check E\_POLICY\_DENIED (not\_granted), and nothing is written. Runs no check.
 
 ```yaml
 title: "check_record"

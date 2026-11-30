@@ -16,6 +16,7 @@ use swarmops_ops::LocalOps;
 use swarmops_ops::check::record::{parse_report, record_at};
 use swarmops_repo::LocalRepo;
 use swarmops_repo::check::CheckState;
+use swarmops_testkit::store::grant_checks;
 use tempfile::TempDir;
 
 /// The check file every test's tree holds: `unit` (before-land) and `docs` (manual).
@@ -31,9 +32,16 @@ fn who() -> Identity {
     Identity::parse("test/check").expect("an identity")
 }
 
-/// A store of `format` whose `main` holds the check file and `src/lib.rs`: its temp dir, the
-/// operations, and its root.
+/// A store of `format` whose `main` holds the check file and `src/lib.rs`, and whose access
+/// file grants [`who`] every check: its temp dir, the operations, and its root.
 fn store(format: u32) -> (TempDir, LocalOps, Utf8PathBuf) {
+    let (dir, ops, root) = bare_store(format);
+    grant_checks(&root, who().agent());
+    (dir, ops, root)
+}
+
+/// The store of [`store`] with no access file.
+fn bare_store(format: u32) -> (TempDir, LocalOps, Utf8PathBuf) {
     let dir = tempfile::tempdir().expect("a temp dir");
     let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).expect("UTF-8");
     let (ops, _) = LocalOps::init_as(&root, "check", Some(format)).expect("init");
@@ -381,6 +389,226 @@ fn check_record_on_format_2_is_format_required() {
     let mut req = passed();
     req.summary = String::new();
     invalid(ops.check_record(&who(), req), "summary");
+}
+
+/// The files below the store's `objects` directory, by path: a report blob is one of them.
+fn object_files(root: &Utf8PathBuf) -> Vec<std::path::PathBuf> {
+    let layout = swarmops_testkit::store::layout_of(root.clone());
+    let mut found = Vec::new();
+    let mut dirs = vec![layout.objects_dir().into_std_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(dir).expect("read a directory").flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else {
+                found.push(path);
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// A passed `unit` with a report: refused, it must leave no blob either.
+fn passed_with_report() -> CheckRecordReq {
+    let mut req = passed();
+    req.report = Some(CheckReportBlob::new(vec![CheckFindingOut::new(
+        CheckFindingLevel::Warning,
+        "slow test",
+    )]));
+    req
+}
+
+/// The store's access file, replaced by `text`.
+fn write_access(root: &Utf8PathBuf, text: &str) {
+    std::fs::write(root.join("access.toml"), text).expect("write access.toml");
+}
+
+/// Whether the access file of `ops`, as it is now, counts `record`.
+fn counts(ops: &LocalOps, record: &swarmops_repo::check::CheckRecord) -> bool {
+    let access = swarmops_ops::serve::access::Access::load(ops).expect("the access file");
+    access.grants_check(&record.actor, &record.name)
+}
+
+/// The records of the tree `tree` (64 hex digits), in journal order.
+fn records_of_tree(root: &Utf8PathBuf, tree: &str) -> Vec<swarmops_repo::check::CheckRecord> {
+    let repo = LocalRepo::open(root).expect("open");
+    let id = swarmops_core::ObjectId::from_hex(tree).expect("a tree id");
+    let read = repo.snapshot().expect("a snapshot");
+    read.check_records_by_tree(swarmops_core::TreeId::new(id))
+        .expect("by tree")
+}
+
+/// A store with no access file grants nothing: the record is refused as `serve` refuses a
+/// store without one, `E_AUTH` `no_access_file`, and nothing is written: not a frame, not the
+/// report's blob, not the `check` feature.
+#[test]
+fn record_without_access_file_is_no_access_file() {
+    let (_dir, ops, root) = bare_store(3);
+    let journal = journal_bytes(&root);
+    let features = features_text(&root);
+    let objects = object_files(&root);
+
+    let err = ops
+        .check_record(&who(), passed_with_report())
+        .expect_err("refused");
+    assert_eq!(err.code, ErrorCode::Auth.as_str(), "{err:?}");
+    assert_eq!(refusal(&err).1, Some("no_access_file"), "{err:?}");
+    assert!(err.hint.is_some(), "{err:?}");
+
+    assert_nothing_written(&root, &journal);
+    assert_eq!(features_text(&root), features, "meta/features unchanged");
+    assert_eq!(object_files(&root), objects, "no report blob");
+
+    // Also through the clock-given entry, and for a caller who names no check of the file.
+    let mut ghost = passed();
+    ghost.check = "ghost".to_owned();
+    for req in [passed(), ghost] {
+        let err = record_at(&ops, &who(), req, NOW).expect_err("refused");
+        assert_eq!(refusal(&err).1, Some("no_access_file"), "{err:?}");
+    }
+    assert_nothing_written(&root, &journal);
+}
+
+/// An identity no grant covers for that check is refused `E_POLICY_DENIED` `not_granted`, or
+/// `E_AUTH` `unknown_identity` when no grant names it: the journal, the blobs and the features
+/// are as they were, and the answer does not tell whether the check exists.
+#[test]
+fn ungranted_record_is_policy_denied() {
+    let (_dir, ops, root) = store(3);
+    // `test/check` may record `docs` only; `ci/*` may record `unit`.
+    write_access(
+        &root,
+        "version = 1\n[[grant]]\nwho = [\"test/check\"]\ncheck = [\"docs\"]\n\
+         [[grant]]\nwho = [\"ci/*\"]\ncheck = [\"unit\"]\n",
+    );
+    let journal = journal_bytes(&root);
+    let objects = object_files(&root);
+
+    // 1. Named, not for this check.
+    let err = ops
+        .check_record(&who(), passed_with_report())
+        .expect_err("refused");
+    assert_eq!(err.code, ErrorCode::PolicyDenied.as_str(), "{err:?}");
+    assert_eq!(refusal(&err).1, Some("not_granted"), "{err:?}");
+    assert_eq!(err.details["action"], "check");
+    assert_eq!(err.details["check"], "unit");
+    assert_eq!(err.details["identity"], "test/check");
+    assert_nothing_written(&root, &journal);
+
+    // 2. A check the file does not define: the same refusal, before the check file is read.
+    let mut ghost = passed();
+    ghost.check = "ghost".to_owned();
+    let err = ops.check_record(&who(), ghost).expect_err("refused");
+    assert_eq!(refusal(&err).1, Some("not_granted"), "{err:?}");
+
+    // 3. Named by no grant at all.
+    let stranger = Identity::parse("person/eve").unwrap();
+    let err = record_at(&ops, &stranger, passed_with_report(), NOW).expect_err("refused");
+    assert_eq!(err.code, ErrorCode::Auth.as_str(), "{err:?}");
+    assert_eq!(refusal(&err).1, Some("unknown_identity"), "{err:?}");
+
+    // 4. An identity that a pattern admits, for the check it names, is let in; nothing else is.
+    let runner = Identity::parse("ci/runner-1").unwrap();
+    assert!(ops.check_record(&runner, passed()).is_ok());
+    let mut docs = passed();
+    docs.check = "docs".to_owned();
+    docs.stage = Some("manual".to_owned());
+    let err = ops.check_record(&runner, docs).expect_err("refused");
+    assert_eq!(refusal(&err).1, Some("not_granted"), "{err:?}");
+    assert_eq!(object_files(&root), objects, "no blob for a refusal");
+}
+
+/// A granted caller's record is written and counts.
+#[test]
+fn granted_record_counts() {
+    let (_dir, ops, root) = store(3);
+    let resp = ops.check_record(&who(), passed()).expect("record");
+    assert!(resp.counted);
+    let again = ops.check_record(&who(), passed()).expect("replay");
+    assert!(again.replayed && again.counted);
+    let records = records_of_tree(&root, &resp.tree);
+    assert_eq!(records.len(), 1);
+    assert!(counts(&ops, &records[0]));
+}
+
+/// A record in the journal counts only while the access file, as it is now, grants its
+/// recorder: a revoked grant stops it, and no file at all counts nothing. The record itself is
+/// never rewritten.
+#[test]
+fn revoked_grant_stops_counting() {
+    let (_dir, ops, root) = store(3);
+    let resp = ops.check_record(&who(), passed()).expect("record");
+    let before = journal_bytes(&root);
+    let record = records_of_tree(&root, &resp.tree).remove(0);
+    assert!(counts(&ops, &record));
+
+    // 1. The grant goes to another identity: the record stays, and no longer counts.
+    write_access(
+        &root,
+        "version = 1\n[[grant]]\nwho = [\"ci/other\"]\ncheck = [\"*\"]\n",
+    );
+    assert!(!counts(&ops, &record));
+    assert_eq!(records_of_tree(&root, &resp.tree).len(), 1, "still listed");
+    assert!(journal_bytes(&root) == before, "nothing rewritten");
+
+    // 2. The grant covers another check: the same.
+    write_access(
+        &root,
+        "version = 1\n[[grant]]\nwho = [\"test/check\"]\ncheck = [\"docs\"]\n",
+    );
+    assert!(!counts(&ops, &record));
+
+    // 3. Granted again, it counts again.
+    grant_checks(&root, "test/*");
+    assert!(counts(&ops, &record));
+
+    // 4. No access file: nothing counts.
+    std::fs::remove_file(root.join("access.toml")).unwrap();
+    let access = swarmops_ops::serve::access::Access::load(&ops).expect_err("no file");
+    assert_eq!(access.code, ErrorCode::Auth.as_str());
+}
+
+/// A record that reached the journal another way, by an identity no grant covered, is listed
+/// and does not count; a grant added later makes it count.
+#[test]
+fn added_grant_starts_counting_earlier_records() {
+    let (_dir, ops, root) = store(3);
+    let resp = ops.check_record(&who(), passed()).expect("record");
+
+    // 1. A record by `ci/late`, appended to the store as a host's account may: not through the
+    //    operation, which would refuse it.
+    let tree = swarmops_core::TreeId::new(swarmops_core::ObjectId::from_hex(&resp.tree).unwrap());
+    let key = swarmops_core::ObjectId::from_hex(&resp.key).unwrap().0;
+    let repo = LocalRepo::open(&root).expect("open");
+    let mut write = swarmops_repo::check::RecordRequest::new(
+        tree,
+        key,
+        CheckState::Failed,
+        "unit",
+        "ci/late",
+        NOW,
+    );
+    write.summary = "1 failed".to_owned();
+    repo.check_record(&write).expect("appended");
+    drop(repo);
+
+    // 2. Listed, but only the granted recorder's counts.
+    let records = records_of_tree(&root, &resp.tree);
+    assert_eq!(records.len(), 2);
+    let by = |actor: &str| records.iter().find(|r| r.actor == actor).expect(actor);
+    assert!(counts(&ops, by("test/check")));
+    assert!(!counts(&ops, by("ci/late")));
+
+    // 3. The grant added: its earlier record counts, and its grant covers no other check.
+    write_access(
+        &root,
+        "version = 1\n[[grant]]\nwho = [\"test/check\", \"ci/late\"]\ncheck = [\"unit\"]\n",
+    );
+    assert!(counts(&ops, by("ci/late")));
+    let access = swarmops_ops::serve::access::Access::load(&ops).unwrap();
+    assert!(!access.grants_check("ci/late", "docs"));
 }
 
 /// `bytes` in lowercase hex.

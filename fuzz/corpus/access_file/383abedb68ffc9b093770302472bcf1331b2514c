@@ -1,0 +1,12 @@
+version = 1
+
+[[grant]]
+who = ["person/ada", "ci/*"]
+read = true
+push = ["release/*", "feature/**"]
+force = ["feature/**"]
+land = ["main"]
+check = ["unit", "github/*"]
+
+[checks]
+retention_days = 30
