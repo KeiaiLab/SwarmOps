@@ -17,8 +17,9 @@
 //!   snapshot (the writer lock's wait);    at most; git/serve.state last, covered = next_seq
 //!   serve.lock again in what is left;     then git gc --auto, serve.lock let go,
 //!   serve.git or its state written        once objects were written
-//!   meanwhile? c again, 8 rounds at most,
-//!   then E_BUSY
+//!   meanwhile? c again, 7 rounds at most,
+//!   then one committed snapshot with
+//!   serve.lock held: no export between
 //! ```
 //!
 //! The export is `git export`'s own ([`swarmops_git::export::export_in`]), forced: `serve.git` is
@@ -242,18 +243,38 @@ fn covered(repo: &ServeRepo, seq: u64) -> bool {
 /// under `serve.lock`, which is let go while that snapshot waits for the store's writer lock.
 /// With [`Scope::All`], nothing when `serve.git` is current once the lock is held, or serves a
 /// snapshot at least as new as the committed one once the lock is held again (another
-/// connection refreshed meanwhile). The lock is waited for `SERVE_LOCK_WAIT` (10 s) in all;
-/// `E_BUSY` when exports move `serve.git` in each of [`SERVE_REFRESH_ATTEMPTS`] let-go rounds.
+/// connection refreshed meanwhile). The lock is waited for `SERVE_LOCK_WAIT` (10 s) in all,
+/// `E_BUSY` past it. When exports move `serve.git` in each of the first
+/// [`SERVE_REFRESH_ATTEMPTS`] - 1 let-go rounds, the last takes its committed snapshot with
+/// `serve.lock` held, as a push's or a land's export does: a connection beside pushes that land
+/// one after another is served, not refused.
 pub fn refresh(ops: &LocalOps, repo: &ServeRepo, scope: &Scope) -> Result<Refreshed, OpError> {
     refresh_with(ops, repo, scope, || {})
 }
 
-/// [`refresh`], running `between` after the committed snapshot, with `serve.lock` let go.
+/// [`refresh`], running `between` after the first committed snapshot, with `serve.lock` let go.
 fn refresh_with(
     ops: &LocalOps,
     repo: &ServeRepo,
     scope: &Scope,
     between: impl FnOnce(),
+) -> Result<Refreshed, OpError> {
+    let mut between = Some(between);
+    let first = move |_round: u32| {
+        if let Some(between) = between.take() {
+            between();
+        }
+    };
+    refresh_rounds(ops, repo, scope, first)
+}
+
+/// [`refresh`], running `between` with the round's number, from 1, after each let-go round's
+/// committed snapshot, with `serve.lock` let go.
+fn refresh_rounds(
+    ops: &LocalOps,
+    repo: &ServeRepo,
+    scope: &Scope,
+    between: impl FnMut(u32),
 ) -> Result<Refreshed, OpError> {
     // 1. What a connection started after this one must see: the store's seq, lock-free.
     let deadline = Instant::now() + SERVE_LOCK_WAIT;
@@ -280,7 +301,7 @@ pub(crate) fn refresh_locked(
 ) -> Result<(ServeLock, Refreshed), OpError> {
     let deadline = Instant::now() + SERVE_LOCK_WAIT;
     let seq = ops.repo.snapshot().map_err(error::op)?.next_seq();
-    let (lock, mut refreshed) = refresh_held(ops, repo, lock, scope, (seq, deadline), || {})?;
+    let (lock, mut refreshed) = refresh_held(ops, repo, lock, scope, (seq, deadline), |_| {})?;
     if refreshed.objects == 0 {
         return Ok((lock, refreshed));
     }
@@ -311,15 +332,15 @@ fn housekeep(repo: &ServeRepo, refreshed: &mut Refreshed) {
 }
 
 /// Steps (b) to (d) of a refresh under `lock`: `seq` is the store's seq read before it, and
-/// `deadline` ends the wait for `serve.lock` taken again; `between` runs after the committed
-/// snapshot, with `serve.lock` let go.
+/// `deadline` ends the wait for `serve.lock` taken again; `between` runs after each let-go
+/// round's committed snapshot, with `serve.lock` let go, given the round's number from 1.
 fn refresh_held(
     ops: &LocalOps,
     repo: &ServeRepo,
     lock: ServeLock,
     scope: &Scope,
     (seq, deadline): (u64, Instant),
-    between: impl FnOnce(),
+    mut between: impl FnMut(u32),
 ) -> Result<(ServeLock, Refreshed), OpError> {
     let mut refreshed = Refreshed::default();
 
@@ -338,16 +359,13 @@ fn refresh_held(
     //    holds no other connection back. Then serve.lock again, within what is left of the wait.
     //    An export meanwhile (a push's, a land's, another refresh's) may have read a newer
     //    snapshot, which must not move serve.git back: the round again, serve.lock let go each
-    //    time (I4), SERVE_REFRESH_ATTEMPTS rounds at most, then E_BUSY.
-    let mut between = Some(between);
+    //    time (I4), SERVE_REFRESH_ATTEMPTS - 1 rounds at most.
     let mut lock = lock;
-    for _ in 0..SERVE_REFRESH_ATTEMPTS {
+    for round in 1..SERVE_REFRESH_ATTEMPTS {
         let before = written(repo);
         drop(lock);
         let (read, recovered) = ops.repo.snapshot_committed().map_err(error::op)?;
-        if let Some(between) = between.take() {
-            between();
-        }
+        between(round);
         let left = deadline.saturating_duration_since(Instant::now());
         lock = repo.lock(left).map_err(serve_error)?;
         if moved(repo, &before) {
@@ -358,7 +376,14 @@ fn refresh_held(
         export_from(ops, repo, &lock, (&read, recovered), scope, &mut refreshed)?;
         return Ok((lock, refreshed));
     }
-    Err(serve_error(ServeError::Busy))
+
+    // 2'. Every let-go round lost to an export, as pushes landing one after another make them:
+    //     the last round's committed snapshot is taken with serve.lock held, as a push's and a
+    //     land's export take theirs, so that no export comes between it and its own, and the
+    //     connection is served rather than refused while others write.
+    let (read, recovered) = ops.repo.snapshot_committed().map_err(error::op)?;
+    export_from(ops, repo, &lock, (&read, recovered), scope, &mut refreshed)?;
+    Ok((lock, refreshed))
 }
 
 /// Whether an export into `repo` wrote since `before` was read. `serve.git`'s refs unreadable
@@ -850,8 +875,9 @@ mod tests {
     use tempfile::TempDir;
 
     use super::{
-        Covered, Freshness, Refreshed, Scope, StateUpdates, export_from, freshness, freshness_with,
-        moved, refresh, refresh_with, write_state_covered, written,
+        Covered, Freshness, Refreshed, SERVE_REFRESH_ATTEMPTS, Scope, StateUpdates, export_from,
+        freshness, freshness_with, moved, refresh, refresh_rounds, refresh_with,
+        write_state_covered, written,
     };
     use crate::LocalOps;
 
@@ -1588,6 +1614,42 @@ mod tests {
         let done = refresh_with(&site.ops, &site.repo, &Scope::All, between).expect("refresh");
         assert_eq!(done.removed, 0, "{done:?}");
         assert_eq!(site.served()["refs/heads/topic"], site.exported("topic"));
+        assert!(site.current());
+    }
+
+    /// A land's export in every let-go window, as pushes landing one after another make them:
+    /// each let-go round finds `serve.git` moved, and the refresh still ends, its last round's
+    /// snapshot taken with `serve.lock` held, never `E_BUSY` after a few milliseconds; it
+    /// serves the last land.
+    #[test]
+    fn a_land_in_every_let_go_still_refreshes() {
+        let site = Site::new();
+        refresh(&site.ops, &site.repo, &Scope::All).expect("refresh");
+        site.commit("d", Some("main"));
+
+        // Each let-go round: a land on main, then its export under serve.lock.
+        let mut lands = 0;
+        let between = |round: u32| {
+            lands += 1;
+            site.commit(&format!("land-{round}"), Some("main"));
+            let lock = site.repo.lock(Duration::ZERO).expect("serve.lock");
+            let (fresh, repaired) = site.ops.repo.snapshot_committed().expect("a snapshot");
+            let scope = Scope::Refs(vec!["main".to_owned()]);
+            let mut done = Refreshed::default();
+            export_from(
+                &site.ops,
+                &site.repo,
+                &lock,
+                (&fresh, repaired),
+                &scope,
+                &mut done,
+            )
+            .expect("the land's export");
+        };
+        let done = refresh_rounds(&site.ops, &site.repo, &Scope::All, between);
+        let done = done.expect("a refresh that every let-go round lost");
+        assert_eq!(lands, SERVE_REFRESH_ATTEMPTS - 1, "{done:?}");
+        assert_eq!(site.served()["refs/heads/main"], site.exported("main"));
         assert!(site.current());
     }
 
