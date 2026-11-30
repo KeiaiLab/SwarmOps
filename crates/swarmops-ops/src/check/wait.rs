@@ -11,7 +11,9 @@
 //! Each look is [`StoreOps::check_status`]: the roll-up is that one's and no other, so a wait
 //! reads the results as `check status` does, at the time of the look. The tree is resolved once,
 //! at the first look: every later look asks by that tree, so a land onto the target during the
-//! wait does not change what is waited on. A wait writes nothing and holds no lock between looks. Time goes through a [`WaitClock`], so that a test never sleeps.
+//! wait does not change what is waited on. Every look is of every required check of the stage;
+//! the checks named only narrow the answer of a pass, by [`narrow`], as `check status` does. A
+//! wait writes nothing and holds no lock between looks. Time goes through a [`WaitClock`], so that a test never sleeps.
 
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
@@ -23,6 +25,7 @@ use swarmops_api::{
 };
 use swarmops_core::bytes;
 
+use super::status::narrow;
 use super::{
     CHECK_STALL_DEFAULT_S, CHECK_WAIT_DEFAULT_S, CHECK_WAIT_MAX_S, CHECK_WAIT_POLL_MS,
     MAX_WAIT_LISTED,
@@ -98,8 +101,8 @@ impl Fingerprint {
 /// `timeout_s` passes or nothing changed for `stall_s` (the timeout is tested first). A bound
 /// over [`CHECK_WAIT_MAX_S`] is `E_INVALID_ARG` (`details.reason` `timeout_s` or `stall_s`, and
 /// `details.max`), before any look. The tree is resolved at the first look and asked by from then
-/// on. What `req.checks` narrows, the failing and the waiting checks
-/// of an error narrow too: the verdict is of every required check, the lists are of those listed.
+/// on. `req.checks` narrows only the answer of a pass (and an unknown name is refused at the first
+/// look): the verdict, the failing and waiting lists and the stall cover every required check.
 pub fn wait(
     store: &dyn StoreOps,
     req: CheckWaitReq,
@@ -124,7 +127,7 @@ pub fn wait(
     status.git_commit = req.git_commit;
     status.stage = req.stage;
     status.target = req.target;
-    status.checks = req.checks;
+    let names = req.checks;
 
     // 2. Look until the roll-up is final, the timeout passes or the stall is over.
     let mut last: Option<Fingerprint> = None;
@@ -133,14 +136,15 @@ pub fn wait(
     loop {
         let resp = store.check_status(status.clone())?;
         if first {
-            // The tree this look found is the one every later look asks for.
+            // The names are checked as `check status` checks them, and the tree is fixed.
+            narrow(resp.clone(), &names)?;
             status.rev = None;
             status.git_commit = None;
             status.tree = Some(resp.tree.clone());
             first = false;
         }
         match resp.verdict {
-            CheckVerdict::Passed | CheckVerdict::None => return Ok(resp),
+            CheckVerdict::Passed | CheckVerdict::None => return narrow(resp, &names),
             CheckVerdict::Failed => return Err(errors.failed(&resp)),
             // Pending, and a verdict a later build adds, is waited on.
             _ => {}
@@ -290,7 +294,8 @@ impl Errors {
     }
 
     /// The flags of a command line that asks what the request asked: the tree, the target, the
-    /// stage and the checks named, and with `bounds` the timeout and stall named.
+    /// stage, and with `bounds` (a wait to run again) the checks, the timeout and the stall named: a
+    /// failure's line is of every check, as the failure is.
     fn line(&self, resp: &CheckStatusResp, bounds: bool) -> String {
         let mut line = format!(" --tree {}", resp.tree);
         if let Some(target) = &resp.target {
@@ -300,10 +305,10 @@ impl Errors {
             let stage = word(&resp.stage);
             let _ = write!(line, " --stage {}", stage.as_str().unwrap_or_default());
         }
-        for name in &self.checks {
-            let _ = write!(line, " --check {}", error::shell_word(name));
-        }
         if bounds {
+            for name in &self.checks {
+                let _ = write!(line, " --check {}", error::shell_word(name));
+            }
             if let Some(timeout) = self.timeout_named {
                 let _ = write!(line, " --timeout {timeout}");
             }

@@ -2177,7 +2177,7 @@ expression: listed
         "description": "`check_wait` (CLI `check wait`): wait until every required check of a tree's stage has a final\nresult, then answer the roll-up `check_status` gives. The subject and the narrowing are\n`check_status`'s; a roll-up that stays `pending` past `timeout_s`, or whose results do not\nchange for `stall_s`, is `E_CHECK_PENDING`, and one that fails is `E_CHECK_FAILED`. Reads only:\nno lock, no identity, nothing written.",
         "properties": {
           "checks": {
-            "description": "Only these checks are listed in `checks`, each a check of the stage (or one `removed`);\nempty (the default): every one. The verdict and `required_count` always cover every\nrequired check of the stage, whatever is listed.",
+            "description": "Only these checks are listed in `checks` of a pass, each a check of the stage (or one\n`removed`); empty (the default): every one. The verdict, `required_count`, the failing and\nwaiting checks of an error and the stall always cover every required check of the stage.",
             "items": {
               "type": "string"
             },

@@ -84,8 +84,14 @@ impl StoreOps for Script {
     fn check_status(&self, req: CheckStatusReq) -> Result<CheckStatusResp, OpError> {
         let at = self.looks.get();
         self.looks.set(at + 1);
+        let mut resp = self.answers[at.min(self.answers.len() - 1)].clone();
+        // A store lists only the checks a request names, as `check status` does.
+        if !req.checks.is_empty() {
+            resp.checks.retain(|check| req.checks.contains(&check.name));
+            resp.narrowed = true;
+        }
         self.asked.borrow_mut().push(req);
-        Ok(self.answers[at.min(self.answers.len() - 1)].clone())
+        Ok(resp)
     }
 
     fn repo_info(&self, _: InfoReq) -> Result<RepoInfo, OpError> {
@@ -431,13 +437,28 @@ fn the_look_is_the_requests_status() {
     asked.stage = Some(CheckStage::AfterLand);
     asked.checks = vec!["a".to_owned()];
     let store = Script::new(vec![passed()]);
-    wait(&store, asked, &StepClock::new()).unwrap();
+    let resp = wait(&store, asked, &StepClock::new()).unwrap();
+    assert!(resp.narrowed);
     let looks = store.asked.borrow();
     assert_eq!(looks.len(), 1);
     assert_eq!(looks[0].tree.as_deref(), Some(TREE));
     assert_eq!(looks[0].target.as_deref(), Some("release/1"));
     assert_eq!(looks[0].stage, Some(CheckStage::AfterLand));
-    assert_eq!(looks[0].checks, vec!["a".to_owned()]);
+    // Every look is of every required check: the request's names narrow only the answer.
+    assert!(looks[0].checks.is_empty());
+}
+
+/// A roll-up of the two required checks `unit` and `lint`, in the given states, with `verdict`.
+fn two(
+    verdict: CheckVerdict,
+    unit: CheckStatusState,
+    lint: CheckStatusState,
+    n: u8,
+) -> CheckStatusResp {
+    rollup(
+        verdict,
+        vec![check("unit", unit, Some(1)), check("lint", lint, Some(n))],
+    )
 }
 
 #[test]
@@ -460,6 +481,90 @@ fn the_tree_is_resolved_once_at_the_first_look() {
         assert_eq!(look.tree.as_deref(), Some(TREE));
         assert_eq!(look.target.as_deref(), Some("main"));
         assert_eq!(look.stage, Some(CheckStage::AfterLand));
-        assert_eq!(look.checks, vec!["a".to_owned()]);
+        assert!(look.checks.is_empty());
     }
+}
+
+#[test]
+fn a_narrowed_wait_fails_for_a_check_it_did_not_name() {
+    let mut asked = req(60, 60);
+    asked.checks = vec!["unit".to_owned()];
+    let failed = two(
+        CheckVerdict::Failed,
+        CheckStatusState::Passed,
+        CheckStatusState::Failed,
+        2,
+    );
+    let store = Script::new(vec![failed]);
+    let error = wait(&store, asked, &StepClock::new()).unwrap_err();
+    assert_eq!(error.code, "E_CHECK_FAILED");
+    let details = detail_map(&error);
+    assert_eq!(
+        details["failed"],
+        json!([{"name": "lint", "state": "failed", "record": record_id(2)}])
+    );
+    let hint = error.hint.unwrap();
+    assert!(!hint.contains("--check"), "{hint}");
+}
+
+#[test]
+fn a_narrowed_wait_does_not_stall_while_another_check_changes() {
+    let mut asked = req(3_600, 4);
+    asked.checks = vec!["unit".to_owned()];
+    let busy = |n| {
+        two(
+            CheckVerdict::Pending,
+            CheckStatusState::Passed,
+            CheckStatusState::Pending,
+            n,
+        )
+    };
+    let done = two(
+        CheckVerdict::Passed,
+        CheckStatusState::Passed,
+        CheckStatusState::Passed,
+        9,
+    );
+    let store = Script::new(vec![
+        busy(2),
+        busy(3),
+        busy(4),
+        busy(5),
+        busy(6),
+        busy(7),
+        done,
+    ]);
+    let resp = wait(&store, asked, &StepClock::new()).unwrap();
+    assert_eq!(resp.verdict, CheckVerdict::Passed);
+    assert!(resp.narrowed);
+    assert_eq!(resp.checks.len(), 1);
+    assert_eq!(resp.checks[0].name, "unit");
+}
+
+#[test]
+fn a_narrowed_wait_waits_on_every_pending_check() {
+    let mut asked = req(0, 60);
+    asked.checks = vec!["unit".to_owned()];
+    let store = Script::new(vec![two(
+        CheckVerdict::Pending,
+        CheckStatusState::Passed,
+        CheckStatusState::Pending,
+        2,
+    )]);
+    let error = wait(&store, asked, &StepClock::new()).unwrap_err();
+    assert_eq!(
+        detail_map(&error)["waiting"],
+        json!([{"name": "lint", "state": "pending"}])
+    );
+}
+
+#[test]
+fn an_unknown_check_is_refused_as_check_status_refuses_it() {
+    let mut asked = req(60, 60);
+    asked.checks = vec!["ghost".to_owned()];
+    let store = Script::new(vec![pending()]);
+    let error = wait(&store, asked, &StepClock::new()).unwrap_err();
+    assert_eq!(error.code, "E_INVALID_ARG");
+    assert_eq!(detail_map(&error)["reason"], "no_such_check");
+    assert_eq!(store.looks(), 1);
 }

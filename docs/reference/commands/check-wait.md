@@ -4,7 +4,7 @@
 
 Wait until a tree's required checks have final results, then roll them up.
 
-The tree, the stage, --target and --check are `check status`'s, with its refusals. It looks at the roll-up every 2 seconds until it is final: when every required check passed it prints the roll-up, as `check status` does; with nothing required it prints it at once, its verdict none, which is not a pass; when a required check's result is final and not a pass, or a check was removed, it is E\_CHECK\_FAILED (exit 1), whose details name the failing checks. Still pending when --timeout seconds have passed, or when no required check's result changed for --stall seconds, it is E\_CHECK\_PENDING (exit 4, retryable; details.reason timeout or stalled, details.waiting the checks that are not final): run it again. A --timeout or --stall over 86,400 is E\_INVALID\_ARG (reason timeout\_s or stall\_s, details.max). 0 looks once and answers. Each look is a `check status` of its own: on a large tree, a wait costs that every 2 seconds. Reads only: no identity, no lock, nothing written, no check run.
+The tree, the stage, --target and --check are `check status`'s, with its refusals; the tree is resolved once, at the first look. It looks at the roll-up every 2 seconds until it is final: when every required check passed it prints the roll-up, as `check status` does, listing only the checks --check names; with nothing required it prints it at once, its verdict none, which is not a pass; when a required check's result is final and not a pass, or a check was removed, it is E\_CHECK\_FAILED (exit 1), whose details name the failing checks. Still pending when --timeout seconds have passed, or when no required check's result changed for --stall seconds, it is E\_CHECK\_PENDING (exit 4, retryable; details.reason timeout or stalled, details.waiting the checks that are not final): run it again. The verdict, the failing and waiting checks and the stall always cover every required check: --check narrows only the checks a pass lists. A --timeout or --stall over 86,400 is E\_INVALID\_ARG (reason timeout\_s or stall\_s, details.max). 0 looks once and answers. Each look is a `check status` of its own: on a large tree, a wait costs that every 2 seconds. Reads only: no identity, no lock, nothing written, no check run.
 
 ```yaml
 title: "swarmops check wait"
@@ -68,7 +68,7 @@ Compare the checks with those the head of this ref defines.
 
 Syntax: `--check <NAME>...`.
 
-List only this check, a check of the stage; repeatable. The verdict covers them all.
+List only this check in a pass, a check of the stage; repeatable. The verdict, the failures and the waits cover every required check.
 
 ### `--timeout`
 
@@ -117,7 +117,7 @@ defaults to 3,600 seconds and `--stall` to 600; both are at most 86,400, and mor
 `E_INVALID_ARG` with `details.reason` `timeout_s` or `stall_s` and `details.max`. The last sleep
 is cut to the time the timeout leaves, so a wait never runs past it by more than a look.
 
-A result "changed" when, between two looks, the verdict, the checks `removed`, or any listed
+A result "changed" when, between two looks, the verdict, the checks `removed`, or any required
 check's state, record or count of `uncounted` results is another. A new record, a record that
 leaves the roll-up, a grant given or taken away, and a result that expires are changes; the
 passing of time alone is not, so a check that never gets a result stalls.
@@ -152,9 +152,12 @@ The hint is the `check status` line that shows the roll-up.
 
 The hint is the same `check wait` line again; `check status` shows what each check waits on.
 
-With `--check`, the roll-up lists only the checks named, and so do `failed` and `waiting`: the
-verdict, which ends the wait, is of every required check. A wait on one check that ends `failed`
-because of another lists no check.
+`--check` never hides the cause of a failure or of a wait. The verdict, `failed`, `waiting`,
+`removed` and the stall all cover every required check of the stage, so a wait on `unit` still
+ends `failed` when `lint` failed, and `lint` is listed, and a wait does not stall while `lint`
+keeps changing. `--check` narrows only the `checks` that the answer of a pass (or of `none`) lists, as
+it does for `check status`; a name that is no check of the stage is refused at the first look. The
+`E_CHECK_FAILED` hint is the `check status` line without `--check`.
 
 ### Over MCP
 

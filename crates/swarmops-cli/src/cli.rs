@@ -2080,15 +2080,17 @@ pub enum CheckCommand {
     },
     /// Wait until a tree's required checks have final results, then roll them up.
     ///
-    /// The tree, the stage, --target and --check are `check status`'s, with its refusals. It
-    /// looks at the roll-up every 2 seconds until it is final: when every required check passed
-    /// it prints the roll-up, as `check status` does; with nothing required it prints it at once,
+    /// The tree, the stage, --target and --check are `check status`'s, with its refusals; the
+    /// tree is resolved once, at the first look. It looks at the roll-up every 2 seconds until it
+    /// is final: when every required check passed it prints the roll-up, as `check status` does,
+    /// listing only the checks --check names; with nothing required it prints it at once,
     /// its verdict none, which is not a pass; when a required check's result is final and not a
     /// pass, or a check was removed, it is E_CHECK_FAILED (exit 1), whose details name the
     /// failing checks. Still pending when --timeout seconds have passed, or when no required
     /// check's result changed for --stall seconds, it is E_CHECK_PENDING (exit 4, retryable;
     /// details.reason timeout or stalled, details.waiting the checks that are not final): run it
-    /// again. A --timeout or --stall over 86,400 is E_INVALID_ARG (reason timeout_s or stall_s,
+    /// again. The verdict, the failing and waiting checks and the stall always cover every
+    /// required check: --check narrows only the checks a pass lists. A --timeout or --stall over 86,400 is E_INVALID_ARG (reason timeout_s or stall_s,
     /// details.max). 0 looks once and answers. Each look is a `check status` of its own: on a
     /// large tree, a wait costs that every 2 seconds. Reads only: no identity, no lock, nothing
     /// written, no check run.
@@ -2108,7 +2110,8 @@ pub enum CheckCommand {
         /// Compare the checks with those the head of this ref defines.
         #[arg(long, value_name = "REF")]
         target: Option<String>,
-        /// List only this check, a check of the stage; repeatable. The verdict covers them all.
+        /// List only this check in a pass, a check of the stage; repeatable. The verdict, the
+        /// failures and the waits cover every required check.
         #[arg(long = "check", value_name = "NAME")]
         checks: Vec<String>,
         /// The most seconds to wait: 3,600 by default, at most 86,400. 0 looks once.

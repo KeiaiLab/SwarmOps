@@ -23,7 +23,7 @@ max_result_chars: null
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `checks` | array of string | no |  | Only these checks are listed in `checks`, each a check of the stage (or one `removed`); empty (the default): every one. The verdict and `required_count` always cover every required check of the stage, whatever is listed. |
+| `checks` | array of string | no |  | Only these checks are listed in `checks` of a pass, each a check of the stage (or one `removed`); empty (the default): every one. The verdict, `required_count`, the failing and waiting checks of an error and the stall always cover every required check of the stage. |
 | `git_commit` | string or null | no |  | The git commit whose tree to roll up, by its full oid (40 hex digits), found through the store's external id index: a commit the store neither imported nor exported is `E_REV_NOT_FOUND` (`details.reason` `git_commit_unknown`). Give this, `rev` or `tree`. |
 | `rev` | string or null | no |  | The changeset whose tree to roll up. Give this, `tree` or `git_commit`. |
 | `stage` | string or null | no |  | The stage to roll up; `before-land` when omitted. |
@@ -42,7 +42,7 @@ As `tools/list` gives it: each `$ref` replaced by its definition, so that it sta
   "description": "`check_wait` (CLI `check wait`): wait until every required check of a tree's stage has a final\nresult, then answer the roll-up `check_status` gives. The subject and the narrowing are\n`check_status`'s; a roll-up that stays `pending` past `timeout_s`, or whose results do not\nchange for `stall_s`, is `E_CHECK_PENDING`, and one that fails is `E_CHECK_FAILED`. Reads only:\nno lock, no identity, nothing written.",
   "properties": {
     "checks": {
-      "description": "Only these checks are listed in `checks`, each a check of the stage (or one `removed`);\nempty (the default): every one. The verdict and `required_count` always cover every\nrequired check of the stage, whatever is listed.",
+      "description": "Only these checks are listed in `checks` of a pass, each a check of the stage (or one\n`removed`); empty (the default): every one. The verdict, `required_count`, the failing and\nwaiting checks of an error and the stall always cover every required check of the stage.",
       "items": {
         "type": "string"
       },

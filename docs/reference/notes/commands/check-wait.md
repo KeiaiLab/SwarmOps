@@ -21,7 +21,7 @@ defaults to 3,600 seconds and `--stall` to 600; both are at most 86,400, and mor
 `E_INVALID_ARG` with `details.reason` `timeout_s` or `stall_s` and `details.max`. The last sleep
 is cut to the time the timeout leaves, so a wait never runs past it by more than a look.
 
-A result "changed" when, between two looks, the verdict, the checks `removed`, or any listed
+A result "changed" when, between two looks, the verdict, the checks `removed`, or any required
 check's state, record or count of `uncounted` results is another. A new record, a record that
 leaves the roll-up, a grant given or taken away, and a result that expires are changes; the
 passing of time alone is not, so a check that never gets a result stalls.
@@ -56,9 +56,12 @@ The hint is the `check status` line that shows the roll-up.
 
 The hint is the same `check wait` line again; `check status` shows what each check waits on.
 
-With `--check`, the roll-up lists only the checks named, and so do `failed` and `waiting`: the
-verdict, which ends the wait, is of every required check. A wait on one check that ends `failed`
-because of another lists no check.
+`--check` never hides the cause of a failure or of a wait. The verdict, `failed`, `waiting`,
+`removed` and the stall all cover every required check of the stage, so a wait on `unit` still
+ends `failed` when `lint` failed, and `lint` is listed, and a wait does not stall while `lint`
+keeps changing. `--check` narrows only the `checks` that the answer of a pass (or of `none`) lists, as
+it does for `check status`; a name that is no check of the stage is refused at the first look. The
+`E_CHECK_FAILED` hint is the `check status` line without `--check`.
 
 ### Over MCP
 

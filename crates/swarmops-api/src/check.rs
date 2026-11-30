@@ -2293,9 +2293,9 @@ pub struct CheckWaitReq {
     /// `git_commit`, the tree is this ref's head. Omitted: the tree's file only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
-    /// Only these checks are listed in `checks`, each a check of the stage (or one `removed`);
-    /// empty (the default): every one. The verdict and `required_count` always cover every
-    /// required check of the stage, whatever is listed.
+    /// Only these checks are listed in `checks` of a pass, each a check of the stage (or one
+    /// `removed`); empty (the default): every one. The verdict, `required_count`, the failing and
+    /// waiting checks of an error and the stall always cover every required check of the stage.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checks: Vec<String>,
     /// The most seconds to wait: 3,600 when omitted on the command line, 60 over MCP; at most

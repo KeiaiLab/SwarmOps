@@ -150,25 +150,13 @@ fn status_in(
     let rolled = roll_up(&asked)?;
 
     // 5. What was asked to be listed: the verdict and the count are those of everything required.
-    let wanted: BTreeSet<&str> = req.checks.iter().map(String::as_str).collect();
-    if let Some(unknown) = wanted.iter().find(|name| {
-        !(rolled.checks.iter().any(|check| check.name == **name)
-            || rolled.removed.iter().any(|removed| removed == **name))
-    }) {
-        return Err(no_such_check(unknown));
-    }
-    let listed = (rolled.checks.iter())
-        .filter(|check| wanted.is_empty() || wanted.contains(check.name.as_str()))
-        .cloned()
-        .collect();
     let mut resp = CheckStatusResp::new(
         subject.root.to_string(),
         stage,
         rolled.verdict,
         u64::try_from(rolled.checks.len()).unwrap_or(u64::MAX),
-        listed,
+        rolled.checks,
     );
-    resp.narrowed = !wanted.is_empty();
     resp.changeset = subject.changeset;
     resp.target = req.target;
     resp.file = file.map(str::to_owned);
@@ -178,6 +166,26 @@ fn status_in(
     resp.outside_omitted = rolled.outside_omitted;
     resp.retention_days = retention_days;
     resp.uncounted_because = off;
+    narrow(resp, &req.checks)
+}
+
+/// `resp` listing only the checks `names` name (all of them when `names` is empty), `narrowed` set
+/// then: the verdict, the count, `removed` and the rest stay those of every required check. A
+/// name that is neither a check of `resp` nor one removed is `E_INVALID_ARG` (`no_such_check`).
+/// `check wait` narrows its answer through this too.
+pub fn narrow(mut resp: CheckStatusResp, names: &[String]) -> Result<CheckStatusResp, OpError> {
+    let wanted: BTreeSet<&str> = names.iter().map(String::as_str).collect();
+    if let Some(unknown) = wanted.iter().find(|name| {
+        !(resp.checks.iter().any(|check| check.name == **name)
+            || resp.removed.iter().any(|removed| removed == **name))
+    }) {
+        return Err(no_such_check(unknown));
+    }
+    if !wanted.is_empty() {
+        resp.checks
+            .retain(|check| wanted.contains(check.name.as_str()));
+        resp.narrowed = true;
+    }
     Ok(resp)
 }
 
