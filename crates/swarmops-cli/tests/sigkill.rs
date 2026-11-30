@@ -28,7 +28,9 @@
 //!
 //! The batch variant (the M18 D2 design §5.1) lands eight changes at once, queued behind the
 //! lock and then batched, and kills one of the eight landers, leader or waiter, at a random
-//! moment of the batch; every key lands once after the lands run again.
+//! moment of the batch; every key lands once after the lands run again. A round after three in
+//! a row whose victim ended before its delay kills its victim while it is still queued, so the
+//! kills come within their rounds however the host's load times the rounds.
 //!
 //! Two reader processes run beside every loop ([`Readers`]): `ref list`, then `show` and `cat`
 //! of what each ref names. What a ref they read reaches is never missing (`E_REV_NOT_FOUND`,
@@ -1019,13 +1021,18 @@ const SLOW_BATCH_KILLS: usize = 200;
 /// The seed of the batch test's victims and delays, apart from the other tests'.
 const BATCH_SEED: u64 = 0xba7c_4e11;
 
-/// How many rounds per kill the batch test may spend: a victim that ends before its delay is no
-/// kill, and shrinks the window ([`WINDOW_SHRINK`]).
+/// How many rounds per kill the batch test spends at most: a victim that ends before its delay
+/// is no kill, and shrinks the window ([`WINDOW_SHRINK`]); after one round fewer than this in a
+/// row without a kill, the next round kills its victim while it waits in the queue
+/// ([`KillAt::Queued`]), a kill no timing can miss.
 const BATCH_ROUNDS_PER_KILL: usize = 4;
 
 /// What every lander of a round asks of the lead-wait hook: one other request waiting. The
-/// round queues all eight before any of them leads, so the hook holds no batch back; a leader
-/// left alone after a kill waits the hook's 10 s at most, and its waiters may end `E_BUSY`.
+/// round queues all eight before any of them leads, so the first leader never waits for it. A
+/// later leader left alone may: after a kill, or on a loaded host whose planning budget split
+/// the round into batches. It waits the hook's 10 s at most, and its waiters may end `E_BUSY`:
+/// such a round is slow, and a first round as slow sets a window the rounds after it beat, which
+/// [`KillAt::Queued`] answers.
 const BATCH_LEAD_WAIT: &str = "1";
 
 /// How long a round waits for its landers to queue, and for those it does not kill to end.
@@ -1090,6 +1097,18 @@ fn is_kind(name: &str, ext: &str) -> bool {
     !name.starts_with('.') && Path::new(name).extension().is_some_and(|e| e == ext)
 }
 
+/// When a round of the batch variant kills its victim.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KillAt {
+    /// Never: the first round, which times the window.
+    Never,
+    /// This long after the lock is let go: a moment of the batch, unless the victim ended first.
+    After(Duration),
+    /// Before the lock is let go, while the victim waits in the queue for the lock this test
+    /// holds: it cannot have ended, so the kill cannot miss.
+    Queued,
+}
+
 /// The batch variant's state across its rounds.
 struct Batches {
     format: StoreFormat,
@@ -1103,6 +1122,10 @@ struct Batches {
     lands: usize,
     killed: usize,
     rounds: usize,
+    /// Rounds in a row since the last kill whose victim ended before its delay.
+    missed: usize,
+    /// Kills made while the victim was queued ([`KillAt::Queued`]).
+    queued_kills: usize,
     /// Landers that ended `E_BUSY`.
     busy: usize,
     /// Rounds whose victim left a claimed request (`.com`).
@@ -1125,15 +1148,32 @@ impl Batches {
             lands: 0,
             killed: 0,
             rounds: 0,
+            missed: 0,
+            queued_kills: 0,
             busy: 0,
             claimed_left: 0,
         }
     }
 
+    /// When this round kills its victim: never in the first round; while it is queued after
+    /// [`BATCH_ROUNDS_PER_KILL`] rounds less one in a row whose victim ended first; else a random
+    /// delay within the window after the lock is let go. The rounds' times then bound only how
+    /// many kills come at a moment of the batch, never how many rounds the kills take.
+    fn kill_at(&mut self) -> KillAt {
+        match self.window {
+            None => KillAt::Never,
+            Some(_) if self.missed + 1 >= BATCH_ROUNDS_PER_KILL => KillAt::Queued,
+            Some(w) => KillAt::After(Duration::from_micros(self.rng.next_u64() % w)),
+        }
+    }
+
     /// One round: [`BATCH_LANDERS`] changes off `main`, their lands queued behind the lock this
-    /// test holds, the lock let go and one lander, chosen at random, SIGKILLed a random delay
-    /// within the window later. The changes and how each land ended.
+    /// test holds, then one lander, chosen at random, SIGKILLed as [`Batches::kill_at`] says: a
+    /// random delay within the window after the lock is let go, or before, while it is queued.
+    /// The changes and how each land ended.
     fn round(&mut self) -> (Vec<String>, Vec<Landed>, String) {
+        let victim = self.rng.below(BATCH_LANDERS);
+        let at = self.kill_at();
         let store = &self.store;
         let first = self.lands;
 
@@ -1164,16 +1204,22 @@ impl Batches {
             thread::sleep(Duration::from_millis(1));
         }
 
-        // 2. The lock let go; the victim waited for until its delay, then the rest.
-        let victim = self.rng.below(BATCH_LANDERS);
-        let delay = (self.window).map(|w| Duration::from_micros(self.rng.next_u64() % w));
+        // 2. The victim killed while queued, or the lock let go and the victim waited for until
+        //    its delay; then the rest.
         let what = format!(
-            "{:?} seed {BATCH_SEED:#x} round {} victim {victim} delay {delay:?}",
+            "{:?} seed {BATCH_SEED:#x} round {} victim {victim} kill {at:?}",
             self.format, self.rounds
         );
+        let queued_end = (at == KillAt::Queued).then(|| landers[victim].finish(Instant::now()).0);
         drop(lock);
         let start = Instant::now();
-        let (output, _) = landers[victim].finish(start + delay.unwrap_or(BATCH_PATIENCE));
+        let output = queued_end.unwrap_or_else(|| {
+            let delay = match at {
+                KillAt::After(delay) => delay,
+                KillAt::Never | KillAt::Queued => BATCH_PATIENCE,
+            };
+            landers[victim].finish(start + delay).0
+        });
         let victim_end = landed_as(first + victim, &output, true);
         let mut ends = Vec::with_capacity(BATCH_LANDERS);
         for (at, lander) in landers.iter_mut().enumerate() {
@@ -1189,11 +1235,18 @@ impl Batches {
         let left = queue_names(store);
         self.claimed_left += usize::from(left.iter().any(|name| is_kind(name, "com")));
 
-        // 3. The kill counted, or the window set or shrunk.
+        // 3. The kill counted, or the window set, or shrunk after a miss.
         match (&ends[victim], self.window) {
-            (Landed::Killed(_), _) => self.killed += 1,
+            (Landed::Killed(_), _) => {
+                self.killed += 1;
+                self.queued_kills += usize::from(at == KillAt::Queued);
+                self.missed = 0;
+            }
             (_, None) => self.window = Some(took),
-            (_, Some(w)) => self.window = Some(w - w / WINDOW_SHRINK),
+            (_, Some(w)) => {
+                self.window = Some(w - w / WINDOW_SHRINK);
+                self.missed += 1;
+            }
         }
         (heads, ends, what)
     }
@@ -1251,30 +1304,43 @@ impl Batches {
 /// ([`Batches::round`], [`Batches::check`]). Returns in how many rounds the killed lander left
 /// a claimed request (`.com`): a member killed after its leader claimed it.
 fn kill_batches(format: StoreFormat, kills: usize) -> usize {
-    let mut batches = Batches::new(format);
-    while batches.killed < kills {
-        batches.rounds += 1;
-        let Batches { killed, rounds, .. } = batches;
-        assert!(
-            rounds <= 1 + kills * BATCH_ROUNDS_PER_KILL,
-            "{killed} kills in {rounds} rounds"
+    Batches::new(format).kill(kills)
+}
+
+impl Batches {
+    /// Rounds until `kills` landers were killed, [`BATCH_ROUNDS_PER_KILL`] rounds per kill at
+    /// most, and one more for the first, unkilled round when the window is not set yet; each
+    /// round checked ([`Batches::round`], [`Batches::check`]). Returns in how many rounds the
+    /// killed lander left a claimed request.
+    fn kill(mut self, kills: usize) -> usize {
+        let first = usize::from(self.window.is_none());
+        while self.killed < kills {
+            self.rounds += 1;
+            let Batches { killed, rounds, .. } = self;
+            assert!(
+                rounds <= first + kills * BATCH_ROUNDS_PER_KILL,
+                "{killed} kills in {rounds} rounds"
+            );
+            let (heads, ends, what) = self.round();
+            self.check(&heads, &ends, &what);
+        }
+        let Batches {
+            format,
+            killed,
+            rounds,
+            queued_kills,
+            busy,
+            claimed_left,
+            window,
+            ..
+        } = self;
+        println!(
+            "{format:?}: {killed} kills ({queued_kills} queued) in {rounds} rounds of \
+             {BATCH_LANDERS} lands, {busy} busy, {claimed_left} left a claimed request, window \
+             {window:?} us"
         );
-        let (heads, ends, what) = batches.round();
-        batches.check(&heads, &ends, &what);
+        claimed_left
     }
-    let Batches {
-        killed,
-        rounds,
-        busy,
-        claimed_left,
-        window,
-        ..
-    } = batches;
-    println!(
-        "{format:?}: {killed} kills in {rounds} rounds of {BATCH_LANDERS} lands, {busy} busy, \
-         {claimed_left} left a claimed request, window {window:?} us"
-    );
-    claimed_left
 }
 
 /// The fast batch variant: [`FAST_BATCH_KILLS`] kills, one per round of [`BATCH_LANDERS`]
@@ -1865,6 +1931,21 @@ fn a_lander_killed_unasked_or_failed_otherwise_fails() {
     fires(|| drop(landed_as(2, &corrupt, false)), "lander 2");
     let silent = ended(0, "");
     fires(|| drop(landed_as(3, &silent, false)), "no envelope");
+}
+
+/// A window far longer than any round: what a first round slowed by the host, or by a leader
+/// left alone with the lead-wait hook, sets, before the rounds after it run fast again.
+const WINDOW_OVERSHOT: Duration = Duration::from_secs(3600);
+
+/// The batch test kills within its bound however the window and the rounds' times compare: with
+/// a window every victim beats, the last of its [`BATCH_ROUNDS_PER_KILL`] rounds still kills, its
+/// victim queued ([`KillAt::Queued`]).
+#[test]
+fn a_batch_kill_comes_within_its_rounds_whatever_the_window() {
+    let mut batches = Batches::new(DEFAULT_INIT_FORMAT);
+    let window = u64::try_from(WINDOW_OVERSHOT.as_micros()).expect("an hour");
+    batches.window = Some(window);
+    batches.kill(1);
 }
 
 /// How long the queue test's first check sleeps, in seconds: far past the test, so that only a
