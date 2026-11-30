@@ -7839,6 +7839,13 @@ expression: s.redact(&all)
           "description": "The check's name.",
           "type": "string"
         },
+        "note": {
+          "description": "For a required name that no check file defines, one sentence saying that nothing can be\nrecorded for it yet. Omitted otherwise.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "outside": {
           "description": "True for a required name that no check file defines: judged under its outside key, with no\ndefinition.",
           "type": "boolean"
@@ -8291,6 +8298,13 @@ expression: s.redact(&all)
               "description": "The check's name.",
               "type": "string"
             },
+            "note": {
+              "description": "For a required name that no check file defines, one sentence saying that nothing can be\nrecorded for it yet. Omitted otherwise.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "outside": {
               "description": "True for a required name that no check file defines: judged under its outside key, with no\ndefinition.",
               "type": "boolean"
@@ -8572,6 +8586,13 @@ expression: s.redact(&all)
         },
         "removed": {
           "description": "The checks of the stage that `target`'s file defines and the tree's does not, by name.\nOnly a required one fails the verdict: with a matching rule, a name the rule lists; without\none, every removed check. Empty without `target`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "removed_required": {
+          "description": "The names of `removed` that are required: only these fail the verdict, and `check wait`\nlists only these. Without a matching rule every removed check is required; with one, those\nthe rule lists. Omitted when none.",
           "items": {
             "type": "string"
           },

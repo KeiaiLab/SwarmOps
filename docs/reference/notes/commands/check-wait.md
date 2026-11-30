@@ -21,7 +21,7 @@ defaults to 3,600 seconds and `--stall` to 600; both are at most 86,400, and mor
 `E_INVALID_ARG` with `details.reason` `timeout_s` or `stall_s` and `details.max`. The last sleep
 is cut to the time the timeout leaves, so a wait never runs past it by more than a look.
 
-A result "changed" when, between two looks, the verdict, the checks `removed`, or any required
+A result "changed" when, between two looks, the verdict, the required checks `removed`, or any required
 check's state, record or count of `uncounted` results is another. A new record, a record that
 leaves the roll-up, a grant given or taken away, and a result that expires are changes; the
 passing of time alone is not, so a check that never gets a result stalls.
@@ -46,8 +46,9 @@ are listed, never waited on.
 - `failed`: the required checks whose result is final and not `passed`, each `name`, `state` and,
   when the roll-up shows one, the `record` id, at most 32 of them, and `failed_omitted` with how
   many more there were (left out when none);
-- `removed`: the checks the target defines and the tree dropped, which fail the verdict by
-  themselves, so that `failed` may be empty.
+- `removed`: the required checks the target defines and the tree dropped (the roll-up's
+  `removed_required`), which fail the verdict by themselves, so that `failed` may be empty. A
+  removed check that is not required is not listed.
 
 The hint is the `check status` line that shows the roll-up.
 
@@ -55,7 +56,9 @@ The hint is the `check status` line that shows the roll-up.
 
 - `reason` `timeout` or `stalled`, `tree`, `target` when one was asked, and `stage`;
 - `waiting`: the required checks that are not final (`pending`, `missing` or `expired`), each
-  `name` and `state`, at most 32, and `waiting_omitted` when there were more;
+  `name` and `state`, at most 32, and `waiting_omitted` when there were more; a required name that
+  no check file defines also carries its `note` ("NAME is defined in no check file; results for it
+  cannot be recorded yet"), which the hint repeats;
 - `timeout_s` and `stall_s`, the bounds in force;
 - `uncounted_because`, as in `check status`, when no result can count (no usable `access.toml`):
   the wait can then never succeed, and the hint names the reason.

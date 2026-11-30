@@ -86,7 +86,7 @@ impl Fingerprint {
     fn of(resp: &CheckStatusResp) -> Self {
         Self {
             verdict: resp.verdict,
-            removed: resp.removed.clone(),
+            removed: resp.removed_required.clone(),
             checks: resp
                 .checks
                 .iter()
@@ -237,7 +237,8 @@ impl Errors {
         if omitted > 0 {
             details.insert("failed_omitted".to_owned(), omitted.into());
         }
-        details.insert("removed".to_owned(), resp.removed.clone().into());
+        // Only the removals the roll-up itself marks required: no second decision here.
+        details.insert("removed".to_owned(), resp.removed_required.clone().into());
         error::error(
             ErrorCode::CheckFailed,
             format!("required checks of {} failed", resp.tree),
@@ -260,8 +261,15 @@ impl Errors {
                 let mut one = Map::new();
                 one.insert("name".to_owned(), check.name.clone().into());
                 one.insert("state".to_owned(), word(&check.state));
+                if let Some(note) = &check.note {
+                    one.insert("note".to_owned(), note.clone().into());
+                }
                 Value::Object(one)
             })
+            .collect();
+        let notes: Vec<&str> = (resp.checks.iter())
+            .filter(|check| check.required && !is_final(check.state))
+            .filter_map(|check| check.note.as_deref())
             .collect();
         let why = if reason == "timeout" {
             format!("still waiting after {} s", self.timeout_s)
@@ -278,6 +286,9 @@ impl Errors {
         details.insert("timeout_s".to_owned(), self.timeout_s.into());
         details.insert("stall_s".to_owned(), self.stall_s.into());
         let mut hint = format!("swarmops check wait{}", self.line(resp, true));
+        for note in notes {
+            let _ = write!(hint, " ({note})");
+        }
         if let Some(off) = &resp.uncounted_because {
             // No result can count, so no wait can end well: say why.
             details.insert("uncounted_because".to_owned(), word(off));

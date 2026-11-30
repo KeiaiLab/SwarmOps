@@ -1401,6 +1401,7 @@ Kind: object. `swarmops schema CheckStatusCheckOut` prints its JSON Schema.
 | `key` | `string` | yes | Its check key on the tree: 64 hex digits. |
 | `max_age_s` | `integer` (uint64) or `null` | no | The `max_age_s` in force, when there is one: the tree's own, or with `target`, the stricter (the smaller) of the tree's and the target's for the same check. |
 | `name` | `string` | yes | The check's name. |
+| `note` | `string` or `null` | no | For a required name that no check file defines, one sentence saying that nothing can be recorded for it yet. Omitted otherwise. |
 | `outside` | `boolean` | no | True for a required name that no check file defines: judged under its outside key, with no definition. |
 | `record` | [`CheckStatusRecordOut`](#checkstatusrecordout) or `null` | no | The record `state` comes from: the latest counted final result, or the pending one shown, or the expired one. Omitted for `missing`. |
 | `required` | `boolean` | yes | Whether it is required: by the stage, or by the store's rules for the target (`required_by` says which). |
@@ -1460,6 +1461,7 @@ Kind: object. `swarmops schema CheckStatusResp` prints its JSON Schema.
 | `outside` | array of [`CheckOutsideOut`](#checkoutsideout) | yes | Counted results for the tree and stage under names no check file read defines, by name, at most 100; never required. |
 | `outside_omitted` | `integer` (uint64) | no | How many more such names there were. Omitted when none. |
 | `removed` | array of `string` | yes | The checks of the stage that `target`'s file defines and the tree's does not, by name. Only a required one fails the verdict: with a matching rule, a name the rule lists; without one, every removed check. Empty without `target`. |
+| `removed_required` | array of `string` | no | The names of `removed` that are required: only these fail the verdict, and `check wait` lists only these. Without a matching rule every removed check is required; with one, those the rule lists. Omitted when none. |
 | `required_by` | [`CheckRequiredBy`](#checkrequiredby) | yes | What makes a check required. |
 | `required_count` | `integer` (uint64) | yes | How many checks are required: those of the stage in the tree's file, or with `required_by` `rules` the names the rules list, whatever `checks` lists. |
 | `retention_days` | `integer` (uint32) | yes | The days results stay in the roll-up: the access file's `[checks] retention_days`, 90 when it names none or the file cannot be used. |

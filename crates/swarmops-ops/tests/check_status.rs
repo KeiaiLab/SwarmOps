@@ -715,6 +715,41 @@ fn without_target_ignores_the_rules() {
 }
 
 #[test]
+fn with_rules_the_target_must_name_a_ref() {
+    let (_dir, ops, root) = store(3);
+    let main = ops
+        .resolve_rev(swarmops_api::ResolveRevReq::new("main"))
+        .expect("main")
+        .id;
+    assert!(main.len() > 12);
+
+    // Without a rules file any revision is a target, as before.
+    for target in [main.clone(), "main~0".to_owned(), main[..12].to_owned()] {
+        let mut req = CheckStatusReq::new();
+        req.target = Some(target);
+        status_at(&ops, req, NOW).expect("a roll-up");
+    }
+
+    // With one, a target that is not exactly a ref's name is refused, and says what is.
+    std::fs::write(
+        root.join("rules.toml"),
+        "version = 1\n[[target]]\nref = [\"main\"]\nrequire = [\"unit\"]\n",
+    )
+    .expect("a rules file");
+    for target in [main.clone(), "main~0".to_owned(), main[..12].to_owned()] {
+        let mut req = CheckStatusReq::new();
+        req.target = Some(target);
+        let err = invalid(status_at(&ops, req, NOW), "target_not_a_ref");
+        assert!(
+            err.hint.as_deref().is_some_and(|h| h.contains("ref")),
+            "{err:?}"
+        );
+    }
+    let resp = status_for_main(&ops, None).expect("a ref is a target");
+    assert_eq!(resp.required_by, CheckRequiredBy::Rules);
+}
+
+#[test]
 fn a_required_check_the_change_introduces_is_a_changed_definition_end_to_end() {
     let (_dir, ops, root) = store(3);
     std::fs::write(

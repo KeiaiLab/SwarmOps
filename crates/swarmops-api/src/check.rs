@@ -2518,6 +2518,10 @@ pub struct CheckStatusCheckOut {
     /// definition.
     #[serde(default, skip_serializing_if = "is_false")]
     pub outside: bool,
+    /// For a required name that no check file defines, one sentence saying that nothing can be
+    /// recorded for it yet. Omitted otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 impl CheckStatusCheckOut {
@@ -2544,6 +2548,7 @@ impl CheckStatusCheckOut {
             waiting_s: None,
             uncounted: 0,
             outside: false,
+            note: None,
         }
     }
 }
@@ -2635,6 +2640,11 @@ pub struct CheckStatusResp {
     /// Only a required one fails the verdict: with a matching rule, a name the rule lists; without
     /// one, every removed check. Empty without `target`.
     pub removed: Vec<String>,
+    /// The names of `removed` that are required: only these fail the verdict, and `check wait`
+    /// lists only these. Without a matching rule every removed check is required; with one, those
+    /// the rule lists. Omitted when none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed_required: Vec<String>,
     /// Counted results for the tree and stage under names no check file read defines, by name, at
     /// most 100; never required.
     pub outside: Vec<CheckOutsideOut>,
@@ -2690,6 +2700,7 @@ impl CheckStatusResp {
             verdict,
             checks,
             removed: Vec::new(),
+            removed_required: Vec::new(),
             outside: Vec::new(),
             outside_omitted: 0,
             retention_days: 90,

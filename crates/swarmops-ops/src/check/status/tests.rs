@@ -1344,3 +1344,70 @@ fn a_required_check_the_change_defines_itself_is_a_changed_definition() {
     let rolled = run.over(&records(&tree_file, &[]));
     assert!(!of(&rolled, "b").definition_changed);
 }
+
+#[test]
+fn a_required_name_defined_only_for_another_stage_is_outside_and_never_passes() {
+    let tree_file = checks_of(
+        "version = 1\n[check.a]\nargv = [\"x\"]\n[check.m]\nargv = [\"x\"]\nstages = [\"manual\"]\n",
+    );
+    let recs = [
+        rec("a", CheckState::Passed, NOW - 5),
+        rec("m", CheckState::Passed, NOW - 5),
+    ];
+    let rolled = by_rules(&tree_file, &["a", "m"], &[], &recs);
+
+    // It is judged as a result from outside the file, and a pass of its check for the other stage
+    // is not one for this.
+    let m = of(&rolled, "m");
+    assert!(m.required && m.outside);
+    assert_eq!(m.state, CheckStatusState::Missing);
+    assert_eq!(m.waits_on, Some(CheckWaitsOn::Record));
+    assert_ne!(rolled.verdict, CheckVerdict::Passed);
+    assert_eq!(rolled.verdict, CheckVerdict::Pending);
+    // A check file does define it, so it carries no "defined nowhere" note.
+    assert_eq!(m.note, None);
+}
+
+#[test]
+fn a_required_name_no_check_file_defines_carries_a_note() {
+    let checks = checks_of(A);
+    let rolled = by_rules(&checks, &["a", "ext"], &[], &[]);
+    let note = of(&rolled, "ext").note.as_deref().expect("a note");
+    assert!(note.contains("ext is defined in no check file"), "{note}");
+    assert!(note.contains("cannot be recorded yet"), "{note}");
+    assert_eq!(of(&rolled, "a").note, None);
+
+    // A name the target's file defines (removed) is judged nowhere, and one only the target
+    // defines for another stage has a definition in a file too.
+    let target = checks_of(
+        "version = 1\n[check.a]\nargv = [\"x\"]\n[check.t]\nargv = [\"x\"]\nstages = [\"manual\"]\n",
+    );
+    let list = required(&["a", "t"]);
+    let mut run = Run::new(&checks);
+    run.target = Some(target.as_slice());
+    run.require = Some(list.as_slice());
+    let rolled = run.over(&records(&checks, &[]));
+    assert_eq!(of(&rolled, "t").note, None);
+}
+
+#[test]
+fn removed_required_lists_the_removals_that_count() {
+    let tree_file = checks_of(A);
+    let target = checks_of(
+        "version = 1\n[check.a]\nargv = [\"x\"]\n[check.b]\nargv = [\"x\"]\n[check.c]\nargv = [\"x\"]\n",
+    );
+
+    // With a rule: only those it lists.
+    let list = required(&["a", "b"]);
+    let mut run = Run::new(&tree_file);
+    run.target = Some(target.as_slice());
+    run.require = Some(list.as_slice());
+    let rolled = run.over(&records(&tree_file, &[]));
+    assert_eq!(rolled.removed, ["b", "c"]);
+    assert_eq!(rolled.removed_required, ["b"]);
+
+    // Without one: every removed check.
+    let rolled = against(&tree_file, &target, &[]);
+    assert_eq!(rolled.removed, ["b", "c"]);
+    assert_eq!(rolled.removed_required, ["b", "c"]);
+}

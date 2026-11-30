@@ -243,19 +243,31 @@ version = 1
 ref = ["main", "release/*"]      # 1 to 64 patterns, the access file's grammar; a first segment
                                  # `tags`, `remote`, `*` or `**` is refused
 stage = "before-land"            # optional, default "before-land": one of the six stages
-require = ["tests", "lint"]      # 1 to 64 names; each 1 to 128 bytes, no control character, no
-                                 # space, no name twice
+require = ["tests", "lint"]      # 1 to 64 names; each 1 to 128 bytes, no control or format
+                                 # character (U+202E, U+200B…), no space, no name twice
 definition_change = "refuse"     # optional, "refuse" (default) | "allow"
 ```
 
 - `ref` names the targets the table is for, as the access file's patterns do; the first table in
-  the file that matches a ref decides, and a ref no table matches has no rule.
+  the file that matches a ref decides, and a ref no table matches has no rule. The first match
+  decides even when its `stage` is not the one asked: with `ref = ["release/*"]` in a first table
+  and `ref = ["release/1", "main"]` with `stage = "after-land"` in a second, `release/1` is
+  decided by the first table alone, so an `after-land` status of `release/1` finds no rule
+  rather than the second table's. A table whose `ref` pattern is written identically to one of an
+  earlier table's is refused (`rules_file_invalid`, with the line), because it could never apply
+  to it; a pattern that only overlaps an earlier one is allowed.
+- With a `rules.toml` in the store, `check status --target` and `check wait --target` take a ref
+  name (`main`, `release/1`); a changeset id, a prefix or a `~N` revision is
+  [`E_INVALID_ARG`](../reference/errors.md#e_invalid_arg) `details.reason` `target_not_a_ref`.
+  Without a `rules.toml` any revision is accepted, as before.
 - `stage` is the stage whose results are required. A [`check status --target`](../reference/commands/check-status.md)
   of another stage ignores the table.
 - `require` names the checks a land onto the target needs. A name a check file defines is held to
   its result for the tree; a name no check file defines is an outside result, read under a key
-  made of the name and the tree, with no definition. The stage's other checks are listed and are
-  not required.
+  made of the name and the tree, with no definition: `check record` cannot write a result for it
+  yet, so the entry in the answer carries a `note` ("NAME is defined in no check file; results
+  for it cannot be recorded yet"), and so does the `E_CHECK_PENDING` of a wait that is on it. The
+  stage's other checks are listed and are not required.
 - `definition_change` says whether a land that alters a required check's definition is refused
   (the default) or allowed. A required check that a change introduces counts as a changed
   definition: with `--target`, a name the table requires that the target's check file does not

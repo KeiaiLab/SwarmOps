@@ -136,14 +136,24 @@ in the rule's `require`:
 
 - each name the tree's check file defines for the stage is judged as above and says `required`
   true; the stage's other checks are listed with `required` false, and never move the verdict;
-- a name the tree's file lacks and the target's file defines is in `removed`, and fails the
-  verdict; a check that is removed and not required does not;
+- a name the tree's file lacks and the target's file defines is in `removed`, and in
+  `removed_required` (which lists the removals that count), and fails the verdict; a check that
+  is removed and not required is in `removed` only, and does not;
 - a name no check file defines is judged as an **outside** result: `outside` true, no
   `definition_digest`, and a `key` made of the name and the tree alone, so a result recorded for
   another tree never counts for this one. The latest counting final record under that key is its
   state (or `expired`, `clock`), else the latest counting `pending` one, else `missing`. Such a
-  name is left out of the answer's `outside` list;
+  name is left out of the answer's `outside` list. When no check file defines it for any stage,
+  `check record` cannot write a result for it yet, and its entry says so in `note` ("NAME is
+  defined in no check file; results for it cannot be recorded yet"); a name that a file defines
+  for another stage only is judged the same way, with no `note`, and is never satisfied by that
+  other stage's results;
 - `checks` lists every one of these by name; `--check` narrows it as before.
+
+When the store has a `rules.toml`, `--target` must name a ref, as the resolver reads it: a
+changeset id, a prefix of one or `main~0` is [`E_INVALID_ARG`](../errors.md#e_invalid_arg) with
+`details.reason` `target_not_a_ref` and a hint that names the ref form, instead of matching no
+rule. Without a `rules.toml` any revision is a target.
 
 A rule for another stage, a `--target` no rule matches, a store with no `rules.toml`, and a
 request without `--target` change nothing: `required_by` `stage`. A `rules.toml` that does not
@@ -257,6 +267,7 @@ answers with every check `missing`. The answer is made from one snapshot of the 
 | `outside` | `array of CheckOutsideOut` | yes | Counted results for the tree and stage under names no check file read defines, by name, at most 100; never required. |
 | `outside_omitted` | `integer` | no | How many more such names there were. Omitted when none. |
 | `removed` | `array of string` | yes | The checks of the stage that `target`'s file defines and the tree's does not, by name. Only a required one fails the verdict: with a matching rule, a name the rule lists; without one, every removed check. Empty without `target`. |
+| `removed_required` | `array of string` | no | The names of `removed` that are required: only these fail the verdict, and `check wait` lists only these. Without a matching rule every removed check is required; with one, those the rule lists. Omitted when none. |
 | `required_by` | `CheckRequiredBy` | yes | What makes a check required. |
 | `required_count` | `integer` | yes | How many checks are required: those of the stage in the tree's file, or with `required_by` `rules` the names the rules list, whatever `checks` lists. |
 | `retention_days` | `integer` | yes | The days results stay in the roll-up: the access file's `[checks] retention_days`, 90 when it names none or the file cannot be used. |

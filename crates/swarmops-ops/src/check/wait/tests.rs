@@ -251,6 +251,7 @@ fn failed_is_check_failed_with_the_failing_checks() {
         ],
     );
     failed.removed = vec!["c".to_owned()];
+    failed.removed_required = vec!["c".to_owned()];
     failed.target = Some("main".to_owned());
     let store = Script::new(vec![failed]);
     let clock = StepClock::new();
@@ -654,4 +655,60 @@ fn a_wait_on_a_target_with_rules_waits_only_on_the_required_checks() {
     let error = wait(&store, req(3_600, 4), &clock).unwrap_err();
     assert_eq!(detail_map(&error)["reason"], "stalled");
     assert_eq!(clock.total(), Duration::from_secs(4));
+}
+
+#[test]
+fn a_removed_check_that_is_not_required_neither_fails_nor_stalls_the_wait() {
+    // 1. A failing roll-up lists the removed names that are required, and only those.
+    let mut failed = rollup(
+        CheckVerdict::Failed,
+        vec![check("a", CheckStatusState::Failed, Some(1))],
+    );
+    failed.removed = vec!["c".to_owned(), "d".to_owned()];
+    failed.removed_required = vec!["d".to_owned()];
+    let error = wait(&Script::new(vec![failed]), req(60, 60), &StepClock::new()).unwrap_err();
+    assert_eq!(detail_map(&error)["removed"], json!(["d"]));
+
+    // 2. A removed name that is not required lists as nothing at all.
+    let mut failed = rollup(
+        CheckVerdict::Failed,
+        vec![check("a", CheckStatusState::Failed, Some(1))],
+    );
+    failed.removed = vec!["c".to_owned()];
+    let error = wait(&Script::new(vec![failed]), req(60, 60), &StepClock::new()).unwrap_err();
+    assert_eq!(detail_map(&error)["removed"], json!([]));
+
+    // 3. A change in the names removed that are not required does not restart the stall.
+    let busy = |names: &[&str]| {
+        let mut resp = pending();
+        resp.removed = names.iter().map(|name| (*name).to_owned()).collect();
+        resp
+    };
+    let store = Script::new(vec![
+        busy(&[]),
+        busy(&["x"]),
+        busy(&["x", "y"]),
+        busy(&["y"]),
+    ]);
+    let clock = StepClock::new();
+    let error = wait(&store, req(3_600, 4), &clock).unwrap_err();
+    assert_eq!(detail_map(&error)["reason"], "stalled");
+    assert_eq!(clock.total(), Duration::from_secs(4));
+}
+
+#[test]
+fn a_required_name_no_check_file_defines_says_it_cannot_be_recorded() {
+    let said = "ext is defined in no check file; results for it cannot be recorded yet";
+    let mut ext = check("ext", CheckStatusState::Missing, None);
+    ext.outside = true;
+    ext.note = Some(said.to_owned());
+    let resp = rollup(CheckVerdict::Pending, vec![ext]);
+    let error = wait(&Script::new(vec![resp]), req(5, 60), &StepClock::new()).unwrap_err();
+    assert_eq!(error.code, "E_CHECK_PENDING");
+    assert_eq!(
+        detail_map(&error)["waiting"],
+        json!([{"name": "ext", "state": "missing", "note": said}])
+    );
+    let hint = error.hint.unwrap();
+    assert!(hint.contains(said), "{hint}");
 }

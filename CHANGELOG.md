@@ -25,7 +25,14 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
 - `rules.toml` (M32-15): beside `access.toml`, the checks a land onto each target needs, per target
   pattern and stage; `check status --target` rolls up that list, lists the stage's other checks as
   not required, and judges a required name no check file defines as an outside result. An invalid
-  file refuses `check status --target` with its line; from the landing gate on, every land.
+  file refuses `check status --target` with its line; from the landing gate on, every land. A
+  path at `rules.toml` or `signing.toml` that is there and does not read (a dangling symlink, a
+  directory) is refused, never read as no file. A required check a change defines itself
+  (`definition_changed`), a table repeating an earlier table's ref, and a required name with a
+  format or bidirectional control character are refused or reported as such; with a `rules.toml`,
+  `--target` must name a ref (`target_not_a_ref`). New fields: `removed_required` (the removed
+  checks that fail the verdict, which `check wait` lists) and, on a required name no check file
+  defines, `note`.
 - `so check wait` (M32-4) and the MCP tool `check_wait`: wait until a tree's required checks are
   final; the roll-up when they passed, `E_CHECK_FAILED` when one failed, and the new
   `E_CHECK_PENDING` (exit 4, retryable) when the timeout passes or no result changed for `--stall`

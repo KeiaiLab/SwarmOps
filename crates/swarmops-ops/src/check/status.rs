@@ -29,8 +29,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use swarmops_api::{
     CheckExpiredBy, CheckOutsideOut, CheckRecordState, CheckRequiredBy, CheckStage,
     CheckStatusCheckOut, CheckStatusRecordOut, CheckStatusReq, CheckStatusResp, CheckStatusState,
-    CheckUncountedOut, CheckVerdict, CheckWaitsOn, ErrorCode, OpError, ResolveRevReq, ShowReq,
-    StoreOps,
+    CheckUncountedOut, CheckVerdict, CheckWaitsOn, ErrorCode, OpError, ResolveRevReq, RevKind,
+    ShowReq, StoreOps,
 };
 use swarmops_core::{ObjectId, TreeId};
 use swarmops_repo::RepoRead;
@@ -91,6 +91,18 @@ fn status_in(
         Some(_) => Rules::load(ops.ops)?,
         None => None,
     };
+    // With a rules file a target is a ref: a changeset id, a prefix or `main~0` would match no
+    // rule, and read as "no rule" instead of as a request that cannot be judged.
+    if let (Some(_), Some(target)) = (&rules, &req.target) {
+        let store: &dyn StoreOps = ops;
+        if store.resolve_rev(ResolveRevReq::new(target.as_str()))?.kind != RevKind::Ref {
+            return Err(invalid(
+                "target_not_a_ref",
+                format!("target {target:?} is not a ref's name, and the store has a rules.toml"),
+            )
+            .with_hint("name a ref, such as main or release/1, not a changeset id, a prefix or a ~N revision"));
+        }
+    }
     let require = (rules.as_ref().zip(req.target.as_deref()))
         .and_then(|(rules, target)| rules.rule(target))
         .filter(|rule| rule.stage == stage)
@@ -177,6 +189,7 @@ fn status_in(
     resp.file = file.map(str::to_owned);
     resp.version = version;
     resp.removed = rolled.removed;
+    resp.removed_required = rolled.removed_required;
     resp.outside = rolled.outside;
     resp.outside_omitted = rolled.outside_omitted;
     resp.retention_days = retention_days;
@@ -380,6 +393,8 @@ pub(crate) struct Rolled {
     pub(crate) checks: Vec<CheckStatusCheckOut>,
     /// The checks of the stage the target defines and the tree does not, by name.
     pub(crate) removed: Vec<String>,
+    /// The names of `removed` that are required: the only removals that fail the verdict.
+    pub(crate) removed_required: Vec<String>,
     /// The results under names no file defines, by name, bounded.
     pub(crate) outside: Vec<CheckOutsideOut>,
     /// The names past the bound.
@@ -469,7 +484,17 @@ pub(crate) fn roll_up(asked: &Asked<'_>) -> Result<Rolled, OpError> {
                 .filter(|record| record.stage == stage && record.name == *name)
                 .filter_map(|record| seen_of(asked, record))
                 .collect();
-            checks.push(judge_outside(asked, name, key, &here)?);
+            let mut out = judge_outside(asked, name, key, &here)?;
+            // A name no file defines for any stage has no check to record a result for.
+            let defined_somewhere = (asked.checks.iter())
+                .chain(asked.target.into_iter().flatten())
+                .any(|check| check.name == *name);
+            if !defined_somewhere {
+                out.note = Some(format!(
+                    "{name} is defined in no check file; results for it cannot be recorded yet"
+                ));
+            }
+            checks.push(out);
         }
         checks.sort_by(|a, b| a.name.cmp(&b.name));
     }
@@ -483,8 +508,11 @@ pub(crate) fn roll_up(asked: &Asked<'_>) -> Result<Rolled, OpError> {
     let (outside, outside_omitted) = outside_of(asked, &about_tree, &defined)?;
 
     // 7. The verdict: a removed name fails it only when it is required.
-    let removal_fails = removed.iter().any(|name| is_required(name));
-    let verdict = verdict_of(&checks, removal_fails);
+    let removed_required: Vec<String> = (removed.iter())
+        .filter(|name| is_required(name.as_str()))
+        .cloned()
+        .collect();
+    let verdict = verdict_of(&checks, !removed_required.is_empty());
     let required_count = match asked.require {
         Some(names) => names.len(),
         None => checks.len(),
@@ -497,6 +525,7 @@ pub(crate) fn roll_up(asked: &Asked<'_>) -> Result<Rolled, OpError> {
         required_count: u64::try_from(required_count).unwrap_or(u64::MAX),
         checks,
         removed,
+        removed_required,
         outside,
         outside_omitted,
         verdict,

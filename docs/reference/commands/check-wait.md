@@ -117,7 +117,7 @@ defaults to 3,600 seconds and `--stall` to 600; both are at most 86,400, and mor
 `E_INVALID_ARG` with `details.reason` `timeout_s` or `stall_s` and `details.max`. The last sleep
 is cut to the time the timeout leaves, so a wait never runs past it by more than a look.
 
-A result "changed" when, between two looks, the verdict, the checks `removed`, or any required
+A result "changed" when, between two looks, the verdict, the required checks `removed`, or any required
 check's state, record or count of `uncounted` results is another. A new record, a record that
 leaves the roll-up, a grant given or taken away, and a result that expires are changes; the
 passing of time alone is not, so a check that never gets a result stalls.
@@ -142,8 +142,9 @@ are listed, never waited on.
 - `failed`: the required checks whose result is final and not `passed`, each `name`, `state` and,
   when the roll-up shows one, the `record` id, at most 32 of them, and `failed_omitted` with how
   many more there were (left out when none);
-- `removed`: the checks the target defines and the tree dropped, which fail the verdict by
-  themselves, so that `failed` may be empty.
+- `removed`: the required checks the target defines and the tree dropped (the roll-up's
+  `removed_required`), which fail the verdict by themselves, so that `failed` may be empty. A
+  removed check that is not required is not listed.
 
 The hint is the `check status` line that shows the roll-up.
 
@@ -151,7 +152,9 @@ The hint is the `check status` line that shows the roll-up.
 
 - `reason` `timeout` or `stalled`, `tree`, `target` when one was asked, and `stage`;
 - `waiting`: the required checks that are not final (`pending`, `missing` or `expired`), each
-  `name` and `state`, at most 32, and `waiting_omitted` when there were more;
+  `name` and `state`, at most 32, and `waiting_omitted` when there were more; a required name that
+  no check file defines also carries its `note` ("NAME is defined in no check file; results for it
+  cannot be recorded yet"), which the hint repeats;
 - `timeout_s` and `stall_s`, the bounds in force;
 - `uncounted_because`, as in `check status`, when no result can count (no usable `access.toml`):
   the wait can then never succeed, and the hint names the reason.
@@ -191,6 +194,7 @@ costs it many times over. Prefer a stage's few checks to a wait of a day on a la
 | `outside` | `array of CheckOutsideOut` | yes | Counted results for the tree and stage under names no check file read defines, by name, at most 100; never required. |
 | `outside_omitted` | `integer` | no | How many more such names there were. Omitted when none. |
 | `removed` | `array of string` | yes | The checks of the stage that `target`'s file defines and the tree's does not, by name. Only a required one fails the verdict: with a matching rule, a name the rule lists; without one, every removed check. Empty without `target`. |
+| `removed_required` | `array of string` | no | The names of `removed` that are required: only these fail the verdict, and `check wait` lists only these. Without a matching rule every removed check is required; with one, those the rule lists. Omitted when none. |
 | `required_by` | `CheckRequiredBy` | yes | What makes a check required. |
 | `required_count` | `integer` | yes | How many checks are required: those of the stage in the tree's file, or with `required_by` `rules` the names the rules list, whatever `checks` lists. |
 | `retention_days` | `integer` | yes | The days results stay in the roll-up: the access file's `[checks] retention_days`, 90 when it names none or the file cannot be used. |

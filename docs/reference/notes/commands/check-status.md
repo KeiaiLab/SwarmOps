@@ -48,14 +48,24 @@ in the rule's `require`:
 
 - each name the tree's check file defines for the stage is judged as above and says `required`
   true; the stage's other checks are listed with `required` false, and never move the verdict;
-- a name the tree's file lacks and the target's file defines is in `removed`, and fails the
-  verdict; a check that is removed and not required does not;
+- a name the tree's file lacks and the target's file defines is in `removed`, and in
+  `removed_required` (which lists the removals that count), and fails the verdict; a check that
+  is removed and not required is in `removed` only, and does not;
 - a name no check file defines is judged as an **outside** result: `outside` true, no
   `definition_digest`, and a `key` made of the name and the tree alone, so a result recorded for
   another tree never counts for this one. The latest counting final record under that key is its
   state (or `expired`, `clock`), else the latest counting `pending` one, else `missing`. Such a
-  name is left out of the answer's `outside` list;
+  name is left out of the answer's `outside` list. When no check file defines it for any stage,
+  `check record` cannot write a result for it yet, and its entry says so in `note` ("NAME is
+  defined in no check file; results for it cannot be recorded yet"); a name that a file defines
+  for another stage only is judged the same way, with no `note`, and is never satisfied by that
+  other stage's results;
 - `checks` lists every one of these by name; `--check` narrows it as before.
+
+When the store has a `rules.toml`, `--target` must name a ref, as the resolver reads it: a
+changeset id, a prefix of one or `main~0` is [`E_INVALID_ARG`](../../errors.md#e_invalid_arg) with
+`details.reason` `target_not_a_ref` and a hint that names the ref form, instead of matching no
+rule. Without a `rules.toml` any revision is a target.
 
 A rule for another stage, a `--target` no rule matches, a store with no `rules.toml`, and a
 request without `--target` change nothing: `required_by` `stage`. A `rules.toml` that does not

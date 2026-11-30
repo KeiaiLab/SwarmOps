@@ -326,8 +326,24 @@ fn check_status_with_rules_envelope() {
     let pending = wait.err("E_CHECK_PENDING", 4);
     assert_eq!(
         pending["details"]["waiting"],
-        json!([{"name": "ci-ext", "state": "missing"}]),
+        json!([{
+            "name": "ci-ext",
+            "state": "missing",
+            "note": "ci-ext is defined in no check file; results for it cannot be recorded yet"
+        }]),
         "{pending}"
+    );
+    let hint = pending["hint"].as_str().unwrap();
+    assert!(
+        hint.contains("ci-ext is defined in no check file"),
+        "{hint}"
+    );
+
+    // 3b. With a rules file, a target that is no ref's name is refused.
+    let refused = run(&["check", "status", "--target", "main~0"]).err("E_INVALID_ARG", 2);
+    assert_eq!(
+        refused["details"]["reason"], "target_not_a_ref",
+        "{refused}"
     );
 
     // 4. A file that does not read refuses `--target`, with its line, and nothing else.

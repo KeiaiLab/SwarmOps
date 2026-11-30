@@ -421,8 +421,9 @@ fn wait_req() -> CheckWaitReq {
     req
 }
 
-/// `check_status`'s answer: one expired check holding a record, one outside result, one removed
-/// check, and the reason no record counts.
+/// `check_status`'s answer by rules: one expired check holding a record, one listed and not
+/// required, one required name no file defines, one outside result, two removed checks of which
+/// one is required, and the reason no record counts.
 fn status_resp() -> CheckStatusResp {
     let mut record = CheckStatusRecordOut::new(
         id('6'),
@@ -445,6 +446,17 @@ fn status_resp() -> CheckStatusResp {
     check.waits_on = Some(CheckWaitsOn::Record);
     check.waiting_s = Some(30);
     check.uncounted = 2;
+    // A check the rules list and do not require, whose definition differs from the target's.
+    let mut listed = CheckStatusCheckOut::new("lint", CheckStatusState::Missing, id('1'), id('2'));
+    listed.required = false;
+    listed.definition_changed = true;
+    listed.waits_on = Some(CheckWaitsOn::Record);
+    // A required name no check file defines: judged under its outside key, and said so.
+    let mut ext = CheckStatusCheckOut::new("ext", CheckStatusState::Missing, id('3'), "");
+    ext.outside = true;
+    ext.waits_on = Some(CheckWaitsOn::Record);
+    ext.note =
+        Some("ext is defined in no check file; results for it cannot be recorded yet".into());
     let outside = CheckOutsideOut::new(
         "extra",
         CheckStatusRecordOut::new(
@@ -462,13 +474,15 @@ fn status_resp() -> CheckStatusResp {
         CheckStage::AfterLand,
         CheckVerdict::Failed,
         2,
-        vec![check],
+        vec![check, listed, ext],
     );
     resp.changeset = Some(id('a'));
     resp.target = Some("main".into());
     resp.file = Some(".swarmops/checks.toml".into());
     resp.version = Some(1);
-    resp.removed = vec!["old".into()];
+    resp.required_by = CheckRequiredBy::Rules;
+    resp.removed = vec!["old".into(), "gone".into()];
+    resp.removed_required = vec!["old".into()];
     resp.outside = vec![outside];
     resp.outside_omitted = 3;
     resp.retention_days = 30;

@@ -312,3 +312,37 @@ fn over_one_mib_is_invalid_without_reading_it_whole() {
     let calls = calls();
     assert!(!calls.contains(&"read rules.toml".to_owned()), "{calls:?}");
 }
+
+#[test]
+fn a_target_pattern_named_twice_is_refused() {
+    // The first table whose pattern matches decides, so a second table for the same ref (another
+    // stage, say) could never apply: it is refused, at the repeated pattern's line.
+    let text = "version = 1\n\
+        [[target]]\nref = [\"main\"]\nrequire = [\"a\"]\n\
+        [[target]]\nref = [\"release/*\", \"main\"]\nstage = \"after-land\"\nrequire = [\"b\"]\n";
+    assert_invalid(&parse(text.as_bytes()).unwrap_err(), 6);
+
+    // Patterns that merely overlap are fine: the first still decides.
+    let text = "version = 1\n\
+        [[target]]\nref = [\"release/*\"]\nrequire = [\"a\"]\n\
+        [[target]]\nref = [\"release/1\"]\nstage = \"after-land\"\nrequire = [\"b\"]\n";
+    assert!(parse(text.as_bytes()).is_ok());
+}
+
+#[test]
+fn a_required_name_with_a_format_or_bidi_character_is_refused() {
+    for bad in [
+        "\u{202E}lint",
+        "li\u{200B}nt",
+        "lint\u{FEFF}",
+        "a\u{2066}b",
+        "x\u{00AD}",
+    ] {
+        let text =
+            format!("version = 1\n[[target]]\nref = [\"main\"]\nrequire = [\"ok\", \"{bad}\"]\n");
+        assert_invalid(&parse(text.as_bytes()).unwrap_err(), 4);
+    }
+    // Ordinary non-ASCII letters are names.
+    let fine = "version = 1\n[[target]]\nref = [\"main\"]\nrequire = [\"tests-\u{00E9}\"]\n";
+    assert!(parse(fine.as_bytes()).is_ok());
+}

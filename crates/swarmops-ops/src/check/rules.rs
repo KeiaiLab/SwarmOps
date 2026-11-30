@@ -6,7 +6,8 @@
 //! ```toml
 //! version = 1
 //!
-//! [[target]]                       # zero or more; the first table whose ref matches decides
+//! [[target]]                       # zero or more; the first table whose ref matches decides, so a
+//!                                  # ref pattern an earlier table has is refused
 //! ref = ["main", "release/*"]      # 1 to 64 patterns, the access file's grammar; a first
 //!                                  # segment `tags`, `remote`, `*` or `**` is refused
 //! stage = "before-land"            # optional, default "before-land": one of the six stages
@@ -161,13 +162,19 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Rules, OpError> {
     // 2. Each target.
     let mut targets = Vec::with_capacity(file.target.len());
     for table in file.target {
-        targets.push(target_of(bytes, &table)?);
+        let target = target_of(bytes, &table, &targets)?;
+        targets.push(target);
     }
     Ok(Rules { targets })
 }
 
-/// The target `table` gives.
-fn target_of(text: &[u8], table: &TargetText) -> Result<TargetRule, OpError> {
+/// The target `table` gives, after the `earlier` ones: the first table whose pattern matches a ref
+/// decides, so a pattern an earlier table already has could never apply, and is refused.
+fn target_of(
+    text: &[u8],
+    table: &TargetText,
+    earlier: &[TargetRule],
+) -> Result<TargetRule, OpError> {
     // 1. The refs: 1 to 64, each a pattern.
     let refs_line = line_of(text, table.refs.span().start);
     let count = table.refs.get_ref().len();
@@ -187,6 +194,14 @@ fn target_of(text: &[u8], table: &TargetText) -> Result<TargetRule, OpError> {
             if first.is_some_and(|first| UNJUDGED.contains(&first)) {
                 let what = format!(
                     "has a target ref {:?} that can name a tag or a tracking ref",
+                    item.get_ref()
+                );
+                return Err(invalid(line, &what));
+            }
+            if earlier.iter().any(|rule| rule.patterns.contains(&pattern)) {
+                let what = format!(
+                    "has the ref {:?} of an earlier [[target]]: the first table that matches \
+                     decides, so this one could never apply to it",
                     item.get_ref()
                 );
                 return Err(invalid(line, &what));
@@ -225,7 +240,7 @@ fn target_of(text: &[u8], table: &TargetText) -> Result<TargetRule, OpError> {
         if !is_rule_name(name) {
             let what = format!(
                 "has a required name {name:?}: 1 to {MAX_RULE_NAME_BYTES} bytes, no control \
-                 character, no space"
+                 character, no format or bidirectional control character, no space"
             );
             return Err(invalid(line, &what));
         }
@@ -260,11 +275,46 @@ fn target_of(text: &[u8], table: &TargetText) -> Result<TargetRule, OpError> {
 }
 
 /// Whether `name` may be required: 1 to [`MAX_RULE_NAME_BYTES`] bytes, no control character, no
-/// space.
+/// space, no Unicode format or bidirectional control character (general category Cf).
+///
+/// The check file's own name grammar (`is_check_name`) is ASCII only, so it refuses these too, but
+/// a required name may also be an outside one (`github/lint`, upper case), which that grammar does
+/// not allow: this is the one validator for names the rules require.
 fn is_rule_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= MAX_RULE_NAME_BYTES
-        && !name.chars().any(|c| c.is_control() || c == ' ')
+        && !name
+            .chars()
+            .any(|c| c.is_control() || c == ' ' || is_format_char(c))
+}
+
+/// Whether `c` is in Unicode's general category Cf (format characters: the bidirectional
+/// controls, zero-width characters, the byte order mark, the tag characters). The ranges are those
+/// of the Unicode character database, as of Unicode 16.
+fn is_format_char(c: char) -> bool {
+    matches!(u32::from(c),
+        0x00AD
+        | 0x0600..=0x0605
+        | 0x061C
+        | 0x06DD
+        | 0x070F
+        | 0x0890..=0x0891
+        | 0x08E2
+        | 0x180E
+        | 0x200B..=0x200F
+        | 0x202A..=0x202E
+        | 0x2060..=0x2064
+        | 0x2066..=0x206F
+        | 0xFEFF
+        | 0xFFF9..=0xFFFB
+        | 0x110BD
+        | 0x110CD
+        | 0x13430..=0x1343F
+        | 0x1BCA0..=0x1BCA3
+        | 0x1D173..=0x1D17A
+        | 0xE0001
+        | 0xE0020..=0xE007F
+    )
 }
 
 /// `E_POLICY_DENIED` `rules_file_invalid`: `rules.toml` `what`, at `line`.
