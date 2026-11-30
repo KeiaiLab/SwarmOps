@@ -102,6 +102,12 @@ esac
   `details.op`. Only a land, judged on the results recorded for its tree, moves such a ref
   ([the landing gate](../../../operate/serve-over-ssh.md#the-landing-gate)).
 
+- **A name that differs only in case.** In a FORMAT 1 store, where a ref's file is named by its
+  name, `ref set` and `ref txn` refuse a name that differs from another ref's only in case
+  (`release/Foo` beside `release/foo`): `E_INVALID_ARG` with `details.reason`
+  `ref_name_case_collision`, `details.name` and `details.other`, before anything is written.
+  `swarmops upgrade` to FORMAT 2 or later removes the limit.
+
 ### Through MCP
 
 The MCP tool is `ref_set`, with `name`, `new`, and either `expected_old` or `create: true`. The

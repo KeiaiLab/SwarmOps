@@ -10970,7 +10970,7 @@ expression: s.redact(&all)
         },
         {
           "const": "E_INVALID_ARG",
-          "description": "A malformed argument or request, including a command-line usage error.",
+          "description": "A malformed argument or request, including a command-line usage error. A ref write in a\nFORMAT 1 store gives it with `details.reason` `ref_name_case_collision` for a name that\ndiffers only in case from another ref's (`details.name` is the name asked for,\n`details.other` the ref it collides with); the hint is to use another name, or to\n`swarmops upgrade` the store to a format that names its files by a hash.",
           "type": "string"
         },
         {
@@ -20635,7 +20635,7 @@ expression: s.redact(&all)
             },
             {
               "const": "E_INVALID_ARG",
-              "description": "A malformed argument or request, including a command-line usage error.",
+              "description": "A malformed argument or request, including a command-line usage error. A ref write in a\nFORMAT 1 store gives it with `details.reason` `ref_name_case_collision` for a name that\ndiffers only in case from another ref's (`details.name` is the name asked for,\n`details.other` the ref it collides with); the hint is to use another name, or to\n`swarmops upgrade` the store to a format that names its files by a hash.",
               "type": "string"
             },
             {

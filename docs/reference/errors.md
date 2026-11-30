@@ -174,7 +174,7 @@ Stored data failed verification. A metadata file that does not parse also names 
 
 Exit 2. Retryable: no.
 
-A malformed argument or request, including a command-line usage error.
+A malformed argument or request, including a command-line usage error. A ref write in a FORMAT 1 store gives it with `details.reason` `ref_name_case_collision` for a name that differs only in case from another ref's (`details.name` is the name asked for, `details.other` the ref it collides with); the hint is to use another name, or to `swarmops upgrade` the store to a format that names its files by a hash.
 
 ## E_UNSUPPORTED_FS
 
