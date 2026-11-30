@@ -339,6 +339,14 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
   host refuses; it now groups the wants so that each `wire_get` line stays within the bound, and
   10,000 at most. Found cloning this repository's own store (2,159 changesets) from a served
   host; the host is unchanged.
+- A connection to `swarmops serve` beside pushes that land one after another no longer fails
+  with `E_BUSY: another connection holds git/serve.lock` within a fraction of a second. Its
+  refresh of `serve.git` takes the store's snapshot with `git/serve.lock` let go, and starts
+  over when another export moved `serve.git` meanwhile; when every round lost so, it gave up
+  after 8 of them, long before the lock's 10 s wait. Now the last of the 8 rounds takes its
+  snapshot with the lock held, as a push's and a land's export already do, so no export comes
+  between, and the connection is served. Found as an intermittent failure of 8 pushes to
+  `refs/land/main` beside 4 agents' lands.
 
 ## [0.13.0] - 2026-11-23
 
