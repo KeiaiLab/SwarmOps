@@ -182,10 +182,13 @@ fn replay_needs_same_actor_tree_stage_and_key() {
         assert_ne!(recorded.record.record, first.record.record);
     }
 
-    // The same request again: the first record, replayed.
+    // The same request again, with other recorders' records after the first on its tree and
+    // stage: no longer the last, so a record of its own.
+    assert!(!repo.check_record(&request()).expect("record").replayed);
+
+    // And now it is the last: once more, the replay of that one.
     let again = repo.check_record(&request()).expect("record");
     assert!(again.replayed);
-    assert_eq!(again.record, first.record);
 }
 
 #[test]
@@ -285,6 +288,42 @@ fn a_result_after_another_is_not_a_replay_of_the_first() {
     let replay = repo.check_record(&replay).expect("replay");
     assert!(replay.replayed);
     assert_eq!(replay.record, third.record);
+}
+
+/// The key's latest result is decided across recorders: A passed, B failed, A passed again with
+/// the same content is a record of its own, so the latest is A's `passed`, not B's `failed`.
+#[test]
+fn another_recorders_result_between_is_not_skipped_by_a_replay() {
+    let (_dir, root, repo) = v3_store();
+    let first = repo.check_record(&request()).expect("A passed");
+    let mut failed = request();
+    failed.actor = "test/other".to_owned();
+    failed.state = CheckState::Failed;
+    failed.summary = "1 test failed".to_owned();
+    failed.ts = NOW + 30;
+    assert!(!repo.check_record(&failed).expect("B failed").replayed);
+    let length = journal_len(&root);
+
+    let mut again = request();
+    again.ts = NOW + 60;
+    let third = repo.check_record(&again).expect("A passed again");
+    assert!(!third.replayed);
+    assert_ne!(third.record.record, first.record.record);
+    assert!(journal_len(&root) > length, "a frame");
+
+    let read = repo.snapshot().expect("a snapshot");
+    let records = read.check_records_by_key(key(1)).expect("by key");
+    assert_eq!(records.len(), 3);
+    let last = records.last().expect("a latest");
+    assert_eq!(
+        (last.state, last.actor.as_str()),
+        (CheckState::Passed, ACTOR)
+    );
+
+    // A's content once more is now the replay of that last record.
+    let mut replay = request();
+    replay.ts = NOW + 90;
+    assert!(repo.check_record(&replay).expect("replay").replayed);
 }
 
 #[test]
