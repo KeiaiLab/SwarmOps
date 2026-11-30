@@ -272,6 +272,30 @@ pub fn check_ref_name(name: &str) -> Result<(), StoreError> {
     }
 }
 
+/// The ref of a FORMAT 1 store whose name differs from `name` only in case, when `name` is not
+/// itself a ref's: the file of `name` would be the other's on a volume that folds case. `queued`
+/// are the names a transaction has moved so far. `None` for `main` (a valid name has one form),
+/// for a name that exists as it is, and for a store of another format, which names its files by
+/// a hash.
+pub(crate) fn case_collision(
+    layout: &Layout,
+    fs: &StoreFs,
+    name: &str,
+    queued: impl Iterator<Item = String>,
+) -> Result<Option<String>, StoreError> {
+    if layout.format() != StoreFormat::V1 || name == "main" {
+        return Ok(None);
+    }
+    let mut held = release_names(layout, fs)?;
+    held.extend(queued);
+    if held.iter().any(|held| held == name) {
+        return Ok(None);
+    }
+    Ok(held
+        .into_iter()
+        .find(|held| held.eq_ignore_ascii_case(name)))
+}
+
 /// The state of ref `name` (a valid name) as its file says; `None` if it has no file.
 pub(crate) fn read(
     layout: &Layout,

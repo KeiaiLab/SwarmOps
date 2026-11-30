@@ -529,6 +529,47 @@ fn commit_on_main_by_default(ops: &LocalOps, who: &Identity, c1: &str) {
     );
 }
 
+/// A FORMAT 1 store names a ref's file by its name, so on a volume that folds case `release/Foo`
+/// would write the file of `release/foo`: where the rules mark the one and not the other, that
+/// is a move the gate never saw. Both the creation and a move that expects the old target are
+/// refused by name (`E_INVALID_ARG` `ref_name_case_collision`), on every volume, and nothing is
+/// written; another format, whose files are named by a hash, takes both names.
+#[test]
+fn a_format_1_ref_name_that_differs_only_in_case_is_refused() {
+    let (_dir, root, ops) = v1_store();
+    let who = agent();
+    let first = commit(&ops, None, vec![text("a.txt", "a\n")]);
+    let second = commit(&ops, Some(&first), vec![text("b.txt", "b\n")]);
+    ops.ref_set(&who, set("release/foo", &first, None, true))
+        .expect("create release/foo");
+    let journal = fs::read(Layout::new(&root).journal_log()).expect("the journal");
+
+    for refused in [
+        set("release/Foo", &first, None, true),
+        set("release/Foo", &second, Some(&first), false),
+    ] {
+        let e = expect_err(ops.ref_set(&who, refused), ErrorCode::InvalidArg);
+        assert_eq!(e.details["reason"], "ref_name_case_collision", "{e:?}");
+        assert_eq!(e.details["name"], "release/Foo", "{e:?}");
+        assert_eq!(e.details["other"], "release/foo", "{e:?}");
+    }
+    assert_eq!(
+        fs::read(Layout::new(&root).journal_log()).expect("the journal"),
+        journal,
+        "nothing was written"
+    );
+    let shown = ops.show(show("release/foo")).expect("release/foo");
+    assert_eq!(shown.id, first);
+
+    // FORMAT 2 holds both: its files are named by a hash.
+    let (_dir, _root, ops) = store_of(2);
+    let first = commit(&ops, None, vec![text("a.txt", "a\n")]);
+    ops.ref_set(&who, set("release/foo", &first, None, true))
+        .expect("create release/foo");
+    ops.ref_set(&who, set("release/Foo", &first, None, true))
+        .expect("create release/Foo");
+}
+
 #[test]
 fn commit_requires_identity() {
     let no_env = |_: &str| None::<OsString>;
