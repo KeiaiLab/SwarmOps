@@ -324,8 +324,9 @@ Every other writer onto a marked target is refused, whoever asks:
 push to `refs/heads/main` of a marked `main` is refused in `pre-receive`; push to
 `refs/land/main` instead. The hint names the way for the op: a push goes to `refs/land/<ref>`, a
 group lands its changes one by one with `swarmops land`, a ref move, a commit that advances or an
-import lands the change with `swarmops land`; a sync, a clone and an undo have no step an agent
-can take, since only the operator changes `rules.toml`. No flag, grant or variable bypasses the
+import lands the change with `swarmops land`, and each of these may queue the change with
+`swarmops queue enqueue <ref> --head <change>` instead; a sync, a clone and an undo have no step
+an agent can take, since only the operator changes `rules.toml`. No flag, grant or variable bypasses the
 gate: the operator's way out is editing `rules.toml`.
 
 On a marked target the landing queue runs no check. `queue enqueue` needs no check in the
@@ -333,8 +334,21 @@ repository's `.swarmops/workspaces.json`, and `queue run` prepares each open ent
 changeset the land would produce, stacked on the entries ahead of it, which no ref names, and
 records it: `queue status` lists its `candidate` and its `tree`, `ws create NAME --base
 <candidate>` writes it out, and `check record --tree <tree>` and `check status --tree <tree>
---target <ref>` write and read its results. A run prepares once and returns with the entries
-still open; an entry on a marked target does not land by the queue yet.
+--target <ref>` write and read its results.
+
+Whoever checks the attempt records its results: an agent, a CI job or a person granted the check
+in `access.toml`, as for any land. The queue lands an entry by itself once every required result
+for its attempt's tree passes, judged as a land is, onto the head it moves from; the entries
+ahead of it in the same chain land with it, since its tree holds their changes. An entry whose
+required result failed, or ran out of time, leaves the queue (`check_failed` or `timed_out`),
+naming the failing check in its `check`; a change that alters a required check's definition,
+where the rule refuses that, leaves the same way. Nothing lands while a required result is
+missing or pending: the entry waits, and `queue status` shows the `tree` to check. When the
+target moves, each attempt is prepared again on the new head, and its new tree needs its own
+results (a result counts for every tree with the same check key). Every `check record` starts
+the queue's runner for each target with open entries, so nobody has to wait or run `queue run`.
+A refusal no result can lift (no `access.toml`, a `rules.toml` that does not read) ends the run
+with that error, and the entries stay.
 
 ## Add a key line
 

@@ -6,4 +6,5 @@ Each entry names who enqueued it, `enqueued_by`, and when, `enqueued_at`, in Uni
 enqueuing host's clock: both are read from the entry's own enqueue record. On a target
 [`rules.toml`](../../../operate/serve-over-ssh.md#the-required-list-rulestoml) marks, the
 `candidate` and `tree` are the entry's prepared attempt, which no ref names; its results are read
-with `check status --tree <tree> --target <ref>`.
+with `check status --tree <tree> --target <ref>`. The entry waits while a required result for
+that tree is missing or pending, and lands once they pass.

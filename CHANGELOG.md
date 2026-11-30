@@ -22,6 +22,9 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
 
 ### Added
 
+- The queue lands on a target `rules.toml` marks (M22-C3): an entry lands by itself once its
+  attempt's required results pass, and is removed with the failing check's name when one fails; a
+  `check record` starts the queue's runner, so nobody has to wait.
 - On a target `rules.toml` marks, the landing queue runs no check (M22-C1): it prepares each
   entry's attempt, the changeset the land would produce, which no ref names, so its tree can be
   checked and its results recorded first; the landing follows.
@@ -31,8 +34,7 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
   publish land only a tree whose required results passed, as `check status --target` reads them;
   otherwise `E_CHECK_PENDING` (missing, pending or expired) or `E_CHECK_FAILED`. The answer's
   `admitted_by` names the records. `land-group`, ref moves, `commit --advance`, imports, undo,
-  pushes and syncs onto such a target are refused (`checks_required`). The queue does not land
-  onto a marked target until its recorded-results mode arrives.
+  pushes and syncs onto such a target are refused (`checks_required`).
 - `rules.toml` (M32-15): beside `access.toml`, the checks a land onto each target needs, per target
   pattern and stage; `check status --target` rolls up that list, lists the stage's other checks as
   not required, and judges a required name no check file defines as an outside result. An invalid

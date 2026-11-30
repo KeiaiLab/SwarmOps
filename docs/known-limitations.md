@@ -1302,15 +1302,23 @@ check file with its stages, `check list` and `check run` are built
   its start, before any fetch, even when it has nothing to move, a clone) is refused
   (`checks_required`), whoever asks. Until bypass by grant, moving a marked target any other way
   means editing `rules.toml` on the store's host. *Target: M37-4. Found: the M7-C2 plan.*
-- **The queue does not land onto a marked target yet.** On a target `rules.toml` marks, the queue
-  runs no check: it prepares each entry's attempt (`candidate` and `tree` in `queue status`) and
-  its results are recorded by other means (`check record --tree`). Its publish is judged on
-  recorded results, and its runner records no results of its own: until it judges and lands
-  what it prepared, a publish onto such a target is `E_CHECK_PENDING` unless the results for
-  the candidate's tree were recorded by other means. A publish with a tip
-  onto a marked target fails as a whole, so the red entries it would also remove stay until the
-  next round without a tip. *Target: the queue's
-  recorded-results mode. Found: the M7-C2 plan.*
+- **The queue asks for no check onto a marked target.** On a target `rules.toml` marks, the
+  queue runs no check and asks for none: it prepares each entry's attempt (`candidate` and `tree`
+  in `queue status`) and lands it once the results recorded by other means (`check record
+  --tree`) pass. Whoever enqueued it, or a CI job, must check the attempt and record its results;
+  an attempt prepared again after the target moved needs its own. *Target: M22-C2. Found: the
+  M22-C3 plan.*
+- **A marked queue's publish that its own judgement refuses also drops its removal.** The queue's
+  publish onto a marked target judges the tip's tree again; when that judgement is pending or
+  failed (a result expired or recorded since the round judged it), the publish fails as a whole,
+  so the failed entry it would also remove stays until the next round. *Found: the M7-C2 plan.*
+- **The queue removes an entry that changes a required check's definition.** On a marked target
+  whose rule refuses definition changes, an attempt whose tree changes a required check's
+  definition, or defines one the target's check file does not, can never land, so the queue
+  removes its entry (`check_failed`, the check named) rather than leaving it to wait. Entries
+  stacked behind it in the same chain hold its change too and are judged again once it has
+  gone. Land the check file first, while `rules.toml` does not require the check. *Found: the
+  M22-C3 plan.*
 
 ## Git's verbs on the command line
 
