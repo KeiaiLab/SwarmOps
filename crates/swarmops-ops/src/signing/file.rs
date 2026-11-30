@@ -891,8 +891,7 @@ intake = false
         let (_dir, root, ops) = store();
         std::os::unix::fs::symlink("nowhere", root.join("signing.toml")).unwrap();
         let error = Signing::load(&ops).unwrap_err();
-        let codes = [ErrorCode::Io.as_str(), ErrorCode::StoreCorrupt.as_str()];
-        assert!(codes.contains(&error.code.as_str()), "{error:?}");
+        assert_eq!(error.code, ErrorCode::Io.as_str(), "{error:?}");
         assert_eq!(error.details["store_file"], "signing.toml", "{error:?}");
     }
 
@@ -901,8 +900,7 @@ intake = false
         let (_dir, root, ops) = store();
         std::fs::create_dir(root.join("signing.toml")).unwrap();
         let error = Signing::load(&ops).unwrap_err();
-        let codes = [ErrorCode::Io.as_str(), ErrorCode::StoreCorrupt.as_str()];
-        assert!(codes.contains(&error.code.as_str()), "{error:?}");
+        assert_eq!(error.code, ErrorCode::StoreCorrupt.as_str(), "{error:?}");
         assert_eq!(error.details["store_file"], "signing.toml", "{error:?}");
     }
 

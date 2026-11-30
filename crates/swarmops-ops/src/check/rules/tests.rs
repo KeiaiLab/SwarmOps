@@ -99,10 +99,9 @@ fn no_file_marks_nothing() {
     assert_eq!(Rules::load(&ops).unwrap(), None);
 }
 
-/// `error` is the store's I/O refusal of a file that is there and does not read, never a pass.
-fn assert_unreadable(error: &OpError) {
-    let codes = [ErrorCode::Io.as_str(), ErrorCode::StoreCorrupt.as_str()];
-    assert!(codes.contains(&error.code.as_str()), "{error:?}");
+/// `error` is the store's refusal `code` of a file that is there and does not read, never a pass.
+fn assert_unreadable(error: &OpError, code: ErrorCode) {
+    assert_eq!(error.code, code.as_str(), "{error:?}");
     assert_eq!(error.details["store_file"], "rules.toml", "{error:?}");
 }
 
@@ -111,19 +110,19 @@ fn assert_unreadable(error: &OpError) {
 fn a_dangling_symlink_is_not_no_rules() {
     let (_dir, root, ops) = store();
     std::os::unix::fs::symlink("nowhere", root.join("rules.toml")).unwrap();
-    assert_unreadable(&Rules::load(&ops).unwrap_err());
+    assert_unreadable(&Rules::load(&ops).unwrap_err(), ErrorCode::Io);
 
     // A loop is no different.
     std::fs::remove_file(root.join("rules.toml")).unwrap();
     std::os::unix::fs::symlink("rules.toml", root.join("rules.toml")).unwrap();
-    assert_unreadable(&Rules::load(&ops).unwrap_err());
+    assert_unreadable(&Rules::load(&ops).unwrap_err(), ErrorCode::Io);
 }
 
 #[test]
 fn a_directory_named_rules_toml_is_not_no_rules() {
     let (_dir, root, ops) = store();
     std::fs::create_dir(root.join("rules.toml")).unwrap();
-    assert_unreadable(&Rules::load(&ops).unwrap_err());
+    assert_unreadable(&Rules::load(&ops).unwrap_err(), ErrorCode::StoreCorrupt);
 }
 
 #[test]
