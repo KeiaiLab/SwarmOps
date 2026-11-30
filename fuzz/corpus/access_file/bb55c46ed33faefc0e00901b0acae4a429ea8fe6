@@ -1,0 +1,6 @@
+version = 1
+[[grant]]
+who = ["**"]
+check = ["*"]
+[checks]
+retention_days = 3650

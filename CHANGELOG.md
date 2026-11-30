@@ -22,6 +22,36 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
 
 ### Added
 
+- `so check status` (M32-3, M32-9, M32-13): the roll-up of a tree's checks for a stage, by revision,
+  tree or git commit, each check's latest counting result with who recorded it and its age; a tree
+  with no required check is `none`, never `passed`, and with `--target` a check the target defines
+  and the tree dropped fails it, and with it a check is held to the stricter `max_age_s` of the two
+  files and says `definition_changed` when its definition differs (the verdict is not changed by
+  it). Without `--target` the answer trusts the tree's own check file, so it is not a gate against a
+  change that drops, moves, renames or redefines a check or changes its `max_age_s`; until a
+  required list exists every check of the stage is required; `--check` narrows the list only, and
+  the answer says `narrowed`. A check may set `max_age_s`: an older pass, or one under a replaced
+  definition, reads `expired`. Results recorded longer ago than `retention_days` (by the record's
+  own time, never its `completed_at`) leave the roll-up; the records stay. A build before this one
+  refuses a check file that holds `max_age_s` (`unknown_key`). The MCP tool `check_status` is the
+  same read.
+- The `check` grant (M32-8). A grant of `access.toml` names, in `check`, the check names its
+  identities may record results for; `check record` is refused in a store without an access file
+  and for an identity no grant covers. A recorded result counts only while the access file grants
+  its recorder. `[checks] retention_days` sets how long results stay in the roll-ups (90 days by
+  default). A build before this one refuses an access file that holds either key.
+- Check records (M7-C1, M32-2). `so check record` writes a check's result on a tree as a Check
+  record: its state (pending, passed, failed, timed out, cancelled, error or neutral), its stage, a
+  one-line summary and a report blob, under the check key the store computes; the same record again,
+  when it is the last under its key for its stage (by anyone, for any tree), completed at the same
+  time (a result with no completion time completes when it is recorded, so only a repeat within the
+  same second) and the held record is at most a day old, is written once; after another result, a
+  re-run or a day the same content is a new record. The first record turns on the store's `check` feature, after which an older
+  build refuses the store. Who may record comes with the `check` grant (M32-8).
+- The check key, version 1 (M32-1). `swarmops-core` computes a check's key from its name, the
+  digest of its definition, the digest of the inputs it reads in a tree and the keys of the checks
+  it needs, under its own domain, with golden vectors; an outside result's key has no definition.
+  The key is part of the hash contract: a different recipe later is a new kind.
 - The forge kind of a remote (M41-1). A remote in `remotes.toml` may name the forge it lives on,
   `forge` (`github`, `forgejo` or `gitea`), and `api`, the base address of that forge's API, both
   after its `branch`; the two come together, and nothing is derived from the remote's URL. The

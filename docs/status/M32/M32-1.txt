@@ -1,0 +1,1 @@
+The check key and the input digest, version 1, are in swarmops-core with frozen golden vectors; a need's key is part of its dependant's.

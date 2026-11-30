@@ -155,6 +155,13 @@ land = ["main", "release/*"]           # targets a push to refs/land/<target> ma
 [[grant]]
 who = ["person/bob"]
 read = true
+
+[[grant]]
+who = ["ci/*"]
+check = ["*"]                          # check names whose results these callers may record
+
+[checks]
+retention_days = 90                    # optional, 1 to 3650: how long results stay in the roll-ups
 ```
 
 - **Names** are store ref names: `main`, `release/1.4`, `feature/x`, `tags/v1.4.0`. A pattern is
@@ -166,7 +173,53 @@ read = true
 - `main` never moves backwards and is never deleted: a `force` that covers `main` makes the file
   invalid. The example lets people change `main` only by a land; a grant with `push = ["main"]`
   lets a push move it forward along first parents as well.
+- `check` lists the check names whose results the callers may record with
+  [`check record`](../reference/commands/check-record.md): the same patterns, matched against a
+  check's name by whole segments (`*` is every name of a check file, which holds no `/`;
+  `github/*` is the names under `github/`). It implies `read`, and nothing more: not `push`, not
+  `land`. A caller a grant covers for one name may not record another.
+- `[checks]` is optional, and holds one key, `retention_days`, from 1 to 3,650 (default 90): how
+  many days results stay in the roll-ups. A result older than that, counted from when its check
+  completed (else from when it was recorded), leaves [`check status`](../reference/commands/check-status.md),
+  `uncounted` included; the record stays in the journal. A value outside the range, or another
+  key, makes the file invalid, at its line.
 - The file holds at most 1 MiB ([Access file](../reference/limits.md#access-file)).
+
+### Who may record a check's result
+
+`check record` reads this file, as it is at that moment, before it reads the tree or writes
+anything:
+
+- no `access.toml`: [`E_AUTH`](../reference/errors.md#e_auth), `details.reason` `no_access_file`,
+  the answer `serve` gives; a store with no grants takes no record;
+- no grant names the caller: `E_AUTH`, `unknown_identity`;
+- grants name the caller, none lists the check: [`E_POLICY_DENIED`](../reference/errors.md#e_policy_denied),
+  `not_granted`, with `details.identity`, `details.action` `check` and `details.check`.
+
+Nothing is written for a refusal: no record, no report blob, and a store that has no record yet
+does not turn on its `check` feature. The refusal does not say whether the store has a check of
+that name.
+
+A record already in the journal is never rewritten, and it counts only while the file, as it is
+when it is read, grants its recorder that check name. Revoke a grant and that identity's records
+stop counting; add one and its earlier records start counting; with no file nothing counts. A
+record that does not count is still listed, as not counting. On the store's host an identity is
+self-asserted, so this defends only the records that arrive through `serve`: see
+[Known limitations](../known-limitations.md#checks-and-delivery).
+
+### Who a roll-up counts
+
+[`check status`](../reference/commands/check-status.md) is a read, and reads this file the same
+way: a record counts only while the file grants its recorder the check, and it is one of the
+records `retention_days` keeps. A reader is not refused for the file, since a broken file would
+then take down every reader: with no file, or one that cannot be read, nothing counts, every check
+reads `missing`, and the answer says why in `uncounted_because`: `reason` `no_access_file`, or
+`access_file_invalid` with the file's error line as `message`. A record of a check the file does
+not grant is counted, never shown, in that check's `uncounted`.
+
+A build before this one refuses a file that holds `check` or `[checks]` as any file with a key it
+does not know: [`E_POLICY_DENIED`](../reference/errors.md#e_policy_denied) `access_file_invalid`,
+with the line, for every caller. Update every build that serves the store before adding them.
 
 | The file | Every caller gets |
 | --- | --- |
@@ -265,7 +318,7 @@ envelope after it, which ssh passes on from `serve`'s stderr:
 
 ```text
 fatal: remote error: E_AUTH: the store has no access.toml: serve grants nothing without one
-{"ok":false,"op":"serve","api":1,"error":{"code":"E_AUTH","message":"the store has no access.toml: serve grants nothing without one","retryable":false,"exit":5,"details":{"reason":"no_access_file"},"hint":"the operator writes access.toml in the store's root: version = 1, then one [[grant]] per set of callers (who, read, push, force, land)"},"meta":{"elapsed_ms":1,"resolved":{},"auth":"trust"}}
+{"ok":false,"op":"serve","api":1,"error":{"code":"E_AUTH","message":"the store has no access.toml: serve grants nothing without one","retryable":false,"exit":5,"details":{"reason":"no_access_file"},"hint":"the operator writes access.toml in the store's root: version = 1, then one [[grant]] per set of callers (who, read, push, force, land, check)"},"meta":{"elapsed_ms":1,"resolved":{},"auth":"trust"}}
 ```
 
 A push with one refused ref is refused whole, before any of its objects enters `serve.git`: every

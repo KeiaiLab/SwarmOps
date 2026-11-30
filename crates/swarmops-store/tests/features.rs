@@ -24,7 +24,10 @@ use {
     std::sync::Arc,
     std::sync::atomic::{AtomicBool, Ordering},
     std::time::Duration,
-    swarmops_store::{Fact, FactKind, Journal, MetaLock, Record, seed_nonces, supported_for_tests},
+    swarmops_store::{
+        Fact, FactKind, Journal, MetaLock, Record, seed_nonces, supported_for_tests,
+        unsupported_for_tests,
+    },
     swarmops_testkit::fs::{RecordingFs, When},
 };
 
@@ -175,18 +178,19 @@ fn a_lead_checks_features_too() {
     assert_eq!(files(&layout), before, "nothing written, no request left");
 }
 
-/// The release build supports `queue` and `tag_object` alone, so it opens no store that lists
-/// another feature: the seams that widen the set and fix the nonces exist only in a build with the test
+/// The release build supports `check`, `queue` and `tag_object` alone, so it opens no store that
+/// lists another feature: the seams that widen the set and fix the nonces exist only in a build with the test
 /// hooks (a release build that named them would not compile; the CLI's release proof builds this
 /// crate without them).
 #[test]
 fn release_build_has_no_feature_or_nonce_seam() {
-    assert_eq!(SUPPORTED_FEATURES, ["queue", "tag_object"]);
+    assert_eq!(SUPPORTED_FEATURES, ["check", "queue", "tag_object"]);
     assert_eq!(MAX_FEATURES, 32);
 
-    // With no seam held, every fact kind's feature but queue and tag_object is unknown here.
+    // With no seam held, every fact kind's feature but check, queue and tag_object is unknown
+    // here.
     let (_dir, layout, store) = v3_store();
-    for name in ["review", "annotation", "check", "withdrawal", "lineage"] {
+    for name in ["review", "annotation", "withdrawal", "lineage"] {
         let mut names = [name, "provenance"];
         names.sort_unstable();
         list(&layout, &names);
@@ -322,6 +326,93 @@ fn queue_enables_its_feature() {
         fs::read_to_string(layout.features_file()).unwrap(),
         format!("{HEADER}queue\n")
     );
+}
+
+/// A passed Check fact (M7-C1): name, stage, origin, definition, run, report, completed_at,
+/// summary.
+#[cfg(feature = "test-hooks")]
+fn check_record() -> Record {
+    let text = |s: &str| [&[u8::try_from(s.len()).unwrap()][..], s.as_bytes()].concat();
+    let body = [
+        text("unit"),
+        text("before-land"),
+        text("local"),
+        vec![1; 32],
+        vec![0; 32],
+        vec![0; 32],
+        0i64.to_le_bytes().to_vec(),
+        text("ok"),
+    ]
+    .concat();
+    let fact = Fact::new(
+        FactKind::Check,
+        1,
+        [3; 32],
+        [4; 32],
+        1_700_000_000,
+        ACTOR.to_owned(),
+        body,
+    );
+    Record::Fact(fact.unwrap())
+}
+
+/// The first Check fact enables `check` with no seam held: the list is replaced under the lock
+/// before the frame's append, and names `check`.
+#[cfg(feature = "test-hooks")]
+#[test]
+fn check_enables_its_feature() {
+    // 1. A frame of one Check fact, appended under the lock.
+    let (_dir, layout, _store) = v3_store();
+    let (fs, calls) = RecordingFs::new();
+    let lock = MetaLock::acquire(&layout, Duration::from_secs(10)).unwrap();
+    let journal = Journal::open(&layout, Arc::new(fs)).unwrap();
+    journal.repair_tail().unwrap();
+    journal.append_frame(&[check_record()]).unwrap();
+    drop(lock);
+
+    // 2. Listed first, then the frame.
+    let made = calls();
+    let listed = made
+        .iter()
+        .position(|call| call == "atomic_replace features");
+    let framed = made
+        .iter()
+        .position(|call| call == "append_durable journal2.log");
+    assert!(
+        matches!((listed, framed), (Some(l), Some(f)) if l < f),
+        "{made:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(layout.features_file()).unwrap(),
+        format!("{HEADER}check\n")
+    );
+}
+
+/// `check` cannot be turned off: once a Check fact enabled it, a build without the feature (the
+/// seam hides it, as an older build lacks it) refuses the store with `TooNew` naming `check`,
+/// before anything is written.
+#[cfg(feature = "test-hooks")]
+#[test]
+fn a_store_listing_check_is_too_new_without_it() {
+    // 1. A store whose first Check fact enabled the feature.
+    let (_dir, layout, store) = v3_store();
+    let lock = MetaLock::acquire(&layout, Duration::from_secs(10)).unwrap();
+    let journal = Journal::open(&layout, real_fs()).unwrap();
+    journal.repair_tail().unwrap();
+    journal.append_frame(&[check_record()]).unwrap();
+    drop((journal, lock));
+    assert!(store.read().is_ok());
+
+    // 2. Without the feature: open, read and write refused, nothing written.
+    let _older = unsupported_for_tests(&["check"]);
+    let before = files(&layout);
+    let opened = MetaStore::open_in(layout.clone(), real_fs()).map(drop);
+    assert!(too_new(&opened, &["check"]), "open: {opened:?}");
+    let read = store.read().map(drop);
+    assert!(too_new(&read, &["check"]), "read: {read:?}");
+    let write = store.write().map(drop);
+    assert!(too_new(&write, &["check"]), "write: {write:?}");
+    assert_eq!(files(&layout), before, "nothing written");
 }
 
 /// Decoding takes the build's kinds, never the store's list (judgement H2): readers racing a

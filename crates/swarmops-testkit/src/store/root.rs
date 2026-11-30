@@ -39,6 +39,14 @@ pub fn layout_of(root: impl Into<Utf8PathBuf>) -> Layout {
     Layout::with_format(root, format)
 }
 
+/// Writes the access file of the store at `root`: one grant that lets `who` (an identity, or a
+/// pattern of the access file's grammar) record a result for every check name, and so read.
+/// Replaces an access file the store holds.
+pub fn grant_checks(root: impl AsRef<Path>, who: &str) {
+    let text = format!("version = 1\n[[grant]]\nwho = [{who:?}]\ncheck = [\"*\"]\n");
+    stdfs::write(root.as_ref().join("access.toml"), text).expect("write access.toml");
+}
+
 /// The real filesystem, as the stores take it.
 pub fn real_fs() -> Arc<dyn FsOps> {
     Arc::new(RealFs::new())

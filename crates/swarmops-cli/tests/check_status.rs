@@ -1,0 +1,164 @@
+//! `check status` (M32-3, M32-9, M32-13) through the binary: its envelope, a red roll-up that is
+//! still an answer, a read that needs no identity, the caller's mistakes with their reasons, and
+//! retention across invocations, each with a clock of its own (`SWARMOPS_TEST_NOW`).
+
+use std::fs;
+use std::path::Path;
+
+use serde_json::json;
+use swarmops_ops::NOW_ENV;
+use swarmops_testkit::store::grant_checks;
+
+use crate::ws::{AGENT, Lab, run_in};
+
+/// `check status` through the binary: its envelope, `op` `check_status`; a red roll-up is still
+/// `ok` with exit 0; no `target` without `--target`; the caller's mistakes, with their reasons;
+/// and a read that needs no identity.
+#[test]
+fn check_status_envelope() {
+    let lab = Lab::new();
+    lab.publish(
+        ".swarmops/checks.toml",
+        "version = 1\n[check.unit]\nargv = [\"true\"]\ninputs = [\"src/**\"]\n\
+         [check.docs]\nargv = [\"true\"]\nstages = [\"manual\"]\n",
+    );
+    grant_checks(lab.path(), AGENT);
+    let record = |state: &str| {
+        let line = [
+            "check",
+            "record",
+            "main",
+            "unit",
+            "--state",
+            state,
+            "--summary",
+            state,
+        ];
+        lab.so(&line).ok()
+    };
+
+    // 1. Nothing recorded: the check is missing, the verdict pending, and the answer is ok.
+    let out = lab.so(&["check", "status"]);
+    assert_eq!(out.envelope()["op"], "check_status", "{out}");
+    let result = out.ok();
+    assert_eq!(result["stage"], "before-land");
+    assert_eq!(result["required_by"], "stage");
+    assert_eq!(result["required_count"], 1);
+    assert_eq!(result["verdict"], "pending");
+    assert_eq!(result["checks"][0]["name"], "unit");
+    assert_eq!(result["checks"][0]["state"], "missing");
+    assert_eq!(result["checks"][0]["waits_on"], "record");
+    assert_eq!(result["retention_days"], 90);
+    assert!(result.get("target").is_none(), "{result}");
+    assert_eq!(result["removed"], json!([]));
+    for field in ["tree", "changeset"] {
+        assert_eq!(result[field].as_str().map(str::len), Some(64), "{field}");
+    }
+    assert_eq!(result["checks"][0]["key"].as_str().map(str::len), Some(64));
+
+    // 2. A pass, then a failure after it: each is the answer, green or red, exit 0.
+    record("passed");
+    let green = lab.so(&["check", "status", "main"]);
+    assert_eq!(green.exit, 0, "{green}");
+    let green = green.ok();
+    assert_eq!(green["verdict"], "passed");
+    let line = &green["checks"][0];
+    assert_eq!(line["state"], "passed");
+    assert_eq!(line["record"]["recorded_by"], AGENT);
+    assert_eq!(line["record"]["origin"], "local");
+    assert_eq!(line["reused"], false);
+    record("failed");
+    let red = lab.so(&["check", "status", "--check", "unit", "--target", "main"]);
+    assert_eq!(red.exit, 0, "{red}");
+    let red = red.ok();
+    assert_eq!(red["verdict"], "failed");
+    assert_eq!(red["target"], "main");
+    assert_eq!(red["checks"][0]["state"], "failed");
+
+    // 3. The manual stage, by the tree's id; no identity is needed to read.
+    let tree = green["tree"].as_str().unwrap().to_owned();
+    let anonymous = [
+        "--repo",
+        lab.path(),
+        "check",
+        "status",
+        "--tree",
+        &tree,
+        "--stage",
+        "manual",
+    ];
+    let manual = run_in(lab.store.tmp(), &[], &anonymous, None).ok();
+    assert_eq!(manual["stage"], "manual");
+    assert_eq!(manual["checks"][0]["name"], "docs");
+    assert!(manual.get("changeset").is_none(), "{manual}");
+
+    // 4. The caller's mistakes.
+    let oid = "ab".repeat(20);
+    let refused = |line: &[&str], reason: &str| {
+        let mut full = vec!["check", "status"];
+        full.extend(line);
+        let err = lab.so(&full).err("E_INVALID_ARG", 2);
+        assert_eq!(err["details"]["reason"], reason, "{err}");
+    };
+    refused(&["main", "--tree", &tree], "subject");
+    refused(&["--tree", &tree, "--git-commit", &oid], "subject");
+    refused(&["--tree", "abc"], "tree");
+    refused(&["--git-commit", "abc"], "git_commit");
+    refused(&["--check", "ghost"], "no_such_check");
+    let unknown = lab.so(&["check", "status", "--git-commit", &oid]);
+    let unknown = unknown.err("E_REV_NOT_FOUND", 6);
+    assert_eq!(
+        unknown["details"]["reason"], "git_commit_unknown",
+        "{unknown}"
+    );
+    let stage = lab.so(&["check", "status", "--stage", "nightly"]);
+    stage.err("E_INVALID_ARG", 2);
+}
+
+/// Retention across invocations (M32-13): a result recorded at one time, read two days later
+/// with `retention_days = 1`, has left the roll-up (`missing`, nothing uncounted), and an hour
+/// after it is still there. Each is a binary of its own, its clock `SWARMOPS_TEST_NOW`.
+#[test]
+fn check_status_retention_across_invocations() {
+    let lab = Lab::new();
+    lab.publish(
+        ".swarmops/checks.toml",
+        "version = 1\n[check.unit]\nargv = [\"true\"]\n",
+    );
+    let access = format!(
+        "version = 1\n[[grant]]\nwho = [{AGENT:?}]\ncheck = [\"*\"]\n[checks]\nretention_days = 1\n"
+    );
+    fs::write(Path::new(lab.path()).join("access.toml"), access).unwrap();
+    let at = 1_760_000_000_i64;
+    let run = |now: i64, args: &[&str]| {
+        let now = now.to_string();
+        let mut line = vec!["--repo", lab.path(), "--as", AGENT];
+        line.extend(args);
+        run_in(lab.store.tmp(), &[(NOW_ENV, &now)], &line, None)
+    };
+
+    // 1. Recorded at `at`.
+    let line = [
+        "check",
+        "record",
+        "main",
+        "unit",
+        "--state",
+        "passed",
+        "--summary",
+        "ok",
+    ];
+    run(at, &line).ok();
+
+    // 2. An hour later: counted, an hour old. Two days later: gone, and not even uncounted.
+    let soon = run(at + 3_600, &["check", "status"]).ok();
+    assert_eq!(soon["retention_days"], 1);
+    assert_eq!(soon["checks"][0]["state"], "passed");
+    assert_eq!(soon["checks"][0]["record"]["age_s"], 3_600);
+    assert_eq!(soon["verdict"], "passed");
+    let late = run(at + 2 * 86_400, &["check", "status"]).ok();
+    assert_eq!(late["checks"][0]["state"], "missing");
+    assert_eq!(late["checks"][0]["uncounted"], 0);
+    assert!(late["checks"][0].get("record").is_none(), "{late}");
+    assert_eq!(late["verdict"], "pending");
+}

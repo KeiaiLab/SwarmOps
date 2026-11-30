@@ -20,7 +20,7 @@ use camino::Utf8PathBuf;
 use swarmops_core::{ChangesetId, ObjectId};
 use swarmops_store::{
     Base, Fact, FactKind, Frame, Layout, MetaStore, RealFs, Record, StoreError, StoreFormat,
-    StoreFs, UPGRADE_POISON_V3, read_format,
+    StoreFs, UPGRADE_POISON_V3, check_record_id, read_format,
 };
 
 /// The nonce of the nonce frame and the entity id.
@@ -32,8 +32,9 @@ const SEQ: u64 = 3;
 /// The directory, under `tests/golden3/`, of the goldens of fact bodies not yet released.
 const PROVISIONAL: &str = "provisional";
 
-/// The confirmed goldens: the design §6 table less the fact cells, plus the envelope.
-const CONFIRMED_COUNT: usize = 10;
+/// The confirmed goldens: the design §6 table less the fact cells, plus the envelope and the
+/// Check record id.
+const CONFIRMED_COUNT: usize = 11;
 
 /// Every (kind, type) cell of the design §2.8 table, with its amendment of 2026-11-12: 37.
 const CELLS: [(FactKind, u8); 37] = {
@@ -207,19 +208,19 @@ fn a_flipped_byte_in_any_golden_is_refused() {
     assert_eq!(
         names.len(),
         CONFIRMED_COUNT + CELLS.len(),
-        "the design §6 table, with 37 fact cells, and the envelope"
+        "the design §6 table, with 37 fact cells, the envelope and the Check record id"
     );
-    // The cells of a supported feature are confirmed: tag_object's, kind 12's two, and
-    // queue's, kind 7's five.
+    // The cells of a supported feature are confirmed: tag_object's, kind 12's two, queue's,
+    // kind 7's five, and check's, kind 6's seven.
     let provisional = names.iter().filter(|name| is_provisional(name)).count();
     let released = CELLS
         .iter()
-        .filter(|(kind, _)| matches!(kind, FactKind::Tag | FactKind::Queue))
+        .filter(|(kind, _)| matches!(kind, FactKind::Tag | FactKind::Queue | FactKind::Check))
         .count();
     assert_eq!(
         provisional,
         CELLS.len() - released,
-        "30 of 37 fact cells provisional"
+        "23 of 37 fact cells provisional"
     );
     for name in &names {
         let lines = read_golden(name);
@@ -376,6 +377,37 @@ fn queue_bodies_match_their_goldens() {
     );
 }
 
+/// The Check record id (M7-C1), frozen: line 1 a passed Check's bytes, line 2 its id,
+/// `blake3("swarmops:check-record:v1\0" ‖ u64le(len) ‖ fact bytes)`. Another kind has none.
+#[test]
+fn check_record_id_golden_holds() {
+    let lines = read_golden("check_record_id");
+    let [bytes, record] = lines.as_slice() else {
+        panic!("two lines");
+    };
+    assert_eq!(hex(bytes), hex(&check_record_fact_bytes()), "the fact");
+    assert_eq!(hex(record), hex(&check_record_id_bytes()), "the id");
+    let mut input = b"swarmops:check-record:v1\0".to_vec();
+    input.extend_from_slice(&u64::try_from(bytes.len()).unwrap().to_le_bytes());
+    input.extend_from_slice(bytes);
+    assert_eq!(record, blake3::hash(&input).as_bytes());
+
+    // The fact decodes as the Check it is; a Lineage fact has no record id.
+    let decoded = Record::decode_in(StoreFormat::V3, Base::After, &FactKind::ALL, bytes);
+    assert_eq!(
+        decoded,
+        Ok((
+            Record::Fact(fact(FactKind::Check, 1, Fill::Full)),
+            bytes.len()
+        ))
+    );
+    let lineage = fact(FactKind::Lineage, 0, Fill::Full);
+    assert!(matches!(
+        check_record_id(&lineage),
+        Err(StoreError::BadCall(_))
+    ));
+}
+
 #[test]
 fn entity_id_matches_its_golden() {
     let lines = read_golden("entity_id");
@@ -465,6 +497,10 @@ fn regenerate_golden3() {
         ],
     );
     write("entity_id", &[entity_id_bytes()]);
+    write(
+        "check_record_id",
+        &[check_record_fact_bytes(), check_record_id_bytes()],
+    );
     write("envelope", &envelopes());
     for (name, bytes) in later_layouts() {
         write(name, &[bytes]);
@@ -530,10 +566,16 @@ fn fact(kind: FactKind, ty: u8, fill: Fill) -> Fact {
         (Review, 7) => b.u32(7).u32(2).u8(1).str(text("ci/lint")).id(some(1)),
         (Annotation, 0) => b.str(text("owner")).id(some(1)),
         (Annotation, 1) => b.str(text("owner")).id([0; 32]),
+        // Every state's body: name, stage, origin, definition, run, report, completed_at,
+        // summary. Empty is every none value: zero definition, run and report, completed_at 0.
         (Check, _) => b
             .str(text("ci/test"))
+            .str(text("before-land"))
+            .str(text("local"))
             .id(some(1))
             .id(some(2))
+            .id(some(3))
+            .i64(if filled { 1_700_000_100 } else { 0 })
             .str(text("ok")),
         // The M22 core design §3 table: Enqueue's key, Verdict (type 2) with state 3
         // cancelled, Removed with reason 5 cancelled.
@@ -717,6 +759,22 @@ fn entity_id_bytes() -> Vec<u8> {
     FactKind::Review.entity_id(SEQ, NONCE, 2).to_vec()
 }
 
+/// The fact the Check record id golden is of: a passed Check, every field filled.
+fn check_record_fact_bytes() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    Record::Fact(fact(FactKind::Check, 1, Fill::Full))
+        .encode(&mut bytes)
+        .unwrap();
+    bytes
+}
+
+/// The record id of [`check_record_fact_bytes`]'s fact.
+fn check_record_id_bytes() -> Vec<u8> {
+    check_record_id(&fact(FactKind::Check, 1, Fill::Full))
+        .unwrap()
+        .to_vec()
+}
+
 /// The checkpoint, feature list, manifest, two runs and two fact rows, by the design's tables
 /// (§2.3, §2.6, §2.5, §2.4, §2.8).
 fn later_layouts() -> Vec<(&'static str, Vec<u8>)> {
@@ -804,6 +862,9 @@ fn golden_value(name: &str, index: usize, line: &[u8]) -> Option<String> {
             .filter(|f| *f == StoreFormat::V3)
             .map(|f| format!("{f:?}")),
         "entity_id" => (line == entity_id_bytes()).then(|| "review 2".to_owned()),
+        "check_record_id" if index == 1 => {
+            (line == check_record_id_bytes()).then(|| "check record".to_owned())
+        }
         "nonce_frame" if index == 1 => std::str::from_utf8(line).ok().map(str::to_owned),
         "nonce_frame" => frame_value(line),
         "ckpt3" => ckpt3_value(line),
