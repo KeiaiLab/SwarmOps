@@ -169,7 +169,12 @@ error_codes! {
     /// `not_granted`, with `identity`, `action` and `ref`), or the file is not valid, so that it
     /// grants no one anything (`access_file_invalid`, with the `line`, or `bytes` and `limit` for
     /// a file past its size limit), or a fetch wants an object that is no commit a served ref
-    /// reaches (`not_served`).
+    /// reaches (`not_served`). Or the store's `rules.toml` (the landing gate): the file does not
+    /// read (`rules_file_invalid`, with the `line`, or `bytes` and `limit`); a land onto a target
+    /// it marks that no recorded result can admit (`results_uncounted`, with `because`), that
+    /// changes a required check's definition (`definition_changed`, with `checks`), or whose
+    /// roll-up requires nothing (`no_required_result`); or any other writer onto such a target
+    /// (`checks_required`, with `ref` and `op`).
     PolicyDenied => "E_POLICY_DENIED", EXIT_AUTH, false;
     /// Another gc, repair or upgrade holds the store's maintenance lease; nothing was done, and
     /// running the operation again once it is done can succeed.
@@ -328,7 +333,9 @@ error_codes! {
     /// (`details.run`: the run's whole result, every check's outcome and each check's findings,
     /// or `cancelled` after a signal), or `check wait`'s (`details.reason` `checks_failed`,
     /// with `failed`, the required checks whose result is final and not a pass, and `removed`, the
-    /// checks the target defines and the tree dropped).
+    /// checks the target defines and the tree dropped), or a land's, a revert's or the queue's
+    /// publish's onto a target `rules.toml` marks (`details.reason` `checks_failed`, with `ref`,
+    /// `tree`, `stage`, `failed` and `removed`, as `check wait`'s): nothing was landed.
     CheckFailed => "E_CHECK_FAILED", EXIT_ERROR, false;
     // FORMAT 3 (M20): a store this build cannot read.
     /// The store is of a later format than this build reads, or lists a feature it lacks

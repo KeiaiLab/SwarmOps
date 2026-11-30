@@ -2980,7 +2980,8 @@ pub struct LandResp {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
     /// The recorded results that admitted the land, one per required check of the target;
-    /// omitted onto a target the store's rules do not mark.
+    /// omitted onto a target the store's rules do not mark, and on a replay, which is not judged
+    /// again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub admitted_by: Vec<LandAdmittedOut>,
 }

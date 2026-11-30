@@ -1041,11 +1041,16 @@ fn mcp_calls(name: &str, body: &str) -> Vec<Call> {
         .collect()
 }
 
-/// A step's command line: `env`'s assignments, `swarmops`, then `args`, which the snapshot
-/// holds quoted for a shell already.
+/// The prefix of the variables that only the test hooks read (`SWARMOPS_TEST_NOW` among them): a
+/// recorded step ran with them, and a public page never shows one.
+const TEST_HOOK_PREFIX: &str = "SWARMOPS_TEST_";
+
+/// A step's command line: `env`'s assignments (but the test hooks'), `swarmops`, then `args`,
+/// which the snapshot holds quoted for a shell already.
 fn command_line(env: &BTreeMap<String, String>, args: &str) -> String {
     let mut words: Vec<String> = env
         .iter()
+        .filter(|(name, _)| !name.starts_with(TEST_HOOK_PREFIX))
         .map(|(name, value)| format!("{name}={}", shell_word(value)))
         .collect();
     words.push(BIN.to_owned());

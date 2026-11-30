@@ -11030,7 +11030,7 @@ expression: s.redact(&all)
         },
         {
           "const": "E_POLICY_DENIED",
-          "description": "The store's access file grants this identity no such action (`details.reason`\n`not_granted`, with `identity`, `action` and `ref`), or the file is not valid, so that it\ngrants no one anything (`access_file_invalid`, with the `line`, or `bytes` and `limit` for\na file past its size limit), or a fetch wants an object that is no commit a served ref\nreaches (`not_served`).",
+          "description": "The store's access file grants this identity no such action (`details.reason`\n`not_granted`, with `identity`, `action` and `ref`), or the file is not valid, so that it\ngrants no one anything (`access_file_invalid`, with the `line`, or `bytes` and `limit` for\na file past its size limit), or a fetch wants an object that is no commit a served ref\nreaches (`not_served`). Or the store's `rules.toml` (the landing gate): the file does not\nread (`rules_file_invalid`, with the `line`, or `bytes` and `limit`); a land onto a target\nit marks that no recorded result can admit (`results_uncounted`, with `because`), that\nchanges a required check's definition (`definition_changed`, with `checks`), or whose\nroll-up requires nothing (`no_required_result`); or any other writer onto such a target\n(`checks_required`, with `ref` and `op`).",
           "type": "string"
         },
         {
@@ -11165,7 +11165,7 @@ expression: s.redact(&all)
         },
         {
           "const": "E_CHECK_FAILED",
-          "description": "A check failed or ran past its time: `ws land --check`'s or the bootstrap of `ws create`\n(`details.stage`: `check` or `bootstrap`; `exit_code`, `timed_out`, the tails of its\noutput, `log`, `changeset`; nothing was landed), or one or more of `check run`'s\n(`details.run`: the run's whole result, every check's outcome and each check's findings,\nor `cancelled` after a signal), or `check wait`'s (`details.reason` `checks_failed`,\nwith `failed`, the required checks whose result is final and not a pass, and `removed`, the\nchecks the target defines and the tree dropped).",
+          "description": "A check failed or ran past its time: `ws land --check`'s or the bootstrap of `ws create`\n(`details.stage`: `check` or `bootstrap`; `exit_code`, `timed_out`, the tails of its\noutput, `log`, `changeset`; nothing was landed), or one or more of `check run`'s\n(`details.run`: the run's whole result, every check's outcome and each check's findings,\nor `cancelled` after a signal), or `check wait`'s (`details.reason` `checks_failed`,\nwith `failed`, the required checks whose result is final and not a pass, and `removed`, the\nchecks the target defines and the tree dropped), or a land's, a revert's or the queue's\npublish's onto a target `rules.toml` marks (`details.reason` `checks_failed`, with `ref`,\n`tree`, `stage`, `failed` and `removed`, as `check wait`'s): nothing was landed.",
           "type": "string"
         },
         {
@@ -14675,7 +14675,7 @@ expression: s.redact(&all)
       "description": "`land`: where the change landed. Ids are full.",
       "properties": {
         "admitted_by": {
-          "description": "The recorded results that admitted the land, one per required check of the target;\nomitted onto a target the store's rules do not mark.",
+          "description": "The recorded results that admitted the land, one per required check of the target;\nomitted onto a target the store's rules do not mark, and on a replay, which is not judged\nagain.",
           "items": {
             "$ref": "#/$defs/LandAdmittedOut"
           },
@@ -20438,7 +20438,7 @@ expression: s.redact(&all)
           "description": "`land`: where the change landed. Ids are full.",
           "properties": {
             "admitted_by": {
-              "description": "The recorded results that admitted the land, one per required check of the target;\nomitted onto a target the store's rules do not mark.",
+              "description": "The recorded results that admitted the land, one per required check of the target;\nomitted onto a target the store's rules do not mark, and on a replay, which is not judged\nagain.",
               "items": {
                 "$ref": "#/$defs/LandAdmittedOut"
               },
@@ -20695,7 +20695,7 @@ expression: s.redact(&all)
             },
             {
               "const": "E_POLICY_DENIED",
-              "description": "The store's access file grants this identity no such action (`details.reason`\n`not_granted`, with `identity`, `action` and `ref`), or the file is not valid, so that it\ngrants no one anything (`access_file_invalid`, with the `line`, or `bytes` and `limit` for\na file past its size limit), or a fetch wants an object that is no commit a served ref\nreaches (`not_served`).",
+              "description": "The store's access file grants this identity no such action (`details.reason`\n`not_granted`, with `identity`, `action` and `ref`), or the file is not valid, so that it\ngrants no one anything (`access_file_invalid`, with the `line`, or `bytes` and `limit` for\na file past its size limit), or a fetch wants an object that is no commit a served ref\nreaches (`not_served`). Or the store's `rules.toml` (the landing gate): the file does not\nread (`rules_file_invalid`, with the `line`, or `bytes` and `limit`); a land onto a target\nit marks that no recorded result can admit (`results_uncounted`, with `because`), that\nchanges a required check's definition (`definition_changed`, with `checks`), or whose\nroll-up requires nothing (`no_required_result`); or any other writer onto such a target\n(`checks_required`, with `ref` and `op`).",
               "type": "string"
             },
             {
@@ -20830,7 +20830,7 @@ expression: s.redact(&all)
             },
             {
               "const": "E_CHECK_FAILED",
-              "description": "A check failed or ran past its time: `ws land --check`'s or the bootstrap of `ws create`\n(`details.stage`: `check` or `bootstrap`; `exit_code`, `timed_out`, the tails of its\noutput, `log`, `changeset`; nothing was landed), or one or more of `check run`'s\n(`details.run`: the run's whole result, every check's outcome and each check's findings,\nor `cancelled` after a signal), or `check wait`'s (`details.reason` `checks_failed`,\nwith `failed`, the required checks whose result is final and not a pass, and `removed`, the\nchecks the target defines and the tree dropped).",
+              "description": "A check failed or ran past its time: `ws land --check`'s or the bootstrap of `ws create`\n(`details.stage`: `check` or `bootstrap`; `exit_code`, `timed_out`, the tails of its\noutput, `log`, `changeset`; nothing was landed), or one or more of `check run`'s\n(`details.run`: the run's whole result, every check's outcome and each check's findings,\nor `cancelled` after a signal), or `check wait`'s (`details.reason` `checks_failed`,\nwith `failed`, the required checks whose result is final and not a pass, and `removed`, the\nchecks the target defines and the tree dropped), or a land's, a revert's or the queue's\npublish's onto a target `rules.toml` marks (`details.reason` `checks_failed`, with `ref`,\n`tree`, `stage`, `failed` and `removed`, as `check wait`'s): nothing was landed.",
               "type": "string"
             },
             {
@@ -23947,7 +23947,7 @@ expression: s.redact(&all)
           "description": "`land`: where the change landed. Ids are full.",
           "properties": {
             "admitted_by": {
-              "description": "The recorded results that admitted the land, one per required check of the target;\nomitted onto a target the store's rules do not mark.",
+              "description": "The recorded results that admitted the land, one per required check of the target;\nomitted onto a target the store's rules do not mark, and on a replay, which is not judged\nagain.",
               "items": {
                 "$ref": "#/$defs/LandAdmittedOut"
               },

@@ -85,7 +85,7 @@ When the check completed, in Unix seconds (default the record's own time).
 ### CLI
 
 ```sh
-SWARMOPS_TEST_NOW=1760000000 swarmops --repo [tmp]/store --as agent/worker-17 check record [head] tests --state passed --summary ok --completed-at 1760000000
+swarmops --repo [tmp]/store --as agent/worker-17 check record [head] tests --state passed --summary ok --completed-at 1760000000
 ```
 
 ```json

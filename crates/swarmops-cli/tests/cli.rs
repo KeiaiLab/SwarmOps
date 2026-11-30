@@ -5489,6 +5489,33 @@ fn land_gate_envelope() {
     ];
     let recorded = s.run_env(&env, &record);
     let record_id = s.name_at(&recorded, "/result/record", "record");
+
+    // Another change, off the same base, whose result is a failure: `E_CHECK_FAILED`, nothing
+    // moved.
+    let other = commit(&mut s, Some(&base), "b.txt", "b\n", "other");
+    let failed = [
+        "--repo",
+        &store,
+        "--as",
+        AGENT,
+        "check",
+        "record",
+        &other,
+        "tests",
+        "--state",
+        "failed",
+        "--summary",
+        "no",
+        "--completed-at",
+        now,
+    ];
+    let recorded = s.run_env(&env, &failed);
+    assert_eq!(recorded.exit, 0, "{}", recorded.json);
+    let refused = s.run_env(&env, &["--repo", &store, "--as", AGENT, "land", &other]);
+    assert_eq!((refused.exit, refused.code()), (1, "E_CHECK_FAILED"));
+    assert_eq!(refused["error"]["details"]["reason"], "checks_failed");
+
+    // The passed one lands.
     let landed = s.run_env(&env, &land);
     assert_eq!(landed.exit, 0, "{}", landed.json);
     assert_eq!(

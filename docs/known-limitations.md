@@ -1304,7 +1304,9 @@ check file with its stages, `check list` and `check run` are built
 - **The queue does not land onto a marked target yet.** The queue's publish is judged on
   recorded results, and its runner records verdicts of its own, not check records: until the
   runner records its results, a publish onto a target `rules.toml` marks is `E_CHECK_PENDING`
-  unless the results for the candidate's tree were recorded by other means. *Target: the queue's
+  unless the results for the candidate's tree were recorded by other means. A publish with a tip
+  onto a marked target fails as a whole, so the red entries it would also remove stay until the
+  next round without a tip. *Target: the queue's
   recorded-results mode. Found: the M7-C2 plan.*
 
 ## Git's verbs on the command line
