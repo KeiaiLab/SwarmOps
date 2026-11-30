@@ -25,7 +25,7 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
 - `so check wait` (M32-4) and the MCP tool `check_wait`: wait until a tree's required checks are
   final; the roll-up when they passed, `E_CHECK_FAILED` when one failed, and the new
   `E_CHECK_PENDING` (exit 4, retryable) when the timeout passes or no result changed for `--stall`
-  seconds.
+  seconds. Golden envelopes now pin 58 of the 59 error codes.
 - `so check status` (M32-3, M32-9, M32-13): the roll-up of a tree's checks for a stage, by revision,
   tree or git commit, each check's latest counting result with who recorded it and its age; a tree
   with no required check is `none`, never `passed`, and with `--target` a check the target defines
@@ -460,7 +460,7 @@ No security fixes.
 - `E_CHECK_FILE` (exit 1, not retryable): a check file that does not read, `.swarmops/checks.toml`
   or, in a tree without one, `.swarmops/workspaces.json`; `details` name the `file`, the `reason`,
   whether the caller `vouched` for it, and its `line` and `key` when known. Golden envelopes now
-  pin 58 of the 59 error codes.
+  pin 57 of the 58 error codes.
 - API types `CheckListReq`, `CheckListResp`, `CheckOut` and `CheckStage`, the request and
   result of `check list` and a check's stage; `CheckRunReq`, `CheckRunResp`, `CheckRunOut`,
   `CheckOutcome`, `CheckNotStarted` and `CheckSectionOut`, those of `check run`; `CheckLogReq`,
