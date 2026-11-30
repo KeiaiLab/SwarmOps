@@ -170,7 +170,7 @@ Its entry in `tools/list` carries no `_meta`.
   "result": {
     "content": [
       {
-        "text": "{\"api\":1,\"meta\":{\"auth\":\"trust\",\"elapsed_ms\":\"[elapsed_ms]\",\"repo\":\"[tmp]/store\",\"resolved\":{\"[checked]\":\"[checked]\"}},\"ok\":true,\"op\":\"check_status\",\"result\":{\"changeset\":\"[checked]\",\"checks\":[{\"definition_digest\":\"[id22]\",\"key\":\"[id21]\",\"name\":\"unit\",\"record\":{\"age_s\":\"[age_s]\",\"at\":\"[at]\",\"completed_at\":0,\"id\":\"[record]\",\"origin\":\"local\",\"recorded_by\":\"agent/worker-17\",\"stage\":\"before-land\",\"state\":\"passed\",\"summary\":\"ok\",\"tree\":\"[checked_tree]\"},\"required\":true,\"reused\":false,\"state\":\"passed\",\"uncounted\":0}],\"file\":\".swarmops/checks.toml\",\"outside\":[],\"removed\":[],\"required_by\":\"stage\",\"required_count\":1,\"retention_days\":90,\"stage\":\"before-land\",\"tree\":\"[checked_tree]\",\"verdict\":\"passed\",\"version\":1}}",
+        "text": "{\"api\":1,\"meta\":{\"auth\":\"trust\",\"elapsed_ms\":\"[elapsed_ms]\",\"repo\":\"[tmp]/store\",\"resolved\":{\"[checked]\":\"[checked]\"}},\"ok\":true,\"op\":\"check_status\",\"result\":{\"changeset\":\"[checked]\",\"checks\":[{\"definition_digest\":\"[id22]\",\"key\":\"[id21]\",\"name\":\"unit\",\"record\":{\"age_s\":\"[age_s]\",\"at\":\"[at]\",\"completed_at\":1700000000,\"id\":\"[record]\",\"origin\":\"local\",\"recorded_by\":\"agent/worker-17\",\"stage\":\"before-land\",\"state\":\"passed\",\"summary\":\"ok\",\"tree\":\"[checked_tree]\"},\"required\":true,\"reused\":false,\"state\":\"passed\",\"uncounted\":0}],\"file\":\".swarmops/checks.toml\",\"outside\":[],\"removed\":[],\"required_by\":\"stage\",\"required_count\":1,\"retention_days\":90,\"stage\":\"before-land\",\"tree\":\"[checked_tree]\",\"verdict\":\"passed\",\"version\":1}}",
         "type": "text"
       }
     ],
@@ -197,7 +197,7 @@ Its entry in `tools/list` carries no `_meta`.
             "record": {
               "age_s": "[age_s]",
               "at": "[at]",
-              "completed_at": 0,
+              "completed_at": 1700000000,
               "id": "[record]",
               "origin": "local",
               "recorded_by": "agent/worker-17",

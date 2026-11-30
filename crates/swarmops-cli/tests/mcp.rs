@@ -554,7 +554,9 @@ fn call_the_store_tools(golden: &mut Golden, store: &Store) {
     let checked = golden.ok("commit", checked);
     let checked = golden.name_at(&checked, "/result/changeset", "checked");
     swarmops_testkit::store::grant_checks(store.path(), AGENT);
-    let record = json!({"rev": checked, "check": "unit", "state": "passed", "summary": "ok"});
+    // A stated completion time: without one a repeat is a replay only within the second.
+    let record = json!({"rev": checked, "check": "unit", "state": "passed", "summary": "ok",
+                        "completed_at": 1_700_000_000});
     let recorded = golden.ok("check_record", record.clone());
     golden.name_at(&recorded, "/result/record", "record");
     golden.name_at(&recorded, "/result/tree", "checked_tree");

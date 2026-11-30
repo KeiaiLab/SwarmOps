@@ -802,6 +802,10 @@ fn check_record_envelope() {
             "--summary",
             "12 tests passed",
         ];
+        // A stated completion time: without one a repeat is a replay only within the second.
+        if !extra.contains(&"--completed-at") {
+            line.extend(["--completed-at", "1700000000"]);
+        }
         if !extra.contains(&"--state") {
             line.extend(["--state", "passed"]);
         }

@@ -338,6 +338,7 @@ Its entry in `tools/list` carries no `_meta`.
   "params": {
     "arguments": {
       "check": "unit",
+      "completed_at": 1700000000,
       "rev": "[checked]",
       "state": "passed",
       "summary": "ok"
