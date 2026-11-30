@@ -515,7 +515,7 @@ pub(crate) fn roll_up(asked: &Asked<'_>) -> Result<Rolled, OpError> {
 ///
 /// With a target, the maximum age is the stricter of the tree's and the target's for the same
 /// check of the stage, and `definition_changed` says the two definitions differ (the verdict does
-/// not change for it).
+/// not change for it), or, under rules, that the check is required and only the tree defines it.
 fn judge(
     asked: &Asked<'_>,
     check: &Check,
@@ -535,7 +535,15 @@ fn judge(
         (Some(own), Some(theirs)) => Some(own.min(theirs)),
         (own, theirs) => own.or(theirs),
     };
-    let definition_changed = before.is_some_and(|old| old.definition_digest() != digest);
+    // A required check the target does not define and the tree does is a definition the change
+    // wrote itself: it counts as changed, so that a gate that refuses changed definitions of
+    // required checks refuses it too. Only under rules: the stage's own checks are all required
+    // by the file that defines them.
+    let introduced = before.is_none()
+        && asked.target.is_some()
+        && (asked.require.into_iter().flatten()).any(|name| *name == check.name);
+    let definition_changed =
+        introduced || before.is_some_and(|old| old.definition_digest() != digest);
     let mut out = CheckStatusCheckOut::new(
         check.name.clone(),
         CheckStatusState::Missing,

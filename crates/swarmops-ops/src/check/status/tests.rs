@@ -1305,3 +1305,42 @@ fn uncounted_required_is_missing() {
     }
     assert_eq!(rolled.verdict, CheckVerdict::Pending);
 }
+
+/// The roll-up of `tree_file` against `target`, the rules requiring `names` (none: no rule).
+fn introduced(tree_file: &[Check], target: &[Check], names: Option<&[&str]>) -> Rolled {
+    let list = names.map(required);
+    let mut run = Run::new(tree_file);
+    run.target = Some(target);
+    run.require = list.as_deref();
+    run.over(&records(tree_file, &[]))
+}
+
+#[test]
+fn a_required_check_the_change_defines_itself_is_a_changed_definition() {
+    let tree_file = checks_of(AB);
+    let target = checks_of(A);
+
+    // 1. Required, defined by the tree and not by the target: changed. `a` is the same in both.
+    let rolled = introduced(&tree_file, &target, Some(&["a", "b"]));
+    assert!(of(&rolled, "b").definition_changed);
+    assert!(!of(&rolled, "a").definition_changed);
+
+    // 2. The same name not required: nothing changes for it.
+    let rolled = introduced(&tree_file, &target, Some(&["a"]));
+    assert!(!of(&rolled, "b").definition_changed);
+
+    // 3. Without a rule (the stage requires every check) it is the old behaviour.
+    let rolled = introduced(&tree_file, &target, None);
+    assert!(!of(&rolled, "b").definition_changed);
+
+    // 4. Defined identically in both files: not changed, whatever is required.
+    let rolled = introduced(&tree_file, &tree_file, Some(&["a", "b"]));
+    assert!(!of(&rolled, "a").definition_changed && !of(&rolled, "b").definition_changed);
+
+    // 5. Without a target there is nothing to differ from.
+    let list = required(&["a", "b"]);
+    let mut run = Run::new(&tree_file);
+    run.require = Some(list.as_slice());
+    let rolled = run.over(&records(&tree_file, &[]));
+    assert!(!of(&rolled, "b").definition_changed);
+}

@@ -2479,7 +2479,9 @@ pub struct CheckStatusCheckOut {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_age_s: Option<u64>,
     /// With `target`: the check is in both check files and its definition digest differs between
-    /// them. Omitted when false. It does not change the verdict.
+    /// them, or, with `required_by` `rules`, it is required and only the tree's file defines it (a
+    /// required check a change introduces counts as a changed definition). Omitted when false. It
+    /// does not change the verdict.
     #[serde(default, skip_serializing_if = "is_false")]
     pub definition_changed: bool,
     /// The record `state` comes from: the latest counted final result, or the pending one shown,

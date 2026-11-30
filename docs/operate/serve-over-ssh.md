@@ -257,7 +257,10 @@ definition_change = "refuse"     # optional, "refuse" (default) | "allow"
   made of the name and the tree, with no definition. The stage's other checks are listed and are
   not required.
 - `definition_change` says whether a land that alters a required check's definition is refused
-  (the default) or allowed. Nothing reads it yet.
+  (the default) or allowed. A required check that a change introduces counts as a changed
+  definition: with `--target`, a name the table requires that the target's check file does not
+  define and the change's tree does is reported with `definition_changed` true, so a change cannot
+  satisfy a required name by defining it itself. Nothing reads `definition_change` yet.
 - A key not listed here, such as a longest timeout for a check, makes the file invalid.
 - The file holds at most 1 MiB ([Required list file](../reference/limits.md#required-list-file)).
 

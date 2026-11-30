@@ -7804,7 +7804,7 @@ expression: s.redact(&all)
       "description": "One check of a roll-up: a required one, or with the store's rules a listed one that is not.",
       "properties": {
         "definition_changed": {
-          "description": "With `target`: the check is in both check files and its definition digest differs between\nthem. Omitted when false. It does not change the verdict.",
+          "description": "With `target`: the check is in both check files and its definition digest differs between\nthem, or, with `required_by` `rules`, it is required and only the tree's file defines it (a\nrequired check a change introduces counts as a changed definition). Omitted when false. It\ndoes not change the verdict.",
           "type": "boolean"
         },
         "definition_digest": {
@@ -8256,7 +8256,7 @@ expression: s.redact(&all)
           "description": "One check of a roll-up: a required one, or with the store's rules a listed one that is not.",
           "properties": {
             "definition_changed": {
-              "description": "With `target`: the check is in both check files and its definition digest differs between\nthem. Omitted when false. It does not change the verdict.",
+              "description": "With `target`: the check is in both check files and its definition digest differs between\nthem, or, with `required_by` `rules`, it is required and only the tree's file defines it (a\nrequired check a change introduces counts as a changed definition). Omitted when false. It\ndoes not change the verdict.",
               "type": "boolean"
             },
             "definition_digest": {

@@ -1395,7 +1395,7 @@ Kind: object. `swarmops schema CheckStatusCheckOut` prints its JSON Schema.
 
 | Property | Type | Required | Description |
 | --- | --- | --- | --- |
-| `definition_changed` | `boolean` | no | With `target`: the check is in both check files and its definition digest differs between them. Omitted when false. It does not change the verdict. |
+| `definition_changed` | `boolean` | no | With `target`: the check is in both check files and its definition digest differs between them, or, with `required_by` `rules`, it is required and only the tree's file defines it (a required check a change introduces counts as a changed definition). Omitted when false. It does not change the verdict. |
 | `definition_digest` | `string` | yes | The digest of its definition in the tree's check file: 64 hex digits. |
 | `expired_by` | [`CheckExpiredBy`](#checkexpiredby) or `null` | no | Why `state` is `expired`. |
 | `key` | `string` | yes | Its check key on the tree: 64 hex digits. |

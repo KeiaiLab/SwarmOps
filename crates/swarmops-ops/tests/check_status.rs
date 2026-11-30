@@ -713,3 +713,34 @@ fn without_target_ignores_the_rules() {
     assert_eq!(resp.required_by, CheckRequiredBy::Stage);
     assert_eq!(resp.required_count, 2);
 }
+
+#[test]
+fn a_required_check_the_change_introduces_is_a_changed_definition_end_to_end() {
+    let (_dir, ops, root) = store(3);
+    std::fs::write(
+        root.join("rules.toml"),
+        "version = 1\n[[target]]\nref = [\"main\"]\nrequire = [\"unit\", \"extra\"]\n",
+    )
+    .expect("a rules file");
+
+    // A change that adds `extra` to the check file, rolled up against `main`, which has none.
+    let with_extra = format!("{CHECKS}[check.extra]\nargv = [\"true\"]\n");
+    let req = CommitReq::new(
+        vec![put(".swarmops/checks.toml", &with_extra)],
+        "adds extra".to_owned(),
+    );
+    let change = ops.commit(&who(), req).expect("commit");
+    let mut req = CheckStatusReq::new();
+    req.rev = Some(Rev::from(change.changeset.as_str()));
+    req.target = Some("main".to_owned());
+    let resp = status_at(&ops, req, NOW).expect("a roll-up");
+    let flag = |name: &str| {
+        resp.checks
+            .iter()
+            .find(|c| c.name == name)
+            .unwrap_or_else(|| panic!("no check {name}"))
+            .definition_changed
+    };
+    assert!(flag("extra"), "{resp:?}");
+    assert!(!flag("unit"), "{resp:?}");
+}

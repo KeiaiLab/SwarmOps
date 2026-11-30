@@ -60,7 +60,11 @@ request without `--target` change nothing: `required_by` `stage`. A `rules.toml`
 read refuses every `--target` call with
 [`E_POLICY_DENIED`](../../errors.md#e_policy_denied), `details.reason` `rules_file_invalid`,
 `details.line` (or `bytes` and `limit` for a file over 1 MiB); a call without `--target` is not
-refused. `definition_changed` is worked out as before and does not move the verdict.
+refused. `definition_changed` is worked out as before and does not move the verdict; under rules
+it is also true for a **required** name that the tree's file defines and the target's file does
+not: a required check a change introduces counts as a changed definition, so that a change cannot
+satisfy a required name by defining it itself. The same name when it is not required, and a name
+defined identically in both files, say nothing.
 
 ### A check's state
 
