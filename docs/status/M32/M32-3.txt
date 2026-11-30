@@ -1,0 +1,1 @@
+check status gives a tree's roll-up for a stage: each check's latest counting result, who recorded it and its age; no required check is none.
