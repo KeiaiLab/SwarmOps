@@ -1298,7 +1298,8 @@ check file with its stages, `check list` and `check run` are built
 - **No one bypasses the landing gate yet.** On a target `rules.toml` marks, only `land`,
   `revert` and the queue's publish move the target, each judged; every other writer
   (`land-group`, `ref set`, `ref txn`, `ref delete`, `commit --advance`, `git import`, `op undo`,
-  a push through `serve`, either sync's move of `main`, a clone) is refused
+  a push through `serve`, a sync into a store whose `rules.toml` marks `main`, which is refused at
+  its start, before any fetch, even when it has nothing to move, a clone) is refused
   (`checks_required`), whoever asks. Until bypass by grant, moving a marked target any other way
   means editing `rules.toml` on the store's host. *Target: M37-4. Found: the M7-C2 plan.*
 - **The queue does not land onto a marked target yet.** The queue's publish is judged on

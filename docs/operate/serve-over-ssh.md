@@ -314,7 +314,7 @@ judged land is never relocated.
 | Every required result passed | Lands; `admitted_by` names each record that admitted it |
 
 A result counts for every tree with the same check key, which covers the check's definition, its
-declared inputs and its needs: a result recorded for another tree under an equal key admits the
+the contents of its declared inputs and its needs: a result recorded for another tree under an equal key admits the
 land (`admitted_by.tree` is the record's own tree, not the land's). Narrowing `inputs` is a
 changed definition, and is refused by default.
 

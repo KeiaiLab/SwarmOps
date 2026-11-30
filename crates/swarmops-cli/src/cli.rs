@@ -299,8 +299,10 @@ Changes the remote holds already (a SwarmOps-Changeset, SwarmOps-Squashed-From o
 SwarmOps-Land-Key line in one of its commits, or a change that merges as none) are dropped; the \
 rest land onto the remote's head one by one, as land merges them. A remote that moved meanwhile \
 makes it fetch and land again, up to --max-attempts. With --no-push it stops before the push, for \
-a branch that takes pull requests only. It needs an identity: it moves main. sync status shows \
-where main and the remote stand, offline.";
+a branch that takes pull requests only. It needs an identity: it moves main. In a store whose \
+rules.toml marks main it is refused at its start, before any fetch, even when it has nothing to \
+move (E_POLICY_DENIED, checks_required). sync status shows where main and the remote stand, \
+offline.";
 
 /// `serve`'s short help.
 const SERVE_HELP: &str = "Serve the stores under --root to stock git: fetch, clone and push over \
