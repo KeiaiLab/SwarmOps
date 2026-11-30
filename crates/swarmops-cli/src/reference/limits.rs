@@ -208,7 +208,7 @@ const fn internal_value(
 // ---- The tables ----
 
 /// The limits a request is refused past, with the error it gets.
-static CONTRACT: [Limit; 43] = [
+static CONTRACT: [Limit; 46] = [
     Limit {
         name: "Request text",
         constant: code(
@@ -590,6 +590,55 @@ static CONTRACT: [Limit; 43] = [
                    `details.reason` `value`. `check run` kills a check's process group past it.",
     },
     Limit {
+        name: "Check maximum age",
+        constant: code(
+            "swarmops_ops::check::MAX_CHECK_MAX_AGE_S",
+            CHECK,
+            "pub const MAX_CHECK_MAX_AGE_S: u64 = 31_536_000;",
+            || swarmops_ops::check::MAX_CHECK_MAX_AGE_S,
+        ),
+        unit: Unit::Seconds,
+        commands: &[
+            "check list",
+            "check lint",
+            "check plan",
+            "check run",
+            "check status",
+        ],
+        errors: &[ErrorCode::CheckFile],
+        what: "A check's `max_age_s`, from 1: a longer one, or 0, is refused with \
+                   `details.reason` `value`. `check status` reads a `passed` result older than it \
+                   as `expired`.",
+    },
+    Limit {
+        name: "Check clock skew",
+        constant: code(
+            "swarmops_ops::check::CLOCK_SKEW_S",
+            CHECK,
+            "pub const CLOCK_SKEW_S: i64 = 300;",
+            || swarmops_ops::check::CLOCK_SKEW_S.unsigned_abs(),
+        ),
+        unit: Unit::Seconds,
+        commands: &["check status"],
+        errors: &[],
+        what: "How far past the clock a check record's time may be: a result recorded later than \
+                   that reads `expired` (`clock`), never `passed`.",
+    },
+    Limit {
+        name: "Check status outside results",
+        constant: code(
+            "swarmops_ops::check::MAX_STATUS_OUTSIDE",
+            CHECK,
+            "pub const MAX_STATUS_OUTSIDE: usize = 100;",
+            || bytes::to_u64(swarmops_ops::check::MAX_STATUS_OUTSIDE),
+        ),
+        unit: Unit::Count("names"),
+        commands: &["check status"],
+        errors: &[],
+        what: "The names under which `check status` lists a tree's results that no check file \
+                   defines, by name; the rest are counted in `outside_omitted`.",
+    },
+    Limit {
         name: "Group wait",
         constant: code(
             "swarmops_ops::check::MAX_GROUP_WAIT_S",
@@ -682,7 +731,7 @@ static CONTRACT: [Limit; 43] = [
             || u64::from(swarmops_ops::check::MAX_RETENTION_DAYS),
         ),
         unit: Unit::Count("days"),
-        commands: &["serve", "check record"],
+        commands: &["serve", "check record", "check status"],
         errors: &[ErrorCode::PolicyDenied],
         what: "`[checks] retention_days` of the access file, from 1: a larger value, or 0, makes \
                    the file invalid (`access_file_invalid`, with its line).",
@@ -696,7 +745,7 @@ static CONTRACT: [Limit; 43] = [
             || u64::from(swarmops_ops::check::DEFAULT_RETENTION_DAYS),
         ),
         unit: Unit::Count("days"),
-        commands: &["serve", "check record"],
+        commands: &["serve", "check record", "check status"],
         errors: &[],
         what: "The days results stay in the roll-ups when the access file names no \
                    `retention_days`.",

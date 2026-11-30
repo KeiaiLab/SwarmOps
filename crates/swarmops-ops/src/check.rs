@@ -60,6 +60,7 @@ pub mod run;
 pub mod runs;
 pub mod sarif;
 pub mod selection;
+pub mod status;
 
 use std::fs::OpenOptions;
 use std::io::{ErrorKind, Read as _};
@@ -177,6 +178,17 @@ pub const DEFAULT_RETENTION_DAYS: u32 = 90;
 
 /// The most findings a check record's report lists.
 pub const MAX_RECORD_FINDINGS: usize = 1_000;
+
+/// The most seconds a check's `max_age_s` may give (M32-9): 365 days.
+pub const MAX_CHECK_MAX_AGE_S: u64 = 31_536_000;
+
+/// How far past the clock a check record's time may be before `check status` reads its result as
+/// `expired` by `clock` (M32-9): 5 minutes, for the clocks of hosts that differ a little.
+pub const CLOCK_SKEW_S: i64 = 300;
+
+/// The most results under names no check file defines that `check status` lists (M32-3); the
+/// rest are counted in `outside_omitted`.
+pub const MAX_STATUS_OUTSIDE: usize = 100;
 
 /// The most bytes of [`LEGACY_FILE`] read, as a workspace reads it.
 pub(crate) const MAX_LEGACY_BYTES: u64 = 64 * 1024;

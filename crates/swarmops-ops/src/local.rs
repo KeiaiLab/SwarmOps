@@ -24,7 +24,7 @@ use swarmops_api::{
 };
 use swarmops_api::{BlobGetReq, BlobGetResp, RebaseReq, RebaseResp};
 use swarmops_api::{BlobHasReq, BlobHasResp, BlobPutReq, BlobPutResp};
-use swarmops_api::{CheckRecordReq, CheckRecordResp};
+use swarmops_api::{CheckRecordReq, CheckRecordResp, CheckStatusReq, CheckStatusResp};
 use swarmops_api::{ContentInput, ModeInput, ResolutionInput, ResolutionsInput};
 use swarmops_api::{DEFAULT_DIFF_CONTEXT, MergeBaseReq, MergeBaseResp};
 use swarmops_api::{GcReq, GcResp, RepairReq, RepairResp, UpgradeReq, UpgradeResp};
@@ -2753,6 +2753,10 @@ impl StoreOps for Recording<'_> {
         crate::check::record::record(self, who, req)
     }
 
+    fn check_status(&self, req: CheckStatusReq) -> Result<CheckStatusResp, OpError> {
+        crate::check::status::status(self, req)
+    }
+
     fn ref_list(&self, req: RefListReq) -> Result<RefListResp, OpError> {
         let prefix = req.prefix.unwrap_or_default();
         let refs = self.ops.repo.list_refs().map_err(error::op)?;
@@ -3159,6 +3163,10 @@ impl StoreOps for LocalOps {
         req: CheckRecordReq,
     ) -> Result<CheckRecordResp, OpError> {
         self.recording(&Resolved::default()).check_record(who, req)
+    }
+
+    fn check_status(&self, req: CheckStatusReq) -> Result<CheckStatusResp, OpError> {
+        self.recording(&Resolved::default()).check_status(req)
     }
 }
 

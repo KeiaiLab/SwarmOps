@@ -389,7 +389,79 @@ fn check_goldens() -> Vec<Golden> {
     vec![
         golden("check_record_req", req),
         golden("check_record", resp),
+        golden("check_status_req", status_req()),
+        golden("check_status", status_resp()),
     ]
+}
+
+/// `check_status`'s request (M32-3), each field set to a value other than its default.
+fn status_req() -> CheckStatusReq {
+    let mut req = CheckStatusReq::new();
+    req.rev = Some(Rev::from(id('a')));
+    req.tree = Some(id('d'));
+    req.git_commit = Some("c".repeat(40));
+    req.stage = Some(CheckStage::AfterLand);
+    req.target = Some("release/1.0".into());
+    req.checks = vec!["unit".into(), "lint".into()];
+    req
+}
+
+/// `check_status`'s answer: one expired check holding a record, one outside result, one removed
+/// check, and the reason no record counts.
+fn status_resp() -> CheckStatusResp {
+    let mut record = CheckStatusRecordOut::new(
+        id('6'),
+        id('d'),
+        CheckRecordState::Passed,
+        "after-land",
+        "ci/bot",
+        1_760_000_000,
+        120,
+    );
+    record.origin = "serve".into();
+    record.completed_at = 1_759_999_880;
+    record.summary = "12 tests passed".into();
+    record.report = Some(id('7'));
+    let mut check = CheckStatusCheckOut::new("unit", CheckStatusState::Expired, id('5'), id('4'));
+    check.max_age_s = Some(60);
+    check.record = Some(record);
+    check.reused = true;
+    check.expired_by = Some(CheckExpiredBy::MaxAge);
+    check.waits_on = Some(CheckWaitsOn::Record);
+    check.waiting_s = Some(30);
+    check.uncounted = 2;
+    let outside = CheckOutsideOut::new(
+        "extra",
+        CheckStatusRecordOut::new(
+            id('8'),
+            id('d'),
+            CheckRecordState::Failed,
+            "after-land",
+            "ci/bot",
+            1_760_000_000,
+            5,
+        ),
+    );
+    let mut resp = CheckStatusResp::new(
+        id('d'),
+        CheckStage::AfterLand,
+        CheckVerdict::Failed,
+        2,
+        vec![check],
+    );
+    resp.changeset = Some(id('a'));
+    resp.target = Some("main".into());
+    resp.file = Some(".swarmops/checks.toml".into());
+    resp.version = Some(1);
+    resp.removed = vec!["old".into()];
+    resp.outside = vec![outside];
+    resp.outside_omitted = 3;
+    resp.retention_days = 30;
+    resp.uncounted_because = Some(CheckUncountedOut::new(
+        "access_file_invalid",
+        "access.toml is not UTF-8 (line 1)",
+    ));
+    resp
 }
 
 /// A store written before the queue: every required operation, none of the queue's; no test

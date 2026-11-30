@@ -94,6 +94,7 @@ Commands:
   runs    List the run lines of a workspace's or a directory's checks
   log     Read a check's log of a run, or follow it as it grows
   record  Write a check's result on a tree as a check record
+  status  Roll up a tree's checks for a stage into a verdict
 
 Examples:
   $ mkdir -p .swarmops

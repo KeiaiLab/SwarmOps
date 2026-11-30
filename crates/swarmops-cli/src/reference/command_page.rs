@@ -141,9 +141,10 @@ const UPDATE_SINCE: &str = "0.12.0";
 const CHECK_COMMANDS: [&str; 4] = ["check list", "check run", "check runs", "check log"];
 const CHECK_SINCE: &str = "0.13.0";
 
-/// The plan of a change's checks (M30-4), the lint of a tree's (M30-16) and the record of a
-/// check's result (M32-2), and the release they first ship in: the one after 0.13.0.
-const CHECK_PLAN_COMMANDS: [&str; 3] = ["check plan", "check lint", "check record"];
+/// The plan of a change's checks (M30-4), the lint of a tree's (M30-16), the record of a
+/// check's result (M32-2) and the roll-up of a tree's (M32-3), and the release they first ship
+/// in: the one after 0.13.0.
+const CHECK_PLAN_COMMANDS: [&str; 4] = ["check plan", "check lint", "check record", "check status"];
 const CHECK_PLAN_SINCE: &str = "0.14.0";
 
 /// The release the command at `path` first shipped in.
@@ -308,7 +309,7 @@ struct Meta {
 
 /// Every command, in the grammar's order. `meta_matches_the_code` checks each column it can
 /// against the code.
-const META: [Meta; 78] = [
+const META: [Meta; 79] = [
     meta("init", Group::Store, true, false, Returns::Type("RepoInfo")),
     meta(
         "info",
@@ -557,6 +558,13 @@ const META: [Meta; 78] = [
         true,
         true,
         Returns::Type("CheckRecordResp"),
+    ),
+    meta(
+        "check status",
+        Group::Checks,
+        false,
+        false,
+        Returns::Type("CheckStatusResp"),
     ),
     meta(
         "resolve",
@@ -1605,7 +1613,7 @@ fn source(path: &str) -> String {
 }
 
 /// Where each result type is returned: the file, and the function whose signature names it.
-const RETURN_SITES: [(&str, &str, &str); 73] = [
+const RETURN_SITES: [(&str, &str, &str); 74] = [
     ("init", "src/commands/run.rs", "fn init("),
     ("info", "../swarmops-api/src/ops.rs", "fn repo_info("),
     (
@@ -1696,6 +1704,11 @@ const RETURN_SITES: [(&str, &str, &str); 73] = [
         "check record",
         "../swarmops-ops/src/check/record.rs",
         "fn record_in(",
+    ),
+    (
+        "check status",
+        "../swarmops-api/src/ops.rs",
+        "fn check_status(",
     ),
     (
         "ws delete",

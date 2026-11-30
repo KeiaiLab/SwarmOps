@@ -32,6 +32,9 @@ The limits of the SwarmOps contract: what a request may hold, with the error a r
 | [Check argv strings](#check-argv-strings) | 1,024 strings | `swarmops_ops::check::MAX_ARGV_ITEMS` | [`E_CHECK_FILE`](errors.md#e_check_file) |
 | [Check argv size](#check-argv-size) | 65,536 bytes (64 KiB) | `swarmops_ops::check::MAX_ARGV_BYTES` | [`E_CHECK_FILE`](errors.md#e_check_file) |
 | [Check timeout](#check-timeout) | 86,400 s | `swarmops_ops::check::MAX_CHECK_TIMEOUT_S` | [`E_CHECK_FILE`](errors.md#e_check_file) |
+| [Check maximum age](#check-maximum-age) | 31,536,000 s | `swarmops_ops::check::MAX_CHECK_MAX_AGE_S` | [`E_CHECK_FILE`](errors.md#e_check_file) |
+| [Check clock skew](#check-clock-skew) | 300 s | `swarmops_ops::check::CLOCK_SKEW_S` | git's own |
+| [Check status outside results](#check-status-outside-results) | 100 names | `swarmops_ops::check::MAX_STATUS_OUTSIDE` | git's own |
 | [Group wait](#group-wait) | 86,400 s | `swarmops_ops::check::MAX_GROUP_WAIT_S` | [`E_CHECK_FILE`](errors.md#e_check_file) |
 | [Group wait default](#group-wait-default) | 900 s | `swarmops_ops::check::DEFAULT_GROUP_WAIT_S` | git's own |
 | [Check reports](#check-reports) | 16 reports | `swarmops_ops::check::MAX_CHECK_REPORTS` | [`E_CHECK_FILE`](errors.md#e_check_file) |
@@ -267,6 +270,31 @@ A check's `timeout_s`, from 1: a longer one, or 0, is refused with `details.reas
 - Commands: [`check list`](commands/check-list.md), [`check lint`](commands/check-lint.md), [`check plan`](commands/check-plan.md), [`check run`](commands/check-run.md).
 - Error: [`E_CHECK_FILE`](errors.md#e_check_file).
 
+### Check maximum age
+
+A check's `max_age_s`, from 1: a longer one, or 0, is refused with `details.reason` `value`. `check status` reads a `passed` result older than it as `expired`.
+
+- Value: 31,536,000 s.
+- Constant: `swarmops_ops::check::MAX_CHECK_MAX_AGE_S`, in `crates/swarmops-ops/src/check.rs`.
+- Commands: [`check list`](commands/check-list.md), [`check lint`](commands/check-lint.md), [`check plan`](commands/check-plan.md), [`check run`](commands/check-run.md), [`check status`](commands/check-status.md).
+- Error: [`E_CHECK_FILE`](errors.md#e_check_file).
+
+### Check clock skew
+
+How far past the clock a check record's time may be: a result recorded later than that reads `expired` (`clock`), never `passed`.
+
+- Value: 300 s.
+- Constant: `swarmops_ops::check::CLOCK_SKEW_S`, in `crates/swarmops-ops/src/check.rs`.
+- Commands: [`check status`](commands/check-status.md).
+
+### Check status outside results
+
+The names under which `check status` lists a tree's results that no check file defines, by name; the rest are counted in `outside_omitted`.
+
+- Value: 100 names.
+- Constant: `swarmops_ops::check::MAX_STATUS_OUTSIDE`, in `crates/swarmops-ops/src/check.rs`.
+- Commands: [`check status`](commands/check-status.md).
+
 ### Group wait
 
 A group's `wait_s`, from 0: a longer one is refused with `details.reason` `value`, at its line. `check run` waits for the group's lock on the host up to it; 0 tries once and does not wait.
@@ -326,7 +354,7 @@ A check record's report, as its file holds it (measured before it is read) and a
 
 - Value: 3,650 days.
 - Constant: `swarmops_ops::check::MAX_RETENTION_DAYS`, in `crates/swarmops-ops/src/check.rs`.
-- Commands: [`serve`](commands/serve.md), [`check record`](commands/check-record.md).
+- Commands: [`serve`](commands/serve.md), [`check record`](commands/check-record.md), [`check status`](commands/check-status.md).
 - Error: [`E_POLICY_DENIED`](errors.md#e_policy_denied).
 
 ### Check retention default
@@ -335,7 +363,7 @@ The days results stay in the roll-ups when the access file names no `retention_d
 
 - Value: 90 days.
 - Constant: `swarmops_ops::check::DEFAULT_RETENTION_DAYS`, in `crates/swarmops-ops/src/check.rs`.
-- Commands: [`serve`](commands/serve.md), [`check record`](commands/check-record.md).
+- Commands: [`serve`](commands/serve.md), [`check record`](commands/check-record.md), [`check status`](commands/check-status.md).
 
 ### Check record findings
 

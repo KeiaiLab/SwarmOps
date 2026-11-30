@@ -75,7 +75,49 @@ fn check(name: &str, argv: &[&str], dir: &str, timeout_s: u64) -> Check {
         needs: Vec::new(),
         always: false,
         group: None,
+        max_age_s: None,
         line: None,
+    }
+}
+
+/// `max_age_s` (M32-9) is a whole number of seconds from 1 to 31,536,000 and is read as written;
+/// outside the definition: the digest of a check that sets it is the digest of one that does not
+/// (so the pinned digests stay), and `check list` shows it. Any other value is `value` at its
+/// line, naming `check.<name>.max_age_s`.
+#[test]
+fn max_age_parses_bounds_and_changes_no_digest() {
+    let file = |line: &str| format!("version = 1\n[check.a]\nargv = [\"x\"]\n{line}\n");
+    let read = |line: &str| checks(&file(line)).remove(0);
+
+    // 1. Read as written, with the bounds in.
+    assert_eq!(read("").max_age_s, None);
+    assert_eq!(read("max_age_s = 1").max_age_s, Some(1));
+    assert_eq!(read("max_age_s = 3_600").max_age_s, Some(3_600));
+    assert_eq!(
+        read("max_age_s = 31_536_000").max_age_s,
+        Some(MAX_CHECK_MAX_AGE_S)
+    );
+    assert_eq!(MAX_CHECK_MAX_AGE_S, 31_536_000);
+
+    // 2. No digest moves: the same as the check without it, and as the check built by hand.
+    let none = read("").definition_digest();
+    assert_eq!(read("max_age_s = 60").definition_digest(), none);
+    assert_eq!(none, check("a", &["x"], ".", 900).definition_digest());
+
+    // 3. `check list` shows it, and omits it when there is none.
+    assert_eq!(read("max_age_s = 60").out().max_age_s, Some(60));
+    assert_eq!(read("").out().max_age_s, None);
+    let shown = serde_json::to_value(read("").out()).unwrap();
+    assert!(shown.get("max_age_s").is_none(), "{shown}");
+
+    // 4. Out of range or not a whole number: `value`, at the line of the key.
+    for bad in ["0", "31_536_001", "-5", "1.5", "\"60\"", "true", "[60]"] {
+        refuses(
+            &file(&format!("max_age_s = {bad}")),
+            Reason::Value,
+            Some(4),
+            Some("check.a.max_age_s"),
+        );
     }
 }
 

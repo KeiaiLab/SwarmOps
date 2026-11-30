@@ -179,8 +179,10 @@ retention_days = 90                    # optional, 1 to 3650: how long results s
   `github/*` is the names under `github/`). It implies `read`, and nothing more: not `push`, not
   `land`. A caller a grant covers for one name may not record another.
 - `[checks]` is optional, and holds one key, `retention_days`, from 1 to 3,650 (default 90): how
-  many days results stay in the roll-ups. A value outside the range, or another key, makes the file
-  invalid, at its line.
+  many days results stay in the roll-ups. A result older than that, counted from when its check
+  completed (else from when it was recorded), leaves [`check status`](../reference/commands/check-status.md),
+  `uncounted` included; the record stays in the journal. A value outside the range, or another
+  key, makes the file invalid, at its line.
 - The file holds at most 1 MiB ([Access file](../reference/limits.md#access-file)).
 
 ### Who may record a check's result
@@ -204,6 +206,16 @@ stop counting; add one and its earlier records start counting; with no file noth
 record that does not count is still listed, as not counting. On the store's host an identity is
 self-asserted, so this defends only the records that arrive through `serve`: see
 [Known limitations](../known-limitations.md#checks-and-delivery).
+
+### Who a roll-up counts
+
+[`check status`](../reference/commands/check-status.md) is a read, and reads this file the same
+way: a record counts only while the file grants its recorder the check, and it is one of the
+records `retention_days` keeps. A reader is not refused for the file, since a broken file would
+then take down every reader: with no file, or one that cannot be read, nothing counts, every check
+reads `missing`, and the answer says why in `uncounted_because`: `reason` `no_access_file`, or
+`access_file_invalid` with the file's error line as `message`. A record of a check the file does
+not grant is counted, never shown, in that check's `uncounted`.
 
 A build before this one refuses a file that holds `check` or `[checks]` as any file with a key it
 does not know: [`E_POLICY_DENIED`](../reference/errors.md#e_policy_denied) `access_file_invalid`,

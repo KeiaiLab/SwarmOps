@@ -36,6 +36,7 @@
 //! so check record REV|--tree T CHECK …    ─▶ the identity, --state's word, the --report file
 //!                                            (measured, then check::record::parse_report)
 //!                                            ─▶ StoreOps::check_record
+//! so check status [REV] [--tree --git-commit --stage --target --check] ─▶ StoreOps::check_status
 //! ```
 //!
 //! `check log --follow` prints more than one envelope: the first with the last `--tail` lines,
@@ -55,7 +56,7 @@ use serde_json::Value;
 use swarmops_api::{
     CheckLintReq, CheckListReq, CheckLogLineOut, CheckLogResp, CheckLogStream, CheckPlanReq,
     CheckRecordReq, CheckRecordState, CheckReportBlob, CheckRunReq, CheckRunsReq, CheckRunsResp,
-    ErrorCode, OpError, Rev,
+    CheckStatusReq, ErrorCode, OpError, Rev,
 };
 use swarmops_ops::check::MAX_CHECK_REPORT_BLOB_BYTES;
 use swarmops_ops::check::follow::{self, Follower};
@@ -120,6 +121,27 @@ pub(super) fn run(ctx: &Ctx<'_>, op: &'static str, command: CheckCommand) -> Pri
         runs @ CheckCommand::Runs(_) => list_runs(ctx, op, runs),
         log @ CheckCommand::Log { .. } => read_log(ctx, op, log),
         record @ CheckCommand::Record { .. } => record_check(ctx, op, record),
+        CheckCommand::Status {
+            rev,
+            tree,
+            git_commit,
+            stage,
+            target,
+            checks,
+        } => ctx.on_store(
+            op,
+            || {
+                let mut req = CheckStatusReq::new();
+                req.rev = rev.map(Rev::from);
+                req.tree = tree;
+                req.git_commit = git_commit;
+                req.stage = stage.map(StageArg::stage);
+                req.target = target;
+                req.checks = checks;
+                Ok(req)
+            },
+            |ops, req| ops.check_status(req),
+        ),
     }
 }
 

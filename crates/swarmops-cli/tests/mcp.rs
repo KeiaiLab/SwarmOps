@@ -61,7 +61,7 @@ type Startup<'a> = (&'a [&'a str], &'a [(&'a str, &'a str)]);
 /// remotes (M13), then the landing queue's (M22), in the order `tools/list` gives them, each with the request type its arguments
 /// are and the response type its envelope's `result` is. A task that adds a tool adds its line
 /// here and in `mcp_parity.rs`' `PARITY` or `PARITY_EXEMPT`, in the same commit.
-pub(crate) const TOOLS: [(&str, &str, &str); 57] = [
+pub(crate) const TOOLS: [(&str, &str, &str); 58] = [
     ("repo_info", "InfoReq", "RepoInfo"),
     ("resolve_rev", "ResolveRevReq", "ResolvedRev"),
     ("read_file", "ReadFileReq", "FileContent"),
@@ -88,6 +88,7 @@ pub(crate) const TOOLS: [(&str, &str, &str); 57] = [
     ("check_lint", "CheckLintReq", "CheckLintResp"),
     ("check_plan", "CheckPlanReq", "CheckPlanResp"),
     ("check_record", "CheckRecordReq", "CheckRecordResp"),
+    ("check_status", "CheckStatusReq", "CheckStatusResp"),
     ("rebase", "RebaseReq", "RebaseResp"),
     ("blob_put", "BlobPutReq", "BlobPutResp"),
     ("blob_has", "BlobHasReq", "BlobHasResp"),
@@ -558,6 +559,7 @@ fn call_the_store_tools(golden: &mut Golden, store: &Store) {
     golden.name_at(&recorded, "/result/record", "record");
     golden.name_at(&recorded, "/result/tree", "checked_tree");
     golden.ok("check_record", record);
+    golden.ok("check_status", json!({"rev": checked}));
     golden.ok("verify", json!({}));
 }
 
@@ -3151,7 +3153,7 @@ fn without_elapsed(text: &str) -> String {
 // ---------------------------------------------------------------------------------------------
 
 /// The keys whose numbers are times or durations, replaced by `[<key>]` in snapshots.
-const TIME_KEYS: [&str; 4] = ["elapsed_ms", "created_at", "secs", "at"];
+const TIME_KEYS: [&str; 5] = ["elapsed_ms", "created_at", "secs", "at", "age_s"];
 
 /// A server whose exchange a golden snapshot pins: the command line that started it, then each
 /// message the client sent (`request`) with the server's reply (`response`, none for a

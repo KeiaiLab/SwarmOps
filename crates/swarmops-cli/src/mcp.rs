@@ -73,7 +73,8 @@
 //! through the store's own reads), `check_lint` (M30: what they name that cannot work, through
 //! the same reads), `check_plan` (M30: which of them a change needs, planned
 //! through `land_check`), `check_record` (M32: a check's result written as a check record, as
-//! the server's identity), `blob_put`, `blob_has`, `verify` and the maintenance's `gc`,
+//! the server's identity), `check_status` (M32: a tree's checks rolled up, with their latest
+//! counting results and a verdict), `blob_put`, `blob_has`, `verify` and the maintenance's `gc`,
 //! `repair` and `upgrade` (M6), in `tools/list`'s order; then the git remotes' client-side
 //! operations (M13), which no [`StoreOps`] has: `remote_list`, `fetch`, `push`, `sync` and `sync_status`, run on the
 //! store's own operations ([`operate_local`]) and taking a remote by its name only, never a URL
@@ -295,7 +296,7 @@ const READ_FILE_RESULT_CHARS: u32 = 200_000;
 const RESULT_CHARS_KEY: &str = "anthropic/maxResultSizeChars";
 
 /// The tools, in the order `tools/list` gives them.
-static TOOLS: [Spec; 42] = [
+static TOOLS: [Spec; 43] = [
     Spec {
         tool: Tool::RepoInfo,
         name: "repo_info",
@@ -658,6 +659,31 @@ static TOOLS: [Spec; 42] = [
                       (unknown_identity), none that covers the check E_POLICY_DENIED \
                       (not_granted), and nothing is written. Runs no check.",
         effect: Effect::Adds,
+        result_chars: None,
+    },
+    Spec {
+        tool: Tool::CheckStatus,
+        name: "check_status",
+        request: "CheckStatusReq",
+        title: "Roll up a tree's checks",
+        description: "Rolls up the checks of one stage (before-land by default) of a tree, \
+                      named by rev, tree (a full id) or git_commit (a full oid the store \
+                      imported or exported), at most one of them; none is the head of target, \
+                      or of main: each required check with its latest counting result \
+                      (passed, failed, timed_out, cancelled, error, neutral, pending, missing \
+                      or expired), the record, who recorded it, its age, and a verdict that is \
+                      passed only when something is required and all of it passed (none when \
+                      nothing is; failed on a final result that is no pass, or on a check the \
+                      target's file defines and the tree's does not). A record counts when its \
+                      recorder is granted the check by the store's access.toml now; with no \
+                      usable file nothing counts, and uncounted_because says why. A pass older \
+                      than the check's max_age_s, a result under a replaced definition or \
+                      dated in the future reads expired; results older than the file's \
+                      retention_days (90) leave the answer. checks lists only those named; the \
+                      verdict covers all. Reads only: nothing runs, nothing is written, and a \
+                      red verdict is still an answer. A git_commit the store does not know is \
+                      E_REV_NOT_FOUND (git_commit_unknown).",
+        effect: Effect::Reads,
         result_chars: None,
     },
     Spec {
@@ -1694,6 +1720,7 @@ fn operate<O: Operate>(tool: Tool, how: O) -> O::Done {
         Tool::CheckLint => how.read(|ops, req| swarmops_ops::check::lint::lint(ops, req)),
         Tool::CheckPlan => how.read(|ops, req| swarmops_ops::check::plan::plan(ops, req)),
         Tool::CheckRecord => how.mutate(|ops, who, req| ops.check_record(who, req)),
+        Tool::CheckStatus => how.read(|ops, req| ops.check_status(req)),
         Tool::Rebase => how.mutate(|ops, who, req| ops.rebase(who, req)),
         Tool::BlobPut => how.mutate(|ops, who, req| ops.blob_put(who, req)),
         Tool::BlobHas => how.read(|ops, req| ops.blob_has(req)),
@@ -2046,6 +2073,7 @@ impl Refuse for swarmops_api::CheckListReq {}
 impl Refuse for swarmops_api::CheckLintReq {}
 impl Refuse for swarmops_api::CheckPlanReq {}
 impl Refuse for swarmops_api::CheckRecordReq {}
+impl Refuse for swarmops_api::CheckStatusReq {}
 impl Refuse for UndoReq {}
 impl Refuse for VerifyReq {}
 impl Refuse for swarmops_api::GcReq {}
@@ -2672,6 +2700,7 @@ enum Tool {
     CheckLint,
     CheckPlan,
     CheckRecord,
+    CheckStatus,
     Rebase,
     BlobPut,
     BlobHas,
@@ -3218,6 +3247,13 @@ pub(crate) mod probe {
             _: swarmops_api::CheckRecordReq,
         ) -> Result<swarmops_api::CheckRecordResp, OpError> {
             self.called("check_record", "CheckRecordReq")
+        }
+
+        fn check_status(
+            &self,
+            _: swarmops_api::CheckStatusReq,
+        ) -> Result<swarmops_api::CheckStatusResp, OpError> {
+            self.called("check_status", "CheckStatusReq")
         }
 
         fn merge_base(

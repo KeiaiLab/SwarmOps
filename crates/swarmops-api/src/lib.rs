@@ -24,15 +24,17 @@ pub mod wire;
 
 pub use auth::{AuthEntry, AuthLogin, AuthLogout, AuthStatus};
 pub use check::{
-    CheckFindingLevel, CheckFindingOut, CheckGroupOut, CheckGroupScope, CheckLintFaultOut,
-    CheckLintKind, CheckLintReq, CheckLintResp, CheckListReq, CheckListResp, CheckLogEnd,
-    CheckLogLineOut, CheckLogMoreOut, CheckLogReq, CheckLogResp, CheckLogStream, CheckNotStarted,
-    CheckOut, CheckOutcome, CheckPlanCheckOut, CheckPlanErrorOut, CheckPlanReason, CheckPlanReq,
-    CheckPlanResp, CheckPlanState, CheckPlanWidened, CheckRecordOut, CheckRecordReq,
-    CheckRecordResp, CheckRecordState, CheckReportBlob, CheckReportCounts, CheckReportFault,
-    CheckReportFormat, CheckReportOut, CheckReportReadOut, CheckReportState, CheckRunLine,
-    CheckRunOut, CheckRunReq, CheckRunResp, CheckRunsReq, CheckRunsResp, CheckRunsSource,
-    CheckSectionOut, CheckSelection, CheckSelectionCheckOut, CheckSelectionOut, CheckStage,
+    CheckExpiredBy, CheckFindingLevel, CheckFindingOut, CheckGroupOut, CheckGroupScope,
+    CheckLintFaultOut, CheckLintKind, CheckLintReq, CheckLintResp, CheckListReq, CheckListResp,
+    CheckLogEnd, CheckLogLineOut, CheckLogMoreOut, CheckLogReq, CheckLogResp, CheckLogStream,
+    CheckNotStarted, CheckOut, CheckOutcome, CheckOutsideOut, CheckPlanCheckOut, CheckPlanErrorOut,
+    CheckPlanReason, CheckPlanReq, CheckPlanResp, CheckPlanState, CheckPlanWidened, CheckRecordOut,
+    CheckRecordReq, CheckRecordResp, CheckRecordState, CheckReportBlob, CheckReportCounts,
+    CheckReportFault, CheckReportFormat, CheckReportOut, CheckReportReadOut, CheckReportState,
+    CheckRequiredBy, CheckRunLine, CheckRunOut, CheckRunReq, CheckRunResp, CheckRunsReq,
+    CheckRunsResp, CheckRunsSource, CheckSectionOut, CheckSelection, CheckSelectionCheckOut,
+    CheckSelectionOut, CheckStage, CheckStatusCheckOut, CheckStatusRecordOut, CheckStatusReq,
+    CheckStatusResp, CheckStatusState, CheckUncountedOut, CheckVerdict, CheckWaitsOn,
     DEFAULT_CHECK_LOG_TAIL, DEFAULT_CHECK_RUNS_LIMIT, MAX_CHECK_LOG_TAIL, MAX_CHECK_RUNS_LIMIT,
     MAX_FAILED_LOGS,
 };

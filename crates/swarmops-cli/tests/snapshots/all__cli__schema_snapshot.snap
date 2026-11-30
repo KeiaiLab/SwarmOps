@@ -1584,6 +1584,28 @@ expression: s.redact(&all)
       "title": "ChangesetSummary",
       "type": "object"
     },
+    "CheckExpiredBy": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Why a result reads `expired`, computed when it is read and never written.",
+      "oneOf": [
+        {
+          "const": "max_age",
+          "description": "A `passed` result older than its check's `max_age_s`.",
+          "type": "string"
+        },
+        {
+          "const": "definition_replaced",
+          "description": "A result recorded under a definition of the check that has been replaced.",
+          "type": "string"
+        },
+        {
+          "const": "clock",
+          "description": "A result recorded in the future: its time is more than 300 seconds past the clock.",
+          "type": "string"
+        }
+      ],
+      "title": "CheckExpiredBy"
+    },
     "CheckFindingLevel": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "How much a finding matters. Findings change no check's outcome.",
@@ -2124,6 +2146,15 @@ expression: s.redact(&all)
             },
             "line": {
               "description": "The line of `.swarmops/checks.toml` that starts its table. Omitted for the check\n`default` read from `.swarmops/workspaces.json`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "max_age_s": {
+              "description": "The most seconds old a `passed` result may be and still count (M32-9), 1 to 31,536,000:\n`check status` reads an older one as `expired`. Not part of `definition_digest`, so\nsetting it makes no result stale. Omitted when the check sets none: its results do not\nage.",
               "format": "uint64",
               "minimum": 0,
               "type": [
@@ -3159,6 +3190,15 @@ expression: s.redact(&all)
             "null"
           ]
         },
+        "max_age_s": {
+          "description": "The most seconds old a `passed` result may be and still count (M32-9), 1 to 31,536,000:\n`check status` reads an older one as `expired`. Not part of `definition_digest`, so\nsetting it makes no result stale. Omitted when the check sets none: its results do not\nage.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "name": {
           "description": "Its name: 1 to 64 bytes of `a-z`, `0-9`, `-` and `_`, starting with a letter or digit.",
           "type": "string"
@@ -3245,6 +3285,142 @@ expression: s.redact(&all)
         }
       ],
       "title": "CheckOutcome"
+    },
+    "CheckOutsideOut": {
+      "$defs": {
+        "CheckRecordState": {
+          "description": "A check record's state: the store's Check fact type, frozen with it.",
+          "oneOf": [
+            {
+              "const": "pending",
+              "description": "Not final: the check runs, or waits to.",
+              "type": "string"
+            },
+            {
+              "const": "passed",
+              "description": "The check passed: the only pass.",
+              "type": "string"
+            },
+            {
+              "const": "failed",
+              "description": "The check failed.",
+              "type": "string"
+            },
+            {
+              "const": "timed_out",
+              "description": "The check ran out of time.",
+              "type": "string"
+            },
+            {
+              "const": "cancelled",
+              "description": "The check was cancelled.",
+              "type": "string"
+            },
+            {
+              "const": "error",
+              "description": "The infrastructure failed, not the check: a check that could not be started among them.",
+              "type": "string"
+            },
+            {
+              "const": "neutral",
+              "description": "Final, neither a pass nor a failure.",
+              "type": "string"
+            }
+          ]
+        },
+        "CheckStatusRecordOut": {
+          "description": "One check record as the roll-up shows it.",
+          "properties": {
+            "age_s": {
+              "description": "How old it is, in seconds: from `completed_at` when set, else from `at`, never from a time\nlater than `at`, and never negative.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "at": {
+              "description": "When it was recorded, in Unix seconds.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "completed_at": {
+              "description": "When the check completed, in Unix seconds; 0 when it gave none (the record's own time).",
+              "format": "int64",
+              "type": "integer"
+            },
+            "id": {
+              "description": "The record's id: 64 hex digits.",
+              "type": "string"
+            },
+            "origin": {
+              "description": "Where it was recorded: `local`, `serve` or `forge`; `unknown` for a word a later build\nwrote.",
+              "type": "string"
+            },
+            "recorded_by": {
+              "description": "Who recorded it.",
+              "type": "string"
+            },
+            "report": {
+              "description": "The blob that holds its report: 64 hex digits. Omitted when none.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "stage": {
+              "description": "The stage it is for.",
+              "type": "string"
+            },
+            "state": {
+              "$ref": "#/$defs/CheckRecordState",
+              "description": "The result it holds."
+            },
+            "summary": {
+              "description": "What the result was, in one line.",
+              "type": "string"
+            },
+            "tree": {
+              "description": "The tree it is about: a full id. Another than the rolled-up tree's when the check's key is\nthe same there.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "tree",
+            "state",
+            "stage",
+            "origin",
+            "recorded_by",
+            "at",
+            "completed_at",
+            "age_s",
+            "summary"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A counted result for the tree under a name its check file does not define: shown, never\nrequired.",
+      "properties": {
+        "name": {
+          "description": "The name the record is under.",
+          "type": "string"
+        },
+        "record": {
+          "$ref": "#/$defs/CheckStatusRecordOut",
+          "description": "The record: the latest counted final one, else the latest counted pending one."
+        },
+        "state": {
+          "$ref": "#/$defs/CheckRecordState",
+          "description": "Its state."
+        }
+      },
+      "required": [
+        "name",
+        "state",
+        "record"
+      ],
+      "title": "CheckOutsideOut",
+      "type": "object"
     },
     "CheckPlanCheckOut": {
       "$defs": {
@@ -4993,6 +5169,18 @@ expression: s.redact(&all)
         }
       ],
       "title": "CheckReportState"
+    },
+    "CheckRequiredBy": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What makes a check required.",
+      "oneOf": [
+        {
+          "const": "stage",
+          "description": "Every check of the stage in the tree's check file is required.",
+          "type": "string"
+        }
+      ],
+      "title": "CheckRequiredBy"
     },
     "CheckRunLine": {
       "$defs": {
@@ -7414,6 +7602,1131 @@ expression: s.redact(&all)
         }
       ],
       "title": "CheckStage"
+    },
+    "CheckStatusCheckOut": {
+      "$defs": {
+        "CheckExpiredBy": {
+          "description": "Why a result reads `expired`, computed when it is read and never written.",
+          "oneOf": [
+            {
+              "const": "max_age",
+              "description": "A `passed` result older than its check's `max_age_s`.",
+              "type": "string"
+            },
+            {
+              "const": "definition_replaced",
+              "description": "A result recorded under a definition of the check that has been replaced.",
+              "type": "string"
+            },
+            {
+              "const": "clock",
+              "description": "A result recorded in the future: its time is more than 300 seconds past the clock.",
+              "type": "string"
+            }
+          ]
+        },
+        "CheckRecordState": {
+          "description": "A check record's state: the store's Check fact type, frozen with it.",
+          "oneOf": [
+            {
+              "const": "pending",
+              "description": "Not final: the check runs, or waits to.",
+              "type": "string"
+            },
+            {
+              "const": "passed",
+              "description": "The check passed: the only pass.",
+              "type": "string"
+            },
+            {
+              "const": "failed",
+              "description": "The check failed.",
+              "type": "string"
+            },
+            {
+              "const": "timed_out",
+              "description": "The check ran out of time.",
+              "type": "string"
+            },
+            {
+              "const": "cancelled",
+              "description": "The check was cancelled.",
+              "type": "string"
+            },
+            {
+              "const": "error",
+              "description": "The infrastructure failed, not the check: a check that could not be started among them.",
+              "type": "string"
+            },
+            {
+              "const": "neutral",
+              "description": "Final, neither a pass nor a failure.",
+              "type": "string"
+            }
+          ]
+        },
+        "CheckStatusRecordOut": {
+          "description": "One check record as the roll-up shows it.",
+          "properties": {
+            "age_s": {
+              "description": "How old it is, in seconds: from `completed_at` when set, else from `at`, never from a time\nlater than `at`, and never negative.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "at": {
+              "description": "When it was recorded, in Unix seconds.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "completed_at": {
+              "description": "When the check completed, in Unix seconds; 0 when it gave none (the record's own time).",
+              "format": "int64",
+              "type": "integer"
+            },
+            "id": {
+              "description": "The record's id: 64 hex digits.",
+              "type": "string"
+            },
+            "origin": {
+              "description": "Where it was recorded: `local`, `serve` or `forge`; `unknown` for a word a later build\nwrote.",
+              "type": "string"
+            },
+            "recorded_by": {
+              "description": "Who recorded it.",
+              "type": "string"
+            },
+            "report": {
+              "description": "The blob that holds its report: 64 hex digits. Omitted when none.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "stage": {
+              "description": "The stage it is for.",
+              "type": "string"
+            },
+            "state": {
+              "$ref": "#/$defs/CheckRecordState",
+              "description": "The result it holds."
+            },
+            "summary": {
+              "description": "What the result was, in one line.",
+              "type": "string"
+            },
+            "tree": {
+              "description": "The tree it is about: a full id. Another than the rolled-up tree's when the check's key is\nthe same there.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "tree",
+            "state",
+            "stage",
+            "origin",
+            "recorded_by",
+            "at",
+            "completed_at",
+            "age_s",
+            "summary"
+          ],
+          "type": "object"
+        },
+        "CheckStatusState": {
+          "description": "What a check's roll-up reads as: a final state a counted record gave, `pending`, or what no\ncounted record gives.",
+          "oneOf": [
+            {
+              "const": "passed",
+              "description": "The latest counted final result passed, and has not expired.",
+              "type": "string"
+            },
+            {
+              "const": "failed",
+              "description": "It failed.",
+              "type": "string"
+            },
+            {
+              "const": "timed_out",
+              "description": "It ran out of time.",
+              "type": "string"
+            },
+            {
+              "const": "cancelled",
+              "description": "It was cancelled.",
+              "type": "string"
+            },
+            {
+              "const": "error",
+              "description": "The infrastructure failed, not the check.",
+              "type": "string"
+            },
+            {
+              "const": "neutral",
+              "description": "It was final, neither a pass nor a failure: not a pass.",
+              "type": "string"
+            },
+            {
+              "const": "pending",
+              "description": "No counted final result, and a counted `pending` one for this tree.",
+              "type": "string"
+            },
+            {
+              "const": "missing",
+              "description": "No counted result at all.",
+              "type": "string"
+            },
+            {
+              "const": "expired",
+              "description": "The latest counted final result is not to be trusted any more: see `expired_by`. Never a\npass.",
+              "type": "string"
+            }
+          ]
+        },
+        "CheckWaitsOn": {
+          "description": "What a check that is not decided is waiting for.",
+          "oneOf": [
+            {
+              "const": "record",
+              "description": "A record: a result recorded for the check on this tree or one with the same key.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One required check of a roll-up.",
+      "properties": {
+        "definition_digest": {
+          "description": "The digest of its definition in the tree's check file: 64 hex digits.",
+          "type": "string"
+        },
+        "expired_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckExpiredBy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why `state` is `expired`."
+        },
+        "key": {
+          "description": "Its check key on the tree: 64 hex digits.",
+          "type": "string"
+        },
+        "max_age_s": {
+          "description": "Its `max_age_s`, when it sets one.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "The check's name.",
+          "type": "string"
+        },
+        "record": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckStatusRecordOut"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The record `state` comes from: the latest counted final result, or the pending one shown,\nor the expired one. Omitted for `missing`."
+        },
+        "required": {
+          "description": "Whether it is required: always `true` for now (`required_by` says why).",
+          "type": "boolean"
+        },
+        "reused": {
+          "description": "Whether `record` is about another tree, with the same key.",
+          "type": "boolean"
+        },
+        "state": {
+          "$ref": "#/$defs/CheckStatusState",
+          "description": "What it reads as."
+        },
+        "uncounted": {
+          "description": "How many records for this check on this tree's key and stage the store holds that do not\ncount (their recorder is not granted the check now), those past retention excepted.\nCounted, never shown.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "waiting_s": {
+          "description": "How long the `pending` record shown has been pending, in seconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "waits_on": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckWaitsOn"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it waits for: `record`, for `missing`, `pending` and `expired`."
+        }
+      },
+      "required": [
+        "name",
+        "required",
+        "state",
+        "key",
+        "definition_digest",
+        "reused",
+        "uncounted"
+      ],
+      "title": "CheckStatusCheckOut",
+      "type": "object"
+    },
+    "CheckStatusRecordOut": {
+      "$defs": {
+        "CheckRecordState": {
+          "description": "A check record's state: the store's Check fact type, frozen with it.",
+          "oneOf": [
+            {
+              "const": "pending",
+              "description": "Not final: the check runs, or waits to.",
+              "type": "string"
+            },
+            {
+              "const": "passed",
+              "description": "The check passed: the only pass.",
+              "type": "string"
+            },
+            {
+              "const": "failed",
+              "description": "The check failed.",
+              "type": "string"
+            },
+            {
+              "const": "timed_out",
+              "description": "The check ran out of time.",
+              "type": "string"
+            },
+            {
+              "const": "cancelled",
+              "description": "The check was cancelled.",
+              "type": "string"
+            },
+            {
+              "const": "error",
+              "description": "The infrastructure failed, not the check: a check that could not be started among them.",
+              "type": "string"
+            },
+            {
+              "const": "neutral",
+              "description": "Final, neither a pass nor a failure.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One check record as the roll-up shows it.",
+      "properties": {
+        "age_s": {
+          "description": "How old it is, in seconds: from `completed_at` when set, else from `at`, never from a time\nlater than `at`, and never negative.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "at": {
+          "description": "When it was recorded, in Unix seconds.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "completed_at": {
+          "description": "When the check completed, in Unix seconds; 0 when it gave none (the record's own time).",
+          "format": "int64",
+          "type": "integer"
+        },
+        "id": {
+          "description": "The record's id: 64 hex digits.",
+          "type": "string"
+        },
+        "origin": {
+          "description": "Where it was recorded: `local`, `serve` or `forge`; `unknown` for a word a later build\nwrote.",
+          "type": "string"
+        },
+        "recorded_by": {
+          "description": "Who recorded it.",
+          "type": "string"
+        },
+        "report": {
+          "description": "The blob that holds its report: 64 hex digits. Omitted when none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stage": {
+          "description": "The stage it is for.",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/CheckRecordState",
+          "description": "The result it holds."
+        },
+        "summary": {
+          "description": "What the result was, in one line.",
+          "type": "string"
+        },
+        "tree": {
+          "description": "The tree it is about: a full id. Another than the rolled-up tree's when the check's key is\nthe same there.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "tree",
+        "state",
+        "stage",
+        "origin",
+        "recorded_by",
+        "at",
+        "completed_at",
+        "age_s",
+        "summary"
+      ],
+      "title": "CheckStatusRecordOut",
+      "type": "object"
+    },
+    "CheckStatusReq": {
+      "$defs": {
+        "CheckStage": {
+          "description": "When a check's answer is wanted. A check names one or more; `check run` runs one stage's\nchecks.",
+          "oneOf": [
+            {
+              "const": "before-land",
+              "description": "Before a change lands: the gate. The default.",
+              "type": "string"
+            },
+            {
+              "const": "after-land",
+              "description": "After a change has landed.",
+              "type": "string"
+            },
+            {
+              "const": "scheduled",
+              "description": "On a schedule.",
+              "type": "string"
+            },
+            {
+              "const": "release",
+              "description": "Before a release is cut.",
+              "type": "string"
+            },
+            {
+              "const": "manual",
+              "description": "Only when someone asks for it.",
+              "type": "string"
+            },
+            {
+              "const": "deploy",
+              "description": "Before a deployment.",
+              "type": "string"
+            }
+          ]
+        },
+        "Rev": {
+          "description": "A revision as the caller wrote it, for the store to resolve: a ref name (`main`,\n`release/1.2`), a full 64-hex changeset id or a unique prefix of at least 12 hex digits, or a\nref's earlier value: `<ref>@{N}` the value it held N moves before its current one (`@{0}`\nis the current value), `<ref>@{at=<unix seconds>}` the value set by its newest move\nrecorded at or before that instant (the writer's clock, moves read in journal order);\noptionally followed by `~N` for the N-th first-parent ancestor.",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`check_status` (CLI `check status`): the roll-up of a tree's checks for a stage, from the\ncheck records the store holds. Give at most one of `rev`, `tree` and `git_commit`; with none,\nthe head of `target`, or of `main` when that is omitted too. Reads only: no lock, no identity,\nnothing written.",
+      "properties": {
+        "checks": {
+          "description": "Only these checks are listed in `checks`, each a check of the stage (or one `removed`);\nempty (the default): every one. The verdict and `required_count` always cover every\nrequired check of the stage, whatever is listed.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "git_commit": {
+          "description": "The git commit whose tree to roll up, by its full oid (40 hex digits), found through the\nstore's external id index: a commit the store neither imported nor exported is\n`E_REV_NOT_FOUND` (`details.reason` `git_commit_unknown`). Give this, `rev` or `tree`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rev": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rev"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The changeset whose tree to roll up. Give this, `tree` or `git_commit`."
+        },
+        "stage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckStage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The stage to roll up; `before-land` when omitted."
+        },
+        "target": {
+          "description": "A ref whose head's check file is read too: a check of the stage that file defines and the\ntree's does not is `removed` and fails the verdict. With none of `rev`, `tree` and\n`git_commit`, the tree is this ref's head. Omitted: the tree's file only.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tree": {
+          "description": "The tree to roll up, by its full id (64 hex digits). Give this, `rev` or `git_commit`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "title": "CheckStatusReq",
+      "type": "object"
+    },
+    "CheckStatusResp": {
+      "$defs": {
+        "CheckExpiredBy": {
+          "description": "Why a result reads `expired`, computed when it is read and never written.",
+          "oneOf": [
+            {
+              "const": "max_age",
+              "description": "A `passed` result older than its check's `max_age_s`.",
+              "type": "string"
+            },
+            {
+              "const": "definition_replaced",
+              "description": "A result recorded under a definition of the check that has been replaced.",
+              "type": "string"
+            },
+            {
+              "const": "clock",
+              "description": "A result recorded in the future: its time is more than 300 seconds past the clock.",
+              "type": "string"
+            }
+          ]
+        },
+        "CheckOutsideOut": {
+          "description": "A counted result for the tree under a name its check file does not define: shown, never\nrequired.",
+          "properties": {
+            "name": {
+              "description": "The name the record is under.",
+              "type": "string"
+            },
+            "record": {
+              "$ref": "#/$defs/CheckStatusRecordOut",
+              "description": "The record: the latest counted final one, else the latest counted pending one."
+            },
+            "state": {
+              "$ref": "#/$defs/CheckRecordState",
+              "description": "Its state."
+            }
+          },
+          "required": [
+            "name",
+            "state",
+            "record"
+          ],
+          "type": "object"
+        },
+        "CheckRecordState": {
+          "description": "A check record's state: the store's Check fact type, frozen with it.",
+          "oneOf": [
+            {
+              "const": "pending",
+              "description": "Not final: the check runs, or waits to.",
+              "type": "string"
+            },
+            {
+              "const": "passed",
+              "description": "The check passed: the only pass.",
+              "type": "string"
+            },
+            {
+              "const": "failed",
+              "description": "The check failed.",
+              "type": "string"
+            },
+            {
+              "const": "timed_out",
+              "description": "The check ran out of time.",
+              "type": "string"
+            },
+            {
+              "const": "cancelled",
+              "description": "The check was cancelled.",
+              "type": "string"
+            },
+            {
+              "const": "error",
+              "description": "The infrastructure failed, not the check: a check that could not be started among them.",
+              "type": "string"
+            },
+            {
+              "const": "neutral",
+              "description": "Final, neither a pass nor a failure.",
+              "type": "string"
+            }
+          ]
+        },
+        "CheckRequiredBy": {
+          "description": "What makes a check required.",
+          "oneOf": [
+            {
+              "const": "stage",
+              "description": "Every check of the stage in the tree's check file is required.",
+              "type": "string"
+            }
+          ]
+        },
+        "CheckStage": {
+          "description": "When a check's answer is wanted. A check names one or more; `check run` runs one stage's\nchecks.",
+          "oneOf": [
+            {
+              "const": "before-land",
+              "description": "Before a change lands: the gate. The default.",
+              "type": "string"
+            },
+            {
+              "const": "after-land",
+              "description": "After a change has landed.",
+              "type": "string"
+            },
+            {
+              "const": "scheduled",
+              "description": "On a schedule.",
+              "type": "string"
+            },
+            {
+              "const": "release",
+              "description": "Before a release is cut.",
+              "type": "string"
+            },
+            {
+              "const": "manual",
+              "description": "Only when someone asks for it.",
+              "type": "string"
+            },
+            {
+              "const": "deploy",
+              "description": "Before a deployment.",
+              "type": "string"
+            }
+          ]
+        },
+        "CheckStatusCheckOut": {
+          "description": "One required check of a roll-up.",
+          "properties": {
+            "definition_digest": {
+              "description": "The digest of its definition in the tree's check file: 64 hex digits.",
+              "type": "string"
+            },
+            "expired_by": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CheckExpiredBy"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Why `state` is `expired`."
+            },
+            "key": {
+              "description": "Its check key on the tree: 64 hex digits.",
+              "type": "string"
+            },
+            "max_age_s": {
+              "description": "Its `max_age_s`, when it sets one.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "name": {
+              "description": "The check's name.",
+              "type": "string"
+            },
+            "record": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CheckStatusRecordOut"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The record `state` comes from: the latest counted final result, or the pending one shown,\nor the expired one. Omitted for `missing`."
+            },
+            "required": {
+              "description": "Whether it is required: always `true` for now (`required_by` says why).",
+              "type": "boolean"
+            },
+            "reused": {
+              "description": "Whether `record` is about another tree, with the same key.",
+              "type": "boolean"
+            },
+            "state": {
+              "$ref": "#/$defs/CheckStatusState",
+              "description": "What it reads as."
+            },
+            "uncounted": {
+              "description": "How many records for this check on this tree's key and stage the store holds that do not\ncount (their recorder is not granted the check now), those past retention excepted.\nCounted, never shown.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "waiting_s": {
+              "description": "How long the `pending` record shown has been pending, in seconds.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "waits_on": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CheckWaitsOn"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What it waits for: `record`, for `missing`, `pending` and `expired`."
+            }
+          },
+          "required": [
+            "name",
+            "required",
+            "state",
+            "key",
+            "definition_digest",
+            "reused",
+            "uncounted"
+          ],
+          "type": "object"
+        },
+        "CheckStatusRecordOut": {
+          "description": "One check record as the roll-up shows it.",
+          "properties": {
+            "age_s": {
+              "description": "How old it is, in seconds: from `completed_at` when set, else from `at`, never from a time\nlater than `at`, and never negative.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "at": {
+              "description": "When it was recorded, in Unix seconds.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "completed_at": {
+              "description": "When the check completed, in Unix seconds; 0 when it gave none (the record's own time).",
+              "format": "int64",
+              "type": "integer"
+            },
+            "id": {
+              "description": "The record's id: 64 hex digits.",
+              "type": "string"
+            },
+            "origin": {
+              "description": "Where it was recorded: `local`, `serve` or `forge`; `unknown` for a word a later build\nwrote.",
+              "type": "string"
+            },
+            "recorded_by": {
+              "description": "Who recorded it.",
+              "type": "string"
+            },
+            "report": {
+              "description": "The blob that holds its report: 64 hex digits. Omitted when none.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "stage": {
+              "description": "The stage it is for.",
+              "type": "string"
+            },
+            "state": {
+              "$ref": "#/$defs/CheckRecordState",
+              "description": "The result it holds."
+            },
+            "summary": {
+              "description": "What the result was, in one line.",
+              "type": "string"
+            },
+            "tree": {
+              "description": "The tree it is about: a full id. Another than the rolled-up tree's when the check's key is\nthe same there.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "tree",
+            "state",
+            "stage",
+            "origin",
+            "recorded_by",
+            "at",
+            "completed_at",
+            "age_s",
+            "summary"
+          ],
+          "type": "object"
+        },
+        "CheckStatusState": {
+          "description": "What a check's roll-up reads as: a final state a counted record gave, `pending`, or what no\ncounted record gives.",
+          "oneOf": [
+            {
+              "const": "passed",
+              "description": "The latest counted final result passed, and has not expired.",
+              "type": "string"
+            },
+            {
+              "const": "failed",
+              "description": "It failed.",
+              "type": "string"
+            },
+            {
+              "const": "timed_out",
+              "description": "It ran out of time.",
+              "type": "string"
+            },
+            {
+              "const": "cancelled",
+              "description": "It was cancelled.",
+              "type": "string"
+            },
+            {
+              "const": "error",
+              "description": "The infrastructure failed, not the check.",
+              "type": "string"
+            },
+            {
+              "const": "neutral",
+              "description": "It was final, neither a pass nor a failure: not a pass.",
+              "type": "string"
+            },
+            {
+              "const": "pending",
+              "description": "No counted final result, and a counted `pending` one for this tree.",
+              "type": "string"
+            },
+            {
+              "const": "missing",
+              "description": "No counted result at all.",
+              "type": "string"
+            },
+            {
+              "const": "expired",
+              "description": "The latest counted final result is not to be trusted any more: see `expired_by`. Never a\npass.",
+              "type": "string"
+            }
+          ]
+        },
+        "CheckUncountedOut": {
+          "description": "Why no record counts: the access file cannot be used.",
+          "properties": {
+            "message": {
+              "description": "The refusal's words, as the access file's own refusal gives them: for an invalid file,\nits error line.",
+              "type": "string"
+            },
+            "reason": {
+              "description": "`no_access_file` (the store has none) or `access_file_invalid` (it cannot be read).",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "message"
+          ],
+          "type": "object"
+        },
+        "CheckVerdict": {
+          "description": "The roll-up's verdict. `passed` only when there is a required check and every one of them\npassed.",
+          "oneOf": [
+            {
+              "const": "none",
+              "description": "No check is required: never `passed`.",
+              "type": "string"
+            },
+            {
+              "const": "failed",
+              "description": "A required check's latest counted result is final and not a pass, or a check the target\ndefines is `removed`.",
+              "type": "string"
+            },
+            {
+              "const": "passed",
+              "description": "Every required check passed, and none has expired.",
+              "type": "string"
+            },
+            {
+              "const": "pending",
+              "description": "Otherwise: some required check is pending, missing or expired.",
+              "type": "string"
+            }
+          ]
+        },
+        "CheckWaitsOn": {
+          "description": "What a check that is not decided is waiting for.",
+          "oneOf": [
+            {
+              "const": "record",
+              "description": "A record: a result recorded for the check on this tree or one with the same key.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`check_status`'s answer: each required check's latest counting result, and the verdict. A\nroll-up that reads red is still an answer.",
+      "properties": {
+        "changeset": {
+          "description": "The changeset `rev` or `git_commit` named, or the head `target` or `main` gave. Omitted\nfor a tree named by its id.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "checks": {
+          "description": "The checks listed, by name.",
+          "items": {
+            "$ref": "#/$defs/CheckStatusCheckOut"
+          },
+          "type": "array"
+        },
+        "file": {
+          "description": "The check file the tree's checks came from, as `check list` names it. Omitted when the\ntree holds none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "outside": {
+          "description": "Counted results for the tree and stage under names no check file read defines, by name, at\nmost 100; never required.",
+          "items": {
+            "$ref": "#/$defs/CheckOutsideOut"
+          },
+          "type": "array"
+        },
+        "outside_omitted": {
+          "description": "How many more such names there were. Omitted when none.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "removed": {
+          "description": "The checks of the stage that `target`'s file defines and the tree's does not, by name.\nEmpty without `target`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "required_by": {
+          "$ref": "#/$defs/CheckRequiredBy",
+          "description": "What makes a check required."
+        },
+        "required_count": {
+          "description": "How many checks are required: those of the stage in the tree's file, whatever `checks`\nlists.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "retention_days": {
+          "description": "The days results stay in the roll-up: the access file's `[checks] retention_days`, 90 when\nit names none or the file cannot be used.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stage": {
+          "$ref": "#/$defs/CheckStage",
+          "description": "The stage rolled up."
+        },
+        "target": {
+          "description": "The ref whose check file was compared, when `target` was given.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tree": {
+          "description": "The tree rolled up: a full id.",
+          "type": "string"
+        },
+        "uncounted_because": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckUncountedOut"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Set when no record counts because the access file cannot be used."
+        },
+        "verdict": {
+          "$ref": "#/$defs/CheckVerdict",
+          "description": "The roll-up: `none`, `failed`, `passed` or `pending`."
+        },
+        "version": {
+          "description": "The check file's `version`. Omitted unless `file` is `.swarmops/checks.toml`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "tree",
+        "stage",
+        "required_by",
+        "required_count",
+        "verdict",
+        "checks",
+        "removed",
+        "outside",
+        "retention_days"
+      ],
+      "title": "CheckStatusResp",
+      "type": "object"
+    },
+    "CheckStatusState": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What a check's roll-up reads as: a final state a counted record gave, `pending`, or what no\ncounted record gives.",
+      "oneOf": [
+        {
+          "const": "passed",
+          "description": "The latest counted final result passed, and has not expired.",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "It failed.",
+          "type": "string"
+        },
+        {
+          "const": "timed_out",
+          "description": "It ran out of time.",
+          "type": "string"
+        },
+        {
+          "const": "cancelled",
+          "description": "It was cancelled.",
+          "type": "string"
+        },
+        {
+          "const": "error",
+          "description": "The infrastructure failed, not the check.",
+          "type": "string"
+        },
+        {
+          "const": "neutral",
+          "description": "It was final, neither a pass nor a failure: not a pass.",
+          "type": "string"
+        },
+        {
+          "const": "pending",
+          "description": "No counted final result, and a counted `pending` one for this tree.",
+          "type": "string"
+        },
+        {
+          "const": "missing",
+          "description": "No counted result at all.",
+          "type": "string"
+        },
+        {
+          "const": "expired",
+          "description": "The latest counted final result is not to be trusted any more: see `expired_by`. Never a\npass.",
+          "type": "string"
+        }
+      ],
+      "title": "CheckStatusState"
+    },
+    "CheckUncountedOut": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Why no record counts: the access file cannot be used.",
+      "properties": {
+        "message": {
+          "description": "The refusal's words, as the access file's own refusal gives them: for an invalid file,\nits error line.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "`no_access_file` (the store has none) or `access_file_invalid` (it cannot be read).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason",
+        "message"
+      ],
+      "title": "CheckUncountedOut",
+      "type": "object"
+    },
+    "CheckVerdict": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The roll-up's verdict. `passed` only when there is a required check and every one of them\npassed.",
+      "oneOf": [
+        {
+          "const": "none",
+          "description": "No check is required: never `passed`.",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "A required check's latest counted result is final and not a pass, or a check the target\ndefines is `removed`.",
+          "type": "string"
+        },
+        {
+          "const": "passed",
+          "description": "Every required check passed, and none has expired.",
+          "type": "string"
+        },
+        {
+          "const": "pending",
+          "description": "Otherwise: some required check is pending, missing or expired.",
+          "type": "string"
+        }
+      ],
+      "title": "CheckVerdict"
+    },
+    "CheckWaitsOn": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What a check that is not decided is waiting for.",
+      "oneOf": [
+        {
+          "const": "record",
+          "description": "A record: a result recorded for the check on this tree or one with the same key.",
+          "type": "string"
+        }
+      ],
+      "title": "CheckWaitsOn"
     },
     "CloneReq": {
       "$defs": {

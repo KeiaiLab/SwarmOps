@@ -5,6 +5,7 @@
 
 mod blob_get;
 mod check_record;
+mod check_status;
 mod forge;
 mod ops;
 #[cfg(feature = "test-hooks")]

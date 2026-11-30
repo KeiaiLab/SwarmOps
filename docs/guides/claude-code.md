@@ -122,7 +122,7 @@ SwarmOps records an identity and does not verify it: every envelope's `meta.auth
 treats every agent that runs against a store as a trusted local user acting for the same owner, and
 the store directory's permissions are the access boundary.
 
-## The 57 MCP tools
+## The 58 MCP tools
 
 A changeset is what a commit records, and a ref, such as `main`, is a name that points at one.
 `swarmops mcp` lists one tool for each store operation but `derive`, which `swarmops derive` runs
@@ -133,7 +133,7 @@ A tool's arguments are the operation's request. Its result is the envelope the C
 request, as `structuredContent` and as text, and a failed operation sets `isError`. A tool's
 annotations say whether it changes the store and how.
 
-### Nineteen tools read
+### Twenty tools read
 
 - **`repo_info`**
 
@@ -219,6 +219,15 @@ annotations say whether it changes the store and how.
   Which of those checks landing a head onto a target would make a change need: each is `run` or
   `not_applicable` with one reason, from the paths the change changes against the check's inputs.
   A plan that cannot tell what changed makes every check `run`. Nothing runs them.
+
+- **`check_status`**
+
+  The roll-up of a tree's checks for a stage (`before-land` by default), the tree named by `rev`,
+  `tree` or `git_commit`: each required check with its latest counting result (`passed`, `failed`,
+  `timed_out`, `cancelled`, `error`, `neutral`, `pending`, `missing` or `expired`), the record, who
+  recorded it and its age, and a verdict that is `passed` only when something is required and all
+  of it passed. A result counts only while the access file grants its recorder the check. A red
+  verdict is an answer, not an error. Nothing runs and nothing is written.
 
 - **`blob_has`**
 

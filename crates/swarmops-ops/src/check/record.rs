@@ -352,20 +352,20 @@ pub fn encode_report(report: &CheckReportBlob) -> Result<Vec<u8>, OpError> {
 }
 
 /// `E_INVALID_ARG` with `details.reason` `reason`.
-fn invalid(reason: &str, message: String) -> OpError {
+pub(super) fn invalid(reason: &str, message: String) -> OpError {
     error::error(ErrorCode::InvalidArg, error::one_line(message))
         .with_details(error::details([("reason", reason.into())]))
 }
 
 /// The tree id `hex` names: 64 hex digits.
-fn tree_id(hex: &str) -> Result<TreeId, OpError> {
+pub(super) fn tree_id(hex: &str) -> Result<TreeId, OpError> {
     let id = ObjectId::from_hex(hex)
         .map_err(|e| error::error(ErrorCode::Internal, format!("the tree id {hex:?}: {e}")))?;
     Ok(TreeId::new(id))
 }
 
 /// `bytes` in lowercase hex.
-fn hex(bytes: &[u8; 32]) -> String {
+pub(super) fn hex(bytes: &[u8; 32]) -> String {
     ObjectId::new(*bytes).to_string()
 }
 
@@ -391,7 +391,7 @@ fn state_of(state: CheckRecordState) -> Result<CheckState, OpError> {
 }
 
 /// The wire's state of the store's, as [`state_of`] names every state.
-fn state_out(state: CheckState) -> Result<CheckRecordState, OpError> {
+pub(super) fn state_out(state: CheckState) -> Result<CheckRecordState, OpError> {
     Ok(match state {
         CheckState::Pending => CheckRecordState::Pending,
         CheckState::Passed => CheckRecordState::Passed,
@@ -411,11 +411,11 @@ fn state_out(state: CheckState) -> Result<CheckRecordState, OpError> {
 
 /// A tree of the store, read by its id in one snapshot: its directories for the keys' inputs,
 /// its files for the check file.
-struct RepoTree<'r> {
+pub(super) struct RepoTree<'r> {
     /// The snapshot.
-    read: &'r RepoRead<'r, FsObjectStore>,
+    pub(super) read: &'r RepoRead<'r, FsObjectStore>,
     /// The tree's root.
-    root: TreeId,
+    pub(super) root: TreeId,
 }
 
 impl RepoTree<'_> {

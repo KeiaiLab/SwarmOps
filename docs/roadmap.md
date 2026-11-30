@@ -951,7 +951,7 @@ M7-C2. 15 units.
 | M32-10 | `check publish --remote <name>`: writes a tree's roll-up to GitHub as a commit status on the exported commit, under one context name; meant for a host that runs no repository code | M32-3, M13 | planned |
 | M32-11 | `check fetch --remote <name> <rev>`: reads GitHub's checks and statuses for the exported commit and records them as results under a name of their own, so a store's gate can require a check GitHub ran | M32-2, M13 | planned |
 | M32-12 | `check offer --remote <name>`: pushes a queue attempt's prepared changeset to a candidate branch on the remote, so that the remote's checks run on the tree the land would have, and removes the branch when the attempt ends | M22-C1, M13 | planned |
-| M32-13 | Result retention: results older than a period leave the roll-ups; the records stay until M23 erases them | M32-3 | planned |
+| M32-13 | Result retention: results older than `retention_days` of the access file's `[checks]` table (90 by default) leave the roll-ups; the records stay until M23 erases them | M32-3 | planned |
 | M32-14 | Guide "Gate a land on recorded checks", which says where the gate defends and where it only guides (D12) | M32-7 | planned |
 | M32-15 | The required list: a rules file beside the access file, `version = 1`: per target pattern, the names of the checks a land needs with their stage, and the longest timeout any check of that target may set; an invalid file refuses every land with its line | M14 | planned |
 
@@ -1248,7 +1248,7 @@ existing milestone or a unit of an earlier step.
 | 8 | A | M31-8 | The `bench-gate` and `perf-cases` jobs of `scheduled.yml` take the host's heavy lock as an exclusive group, in place of the lock taken in the workflow file | Nothing; starts now. Before it, how many machines the maintainers' runners are is settled: it decides where the lock's directory lives |
 | 9 | B | none | Not a unit, and no trunk moves: the maintainers' host keeps a store that follows `stable` and the candidate branches with `so sync` and `so fetch` (M13, as it is today). Agents read from it and plan against it; nothing lands in it. The rule on `stable`, `ci.yml` and the hand-made queue are unchanged | Nothing in this plan; an operator's step |
 | 10 | B | M32-11, M7-C1, M32-1, M32-2, M32-8 | A timer on the store's host runs `check fetch` for each commit the store follows: GitHub's green or red `tests-pass` becomes a recorded result on that commit's tree, written by an identity that runs no repository code. The store holds a verdict per tree. The check key's kind is frozen here | M7's check record ships ahead of the rest of M7 (decided 2026-11-28) |
-| 11 | B | M32-5, M32-3, M32-6 | A tree that passed is not checked again: the `check` job of `ci.yml` first asks `check status` for the changeset its commit names, a read of the store that needs no key, and ends green from the recorded result when it counts. The second gate run of every landed change stops, and the `feat/lq-*` skip in `site.yml` and `freshness.py` is deleted. Before it, how a job on a git checkout names the changeset of its commit is settled against the code | Step 10 |
+| 11 | B | M32-5, M32-3, M32-6 | A tree that passed is not checked again: the `check` job of `ci.yml` first asks `check status` for the changeset its commit names, a read of the store that needs no key, and ends green from the recorded result when it counts. The second gate run of every landed change stops, and the `feat/lq-*` skip in `site.yml` and `freshness.py` is deleted. A job on a git checkout names its commit with `check status --git-commit <oid>`, which the store resolves through its external id index | Step 10 |
 | 12 | B | M22-C3, M22-C1, M7-C2, M32-15, M32-12, M32-4 | The trunk moves into the store, and the hand-made queue retires in the same step, so the store never holds a land its gate could not refuse. A land is a queue entry (M22's own `enqueue`); its attempt is offered to GitHub as a candidate branch under `feat/`; GitHub's runners check the tree the land will produce; `check fetch` records the verdict; the entry lands by itself, and `so sync` moves `stable` forward to the commit that was checked. An agent waits with `check wait` | **Open:** whether this repository's trunk moves into a store; the facts of the hand-made queue |
 
 After step 8 the first half is in use with no format change and no store. After step 11 a landed
@@ -1392,7 +1392,6 @@ Not measured:
 Not verified yet, each to be checked by whoever builds the unit that rests on it:
 
 - whether M22's plan already holds any of the proposed slices;
-- how a job on a git checkout names the changeset of its commit (step 11);
 - whether `ws create --base` accepts a changeset that no ref names (M22-C1);
 - whether an offered candidate's commit id equals the landed one's (M32-12 pins it by a test);
 - the `health` command that M40-1 adds figures to, and the page that M36-12 extends.

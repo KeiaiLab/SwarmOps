@@ -2113,6 +2113,108 @@ expression: golden.transcript()
             {
               "annotations": {
                 "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false,
+                "readOnlyHint": true
+              },
+              "description": "Rolls up the checks of one stage (before-land by default) of a tree, named by rev, tree (a full id) or git_commit (a full oid the store imported or exported), at most one of them; none is the head of target, or of main: each required check with its latest counting result (passed, failed, timed_out, cancelled, error, neutral, pending, missing or expired), the record, who recorded it, its age, and a verdict that is passed only when something is required and all of it passed (none when nothing is; failed on a final result that is no pass, or on a check the target's file defines and the tree's does not). A record counts when its recorder is granted the check by the store's access.toml now; with no usable file nothing counts, and uncounted_because says why. A pass older than the check's max_age_s, a result under a replaced definition or dated in the future reads expired; results older than the file's retention_days (90) leave the answer. checks lists only those named; the verdict covers all. Reads only: nothing runs, nothing is written, and a red verdict is still an answer. A git_commit the store does not know is E_REV_NOT_FOUND (git_commit_unknown).",
+              "inputSchema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "description": "`check_status` (CLI `check status`): the roll-up of a tree's checks for a stage, from the\ncheck records the store holds. Give at most one of `rev`, `tree` and `git_commit`; with none,\nthe head of `target`, or of `main` when that is omitted too. Reads only: no lock, no identity,\nnothing written.",
+                "properties": {
+                  "checks": {
+                    "description": "Only these checks are listed in `checks`, each a check of the stage (or one `removed`);\nempty (the default): every one. The verdict and `required_count` always cover every\nrequired check of the stage, whatever is listed.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "git_commit": {
+                    "description": "The git commit whose tree to roll up, by its full oid (40 hex digits), found through the\nstore's external id index: a commit the store neither imported nor exported is\n`E_REV_NOT_FOUND` (`details.reason` `git_commit_unknown`). Give this, `rev` or `tree`.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "rev": {
+                    "anyOf": [
+                      {
+                        "description": "A revision as the caller wrote it, for the store to resolve: a ref name (`main`,\n`release/1.2`), a full 64-hex changeset id or a unique prefix of at least 12 hex digits, or a\nref's earlier value: `<ref>@{N}` the value it held N moves before its current one (`@{0}`\nis the current value), `<ref>@{at=<unix seconds>}` the value set by its newest move\nrecorded at or before that instant (the writer's clock, moves read in journal order);\noptionally followed by `~N` for the N-th first-parent ancestor.",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The changeset whose tree to roll up. Give this, `tree` or `git_commit`."
+                  },
+                  "stage": {
+                    "anyOf": [
+                      {
+                        "description": "When a check's answer is wanted. A check names one or more; `check run` runs one stage's\nchecks.",
+                        "oneOf": [
+                          {
+                            "const": "before-land",
+                            "description": "Before a change lands: the gate. The default.",
+                            "type": "string"
+                          },
+                          {
+                            "const": "after-land",
+                            "description": "After a change has landed.",
+                            "type": "string"
+                          },
+                          {
+                            "const": "scheduled",
+                            "description": "On a schedule.",
+                            "type": "string"
+                          },
+                          {
+                            "const": "release",
+                            "description": "Before a release is cut.",
+                            "type": "string"
+                          },
+                          {
+                            "const": "manual",
+                            "description": "Only when someone asks for it.",
+                            "type": "string"
+                          },
+                          {
+                            "const": "deploy",
+                            "description": "Before a deployment.",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The stage to roll up; `before-land` when omitted."
+                  },
+                  "target": {
+                    "description": "A ref whose head's check file is read too: a check of the stage that file defines and the\ntree's does not is `removed` and fails the verdict. With none of `rev`, `tree` and\n`git_commit`, the tree is this ref's head. Omitted: the tree's file only.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "tree": {
+                    "description": "The tree to roll up, by its full id (64 hex digits). Give this, `rev` or `git_commit`.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "title": "CheckStatusReq",
+                "type": "object"
+              },
+              "name": "check_status",
+              "title": "Roll up a tree's checks"
+            },
+            {
+              "annotations": {
+                "destructiveHint": false,
                 "idempotentHint": false,
                 "openWorldHint": false,
                 "readOnlyHint": false
