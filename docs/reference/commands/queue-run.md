@@ -78,16 +78,19 @@ results recorded for it, as `check status --tree <tree> --target <ref>` reads th
 
 | The judgement | The entry |
 | --- | --- |
-| Every required result passed | Lands, with the entries ahead of it, in one publish, which judges the tip again |
+| Every required result passed | Lands, with the entries ahead of it, in one publish, on the gate's admission of the tip's tree |
 | A required result failed, ran out of time, or a required check was removed | Its verdict names the check, then it is removed: `check_failed` or `timed_out`, with `check` and `tree` |
 | The change alters a required check's definition, which the rule refuses | Removed the same way |
 | A required result missing, pending or expired | Waits; nothing is written |
 | No result can count (no `access.toml`), or `rules.toml` does not read | The run's error; nothing is written |
 
-An entry is removed only when the entries ahead of it passed. A pending judgement writes nothing;
-of the passed attempts only the tip a publish moves the target to gets a `passed` verdict,
-written just before the publish, which judges its tree again: the verdict admits nothing by
-itself. A target that moved makes another chain on the new head, judged before anything lands.
+An entry is removed only when the entries ahead of it passed. A pending or passed judgement writes
+nothing: the publish judges the tip's tree again onto the head it moves from, and lands it on that
+admission alone, never on a `passed` verdict of the queue's. A run of the queue's own, after the
+operator unmarks the target, so finds no verdict to land on and runs its check first. The rules
+are read once per round; a round that finds the target no longer marked, at its judgement or at
+its publish, lands nothing, and the next round is the queue's own. A target that moved makes
+another chain on the new head, judged before anything lands.
 The run returns once a round lands and removes nothing, after looking once more at the trees it
 judged when it let the lane go, for a result recorded meanwhile. `check record` starts a run by
 itself.

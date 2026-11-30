@@ -25,14 +25,19 @@
 //! ```text
 //!  prepare (attempts on head H) ─▶ judge each tree onto H ─▶ decide ─▶ publish ─▶ again
 //!                                     passed  ─ green          the passed prefix's tip, from H,
-//!                                     failed  ─ red            judged again by the publish;
-//!                                     pending ─ open           the blamed entry: its verdict,
-//!                                                              then its removal
+//!                                     failed  ─ red            on the gate's admission of its
+//!                                     pending ─ open           tree, made by the publish; the
+//!                                                              blamed entry: its verdict, then
+//!                                                              its removal
 //!  a round that publishes nothing ─▶ lane dropped ─▶ its trees judged again: changed? again
 //! ```
 //!
 //! A head that moved makes another chain on the new head, whose trees are judged before any
-//! lands: a tree judged onto one head never lands onto another.
+//! lands: a tree judged onto one head never lands onto another. A passed judgement writes no
+//! verdict: the publish lands the tip on the gate's admission alone, so a target unmarked later
+//! finds no `passed` verdict of the gate's to land on, and its queue's own check runs first. The
+//! rules are read once per round, by the judgement; a round whose reading no longer marks the
+//! target, or whose publish finds it unmarked, is followed by the queue's own round.
 
 use std::collections::HashMap;
 use std::sync::mpsc;
@@ -170,12 +175,16 @@ pub fn run(ctx: &Ctx<'_>, req: &RunReq) -> Result<RunResp, OpError> {
             out: &mut out,
         };
         if marked {
-            let last = runner.land_marked();
+            let ended = runner.land_marked();
             drop(lane);
-            let Some(last) = last? else {
-                return Ok(out);
+            let last = match ended? {
+                Ended::Empty => return Ok(out),
+                Ended::Unmarked => continue,
+                Ended::Judged(last) => last,
             };
-            let again = driver.judge(&req.target, &last.head, &last.trees)?;
+            let Some(again) = driver.judge(&req.target, &last.head, &last.trees)? else {
+                continue;
+            };
             if again
                 .iter()
                 .map(known_of_judged)
@@ -268,6 +277,17 @@ struct Judging {
     known: Vec<Known>,
 }
 
+/// How a marked target's rounds ended ([`Runner::land_marked`]).
+enum Ended {
+    /// No chain: the target is gone, or its queue has no open entry.
+    Empty,
+    /// The round's reading of the rules, or its publish, found the target no longer marked: the
+    /// next round is the queue's own, whose check runs before anything lands.
+    Unmarked,
+    /// A round that landed and removed nothing, with its judgement.
+    Judged(Judging),
+}
+
 impl Runner<'_, '_> {
     /// Rounds until the target's queue has no open entry, or the target is gone.
     fn drain(&mut self) -> Result<(), OpError> {
@@ -321,32 +341,36 @@ impl Runner<'_, '_> {
     }
 
     /// A marked target's rounds: each prepares the chain's attempts on the head, judges each
-    /// distinct tree onto that head through the landing gate ([`QueueDriver::judge`]), then
-    /// publishes what the judgements decide, as [`probe::decide`] decides it from them: the
-    /// passed prefix lands (its tip judged again by the publish), and the entry after it, when
-    /// its prefix failed, gets a verdict naming the failed check, then is removed. A round that
-    /// published or removed is followed by another; the first that does neither ends it, with
-    /// its judgement. No workspace is made and no command runs; a pending judgement writes
-    /// nothing, and of the passed ones only the tip the round publishes gets a verdict, which
-    /// the store asks of a publish. A publish the gate refuses with `E_CHECK_PENDING` or `E_CHECK_FAILED` (a
-    /// result expired or recorded since) ends it quietly.
-    fn land_marked(&mut self) -> Result<Option<Judging>, OpError> {
+    /// distinct tree onto that head through the landing gate ([`QueueDriver::judge`]), with the
+    /// round's one reading of the rules, then publishes what the judgements decide, as
+    /// [`probe::decide`] decides it from them: the passed prefix lands, on the gate's admission
+    /// of its tip's tree made by the publish, and the entry after it, when its prefix failed,
+    /// gets a verdict naming the failed check, then is removed. A round that published or
+    /// removed is followed by another; the first that does neither ends it, with its judgement.
+    /// No workspace is made and no command runs; a pending or passed judgement writes nothing.
+    /// A publish the gate refuses with `E_CHECK_PENDING` or `E_CHECK_FAILED` (a result expired
+    /// or recorded since) ends it quietly; a reading that no longer marks the target ends it
+    /// [`Ended::Unmarked`].
+    fn land_marked(&mut self) -> Result<Ended, OpError> {
         loop {
             // 1. The chain on the head, every attempt recorded.
             let (head, items) = match self.prepare()? {
-                Prepared::Empty => return Ok(None),
+                Prepared::Empty => return Ok(Ended::Empty),
                 Prepared::Moved => continue,
                 Prepared::Ready { head, items } => (head, items),
             };
 
-            // 2. Each tree once, judged onto the head the publish moves from.
+            // 2. Each tree once, judged onto the head the publish moves from, with the round's
+            //    one reading of the rules: one that no longer marks the target lands nothing.
             let mut trees: Vec<String> = Vec::new();
             for item in &items {
                 if !trees.contains(&item.tree) {
                     trees.push(item.tree.clone());
                 }
             }
-            let judged = self.driver.judge(&self.req.target, &head, &trees)?;
+            let Some(judged) = self.driver.judge(&self.req.target, &head, &trees)? else {
+                return Ok(Ended::Unmarked);
+            };
             if judged.len() != trees.len() {
                 return Err(OpError::new(
                     ErrorCode::Internal,
@@ -363,7 +387,7 @@ impl Runner<'_, '_> {
             let found = probe::decide(&known);
             if !self.publish_marked(&head, &items, &found, &by_tree)? {
                 let known = judged.iter().map(known_of_judged).collect();
-                return Ok(Some(Judging { head, trees, known }));
+                return Ok(Ended::Judged(Judging { head, trees, known }));
             }
         }
     }
@@ -418,9 +442,9 @@ impl Runner<'_, '_> {
     }
 
     /// Publishes what `found` decides of a marked target's chain `items` on `head`, from the
-    /// judgements `judged` of their trees: the passed prefix, and the entry after it when its
-    /// prefix failed and the one before passed, its verdict recorded first. Whether it asked; a
-    /// publish the gate refuses as pending or failed asked nothing.
+    /// judgements `judged` of their trees: the passed prefix, on the gate's admission alone, and
+    /// the entry after it when its prefix failed and the one before passed, its verdict recorded
+    /// first. Whether it asked; a publish the gate refuses as pending or failed asked nothing.
     fn publish_marked(
         &mut self,
         head: &str,
@@ -459,33 +483,19 @@ impl Runner<'_, '_> {
             return Ok(false);
         }
 
-        // 2. One frame: the target to the passed prefix's tip, judged again by the publish
-        //    against this head, its entries landed, the removal. The store publishes only a tip
-        //    whose tree has a passed verdict in the queue: the tip's alone is recorded, just
-        //    before, naming the roll-up that passed it; it admits nothing by itself, since the
-        //    publish judges the tree again.
+        // 2. One frame: the target to the passed prefix's tip, its entries landed, the removal.
+        //    The tip lands on the landing gate's admission of its tree onto this head, which the
+        //    publish makes under the round's reading (`marked`); no verdict is written for it, so
+        //    none is left for a run of the queue's own to land on if the target is unmarked.
         let mut req = QueuePublishReq::new(&self.req.target, head);
         if green > 0 {
-            let tip = &items[green - 1];
-            let check = format!(
-                "check status --tree {} --target {}",
-                tip.tree, self.req.target
-            );
-            let passed = QueueVerdictReq::new(
-                &self.req.target,
-                tip.entry.clone(),
-                tip.tree.clone(),
-                VerdictState::Passed,
-                check,
-            );
-            self.driver.record_verdict(passed)?;
-            req.tip = Some(tip.candidate.clone());
+            req.tip = Some(items[green - 1].candidate.clone());
             req.landed = (items[..green].iter())
                 .map(|item| item.entry.clone())
                 .collect();
         }
         req.removed = removed;
-        let done = match self.driver.publish(req) {
+        let done = match self.driver.publish(req, true) {
             Ok(done) => done,
             Err(e)
                 if e.code == ErrorCode::CheckPending.as_str()
@@ -542,7 +552,7 @@ impl Runner<'_, '_> {
                 .collect();
         }
         req.removed = removed;
-        let done = self.driver.publish(req)?;
+        let done = self.driver.publish(req, false)?;
         if done.status == QueuePublishStatus::Published {
             self.out.publishes += 1;
         }

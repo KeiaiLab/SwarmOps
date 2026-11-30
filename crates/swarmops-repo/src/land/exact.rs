@@ -9,7 +9,9 @@
 //! ```
 //!
 //! Under the lock, before anything is queued, `Lg`'s root tree must have a passed verdict in the
-//! target's queue: what lands is a tree its check passed. Then the target's move from H, by
+//! target's queue (the queue's own check passed it), or be the tree the caller's landing gate
+//! admitted ([`ExactPublish::admitted`], onto a target whose rules require recorded results):
+//! what lands is a tree that passed one or the other. Then the target's move from H, by
 //! compare-and-swap, and each entry's Landed fact, by version compare-and-swap. A target that
 //! names another head ([`ExactPublished::Moved`]) or an entry whose facts moved past its version,
 //! as a withdraw moves them ([`ExactPublished::Mismatch`]), drops the transaction: nothing is
@@ -47,10 +49,15 @@ pub struct ExactPublish {
     pub landed: Vec<(EntryId, u32)>,
     /// Who moves the target and writes the facts: at most 255 bytes.
     pub actor: String,
+    /// The tree the caller's landing gate admitted onto `on_head`, judged on the results recorded
+    /// for it, when it did: the publish then needs no passed verdict, but `tip`'s root tree must
+    /// be this one. `None` asks for the queue's passed verdict.
+    pub admitted: Option<TreeId>,
 }
 
 impl ExactPublish {
-    /// A publish of `tip`, on `on_head`, onto `target` by `actor`, landing no entry yet.
+    /// A publish of `tip`, on `on_head`, onto `target` by `actor`, landing no entry yet and
+    /// admitted by no gate.
     pub fn new(target: &str, on_head: ChangesetId, tip: ChangesetId, actor: &str) -> ExactPublish {
         ExactPublish {
             target: target.to_owned(),
@@ -58,6 +65,7 @@ impl ExactPublish {
             tip,
             landed: Vec::new(),
             actor: actor.to_owned(),
+            admitted: None,
         }
     }
 }
@@ -89,8 +97,9 @@ pub enum ExactPublished {
 impl<O: ObjectStore> Repo<O> {
     /// Publishes `req`'s green prefix in one frame (the M22 core design §5 step 8): the target
     /// from `on_head` to `tip`, and a Landed fact for each entry, the i-th naming the chain's
-    /// i-th changeset. A tip whose root tree has no passed verdict in the target's queue, a
-    /// chain from `tip` that does not reach `on_head` in as many first parents as entries, or
+    /// i-th changeset. A tip whose root tree has no passed verdict in the target's queue and is
+    /// not the tree `admitted` names, a chain from `tip` that does not reach `on_head` in as many
+    /// first parents as entries, or
     /// no entry or more than [`MAX_GROUP_CHANGES`], is [`StoreError::BadCall`]; a target moved,
     /// [`ExactPublished::Moved`]; an entry's version passed, [`ExactPublished::Mismatch`]. Each
     /// of these records nothing.
@@ -107,13 +116,15 @@ impl<O: ObjectStore> Repo<O> {
         // 2. Lock-free: the chain, Lg back to L1, whose first parent is the head.
         let chain = self.exact_chain(req)?;
 
-        // 3. Under the lock: the tip's tree passed, in the queue as committed.
+        // 3. Under the lock: the tip's tree passed, in the queue as committed, or is the tree the
+        //    gate admitted (the equality also pins the tip's root to that tree).
         let mut write = self.meta.write()?;
         let fold = self.snapshot()?.queue(&req.target)?;
         let passed = (fold.verdict(chain.tree)).is_some_and(|v| v.state == VerdictState::Passed);
-        if !passed {
+        let admitted = req.admitted == Some(chain.tree);
+        if !passed && !admitted {
             return Err(bad_call(format!(
-                "tip {} of {}: its tree has no passed verdict",
+                "tip {} of {}: its tree has no passed verdict and was not admitted",
                 req.tip, req.target
             )));
         }

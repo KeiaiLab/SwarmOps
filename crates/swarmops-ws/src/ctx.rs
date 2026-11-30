@@ -67,11 +67,16 @@ pub trait QueueDriver {
 
     /// The landing gate's judgement of each of `trees`, the tree a land onto `target` from its
     /// head `onto` would publish, on the results recorded for it: one answer per tree, in order,
-    /// all made with one reading of the store's rules. A target the rules no longer mark is
-    /// [`Judged::Pending`] for every tree: nothing lands until a runner sees it unmarked. A
-    /// refusal that no result can lift (no grants, an unreadable file, results that cannot be
-    /// read) is the call's error, and nothing is written.
-    fn judge(&self, target: &str, onto: &str, trees: &[String]) -> Result<Vec<Judged>, OpError>;
+    /// all made with one reading of the store's rules, which is the round's reading. `None` when
+    /// that reading no longer marks the target: the round is then the queue's own, whose check
+    /// runs before anything lands. A refusal that no result can lift (no grants, an unreadable
+    /// file, results that cannot be read) is the call's error, and nothing is written.
+    fn judge(
+        &self,
+        target: &str,
+        onto: &str,
+        trees: &[String],
+    ) -> Result<Option<Vec<Judged>>, OpError>;
 
     /// Builds the target's open entries into a chain on its head, and records the candidates
     /// `req.probes` names.
@@ -81,8 +86,13 @@ pub trait QueueDriver {
     fn record_verdict(&self, req: QueueVerdictReq) -> Result<(), OpError>;
 
     /// Moves the target to a checked prefix and records its entries landed and the removals,
-    /// in one frame or not at all.
-    fn publish(&self, req: QueuePublishReq) -> Result<QueuePublishResp, OpError>;
+    /// in one frame or not at all. `marked`: the round judged the chain through the landing gate
+    /// ([`QueueDriver::judge`]), and its passed tip lands only on the gate's admission of its
+    /// tree onto the head, made now; no verdict of the queue's stands in for it, and a target the
+    /// rules no longer mark publishes nothing (`moved`: the next round is the queue's own). Not
+    /// `marked`, the tip lands on its passed verdict, and on the gate's admission too where the
+    /// rules mark the target now.
+    fn publish(&self, req: QueuePublishReq, marked: bool) -> Result<QueuePublishResp, OpError>;
 }
 
 /// What the landing gate found of a tree for a marked target ([`QueueDriver::judge`]).

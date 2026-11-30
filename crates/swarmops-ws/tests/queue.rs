@@ -4,7 +4,8 @@
 //! The store's side of the queue is [`Queue`], a double of the queue facts held in memory over
 //! the fixture's `LocalOps`: it builds each round's chain as real changesets on the target's head,
 //! keeps the verdicts by tree, and moves the target only from the round's head to a tip whose tree
-//! has a passed verdict, or answers `moved`. Its hooks put races where a test needs them.
+//! has a passed verdict, or, on a marked target, one the gate passes, or answers `moved`. Its
+//! hooks put races where a test needs them.
 //!
 //! ```text
 //!   test ──▶ queue::run(ctx with Queue) ──▶ Queue: lane, rounds, verdicts, publish (in memory)
@@ -269,12 +270,20 @@ impl QueueDriver for Queue<'_> {
         Ok(self.state().marked)
     }
 
-    fn judge(&self, _target: &str, onto: &str, trees: &[String]) -> Result<Vec<Judged>, OpError> {
-        // 1. The answers, or the refusal, as the state holds them now.
+    fn judge(
+        &self,
+        _target: &str,
+        onto: &str,
+        trees: &[String],
+    ) -> Result<Option<Vec<Judged>>, OpError> {
+        // 1. The answers, or the refusal, as the state holds them now; none once unmarked.
         let answers = {
             let mut state = self.state();
             if let Some(e) = state.refuse_judge.take() {
                 return Err(e);
+            }
+            if !state.marked {
+                return Ok(None);
             }
             state.judged.push((onto.to_owned(), trees.to_vec()));
             (trees.iter())
@@ -289,7 +298,7 @@ impl QueueDriver for Queue<'_> {
         if let Some(hook) = self.after_judge.lock().unwrap().as_mut() {
             hook(self.f, &mut self.state());
         }
-        Ok(answers)
+        Ok(Some(answers))
     }
 
     fn plan_round(&self, req: QueueRoundReq) -> Result<QueueRoundResp, OpError> {
@@ -372,7 +381,7 @@ impl QueueDriver for Queue<'_> {
         Ok(())
     }
 
-    fn publish(&self, req: QueuePublishReq) -> Result<QueuePublishResp, OpError> {
+    fn publish(&self, req: QueuePublishReq, marked: bool) -> Result<QueuePublishResp, OpError> {
         // 1. The test's race, then a runner killed here.
         if let Some(hook) = self.before_publish.lock().unwrap().as_mut() {
             hook(self.f, &mut self.state());
@@ -382,25 +391,22 @@ impl QueueDriver for Queue<'_> {
             return Err(OpError::new(ErrorCode::Io, "killed before the publish"));
         }
 
-        // 2. All or nothing: the head and every entry as the round saw them.
+        // 2. All or nothing: the head and every entry as the round saw them; a round the gate
+        //    judged, onto a target no longer marked, has no admission to land on.
         let head = self.head();
         let named = (req.landed.iter()).chain(req.removed.iter().map(|removal| &removal.entry));
         let changed = named.clone().any(|id| state.entry(id).fate != Fate::Open);
-        if head.as_deref() != Some(req.head.as_str()) || changed {
+        let unmarked = marked && !state.marked;
+        if head.as_deref() != Some(req.head.as_str()) || changed || unmarked {
             let mut out = QueuePublishResp::new(QueuePublishStatus::Moved);
             out.head = head;
             return Ok(out);
         }
 
-        // 3. The tip only to a tree with a passed verdict, as the store asks; on a marked
-        //    target, only one the gate passes too, judged again here.
+        // 3. Onto a marked target, the tip only to a tree the gate admits, judged again here;
+        //    else only to one with a passed verdict, as the store asks.
         if let Some(tip) = &req.tip {
             let tree = state.trees[tip].clone();
-            assert_eq!(
-                state.verdicts.get(&tree),
-                Some(&VerdictState::Passed),
-                "publish of {tip}, whose tree has no passed verdict"
-            );
             if state.marked {
                 if let Some(e) = state.refuse_publish.take() {
                     return Err(e);
@@ -409,6 +415,12 @@ impl QueueDriver for Queue<'_> {
                     state.judgements.get(&tree),
                     Some(&Judged::Passed),
                     "publish of {tip}, whose tree the gate does not pass"
+                );
+            } else {
+                assert_eq!(
+                    state.verdicts.get(&tree),
+                    Some(&VerdictState::Passed),
+                    "publish of {tip}, whose tree has no passed verdict"
                 );
             }
             let mut set = RefSetReq::new(TARGET, tip.as_str());
@@ -1480,10 +1492,8 @@ fn marked_failed_entry_is_removed_with_its_check() {
     let state = q.state();
     assert_eq!(
         state.log,
-        [
-            (ids[1].clone(), trees[1].clone(), VerdictState::Failed),
-            (ids[0].clone(), trees[0].clone(), VerdictState::Passed),
-        ]
+        [(ids[1].clone(), trees[1].clone(), VerdictState::Failed)],
+        "the passed one lands with no verdict"
     );
     assert_eq!(state.notes[0].0, "tests");
     assert_eq!(state.notes[0].1, "the required checks failed");
@@ -1564,10 +1574,10 @@ fn marked_publish_refused_pending_returns_quietly() {
     assert_eq!(q.fate(&ids[0]), Fate::Landed);
 }
 
-/// M22-C3: of the passed judgements only the tip the round publishes gets a verdict, which the
-/// store asks of a publish; a passed entry ahead of it and a pending one behind it get none.
+/// M22-C3: a passed judgement writes no verdict, the tip's included: the publish lands it on the
+/// gate's admission, so no `passed` verdict is left for a later unmarked run to land on.
 #[test]
-fn marked_passed_writes_a_verdict_for_the_tip_alone() {
+fn marked_passed_writes_no_verdict() {
     let s = marked_setup();
     let (q, ids, trees) = marked_prepared(&s, &["e1", "e2", "e3"]);
     for tree in &trees[..2] {
@@ -1580,15 +1590,64 @@ fn marked_passed_writes_a_verdict_for_the_tip_alone() {
     assert_eq!(q.fate(&ids[1]), Fate::Landed);
     assert_eq!(q.fate(&ids[2]), Fate::Open);
     let state = q.state();
-    assert_eq!(
-        state.log,
-        [(ids[1].clone(), trees[1].clone(), VerdictState::Passed)]
-    );
+    assert_eq!(state.log, [], "no verdict recorded");
     assert!(
-        state.notes[0].0.contains(trees[1].as_str()),
-        "{:?}",
-        state.notes
+        !state.verdicts.contains_key(&trees[1]),
+        "no verdict on the tip"
     );
+}
+
+/// Path A (M22-C3): the tip is judged passed, its publish refused by a result recorded failed
+/// since, and the run returns quietly; the operator unmarks the target. The next run is the
+/// queue's own: it runs the check before anything lands, and never lands on the old judgement.
+#[test]
+fn marked_publish_refused_then_unmarked_runs_the_check_first() {
+    let s = Setup::new(QUICK);
+    let q = Queue::new(&s.f);
+    q.state().marked = true;
+    let id = s.enqueue(&ctx_of(&s, &q), &q, "e1", &[]);
+    drain(&s, &q, 4);
+    let tree = attempt_trees(&q, std::slice::from_ref(&id)).remove(0);
+    q.state().judgements.insert(tree.clone(), Judged::Passed);
+    q.state().refuse_publish = Some(refusal(ErrorCode::CheckFailed, "checks_failed"));
+
+    let out = queue::run(&ctx_of(&s, &q), &s.run_req(4)).expect("a quiet return");
+    assert_eq!(out.publishes, 0, "{out:?}");
+    assert_eq!(q.fate(&id), Fate::Open);
+    assert!(!q.state().verdicts.contains_key(&tree), "no verdict left");
+
+    // Unmarked: the queue's own run checks the tree before it lands.
+    q.state().marked = false;
+    let out = drain(&s, &q, 4);
+    assert_eq!(out.checks, 1, "the check ran: {out:?}");
+    assert_eq!(q.fate(&id), Fate::Landed);
+    assert_eq!(s.started().len(), 1, "one check started");
+}
+
+/// Path B (M22-C3): the rules stop marking the target between the runner's judgement and its
+/// publish. The publish admits nothing and lands nothing; the run goes on as the queue's own,
+/// whose check runs before the entry lands.
+#[test]
+fn marked_target_unmarked_before_the_publish_lands_only_after_its_check() {
+    let s = Setup::new(QUICK);
+    let q = Queue::new(&s.f);
+    q.state().marked = true;
+    let id = s.enqueue(&ctx_of(&s, &q), &q, "e1", &[]);
+    drain(&s, &q, 4);
+    let tree = attempt_trees(&q, std::slice::from_ref(&id)).remove(0);
+    q.state().judgements.insert(tree, Judged::Passed);
+    let mut once = true;
+    *q.before_publish.lock().unwrap() = Some(Box::new(move |_, state| {
+        if std::mem::take(&mut once) {
+            state.marked = false;
+        }
+    }));
+
+    let out = drain(&s, &q, 4);
+
+    assert_eq!(out.checks, 1, "landed only after its check: {out:?}");
+    assert_eq!(q.fate(&id), Fate::Landed);
+    assert_eq!(s.started().len(), 1, "one check started");
 }
 
 /// M22-C3: an attempt prepared on a head the target has left is stale: its passed tree does not

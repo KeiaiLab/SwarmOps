@@ -10,8 +10,10 @@
 //!                               the head, with one reading of rules.toml
 //!       plan_round          ──▶ Repo::queue_round, signed at the head's time
 //!       record_verdict      ──▶ Repo::queue_verdict
-//!       publish             ──▶ the tip's tree judged by the landing gate onto a target
-//!                               rules.toml marks, Repo::publish_exact, then Repo::queue_remove
+//!       publish             ──▶ the tip's tree admitted by the landing gate onto a target
+//!                               rules.toml marks (a round the gate judged lands on nothing
+//!                               else), Repo::publish_exact with that tree, then
+//!                               Repo::queue_remove
 //! ```
 //!
 //! The missing-check refusal of an enqueue is the workspace layer's (`ws::queue::enqueue`): the
@@ -176,23 +178,29 @@ impl QueueDriver for LocalOps {
         Ok(LandGate::new(self).rule(target)?.is_some())
     }
 
-    fn judge(&self, target: &str, onto: &str, trees: &[String]) -> Result<Vec<Judged>, OpError> {
-        // 1. One gate, so one reading of the rules for every tree; a target no longer marked
-        //    lands nothing until a runner sees it unmarked.
+    fn judge(
+        &self,
+        target: &str,
+        onto: &str,
+        trees: &[String],
+    ) -> Result<Option<Vec<Judged>>, OpError> {
+        // 1. One gate, so one reading of the rules for every tree: the round's. A target it no
+        //    longer marks is judged by no one here: the round is the queue's own.
         let gate = LandGate::new(self);
         if gate.rule(target)?.is_none() {
-            return Ok(trees.iter().map(|_| Judged::Pending).collect());
+            return Ok(None);
         }
 
         // 2. Each tree, judged onto `onto` at one time, as the publish's own judgement does.
         let onto = changeset_id(onto)?;
         let now = now_secs();
-        (trees.iter())
+        let judged = (trees.iter())
             .map(|tree| {
                 let tree = TreeId::new(object_id(tree)?);
                 judged(gate.judge_at(target, tree, Some(onto), now)?)
             })
-            .collect()
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Some(judged))
     }
 
     fn plan_round(&self, req: QueueRoundReq) -> Result<QueueRoundResp, OpError> {
@@ -253,7 +261,15 @@ impl QueueDriver for LocalOps {
         Ok(())
     }
 
-    fn publish(&self, req: QueuePublishReq) -> Result<QueuePublishResp, OpError> {
+    fn publish(&self, req: QueuePublishReq, marked: bool) -> Result<QueuePublishResp, OpError> {
+        // 0. The landing gate, one reading of the rules for this publish. A round judged by the
+        //    gate (`marked`) lands only on its admission: a target the rules no longer mark has
+        //    none to give, so nothing is published, and the next round is the queue's own.
+        let checks = LandGate::new(self);
+        if marked && checks.rule(&req.target)?.is_none() {
+            return self.moved(&req.target);
+        }
+
         // 1. The queue now: the head and every entry named as the round saw them, or nothing.
         let head = changeset_id(&req.head)?;
         let fold = self.repo.queue_fold(&req.target).map_err(error::op)?;
@@ -282,8 +298,10 @@ impl QueueDriver for LocalOps {
             let mut tip = changeset_id(tip)?;
             // Onto a target the store's rules mark, the tip's tree, which the exact publish makes
             // the target's, is judged on the results recorded for it, against the head it
-            // publishes onto; a refusal is the call's error, and nothing is written.
-            let checks = LandGate::new(self);
+            // publishes onto; a refusal is the call's error, and nothing is written. The tree
+            // admitted goes to the exact publish, which lands it on that admission only when the
+            // tip's root is that tree.
+            let mut admitted = None;
             if checks.rule(&req.target)?.is_some() {
                 let read = self.repo.snapshot().map_err(error::op)?;
                 let stored = read.changeset(tip).map_err(error::op)?;
@@ -293,6 +311,7 @@ impl QueueDriver for LocalOps {
                     .root;
                 drop(read);
                 checks.admit(&req.target, root, Some(head))?;
+                admitted = Some(root);
             }
             if let Some(mut seal) = signing.seal_fn(&req.target)? {
                 let count = req.landed.len();
@@ -300,6 +319,7 @@ impl QueueDriver for LocalOps {
             }
             let mut exact = ExactPublish::new(&req.target, head, tip, RUNNER);
             exact.landed = open[..req.landed.len()].to_vec();
+            exact.admitted = admitted;
             match self.repo.publish_exact(&exact).map_err(error::op)? {
                 ExactPublished::Published { op: seq, .. } => {
                     // A failure is a warning: the export records a missing entry again.

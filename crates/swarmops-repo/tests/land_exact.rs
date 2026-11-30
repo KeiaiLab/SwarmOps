@@ -262,6 +262,32 @@ fn exact_publish_is_all_or_nothing() {
     assert_landed(repo, &items);
 }
 
+/// M22-C3: a tip the caller's landing gate admitted needs no passed verdict, but only the tree
+/// it admitted lands: a tip whose root is another tree is refused and writes nothing.
+#[test]
+fn exact_publish_lands_the_admitted_tree_alone() {
+    // 1. L1's tree has no verdict; admitted as L2's tree, it is refused.
+    let Queued { store, head, items } = queued();
+    let repo = &store.repo;
+    let before = state(repo);
+    let mut req = publish_req(repo, head, &items[..1]);
+    req.admitted = Some(items[1].tree);
+    match repo.publish_exact(&req) {
+        Err(RepoError::Store(StoreError::BadCall(why))) => {
+            assert!(why.contains("not admitted"), "{why}");
+        }
+        other => panic!("a tip whose tree was not admitted: {other:?}"),
+    }
+    wrote_nothing(repo, &before, "another tree admitted");
+
+    // 2. Admitted as its own tree, it lands with no verdict.
+    req.admitted = Some(items[0].tree);
+    let done = repo.publish_exact(&req).expect("publish");
+    assert!(matches!(done, ExactPublished::Published { .. }), "{done:?}");
+    assert_eq!(main_head(repo), Some(items[0].candidate));
+    assert_landed(repo, &items[..1]);
+}
+
 /// That every entry of `items` is landed as its own prefix's changeset.
 fn assert_landed(repo: &LocalRepo, items: &[RoundItem]) {
     let fold = fold(repo);
