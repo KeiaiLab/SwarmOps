@@ -204,6 +204,96 @@ pub mod queue {
             );
         }
     }
+
+    /// The rules that mark [`TARGET`], requiring `tests` (M22-C3).
+    pub const MARK_TARGET: &str =
+        "version = 1\n[[target]]\nref = [\"main\"]\nrequire = [\"tests\"]\n";
+
+    /// The check file that defines `tests`.
+    pub const TESTS_CHECK: &str = "version = 1\n[check.tests]\nargv = [\"true\"]\n";
+
+    /// Who records the marked queue's results.
+    pub fn recorder() -> String {
+        agent(3)
+    }
+
+    /// Writes the operator's files of a marked [`TARGET`] in the store at `root`: `rules.toml`
+    /// requiring `tests`, and `access.toml` granting [`recorder`] every check.
+    pub fn mark(root: &str) {
+        let rules = std::path::Path::new(root).join("rules.toml");
+        std::fs::write(rules, MARK_TARGET).expect("write rules.toml");
+        swarmops_testkit::store::grant_checks(root, &recorder());
+    }
+
+    /// A store whose `main` holds only [`TESTS_CHECK`], marked ([`mark`]): `main`'s head.
+    pub fn marked(store: &Store) -> String {
+        let base = store.commit(&agent(0), ".swarmops/checks.toml", TESTS_CHECK, None);
+        let create = ["ref", "set", TARGET, base.as_str(), "--create"];
+        store.run_as(&agent(0), &create, &[]).ok();
+        mark(store.path());
+        base
+    }
+
+    /// One `queue run` of the marked [`TARGET`], which prepares its open entries' attempts,
+    /// then each attempt's result recorded as `states` says, in queue order, completed at
+    /// `now` (the store's `SWARMOPS_TEST_NOW`), while this process holds the lane, so that no
+    /// record starts a runner: the attempts' trees.
+    pub fn recorded(store: &Store, states: &[&str], now: &str) -> Vec<String> {
+        store.run_as(&agent(2), &["queue", "run", TARGET], &[]).ok();
+        let held = LaneLock::try_acquire(&store.layout(), TARGET).expect("take the lane");
+        assert!(held.is_some(), "the run ended");
+        let trees: Vec<String> = (listed(store).iter())
+            .map(|entry| entry["tree"].as_str().expect("a prepared tree").to_owned())
+            .collect();
+        assert_eq!(trees.len(), states.len(), "{trees:?}");
+        for (tree, state) in trees.iter().zip(states) {
+            let args = [
+                "check",
+                "record",
+                "--tree",
+                tree,
+                "tests",
+                "--state",
+                state,
+                "--summary",
+                "ok",
+                "--completed-at",
+                now,
+            ];
+            store.run_as(&recorder(), &args, &[]).ok();
+        }
+        drop(held);
+        trees
+    }
+
+    /// Asserts that of the marked queue's `entries`, the first landed once on `base` (`main`
+    /// its changeset, whose first parent is `base`) and the second was removed once, reason
+    /// `check_failed`, naming `tests` and its `tree`. `what` says when.
+    #[track_caller]
+    pub fn landed_and_removed(
+        store: &Store,
+        base: &str,
+        entries: &[String],
+        tree: &str,
+        what: &str,
+    ) {
+        let listed = listed(store);
+        let find = |id: &String| {
+            let found = listed.iter().find(|e| e["id"] == id.as_str());
+            found.unwrap_or_else(|| panic!("{what}: {id} not queued: {listed:?}"))
+        };
+        let (first, second) = (find(&entries[0]), find(&entries[1]));
+        assert_eq!(first["state"], "landed", "{what}: {first}");
+        assert_eq!(second["state"], "removed", "{what}: {second}");
+        assert_eq!(second["removal"], "check_failed", "{what}: {second}");
+        assert_eq!(second["check"], "tests", "{what}: {second}");
+        assert_eq!(second["tree"], tree, "{what}: {second}");
+        let log = store.read(&["log", TARGET]).ok();
+        let ids: Vec<&str> = (log["entries"].as_array().expect("entries").iter())
+            .map(|e| e["id"].as_str().expect("an id"))
+            .collect();
+        assert_eq!(ids, [first["landed"].as_str().unwrap(), base], "{what}");
+    }
 }
 
 /// What the check record's crash, power-loss and SIGKILL tests share (M32-2): a store whose

@@ -1419,6 +1419,75 @@ fn crash_queue_at(template: &Store, base: &str, entries: &[String], k: u64) -> b
     aborted
 }
 
+/// A queue runner on a marked `main` crashed at each of its filesystem calls (M22-C3): two
+/// entries prepared, the first's attempt recorded passed and the second's failed, then `queue
+/// run` crashed at call k for k = 1, 2, … until a run finishes; the crashes fall between the
+/// judgement and the publish, between the failed entry's verdict and its removal, and between
+/// the publish and the removal. After each the store verifies clean, then `queue run` lands the
+/// first once and removes the second once, and the store verifies clean again. Every command
+/// runs at one `SWARMOPS_TEST_NOW`.
+#[test]
+fn marked_queue_runner_crashing_at_every_step_lands_and_removes_once() {
+    use crate::support::queue::{TARGET, enqueued, landed_and_removed, marked, recorded};
+
+    // 1. The template: two entries prepared, their results recorded, no runner after.
+    let now = NOW.to_string();
+    let template = Store::init().with_env(&[(NOW_ENV, &now)]);
+    let base = marked(&template);
+    let entries = enqueued(&template, &base, 2);
+    let trees = recorded(&template, &["passed", "failed"], &now);
+    let run = ["queue", "run", TARGET];
+
+    // 2. The dry run: its calls counted, the first landed, the second removed.
+    let dry = Store::copy_of(&template);
+    let file = calls_file(&dry);
+    dry.run_as(&agent(2), &run, &[(FS_CALLS_ENV, file.to_str().unwrap())])
+        .ok();
+    landed_and_removed(&dry, &base, &entries, &trees[1], "the dry run");
+    let counted = reported_calls(&file);
+    assert!(counted > 10, "a marked runner writes facts: {counted}");
+
+    // 3. Each call crashed, a batch at a time, until a run outlives its k.
+    let mut from = 1;
+    let finished = loop {
+        let ks = from..=from + QUEUE_AT_ONCE - 1;
+        let aborted = sweep(ks, |k| {
+            // The crash, the store clean, then the next run converges.
+            let store = Store::copy_of(&template);
+            let crashed = store.run_as(&agent(2), &run, &[(CRASH_AT_ENV, &k.to_string())]);
+            let aborted = crashed.aborted();
+            if !aborted {
+                assert_eq!(crashed.exit(), 0, "k={k}: {crashed}");
+            }
+            store.assert_clean(&format!("k={k}: after the crash"));
+            let resumed = store.run_as(&agent(2), &run, &[]);
+            assert!(!resumed.aborted(), "k={k}: {resumed}");
+            resumed.ok();
+            landed_and_removed(&store, &base, &entries, &trees[1], &format!("k={k}"));
+            store.assert_clean(&format!("k={k}: after the resume"));
+            aborted
+        });
+        if let Some(at) = aborted.iter().position(|&aborted| !aborted) {
+            let past = &aborted[at..];
+            assert!(
+                past.iter().all(|&aborted| !aborted),
+                "k from {from}: {aborted:?}"
+            );
+            break from + at as u64;
+        }
+        from += QUEUE_AT_ONCE;
+        assert!(
+            from < QUEUE_MAX_CALLS,
+            "the runner never finished under a crash hook"
+        );
+    };
+    assert!(
+        finished > counted,
+        "every counted call crashed: {finished} > {counted}"
+    );
+    println!("marked queue crash sweep: {} calls crashed", finished - 1);
+}
+
 /// `check record` crashed at each of its filesystem calls (M32-2): after recovery the record is
 /// there with a readable report blob, or absent; the store verifies clean, so no record names a
 /// missing blob; and a rerun records once, the record the dry run wrote, byte for byte (the
