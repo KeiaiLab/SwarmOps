@@ -184,6 +184,7 @@ swarmops schema NoSuchType
         "InfoReq",
         "InitReq",
         "ItemOutcome",
+        "LandAdmittedOut",
         "LandCheckItemOut",
         "LandCheckReq",
         "LandCheckResp",

@@ -32,7 +32,7 @@ use swarmops_api::{
     CheckUncountedOut, CheckVerdict, CheckWaitsOn, ErrorCode, OpError, ResolveRevReq, RevKind,
     ShowReq, StoreOps,
 };
-use swarmops_core::{ObjectId, TreeId};
+use swarmops_core::{ChangesetId, ObjectId, TreeId};
 use swarmops_repo::RepoRead;
 use swarmops_repo::check::{CheckOrigin, CheckRecord, CheckState};
 use swarmops_store::{FsObjectStore, SYSTEM_GIT};
@@ -83,14 +83,41 @@ fn status_in(
     req: CheckStatusReq,
     now: i64,
 ) -> Result<CheckStatusResp, OpError> {
-    let stage = req.stage.unwrap_or(DEFAULT_STAGE);
-
-    // 0. With a target, the store's rules: a file that does not read refuses the call; a rule that
-    // names the target for this stage gives the required list.
+    // With a target, the store's rules: a file that does not read refuses the call.
     let rules = match &req.target {
         Some(_) => Rules::load(ops.ops)?,
         None => None,
     };
+    let given = Given {
+        rules: rules.as_ref(),
+        onto: None,
+    };
+    status_given(ops, req, now, &given)
+}
+
+/// What a caller that judges a land read before it asks for the roll-up, so that the roll-up reads
+/// none of it again ([`status_given`]).
+pub(crate) struct Given<'g> {
+    /// The store's rules as the caller read them, once: `None` for no file. Only read with a target.
+    pub(crate) rules: Option<&'g Rules>,
+    /// The changeset whose check file stands for the target's, in place of what the target's ref
+    /// names now: the head a land merged onto, which it publishes onto or not at all.
+    pub(crate) onto: Option<ChangesetId>,
+}
+
+/// [`status_in`] with the rules `given` holds, as read once by its caller, never read again here;
+/// with `given.onto`, the target's check file is that changeset's. The refusals are
+/// [`status_in`]'s.
+pub(crate) fn status_given(
+    ops: &Recording<'_>,
+    req: CheckStatusReq,
+    now: i64,
+    given: &Given<'_>,
+) -> Result<CheckStatusResp, OpError> {
+    let stage = req.stage.unwrap_or(DEFAULT_STAGE);
+
+    // 0. A rule that names the target for this stage gives the required list.
+    let rules = given.rules.filter(|_| req.target.is_some());
     // With a rules file a target is a ref: a changeset id, a prefix or `main~0` would match no
     // rule, and read as "no rule" instead of as a request that cannot be judged.
     if let (Some(_), Some(target)) = (&rules, &req.target) {
@@ -103,7 +130,7 @@ fn status_in(
             .with_hint("name a ref, such as main or release/1, not a changeset id, a prefix or a ~N revision"));
         }
     }
-    let require = (rules.as_ref().zip(req.target.as_deref()))
+    let require = (rules.zip(req.target.as_deref()))
         .and_then(|(rules, target)| rules.rule(target))
         .filter(|rule| rule.stage == stage)
         .map(|rule| rule.require.as_slice());
@@ -122,7 +149,10 @@ fn status_in(
     let (file, version, checks) = read_from(&Sources::tree(&files))?;
     let at_target = match &req.target {
         Some(target) => {
-            let head = changeset_of(ops, target)?;
+            let head = match given.onto {
+                Some(onto) => changeset_tree(ops, onto.to_string())?,
+                None => changeset_of(ops, target)?,
+            };
             read.tree(head.root).map_err(error::op)?;
             let target_files = RepoTree {
                 read: &read,

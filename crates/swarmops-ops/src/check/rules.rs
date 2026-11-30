@@ -61,8 +61,7 @@ pub(crate) struct TargetRule {
     pub(crate) stage: CheckStage,
     /// The names of the required checks, in file order.
     pub(crate) require: Vec<String>,
-    /// What a change to a required check's definition does.
-    #[allow(dead_code, reason = "the landing gate reads it; check status does not")]
+    /// What a change to a required check's definition does: the landing gate's to read.
     pub(crate) definition_change: DefinitionChange,
 }
 

@@ -84,7 +84,37 @@ When the check completed, in Unix seconds (default the record's own time).
 
 ### CLI
 
-No recorded example yet.
+```sh
+SWARMOPS_TEST_NOW=1760000000 swarmops --repo [tmp]/store --as agent/worker-17 check record [head] tests --state passed --summary ok --completed-at 1760000000
+```
+
+```json
+{
+  "ok": true,
+  "op": "check_record",
+  "api": 1,
+  "result": {
+    "record": "[record]",
+    "tree": "[id2]",
+    "check": "tests",
+    "key": "[id3]",
+    "state": "passed",
+    "stage": "before-land",
+    "replayed": false,
+    "counted": true
+  },
+  "meta": {
+    "repo": "[tmp]/store",
+    "elapsed_ms": "[elapsed_ms]",
+    "resolved": {
+      "[head]": "[head]"
+    },
+    "auth": "trust"
+  }
+}
+```
+
+Exit code 0. Recorded by the CLI tests. A name in square brackets, such as `[tmp]` or `[c1]`, stands for what differs from run to run: the test's temporary directory, an id, a time.
 
 ### MCP
 

@@ -2,7 +2,7 @@
 
 # Schema types
 
-The 282 request, response and value types of the API, as `swarmops schema` prints their JSON Schemas (2020-12); `swarmops schema <TYPE>` prints one. The command line, the MCP tools and the store exchange exactly this JSON.
+The 283 request, response and value types of the API, as `swarmops schema` prints their JSON Schemas (2020-12); `swarmops schema <TYPE>` prints one. The command line, the MCP tools and the store exchange exactly this JSON.
 
 ## Index
 
@@ -133,6 +133,7 @@ The 282 request, response and value types of the API, as `swarmops schema` print
 | [`InfoReq`](#inforeq) | object | `info`: describe the store. |
 | [`InitReq`](#initreq) | object | `init`: create a store. |
 | [`ItemOutcome`](#itemoutcome) | enumeration | What landing one change would come to: a `land_check` item's `outcome`. |
+| [`LandAdmittedOut`](#landadmittedout) | object | A recorded result that admitted a land onto a target rules.toml marks. |
 | [`LandCheckItemOut`](#landcheckitemout) | object | One change's outcome in a `land_check`. |
 | [`LandCheckReq`](#landcheckreq) | object | `land_check` (CLI `land --dry-run`, `land-check`): what landing `changes`, in order, onto `target` would come to, each after the clean ones before it, as `land` would land them one after another. |
 | [`LandCheckResp`](#landcheckresp) | object | `land_check`: each change's outcome, on the target's head it read. |
@@ -2183,6 +2184,21 @@ Kind: enumeration. `swarmops schema ItemOutcome` prints its JSON Schema.
 | `"nothing_to_land"` | It has nothing to land: its head is on the target, or the target holds its change. |
 | `"conflict"` | It conflicts: `report` says where. |
 
+## LandAdmittedOut
+
+A recorded result that admitted a land onto a target rules.toml marks.
+
+Kind: object. `swarmops schema LandAdmittedOut` prints its JSON Schema.
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | `string` | yes | The required check, by the name the rules give it. |
+| `origin` | `string` | yes | Where it was recorded: `local`, `serve` or `forge`; `unknown` for a word a later build wrote. |
+| `record` | `string` | yes | The record that passed it: 64 hex digits. |
+| `recorded_by` | `string` | yes | Who recorded it. |
+| `stage` | `string` | yes | The stage its result was recorded for: the stage the target's rule requires. |
+| `tree` | `string` | yes | The tree the record is about: a full id. Another tree than the land's when the check's key is the same there. |
+
 ## LandCheckItemOut
 
 One change's outcome in a `land_check`.
@@ -2314,6 +2330,7 @@ Kind: object. `swarmops schema LandResp` prints its JSON Schema.
 
 | Property | Type | Required | Description |
 | --- | --- | --- | --- |
+| `admitted_by` | array of [`LandAdmittedOut`](#landadmittedout) | no | The recorded results that admitted the land, one per required check of the target; omitted onto a target the store's rules do not mark. |
 | `attempts` | `integer` (uint32) | yes | How many times the land tried to publish. |
 | `auto_merged` | array of `string` | no | The paths both sides changed whose contents merged cleanly into a content neither side had. Omitted when empty. |
 | `base` | `string` | yes | The changeset the change was taken from: what `head`'s first-parent chain added after it is what landed. |

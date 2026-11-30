@@ -197,3 +197,50 @@ fn local_queue_ops_round_trip() {
     let err = (old.queue_enqueue(&who(), enqueue_req(&c, None))).unwrap_err();
     assert_eq!(err.code, ErrorCode::FormatRequired.as_str(), "{err:?}");
 }
+
+/// M7-C2: onto a target `rules.toml` marks, the runner's publish judges the tip's tree, which
+/// the exact publish would make the target's, on the results recorded for it: a passed verdict
+/// of the queue's own is no recorded result, so the publish is `E_CHECK_PENDING`, and nothing is
+/// written: `main` stays, the entry stays open.
+#[test]
+fn queue_publish_is_judged() {
+    let _queue: Guard = supported_for_tests(&["queue"]);
+    let (dir, ops, base) = store(3);
+    let b = commit(&ops, Some(&base), "b.txt", None);
+    let id = (ops.queue_enqueue(&who(), enqueue_req(&b, None)))
+        .expect("enqueue b")
+        .entry
+        .id;
+    let mut probe = QueueRoundReq::new(MAIN);
+    probe.probes = vec![1];
+    let link = ops.plan_round(probe).expect("a round").items[0].clone();
+    let verdict = QueueVerdictReq::new(MAIN, &id, &link.tree, VerdictState::Passed, CHECK);
+    ops.record_verdict(verdict).expect("verdict");
+
+    // The rules mark main, requiring `tests`; the recorder would be granted.
+    let root = dir.path().join("store");
+    let rules = "version = 1\n[[target]]\nref = [\"main\"]\nrequire = [\"tests\"]\n";
+    std::fs::write(root.join("rules.toml"), rules).expect("write rules.toml");
+    swarmops_testkit::store::grant_checks(&root, who().agent());
+
+    let before = newest_op(&ops);
+    let mut publish = QueuePublishReq::new(MAIN, &base);
+    publish.tip = Some(link.candidate.clone());
+    publish.landed = vec![id.clone()];
+    let err = ops.publish(publish).unwrap_err();
+    assert_eq!(
+        refusal(&err),
+        (ErrorCode::CheckPending.as_str(), Some("checks_pending")),
+        "{err:?}"
+    );
+    assert_eq!(err.details["tree"], link.tree.as_str(), "{err:?}");
+    assert_eq!(newest_op(&ops), before, "nothing written");
+    let main = ops
+        .show(swarmops_api::ShowReq::new(MAIN))
+        .expect("show main");
+    assert_eq!(main.id, base, "main unmoved");
+    let mut by_id = QueueStatusReq::new();
+    by_id.entry = Some(id);
+    let entry = ops.queue_status(by_id).expect("status").entries;
+    assert_ne!(entry[0].state, QueueEntryState::Landed, "{entry:?}");
+}

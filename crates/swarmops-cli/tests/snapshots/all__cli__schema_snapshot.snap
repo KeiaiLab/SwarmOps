@@ -12555,6 +12555,46 @@ expression: s.redact(&all)
       ],
       "title": "ItemOutcome"
     },
+    "LandAdmittedOut": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A recorded result that admitted a land onto a target rules.toml marks.",
+      "properties": {
+        "name": {
+          "description": "The required check, by the name the rules give it.",
+          "type": "string"
+        },
+        "origin": {
+          "description": "Where it was recorded: `local`, `serve` or `forge`; `unknown` for a word a later build\nwrote.",
+          "type": "string"
+        },
+        "record": {
+          "description": "The record that passed it: 64 hex digits.",
+          "type": "string"
+        },
+        "recorded_by": {
+          "description": "Who recorded it.",
+          "type": "string"
+        },
+        "stage": {
+          "description": "The stage its result was recorded for: the stage the target's rule requires.",
+          "type": "string"
+        },
+        "tree": {
+          "description": "The tree the record is about: a full id. Another tree than the land's when the check's key\nis the same there.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "stage",
+        "record",
+        "recorded_by",
+        "tree",
+        "origin"
+      ],
+      "title": "LandAdmittedOut",
+      "type": "object"
+    },
     "LandCheckItemOut": {
       "$defs": {
         "ConflictKindOut": {
@@ -14577,6 +14617,44 @@ expression: s.redact(&all)
     },
     "LandResp": {
       "$defs": {
+        "LandAdmittedOut": {
+          "description": "A recorded result that admitted a land onto a target rules.toml marks.",
+          "properties": {
+            "name": {
+              "description": "The required check, by the name the rules give it.",
+              "type": "string"
+            },
+            "origin": {
+              "description": "Where it was recorded: `local`, `serve` or `forge`; `unknown` for a word a later build\nwrote.",
+              "type": "string"
+            },
+            "record": {
+              "description": "The record that passed it: 64 hex digits.",
+              "type": "string"
+            },
+            "recorded_by": {
+              "description": "Who recorded it.",
+              "type": "string"
+            },
+            "stage": {
+              "description": "The stage its result was recorded for: the stage the target's rule requires.",
+              "type": "string"
+            },
+            "tree": {
+              "description": "The tree the record is about: a full id. Another tree than the land's when the check's key\nis the same there.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "stage",
+            "record",
+            "recorded_by",
+            "tree",
+            "origin"
+          ],
+          "type": "object"
+        },
         "LandStatus": {
           "description": "How a land ended.",
           "oneOf": [
@@ -14596,6 +14674,13 @@ expression: s.redact(&all)
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "`land`: where the change landed. Ids are full.",
       "properties": {
+        "admitted_by": {
+          "description": "The recorded results that admitted the land, one per required check of the target;\nomitted onto a target the store's rules do not mark.",
+          "items": {
+            "$ref": "#/$defs/LandAdmittedOut"
+          },
+          "type": "array"
+        },
         "attempts": {
           "description": "How many times the land tried to publish.",
           "format": "uint32",
@@ -20311,9 +20396,54 @@ expression: s.redact(&all)
     },
     "RevertResp": {
       "$defs": {
+        "LandAdmittedOut": {
+          "description": "A recorded result that admitted a land onto a target rules.toml marks.",
+          "properties": {
+            "name": {
+              "description": "The required check, by the name the rules give it.",
+              "type": "string"
+            },
+            "origin": {
+              "description": "Where it was recorded: `local`, `serve` or `forge`; `unknown` for a word a later build\nwrote.",
+              "type": "string"
+            },
+            "record": {
+              "description": "The record that passed it: 64 hex digits.",
+              "type": "string"
+            },
+            "recorded_by": {
+              "description": "Who recorded it.",
+              "type": "string"
+            },
+            "stage": {
+              "description": "The stage its result was recorded for: the stage the target's rule requires.",
+              "type": "string"
+            },
+            "tree": {
+              "description": "The tree the record is about: a full id. Another tree than the land's when the check's key\nis the same there.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "stage",
+            "record",
+            "recorded_by",
+            "tree",
+            "origin"
+          ],
+          "type": "object"
+        },
         "LandResp": {
           "description": "`land`: where the change landed. Ids are full.",
           "properties": {
+            "admitted_by": {
+              "description": "The recorded results that admitted the land, one per required check of the target;\nomitted onto a target the store's rules do not mark.",
+              "items": {
+                "$ref": "#/$defs/LandAdmittedOut"
+              },
+              "type": "array"
+            },
             "attempts": {
               "description": "How many times the land tried to publish.",
               "format": "uint32",
@@ -23775,9 +23905,54 @@ expression: s.redact(&all)
     },
     "WsLandResp": {
       "$defs": {
+        "LandAdmittedOut": {
+          "description": "A recorded result that admitted a land onto a target rules.toml marks.",
+          "properties": {
+            "name": {
+              "description": "The required check, by the name the rules give it.",
+              "type": "string"
+            },
+            "origin": {
+              "description": "Where it was recorded: `local`, `serve` or `forge`; `unknown` for a word a later build\nwrote.",
+              "type": "string"
+            },
+            "record": {
+              "description": "The record that passed it: 64 hex digits.",
+              "type": "string"
+            },
+            "recorded_by": {
+              "description": "Who recorded it.",
+              "type": "string"
+            },
+            "stage": {
+              "description": "The stage its result was recorded for: the stage the target's rule requires.",
+              "type": "string"
+            },
+            "tree": {
+              "description": "The tree the record is about: a full id. Another tree than the land's when the check's key\nis the same there.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "stage",
+            "record",
+            "recorded_by",
+            "tree",
+            "origin"
+          ],
+          "type": "object"
+        },
         "LandResp": {
           "description": "`land`: where the change landed. Ids are full.",
           "properties": {
+            "admitted_by": {
+              "description": "The recorded results that admitted the land, one per required check of the target;\nomitted onto a target the store's rules do not mark.",
+              "items": {
+                "$ref": "#/$defs/LandAdmittedOut"
+              },
+              "type": "array"
+            },
             "attempts": {
               "description": "How many times the land tried to publish.",
               "format": "uint32",

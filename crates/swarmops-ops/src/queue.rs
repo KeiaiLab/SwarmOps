@@ -8,7 +8,8 @@
 //!       try_lane, lane_free ──▶ LaneLock (meta/lanes/)
 //!       plan_round          ──▶ Repo::queue_round, signed at the head's time
 //!       record_verdict      ──▶ Repo::queue_verdict
-//!       publish             ──▶ Repo::publish_exact, then Repo::queue_remove
+//!       publish             ──▶ the tip's tree judged by the landing gate onto a target
+//!                               rules.toml marks, Repo::publish_exact, then Repo::queue_remove
 //! ```
 //!
 //! The missing-check refusal of an enqueue is the workspace layer's (`ws::queue::enqueue`): the
@@ -32,6 +33,7 @@ use swarmops_store::meta::lanes::LaneGroup;
 use swarmops_store::{LaneLock, Layout};
 use swarmops_ws::{LaneGuard, QueueDriver};
 
+use crate::check::gate::LandGate;
 use crate::error;
 use crate::local::{LocalOps, Recording, RefUse, check_ref_use};
 use crate::signing::gate::Gate;
@@ -253,6 +255,20 @@ impl QueueDriver for LocalOps {
         let mut warnings = Vec::new();
         if let Some(tip) = &req.tip {
             let mut tip = changeset_id(tip)?;
+            // Onto a target the store's rules mark, the tip's tree, which the exact publish makes
+            // the target's, is judged on the results recorded for it, against the head it
+            // publishes onto; a refusal is the call's error, and nothing is written.
+            let checks = LandGate::new(self);
+            if checks.rule(&req.target)?.is_some() {
+                let read = self.repo.snapshot().map_err(error::op)?;
+                let stored = read.changeset(tip).map_err(error::op)?;
+                let root = stored
+                    .ok_or_else(|| bad_arg(format!("the queue's tip {tip} is not in the store")))?
+                    .changeset
+                    .root;
+                drop(read);
+                checks.admit(&req.target, root, Some(head))?;
+            }
             if let Some(mut seal) = signing.seal_fn(&req.target)? {
                 let count = req.landed.len();
                 tip = (self.repo.seal_chain(head, tip, count, &mut *seal)).map_err(error::op)?;

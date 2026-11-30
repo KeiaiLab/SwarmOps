@@ -77,7 +77,7 @@ pub use ops::{
     ItemOutcome, LandCheckItemOut, LandCheckReq, LandCheckResp, LandItemIn, PathChange,
     PathSummaryOut,
 };
-pub use ops::{LandGroupItemOut, LandGroupReq, LandGroupResp};
+pub use ops::{LandAdmittedOut, LandGroupItemOut, LandGroupReq, LandGroupResp};
 pub use ops::{MAX_REF_TXN_MOVES, RefTxnMoveIn, RefTxnReq, RefTxnResp};
 pub use ops::{MergeBaseReq, MergeBaseResp};
 pub use ops::{RefLogEntryOut, RefLogPage, RefLogReq};

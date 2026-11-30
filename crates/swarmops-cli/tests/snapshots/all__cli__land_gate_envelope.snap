@@ -1,0 +1,203 @@
+---
+source: crates/swarmops-cli/tests/cli.rs
+expression: s.transcript()
+---
+[
+  {
+    "args": "init [tmp]/store",
+    "env": {
+      "SWARMOPS_TEST_NOW": "1760000000"
+    },
+    "exit": 0,
+    "stdout": {
+      "ok": true,
+      "op": "repo_init",
+      "api": 1,
+      "result": {
+        "repo_id": "[repo_id]",
+        "name": "store",
+        "store_version": 3,
+        "changesets": 0,
+        "refs": 0
+      },
+      "meta": {
+        "repo": "[tmp]/store",
+        "elapsed_ms": "[elapsed_ms]",
+        "resolved": {},
+        "auth": "trust"
+      }
+    }
+  },
+  {
+    "args": "--repo [tmp]/store --as agent/worker-17 commit -m base --changes [tmp]/base.json --advance main",
+    "env": {
+      "SWARMOPS_TEST_NOW": "1760000000"
+    },
+    "exit": 0,
+    "stdout": {
+      "ok": true,
+      "op": "commit",
+      "api": 1,
+      "result": {
+        "changeset": "[base]",
+        "root": "[id1]",
+        "files_changed": 1,
+        "blobs_written": 1,
+        "advanced": {
+          "name": "main",
+          "new": "[base]",
+          "already_applied": false
+        },
+        "replayed": false
+      },
+      "meta": {
+        "repo": "[tmp]/store",
+        "elapsed_ms": "[elapsed_ms]",
+        "resolved": {},
+        "auth": "trust"
+      }
+    }
+  },
+  {
+    "args": "--repo [tmp]/store --as agent/worker-17 commit -m head --changes [tmp]/head.json --parent [base]",
+    "env": {
+      "SWARMOPS_TEST_NOW": "1760000000"
+    },
+    "exit": 0,
+    "stdout": {
+      "ok": true,
+      "op": "commit",
+      "api": 1,
+      "result": {
+        "changeset": "[head]",
+        "parent": "[base]",
+        "root": "[id2]",
+        "files_changed": 1,
+        "blobs_written": 1,
+        "replayed": false
+      },
+      "meta": {
+        "repo": "[tmp]/store",
+        "elapsed_ms": "[elapsed_ms]",
+        "resolved": {
+          "[base]": "[base]"
+        },
+        "auth": "trust"
+      }
+    }
+  },
+  {
+    "args": "--repo [tmp]/store --as agent/worker-17 land [head]",
+    "env": {
+      "SWARMOPS_TEST_NOW": "1760000000"
+    },
+    "exit": 4,
+    "stdout": {
+      "ok": false,
+      "op": "land",
+      "api": 1,
+      "error": {
+        "code": "E_CHECK_PENDING",
+        "message": "the required checks of [id2] for main have no final passing result yet",
+        "retryable": true,
+        "exit": 4,
+        "details": {
+          "reason": "checks_pending",
+          "ref": "main",
+          "stage": "before-land",
+          "tree": "[id2]",
+          "waiting": [
+            {
+              "name": "tests",
+              "state": "missing"
+            }
+          ]
+        },
+        "hint": "record the results for that tree, then land again; swarmops check status --tree [id2] --target main lists what is missing"
+      },
+      "meta": {
+        "repo": "[tmp]/store",
+        "elapsed_ms": "[elapsed_ms]",
+        "resolved": {
+          "[head]": "[head]",
+          "main": "[base]"
+        },
+        "auth": "trust"
+      }
+    }
+  },
+  {
+    "args": "--repo [tmp]/store --as agent/worker-17 check record [head] tests --state passed --summary ok --completed-at 1760000000",
+    "env": {
+      "SWARMOPS_TEST_NOW": "1760000000"
+    },
+    "exit": 0,
+    "stdout": {
+      "ok": true,
+      "op": "check_record",
+      "api": 1,
+      "result": {
+        "record": "[record]",
+        "tree": "[id2]",
+        "check": "tests",
+        "key": "[id3]",
+        "state": "passed",
+        "stage": "before-land",
+        "replayed": false,
+        "counted": true
+      },
+      "meta": {
+        "repo": "[tmp]/store",
+        "elapsed_ms": "[elapsed_ms]",
+        "resolved": {
+          "[head]": "[head]"
+        },
+        "auth": "trust"
+      }
+    }
+  },
+  {
+    "args": "--repo [tmp]/store --as agent/worker-17 land [head]",
+    "env": {
+      "SWARMOPS_TEST_NOW": "1760000000"
+    },
+    "exit": 0,
+    "stdout": {
+      "ok": true,
+      "op": "land",
+      "api": 1,
+      "result": {
+        "status": "landed",
+        "landed": "[landed]",
+        "rebased_onto": "[base]",
+        "target": "main",
+        "base": "[base]",
+        "attempts": 1,
+        "relocated": false,
+        "files_changed": 1,
+        "squashed_from": [
+          "[head]"
+        ],
+        "admitted_by": [
+          {
+            "name": "tests",
+            "stage": "before-land",
+            "record": "[record]",
+            "recorded_by": "agent/worker-17",
+            "tree": "[id2]",
+            "origin": "local"
+          }
+        ]
+      },
+      "meta": {
+        "repo": "[tmp]/store",
+        "elapsed_ms": "[elapsed_ms]",
+        "resolved": {
+          "[head]": "[head]",
+          "main": "[base]"
+        },
+        "auth": "trust"
+      }
+    }
+  }
+]

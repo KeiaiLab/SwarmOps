@@ -7,6 +7,7 @@ mod blob_get;
 mod check_record;
 mod check_status;
 mod forge;
+mod land_gate;
 mod ops;
 #[cfg(feature = "test-hooks")]
 mod queue;

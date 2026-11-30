@@ -168,6 +168,7 @@ const RESPONSES: &[&str] = &[
     "HeadMove",
     "HunkOut",
     "IdentityInfo",
+    "LandAdmittedOut",
     "LandCheckItemOut",
     "LandCheckResp",
     "LandGroupItemOut",

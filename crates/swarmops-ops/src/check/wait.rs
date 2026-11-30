@@ -189,7 +189,7 @@ fn bounded(given: Option<u64>, default: u64, name: &str) -> Result<u64, OpError>
 }
 
 /// Whether a check's result is final: no more records are waited for.
-fn is_final(state: CheckStatusState) -> bool {
+pub(super) fn is_final(state: CheckStatusState) -> bool {
     matches!(
         state,
         CheckStatusState::Passed
@@ -345,14 +345,14 @@ impl Errors {
 }
 
 /// The first [`MAX_WAIT_LISTED`] of `all`, and how many more there were.
-fn capped(mut all: Vec<Value>) -> (Vec<Value>, u64) {
+pub(super) fn capped(mut all: Vec<Value>) -> (Vec<Value>, u64) {
     let omitted = all.len().saturating_sub(MAX_WAIT_LISTED);
     all.truncate(MAX_WAIT_LISTED);
     (all, bytes::to_u64(omitted))
 }
 
 /// `value`'s word on the wire.
-fn word<T: serde::Serialize>(value: &T) -> Value {
+pub(super) fn word<T: serde::Serialize>(value: &T) -> Value {
     serde_json::to_value(value).unwrap_or(Value::Null)
 }
 

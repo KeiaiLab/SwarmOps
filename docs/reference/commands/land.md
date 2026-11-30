@@ -15,8 +15,8 @@ mutates: true
 identity_required: true
 mcp_tool: "land"
 envelope_op: "land"
-exit_codes: [0, 1, 2, 3, 5]
-errors: [E_INVALID_ARG, E_CONFLICT, E_NOTHING_TO_LAND, E_POLICY_DENIED]
+exit_codes: [0, 1, 2, 3, 4, 5]
+errors: [E_INVALID_ARG, E_CONFLICT, E_NOTHING_TO_LAND, E_POLICY_DENIED, E_CHECK_PENDING]
 syntax: "swarmops land [OPTIONS] <HEAD>"
 ```
 
@@ -304,6 +304,7 @@ re-merge](../../perf.md#m4--a-lands-incremental-re-merge-not-measured-yet)).
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
+| `admitted_by` | `array of LandAdmittedOut` | no | The recorded results that admitted the land, one per required check of the target; omitted onto a target the store's rules do not mark. |
 | `attempts` | `integer` | yes | How many times the land tried to publish. |
 | `auto_merged` | `array of string` | no | The paths both sides changed whose contents merged cleanly into a content neither side had. Omitted when empty. |
 | `base` | `string` | yes | The changeset the change was taken from: what `head`'s first-parent chain added after it is what landed. |
@@ -324,6 +325,7 @@ Exit codes:
 - `1`: The operation failed.
 - `2`: The request or the command line is malformed.
 - `3`: The change conflicts with what it lands on: resolve it, then run the operation again.
+- `4`: The operation can succeed when it is run again.
 - `5`: An identity or policy requirement refused the operation.
 
 ## Errors
@@ -332,6 +334,7 @@ Exit codes:
 - [`E_CONFLICT`](../errors.md#e_conflict) (exit 3): The change conflicts with the target: `details.report` lists each conflicting file with its kind, its hunks and who changed it on the target.
 - [`E_NOTHING_TO_LAND`](../errors.md#e_nothing_to_land) (exit 1): The land has nothing to add to the target: its head is on the target already, or its change is (`details.reason` says which).
 - [`E_POLICY_DENIED`](../errors.md#e_policy_denied) (exit 5): The store's access file grants this identity no such action (`details.reason` `not_granted`, with `identity`, `action` and `ref`), or the file is not valid, so that it grants no one anything (`access_file_invalid`, with the `line`, or `bytes` and `limit` for a file past its size limit), or a fetch wants an object that is no commit a served ref reaches (`not_served`).
+- [`E_CHECK_PENDING`](../errors.md#e_check_pending) (exit 4): Required check results are not final yet: a wait reached its timeout or stalled, or a land onto a target whose required results are missing, pending or expired was refused (`details.reason`).
 
 Any command that opens a store may also fail with a store error, such as [`E_NOT_A_REPO`](../errors.md#e_not_a_repo), [`E_IO`](../errors.md#e_io) or [`E_STORE_CORRUPT`](../errors.md#e_store_corrupt); a command line the grammar refuses is [`E_INVALID_ARG`](../errors.md#e_invalid_arg) (exit 2).
 

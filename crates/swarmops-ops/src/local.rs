@@ -65,6 +65,7 @@ use swarmops_store::external_ids;
 use swarmops_store::{FsObjectStore, LogCut, Recovered, RefKind, StoreError, StoreFormat};
 
 use crate::authors;
+use crate::check::gate::LandGate;
 use crate::content;
 use crate::error::{self, During};
 use crate::signing::file::LandBy;
@@ -485,6 +486,20 @@ const MAX_LAND_KEY: usize = 64;
 ///   `git_import` with a marked target, a clone into a store whose file marks `main`, a sync's
 ///   relocation, and `ref_set`, `ref_txn` and a sync's move of `main` onto a target whose
 ///   `intake` is on, are `signing_required` `{ref, op}`: this build neither signs nor judges them.
+/// - The rules file's (`rules.toml`, M7-C2), read once per request: a file that does not read
+///   refuses every writer the landing gate is asked about, whatever its ref (`E_POLICY_DENIED`
+///   `rules_file_invalid`, or the store's I/O refusal). Onto a target the file marks, `land` (on
+///   the store's host or in the serving process), `revert` and the queue's publish are judged on
+///   the results recorded for the tree each attempt would publish, outside every lock, as
+///   `check status --tree <tree> --target <ref>` rolls them up, before any signing: a required
+///   result missing, pending or expired is `E_CHECK_PENDING` `checks_pending`
+///   `{ref, tree, stage, waiting}`; one that failed, or a required check removed, is
+///   `E_CHECK_FAILED` `checks_failed` `{ref, tree, stage, failed, removed}`; results that cannot
+///   count are `E_POLICY_DENIED` `results_uncounted` `{ref, tree, because}`; a change to a
+///   required check's definition, or one the target's check file does not define yet, is
+///   `definition_changed` `{ref, tree, checks, note}` unless the rule allows it. A judged land
+///   publishes exactly the changeset judged, or makes another attempt, judged again; it is never
+///   relocated.
 ///
 /// `git_import`'s failures map as follows, the source repository named by the path the request
 /// gave and its objects by their git ids:
@@ -1625,7 +1640,7 @@ impl<'a> Recording<'a> {
         // 0. The target's signing rule: a land onto a marked target is signed, or refused here
         //    when it runs in the serving process.
         let signing = Gate::new(self.ops, who);
-        let mut seal = match (signing.rule(&target)?, served) {
+        let signed = match (signing.rule(&target)?, served) {
             (None, _) => None,
             (Some(rule), Served::Yes) => {
                 return Err(match rule.land() {
@@ -1635,6 +1650,11 @@ impl<'a> Recording<'a> {
             }
             (Some(_), Served::No) => signing.seal_fn(&target)?,
         };
+        //    Then its rules: onto a target they mark, each attempt's tree is judged on the
+        //    results recorded for it before it is signed, and the land publishes exactly what was
+        //    judged, or makes another attempt, judged again.
+        let checks = LandGate::new(self.ops);
+        let mut seal = checks.seal_fn(&target, signed)?;
 
         // 1. The change and the head it expects the target to name, resolved in one snapshot.
         let ResolvedChange {
@@ -1686,8 +1706,13 @@ impl<'a> Recording<'a> {
             Err(_) => return Err(error::unknown_variant("Gated")),
         };
         let mut warnings = signing.landed(outcome.landed);
+        let landed = matches!(outcome.status, swarmops_repo::LandStatus::Landed);
         let mut out = land_resp(outcome, target)?;
         out.warnings.append(&mut warnings);
+        // A replay moved nothing and was not judged: what an earlier attempt admitted is not its.
+        if landed {
+            out.admitted_by = checks.admitted();
+        }
         Ok(out)
     }
 
@@ -1724,7 +1749,10 @@ impl<'a> Recording<'a> {
         }
         // A revert onto a target the signing file marks is signed as a land is, by `who`.
         let signing = Gate::new(self.ops, who);
-        let mut seal = signing.seal_fn(&target)?;
+        let signed = signing.seal_fn(&target)?;
+        // Onto a target the store's rules mark, it is judged as a land is, before it is signed.
+        let checks = LandGate::new(self.ops);
+        let mut seal = checks.seal_fn(&target, signed)?;
 
         // 2. The range's ends and the expected target, resolved in one snapshot.
         let ResolvedChange {
@@ -1767,8 +1795,13 @@ impl<'a> Recording<'a> {
         let reverted = metadata_text(&landed.changeset.metadata, REVERTS)
             .map_or_default(|ids| ids.split_whitespace().map(str::to_owned).collect());
         drop(read);
+        let judged = matches!(outcome.status, swarmops_repo::LandStatus::Landed);
         let mut land = land_resp(outcome, target)?;
         land.warnings.append(&mut warnings);
+        // A replay moved nothing and was not judged.
+        if judged {
+            land.admitted_by = checks.admitted();
+        }
         Ok(RevertResp::new(reverted, land))
     }
 }

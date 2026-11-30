@@ -409,6 +409,7 @@ expression: s.transcript()
             "InfoReq",
             "InitReq",
             "ItemOutcome",
+            "LandAdmittedOut",
             "LandCheckItemOut",
             "LandCheckReq",
             "LandCheckResp",

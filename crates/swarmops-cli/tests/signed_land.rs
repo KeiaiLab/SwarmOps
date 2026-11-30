@@ -527,6 +527,57 @@ fn the_entry_lost_after_the_frame_is_recorded_by_the_export() {
     assert_eq!(entry.changeset, changeset_id(id));
 }
 
+/// M7-C2: onto a target both `signing.toml` and `rules.toml` mark, a land is judged first, then
+/// signed: with no result for its tree it is `E_CHECK_PENDING` and the tool does not run; with a
+/// pass recorded for that tree it lands signed, and names the record. Every invocation that
+/// records or lands has the same `SWARMOPS_TEST_NOW`, and the record states when it completed.
+#[test]
+fn a_target_signed_and_marked_is_judged_then_signed() {
+    let s = Signed::new("lander");
+    let at = "1800000000";
+    let now = [(swarmops_ops::NOW_ENV, at)];
+
+    // 1. main holds the check file before either file marks it; the recorder is granted.
+    let main = s.main();
+    let file = "version = 1\n[check.tests]\nargv = [\"true\"]\n";
+    let checks = (s.store).commit(&s.lander, ".swarmops/checks.toml", file, Some(&main));
+    s.run(&["ref", "set", "main", &checks, "--expect", &main])
+        .ok();
+    swarmops_testkit::store::grant_checks(s.store.path(), &s.lander);
+    let rules = "version = 1\n[[target]]\nref = [\"main\"]\nrequire = [\"tests\"]\n";
+    std::fs::write(Path::new(s.store.path()).join("rules.toml"), rules).unwrap();
+    s.mark("lander", "\"main\"");
+    let head = s.change("b.txt");
+
+    // 2. No result: refused before the tool runs.
+    let land = |s: &Signed| s.store.run_as(&s.lander, &["land", &head], &now);
+    let pending = land(&s).err("E_CHECK_PENDING");
+    assert_eq!(reason(&pending), "checks_pending");
+    assert!(s.signer.calls().is_empty(), "nothing signed");
+    assert_eq!(s.main(), checks);
+
+    // 3. A pass for the tree: judged, then signed once.
+    let record = [
+        "check",
+        "record",
+        &head,
+        "tests",
+        "--state",
+        "passed",
+        "--summary",
+        "ok",
+        "--completed-at",
+        at,
+    ];
+    let recorded = s.store.run_as(&s.lander, &record, &now).ok();
+    let landed = land(&s).ok();
+    assert_eq!(landed["admitted_by"][0]["record"], recorded["record"]);
+    assert_eq!(s.signer.calls().len(), 1, "one run of the tool");
+    let id = landed["landed"].as_str().expect("the landed changeset");
+    assert_eq!(s.main(), id);
+    signature(&s.changeset(id));
+}
+
 /// A land signed with OpenPGP: the same land as above, with a stand-in for `gpg` (testkit's
 /// `FakeGpg`) in place of the one for `ssh-keygen`.
 mod openpgp {

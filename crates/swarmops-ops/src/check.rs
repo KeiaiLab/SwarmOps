@@ -46,6 +46,7 @@ pub mod env;
 mod file;
 pub mod findings;
 pub mod follow;
+pub(crate) mod gate;
 pub mod group;
 pub mod inputs;
 mod intake;
