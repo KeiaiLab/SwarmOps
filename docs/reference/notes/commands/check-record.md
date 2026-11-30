@@ -1,0 +1,45 @@
+`check record` writes a check's result on a tree as a check record: one Check fact in the store's
+journal, under the check key the store computes. It runs no check: whatever ran the check tells
+the store what came of it.
+
+### The tree and the check
+
+- `check record REV CHECK`: the check `CHECK` of the `.swarmops/checks.toml` of `REV`'s tree,
+  resolved once and recorded in `meta.resolved`.
+- `check record --tree TREE CHECK`: the same, in the tree `TREE`, a full id, read from the store
+  by its own id.
+
+A name the file does not define is `E_INVALID_ARG` with `details.reason` `no_such_check`. The key
+is made from the tree, the check's definition and the keys of the checks it needs, as
+[`check plan`](../../commands/check-plan.md) reads them; a need the file does not define is
+`E_CHECK_FILE` (`need`). `--expect-key HEX` refuses another key with `key_mismatch`, and
+`details.key` gives the store's.
+
+### What a record holds
+
+| Field | From | Rule |
+| --- | --- | --- |
+| state | `--state` | `pending`, `passed`, `failed`, `timed_out`, `cancelled`, `error` or `neutral` (`state`). Only `passed` passes; `error` is the infrastructure's, not a red check; `neutral` is final, neither. |
+| stage | `--stage` | Default `before-land`; a stage name, and one of the check's `stages` (`stage`). |
+| summary | `--summary` | One line of 1 to 255 bytes with no control character (`summary`). |
+| completed at | `--completed-at` | Unix seconds, no later than the record's time; default the record's own time (`completed_at`). |
+| report | `--report` | A version 1 report file, measured before it is read: at most 1 MiB and 1,000 findings, no field version 1 does not know (`report`). Stored as a blob beside the record. |
+
+The record also holds who recorded it (`--as` or `SWARMOPS_AGENT`; without one,
+`E_IDENTITY_REQUIRED`), when, and where (`local`).
+
+### Once only
+
+The same record twice is written once: a record under the key with the same actor, tree, stage,
+state, summary, report, completion time and origin answers as it is, `replayed: true`, and writes
+nothing. A different result for the key is a record of its own, after the first; a `pending` is
+always taken. The answer gives the `record` id (64 hex digits), the `tree`, the `check`, the
+`key`, the `state`, the `stage`, `replayed` and `counted`.
+
+### The store
+
+The store must be FORMAT 3 (`E_FORMAT_REQUIRED` otherwise, after the checks above). The report
+blob is durable before the record; the writer lock is held only to look for the same record and
+write one frame. The first record turns on the store's `check` feature, which cannot be turned
+off: a build without it refuses the store with `E_STORE_TOO_NEW`. Who may record comes with the
+`check` grant (M32-8).

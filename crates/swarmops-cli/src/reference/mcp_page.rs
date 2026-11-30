@@ -104,6 +104,10 @@ const QUEUE_TOOLS: [&str; 4] = [
 ];
 const QUEUE_SINCE: &str = "0.13.0";
 
+/// The tool that records a check's result (M32-2), and the release it first ships in.
+const CHECK_RECORD_TOOL: &str = "check_record";
+const CHECK_RECORD_SINCE: &str = "0.14.0";
+
 /// The tools with no recorded call yet: the git remotes' (M13), whose operations answer
 /// `E_INTERNAL` until their tasks land, the M13 plan's task C10 recording their calls; and the
 /// maintenance's (M6), which answer `E_INVALID_ARG` until the M6 plan's tasks build them.
@@ -230,6 +234,9 @@ fn since(name: &str) -> &'static str {
     }
     if QUEUE_TOOLS.contains(&name) {
         return QUEUE_SINCE;
+    }
+    if name == CHECK_RECORD_TOOL {
+        return CHECK_RECORD_SINCE;
     }
     SINCE
 }

@@ -24,6 +24,7 @@ use swarmops_api::{
 };
 use swarmops_api::{BlobGetReq, BlobGetResp, RebaseReq, RebaseResp};
 use swarmops_api::{BlobHasReq, BlobHasResp, BlobPutReq, BlobPutResp};
+use swarmops_api::{CheckRecordReq, CheckRecordResp};
 use swarmops_api::{ContentInput, ModeInput, ResolutionInput, ResolutionsInput};
 use swarmops_api::{DEFAULT_DIFF_CONTEXT, MergeBaseReq, MergeBaseResp};
 use swarmops_api::{GcReq, GcResp, RepairReq, RepairResp, UpgradeReq, UpgradeResp};
@@ -2744,6 +2745,14 @@ impl StoreOps for Recording<'_> {
         crate::queue::withdraw(self, who, &req)
     }
 
+    fn check_record(
+        &self,
+        who: &Identity,
+        req: CheckRecordReq,
+    ) -> Result<CheckRecordResp, OpError> {
+        crate::check::record::record(self, who, req)
+    }
+
     fn ref_list(&self, req: RefListReq) -> Result<RefListResp, OpError> {
         let prefix = req.prefix.unwrap_or_default();
         let refs = self.ops.repo.list_refs().map_err(error::op)?;
@@ -3143,6 +3152,14 @@ impl StoreOps for LocalOps {
         self.recording(&Resolved::default())
             .queue_withdraw(who, req)
     }
+
+    fn check_record(
+        &self,
+        who: &Identity,
+        req: CheckRecordReq,
+    ) -> Result<CheckRecordResp, OpError> {
+        self.recording(&Resolved::default()).check_record(who, req)
+    }
 }
 
 /// What an operation does with the ref it names, which [`check_ref_use`] checks.
@@ -3368,9 +3385,14 @@ fn at_least_one_byte(max_bytes: u64) -> Result<(), OpError> {
 /// integer, or in a build without the feature (a release build among them): the clock's time.
 pub const NOW_ENV: &str = "SWARMOPS_TEST_NOW";
 
-/// Now, in Unix seconds: [`NOW_ENV`]'s seconds if the test hook gives them ([`test_now`]),
-/// else the clock's.
+/// The time a changeset is signed at: [`now_secs`].
 fn signing_time() -> i64 {
+    now_secs()
+}
+
+/// Now, in Unix seconds: [`NOW_ENV`]'s seconds if the test hook gives them ([`test_now`]),
+/// else the clock's. A check record is made at it too.
+pub(crate) fn now_secs() -> i64 {
     if let Some(secs) = test_now() {
         return secs;
     }

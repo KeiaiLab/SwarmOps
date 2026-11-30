@@ -141,9 +141,9 @@ const UPDATE_SINCE: &str = "0.12.0";
 const CHECK_COMMANDS: [&str; 4] = ["check list", "check run", "check runs", "check log"];
 const CHECK_SINCE: &str = "0.13.0";
 
-/// The plan of a change's checks (M30-4) and the lint of a tree's (M30-16), and the release they
-/// first ship in: the one after 0.13.0.
-const CHECK_PLAN_COMMANDS: [&str; 2] = ["check plan", "check lint"];
+/// The plan of a change's checks (M30-4), the lint of a tree's (M30-16) and the record of a
+/// check's result (M32-2), and the release they first ship in: the one after 0.13.0.
+const CHECK_PLAN_COMMANDS: [&str; 3] = ["check plan", "check lint", "check record"];
 const CHECK_PLAN_SINCE: &str = "0.14.0";
 
 /// The release the command at `path` first shipped in.
@@ -308,7 +308,7 @@ struct Meta {
 
 /// Every command, in the grammar's order. `meta_matches_the_code` checks each column it can
 /// against the code.
-const META: [Meta; 77] = [
+const META: [Meta; 78] = [
     meta("init", Group::Store, true, false, Returns::Type("RepoInfo")),
     meta(
         "info",
@@ -550,6 +550,13 @@ const META: [Meta; 77] = [
         false,
         false,
         Returns::Type("CheckLogResp"),
+    ),
+    meta(
+        "check record",
+        Group::Checks,
+        true,
+        true,
+        Returns::Type("CheckRecordResp"),
     ),
     meta(
         "resolve",
@@ -1598,7 +1605,7 @@ fn source(path: &str) -> String {
 }
 
 /// Where each result type is returned: the file, and the function whose signature names it.
-const RETURN_SITES: [(&str, &str, &str); 72] = [
+const RETURN_SITES: [(&str, &str, &str); 73] = [
     ("init", "src/commands/run.rs", "fn init("),
     ("info", "../swarmops-api/src/ops.rs", "fn repo_info("),
     (
@@ -1684,6 +1691,11 @@ const RETURN_SITES: [(&str, &str, &str); 72] = [
         "check log",
         "../swarmops-ops/src/check/follow.rs",
         "pub fn log_ws(",
+    ),
+    (
+        "check record",
+        "../swarmops-ops/src/check/record.rs",
+        "fn record_in(",
     ),
     (
         "ws delete",
@@ -1928,6 +1940,9 @@ fn meta_matches_the_code() {
     let calls = source("src/commands/run.rs").matches(IDENTITY_CALL).count()
         + source("src/commands/ws.rs").matches(IDENTITY_CALL).count()
         + source("src/commands/queue.rs")
+            .matches(IDENTITY_CALL)
+            .count()
+        + source("src/commands/check.rs")
             .matches(IDENTITY_CALL)
             .count();
     let needs = META.iter().filter(|meta| meta.identity).count();

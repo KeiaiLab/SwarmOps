@@ -142,7 +142,11 @@ fn goldens() -> Vec<Golden> {
 /// golden file is left without a message.
 #[test]
 fn every_wire_message_matches_its_golden() {
-    let goldens: Vec<Golden> = goldens().into_iter().chain(queue_goldens()).collect();
+    let goldens: Vec<Golden> = goldens()
+        .into_iter()
+        .chain(queue_goldens())
+        .chain(check_goldens())
+        .collect();
     for golden in &goldens {
         let path = golden_dir().join(format!("{}.json", golden.name));
         let file = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", golden.name));
@@ -191,7 +195,11 @@ fn renamed(value: &Value, path: &[String]) -> Value {
 /// the line refused or decode to another value, so a golden can pin no field by accident.
 #[test]
 fn a_flipped_field_in_any_golden_is_refused_or_differs() {
-    for golden in goldens().into_iter().chain(queue_goldens()) {
+    for golden in goldens()
+        .into_iter()
+        .chain(queue_goldens())
+        .chain(check_goldens())
+    {
         let value: Value = serde_json::from_str(&golden.encoded).unwrap();
         let mut paths = Vec::new();
         key_paths(&value, &[], &mut paths);
@@ -287,7 +295,11 @@ fn regenerate_wire_golden() {
         return;
     }
     fs::create_dir_all(golden_dir()).unwrap();
-    for golden in goldens().into_iter().chain(queue_goldens()) {
+    for golden in goldens()
+        .into_iter()
+        .chain(queue_goldens())
+        .chain(check_goldens())
+    {
         let path = golden_dir().join(format!("{}.json", golden.name));
         fs::write(path, format!("{}\n", golden.encoded)).unwrap();
     }
@@ -339,6 +351,44 @@ fn queue_goldens() -> Vec<Golden> {
         golden("queue_withdraw_req", QueueWithdrawReq::new(id('9'))),
         golden("queue_withdraw", withdrawn),
         golden("queue_wait_req", wait),
+    ]
+}
+
+/// `check_record`'s request and answer (M32-2), each field set to a value other than its
+/// default: a request with a report of one finding, a log digest, a duration and a start.
+fn check_goldens() -> Vec<Golden> {
+    let mut finding = CheckFindingOut::new(CheckFindingLevel::Warning, "slow test");
+    finding.path = Some("src/lib.rs".into());
+    finding.line = Some(3);
+    let mut report = CheckReportBlob::new(vec![finding]);
+    report.findings_total = 4;
+    report.counts = CheckReportCounts::new(1, 2, 1);
+    report.log_digest = Some(id('7'));
+    report.duration_ms = Some(1_200);
+    report.started_at = Some(1_760_000_000);
+    let mut req = CheckRecordReq::new(
+        Rev::from(id('a')),
+        "unit",
+        CheckRecordState::Failed,
+        "1 failed",
+    );
+    req.tree = Some(id('d'));
+    req.stage = Some("after-land".into());
+    req.report = Some(report);
+    req.expect_key = Some(id('5'));
+    req.completed_at = 1_760_000_100;
+    let mut resp = CheckRecordResp::new(
+        id('6'),
+        id('d'),
+        "unit",
+        id('5'),
+        CheckRecordState::TimedOut,
+        "after-land",
+    );
+    resp.replayed = true;
+    vec![
+        golden("check_record_req", req),
+        golden("check_record", resp),
     ]
 }
 

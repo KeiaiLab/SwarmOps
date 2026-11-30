@@ -208,7 +208,7 @@ const fn internal_value(
 // ---- The tables ----
 
 /// The limits a request is refused past, with the error it gets.
-static CONTRACT: [Limit; 38] = [
+static CONTRACT: [Limit; 41] = [
     Limit {
         name: "Request text",
         constant: code(
@@ -331,6 +331,7 @@ static CONTRACT: [Limit; 38] = [
             "land-group",
             "queue enqueue",
             "queue withdraw",
+            "check record",
             "rebase",
             "revert",
             "blob put",
@@ -643,6 +644,48 @@ static CONTRACT: [Limit; 38] = [
         errors: &[ErrorCode::CheckFile],
         what: "The path patterns one check's `inputs` declares, from 1: more are refused with \
                    `details.reason` `value` at the line of the first past it.",
+    },
+    Limit {
+        name: "Check record summary",
+        constant: code(
+            "swarmops_ops::check::MAX_CHECK_SUMMARY_BYTES",
+            CHECK,
+            "pub const MAX_CHECK_SUMMARY_BYTES: usize = 255;",
+            || bytes::to_u64(swarmops_ops::check::MAX_CHECK_SUMMARY_BYTES),
+        ),
+        unit: Unit::Bytes,
+        commands: &["check record"],
+        errors: &[ErrorCode::InvalidArg],
+        what: "A check record's summary, one line from 1 byte with no control character: a \
+                   longer one is refused with `details.reason` `summary`.",
+    },
+    Limit {
+        name: "Check record report",
+        constant: code(
+            "swarmops_ops::check::MAX_CHECK_REPORT_BLOB_BYTES",
+            CHECK,
+            "pub const MAX_CHECK_REPORT_BLOB_BYTES: u64 = 1 << 20;",
+            || swarmops_ops::check::MAX_CHECK_REPORT_BLOB_BYTES,
+        ),
+        unit: Unit::Bytes,
+        commands: &["check record"],
+        errors: &[ErrorCode::InvalidArg],
+        what: "A check record's report, as its file holds it (measured before it is read) and as \
+                   its blob is encoded: a larger one is refused with `details.reason` `report`.",
+    },
+    Limit {
+        name: "Check record findings",
+        constant: code(
+            "swarmops_ops::check::MAX_RECORD_FINDINGS",
+            CHECK,
+            "pub const MAX_RECORD_FINDINGS: usize = 1_000;",
+            || bytes::to_u64(swarmops_ops::check::MAX_RECORD_FINDINGS),
+        ),
+        unit: Unit::Count("findings"),
+        commands: &["check record"],
+        errors: &[ErrorCode::InvalidArg],
+        what: "The findings a check record's report lists: more are refused with \
+                   `details.reason` `report`; `findings_total` counts every one.",
     },
     Limit {
         name: "Check input pattern",

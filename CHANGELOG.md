@@ -22,6 +22,11 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
 
 ### Added
 
+- Check records (M7-C1, M32-2). `so check record` writes a check's result on a tree as a Check
+  record: its state (pending, passed, failed, timed out, cancelled, error or neutral), its stage, a
+  one-line summary and a report blob, under the check key the store computes; the same record twice
+  is written once. The first record turns on the store's `check` feature, after which an older
+  build refuses the store. Who may record comes with the `check` grant (M32-8).
 - The check key, version 1 (M32-1). `swarmops-core` computes a check's key from its name, the
   digest of its definition, the digest of the inputs it reads in a tree and the keys of the checks
   it needs, under its own domain, with golden vectors; an outside result's key has no definition.

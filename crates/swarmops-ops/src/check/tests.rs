@@ -2210,3 +2210,50 @@ fn each_check_resolved_once_per_call() {
     assert_eq!(keys.len(), 4);
     assert_eq!(counted.roots.get(), 4, "build once, not once per check");
 }
+
+/// A wanted name that is no check of the file is the caller's error (`E_INVALID_ARG`,
+/// `no_such_check`), decided before any key is made: the tree is never read, even for a wanted
+/// check named before it.
+#[test]
+fn an_unknown_wanted_check_is_the_callers_error_before_any_key() {
+    let file = file_of(&[("build", "inputs = [\"src/**\"]")]);
+    let tree = Flat(Vec::new());
+    let counted = Counted {
+        tree: &tree,
+        roots: std::cell::Cell::new(0),
+    };
+    let error = error_of(key::keys_in(&counted, [7; 32], &file, &["build", "ghost"]));
+    assert_eq!(error.code, ErrorCode::InvalidArg.as_str());
+    assert_eq!(error.details["reason"], "no_such_check");
+    assert_eq!(error.details["check"], "ghost");
+    assert_eq!(counted.roots.get(), 0, "no key made");
+}
+
+/// A cycle of needs that got past the file's reader is an internal error, never a stack
+/// overflow: the keyer keeps the checks it is in the middle of.
+#[test]
+fn a_cycle_of_needs_is_an_internal_error() {
+    let mut a = check("a", &["a"], ".", 60);
+    a.needs = vec!["b".to_owned()];
+    let mut b = check("b", &["b"], ".", 60);
+    b.needs = vec!["a".to_owned()];
+    let mut c = check("c", &["c"], ".", 60);
+    c.needs = vec!["c".to_owned()];
+    let tree = Flat(Vec::new());
+    for (table, wanted) in [(vec![a, b], "a"), (vec![c], "c")] {
+        let error = error_of(key::keys_in(&tree, [7; 32], &table, &[wanted]));
+        assert_eq!(error.code, ErrorCode::Internal.as_str(), "{wanted}");
+        assert!(error.message.contains("cycle"), "{}", error.message);
+    }
+}
+
+/// An empty check name, `[check.""]`, is refused at parse (`name`): no key is ever made of it.
+#[test]
+fn an_empty_check_name_is_refused() {
+    refuses(
+        "version = 1\n[check.\"\"]\nargv = [\"x\"]\n",
+        Reason::Name,
+        Some(2),
+        Some("check.\"\""),
+    );
+}

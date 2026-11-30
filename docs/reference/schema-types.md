@@ -2,7 +2,7 @@
 
 # Schema types
 
-The 264 request, response and value types of the API, as `swarmops schema` prints their JSON Schemas (2020-12); `swarmops schema <TYPE>` prints one. The command line, the MCP tools and the store exchange exactly this JSON.
+The 270 request, response and value types of the API, as `swarmops schema` prints their JSON Schemas (2020-12); `swarmops schema <TYPE>` prints one. The command line, the MCP tools and the store exchange exactly this JSON.
 
 ## Index
 
@@ -56,6 +56,12 @@ The 264 request, response and value types of the API, as `swarmops schema` print
 | [`CheckPlanResp`](#checkplanresp) | object | `check_plan`: each check of the tree the change would land, `run` or `not_applicable`, with its one reason. |
 | [`CheckPlanState`](#checkplanstate) | enumeration | What a plan makes of one check. |
 | [`CheckPlanWidened`](#checkplanwidened) | enumeration | Why a whole plan widened every check to `run`. |
+| [`CheckRecordOut`](#checkrecordout) | object | One check record, as the store holds it. |
+| [`CheckRecordReq`](#checkrecordreq) | object | `check_record`: write a check's result on a tree as a check record, under the check key the store computes for that check of the tree's check file. |
+| [`CheckRecordResp`](#checkrecordresp) | object | `check_record`'s answer: the record written, or the same one found. |
+| [`CheckRecordState`](#checkrecordstate) | enumeration | A check record's state: the store's Check fact type, frozen with it. |
+| [`CheckReportBlob`](#checkreportblob) | object | A check record's report, version 1, stored as a blob beside the record: at most 1 MiB encoded, at most 1,000 findings listed. |
+| [`CheckReportCounts`](#checkreportcounts) | object | How many findings of each level a check report counts, the ones it lists and the ones it does not. |
 | [`CheckReportFault`](#checkreportfault) | enumeration | Why a report was not read. |
 | [`CheckReportFormat`](#checkreportformat) | enumeration | The format of a report a check's findings come from. |
 | [`CheckReportOut`](#checkreportout) | object | A report a check declares: a file in its tree, of a format `check run` reads into findings. |
@@ -941,6 +947,106 @@ Kind: enumeration. `swarmops schema CheckPlanWidened` prints its JSON Schema.
 | `"conflict"` | The change conflicts with the target. |
 | `"definitions_merged"` | The check file, or a file it is read through, was changed on both sides and merges into content no changeset holds. |
 | `"edits_outside"` | A sparse workspace holds edits off its prefixes. |
+
+## CheckRecordOut
+
+One check record, as the store holds it.
+
+Kind: object. `swarmops schema CheckRecordOut` prints its JSON Schema.
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `actor` | `string` | yes | Who recorded it. |
+| `check` | `string` | yes | The check's name. |
+| `completed_at` | `integer` (int64) | yes | When the check completed, in Unix seconds. |
+| `key` | `string` | yes | The check key it is under: 64 hex digits. |
+| `origin` | `string` | yes | Where it was recorded: `local`, `serve` or `forge`; `unknown` for a word a later build wrote. |
+| `record` | `string` | yes | The record's id: 64 hex digits. |
+| `recorded_at` | `integer` (int64) | yes | When it was recorded, in Unix seconds. |
+| `report` | `string` or `null` | no | The blob that holds its report: 64 hex digits. Omitted when none. |
+| `stage` | `string` | yes | The stage it is for. |
+| `state` | [`CheckRecordState`](#checkrecordstate) | yes | The result. |
+| `summary` | `string` | yes | What the result was, in one line. |
+| `tree` | `string` | yes | The tree it is about: a full id. |
+
+## CheckRecordReq
+
+`check_record`: write a check's result on a tree as a check record, under the check key the store computes for that check of the tree's check file. The same record twice is written once: the second answer is the first record, `replayed`. Give `rev` or `tree`, not both.
+
+Kind: object. `swarmops schema CheckRecordReq` prints its JSON Schema.
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `check` | `string` | yes | The check, by its name in the tree's check file. |
+| `completed_at` | `integer` (int64) | no | When the check completed, in Unix seconds, no later than the record's time; 0 (the default) for the record's own time. Default: `0`. |
+| `expect_key` | `string` or `null` | no | The check key the caller expects, 64 hex digits: another key is refused (`E_INVALID_ARG`, `details.reason` `key_mismatch`, `details.key` the store's). |
+| `report` | [`CheckReportBlob`](#checkreportblob) or `null` | no | The report, stored as a blob beside the record. Omitted for none. |
+| `rev` | [`Rev`](#rev) or `null` | no | The changeset whose tree the result is about. Give this or `tree`. |
+| `stage` | `string` or `null` | no | The stage the result is for, one of the check's stages; `before-land` when omitted. |
+| `state` | [`CheckRecordState`](#checkrecordstate) | yes | The result. |
+| `summary` | `string` | yes | What the result was, in one line: 1 to 255 bytes, no control characters. |
+| `tree` | `string` or `null` | no | The tree the result is about, by its full id. Give this or `rev`. |
+
+## CheckRecordResp
+
+`check_record`'s answer: the record written, or the same one found.
+
+Kind: object. `swarmops schema CheckRecordResp` prints its JSON Schema.
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `check` | `string` | yes | The check's name. |
+| `counted` | `boolean` | yes | Whether the result counts towards a gate. |
+| `key` | `string` | yes | The check key it is under: 64 hex digits. |
+| `record` | `string` | yes | The record's id: 64 hex digits. |
+| `replayed` | `boolean` | yes | Whether the store held the same record already, and nothing was written. |
+| `stage` | `string` | yes | The stage it is for. |
+| `state` | [`CheckRecordState`](#checkrecordstate) | yes | The result. |
+| `tree` | `string` | yes | The tree it is about: a full id. |
+
+## CheckRecordState
+
+A check record's state: the store's Check fact type, frozen with it.
+
+Kind: enumeration. `swarmops schema CheckRecordState` prints its JSON Schema.
+
+| Value | Description |
+| --- | --- |
+| `"pending"` | Not final: the check runs, or waits to. |
+| `"passed"` | The check passed: the only pass. |
+| `"failed"` | The check failed. |
+| `"timed_out"` | The check ran out of time. |
+| `"cancelled"` | The check was cancelled. |
+| `"error"` | The infrastructure failed, not the check: a check that could not be started among them. |
+| `"neutral"` | Final, neither a pass nor a failure. |
+
+## CheckReportBlob
+
+A check record's report, version 1, stored as a blob beside the record: at most 1 MiB encoded, at most 1,000 findings listed. `check record --report` refuses a file holding a field this version does not know.
+
+Kind: object. `swarmops schema CheckReportBlob` prints its JSON Schema.
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `counts` | [`CheckReportCounts`](#checkreportcounts) | yes | How many findings of each level the check reported. |
+| `duration_ms` | `integer` (uint64) or `null` | no | How long the check ran, in milliseconds. Omitted when not known. |
+| `findings` | array of [`CheckFindingOut`](#checkfindingout) | yes | The findings it lists, at most 1,000. |
+| `findings_total` | `integer` (uint64) | yes | How many findings the check reported, those not listed among them. |
+| `log_digest` | `string` or `null` | no | The digest of the check's log: 64 hex digits. Omitted when none. |
+| `started_at` | `integer` (int64) or `null` | no | When the check started, in Unix seconds. Omitted when not known. |
+| `version` | `integer` (uint32) | yes | The report's version: 1. |
+
+## CheckReportCounts
+
+How many findings of each level a check report counts, the ones it lists and the ones it does not.
+
+Kind: object. `swarmops schema CheckReportCounts` prints its JSON Schema.
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `error` | `integer` (uint64) | yes | Findings at level `error`. |
+| `note` | `integer` (uint64) | yes | Findings at level `note`. |
+| `warning` | `integer` (uint64) | yes | Findings at level `warning`. |
 
 ## CheckReportFault
 

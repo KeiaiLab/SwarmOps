@@ -443,6 +443,10 @@ pub(crate) const FAMILIES: [Family; 9] = [
                 "log",
                 "Read a check's log of a run, or follow it as it grows",
             ),
+            entry(
+                "record",
+                "Write a check's result on a tree as a check record",
+            ),
         ],
         examples: &[
             Step::Shell("mkdir -p .swarmops"),

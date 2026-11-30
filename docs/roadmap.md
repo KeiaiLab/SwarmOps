@@ -1391,8 +1391,7 @@ Not measured:
 
 Not verified yet, each to be checked by whoever builds the unit that rests on it:
 
-- whether M22's plan already holds any of the proposed slices, and how many states M7 intends for
-  the Check record;
+- whether M22's plan already holds any of the proposed slices;
 - how a job on a git checkout names the changeset of its commit (step 11);
 - whether `ws create --base` accepts a changeset that no ref names (M22-C1);
 - whether an offered candidate's commit id equals the landed one's (M32-12 pins it by a test);

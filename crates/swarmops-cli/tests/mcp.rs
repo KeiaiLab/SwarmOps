@@ -61,7 +61,7 @@ type Startup<'a> = (&'a [&'a str], &'a [(&'a str, &'a str)]);
 /// remotes (M13), then the landing queue's (M22), in the order `tools/list` gives them, each with the request type its arguments
 /// are and the response type its envelope's `result` is. A task that adds a tool adds its line
 /// here and in `mcp_parity.rs`' `PARITY` or `PARITY_EXEMPT`, in the same commit.
-pub(crate) const TOOLS: [(&str, &str, &str); 56] = [
+pub(crate) const TOOLS: [(&str, &str, &str); 57] = [
     ("repo_info", "InfoReq", "RepoInfo"),
     ("resolve_rev", "ResolveRevReq", "ResolvedRev"),
     ("read_file", "ReadFileReq", "FileContent"),
@@ -87,6 +87,7 @@ pub(crate) const TOOLS: [(&str, &str, &str); 56] = [
     ("check_list", "CheckListReq", "CheckListResp"),
     ("check_lint", "CheckLintReq", "CheckLintResp"),
     ("check_plan", "CheckPlanReq", "CheckPlanResp"),
+    ("check_record", "CheckRecordReq", "CheckRecordResp"),
     ("rebase", "RebaseReq", "RebaseResp"),
     ("blob_put", "BlobPutReq", "BlobPutResp"),
     ("blob_has", "BlobHasReq", "BlobHasResp"),
@@ -538,8 +539,24 @@ fn call_the_store_tools(golden: &mut Golden, store: &Store) {
     golden.ok("check_lint", json!({}));
     golden.ok("check_plan", json!({"head": grouped}));
 
-    // 10. Two release refs made at once, then moved together, and the store verified.
+    // 10. Two release refs made at once, then moved together.
     ref_txn_calls(golden, &c1, &grouped);
+
+    // 11. A check's result recorded on a tree whose check file names the check, then the same
+    //     record again, replayed; and the store verified.
+    let checked = json!({
+        "message": "add a check",
+        "parent": c1,
+        "changes": [{"path": ".swarmops/checks.toml", "op": "put",
+                     "content": {"inline": "version = 1\n[check.unit]\nargv = [\"true\"]\n"}}],
+    });
+    let checked = golden.ok("commit", checked);
+    let checked = golden.name_at(&checked, "/result/changeset", "checked");
+    let record = json!({"rev": checked, "check": "unit", "state": "passed", "summary": "ok"});
+    let recorded = golden.ok("check_record", record.clone());
+    golden.name_at(&recorded, "/result/record", "record");
+    golden.name_at(&recorded, "/result/tree", "checked_tree");
+    golden.ok("check_record", record);
     golden.ok("verify", json!({}));
 }
 
@@ -3050,9 +3067,10 @@ fn check_tool(name: &str, request: &str, tool: &Value, all: &Value) {
     assert_no_references(name, schema);
     let (read_only, destructive, idempotent, open_world) = match name {
         // A run of the checks (M31) is a run of its own each time, its logs beside the others.
-        "commit" | "rebase" | "blob_put" | "ws_commit" | "check_run" | "queue_enqueue" => {
-            (false, false, false, false)
-        }
+        // A check record (M32-2) adds a record; the same record again is a replay, but a
+        // record of its own time is another, as a commit without a key is.
+        "commit" | "rebase" | "blob_put" | "ws_commit" | "check_run" | "queue_enqueue"
+        | "check_record" => (false, false, false, false),
         // A land, a revert and a group land, and the workspaces' that find their work done when
         // run again (M5).
         "land" | "revert" | "land_group" | "ws_create" | "ws_rebase" | "ws_resolve" | "ws_land"

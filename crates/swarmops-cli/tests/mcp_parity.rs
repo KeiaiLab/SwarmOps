@@ -81,6 +81,7 @@ const PARITY_EXEMPT: &[(&str, &str)] = &[
     ("ref_txn", MUTATES),
     ("undo", MUTATES),
     ("commit", MUTATES),
+    ("check_record", MUTATES),
     ("land", MUTATES),
     ("revert", MUTATES),
     ("land_group", MUTATES),

@@ -671,5 +671,6 @@ Any command that opens a store may also fail with a store error, such as [`E_NOT
 - [`swarmops check plan`](check-plan.md)
 - [`swarmops check runs`](check-runs.md)
 - [`swarmops check log`](check-log.md)
+- [`swarmops check record`](check-record.md)
 - [CLI reference](../cli.md)
 - [Error codes](../errors.md)

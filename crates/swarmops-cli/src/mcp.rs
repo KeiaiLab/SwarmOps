@@ -72,7 +72,8 @@
 //! `commit`, `land`, `revert`, `land_check`, `land_group`, `check_list` (M30: a tree's checks,
 //! through the store's own reads), `check_lint` (M30: what they name that cannot work, through
 //! the same reads), `check_plan` (M30: which of them a change needs, planned
-//! through `land_check`), `blob_put`, `blob_has`, `verify` and the maintenance's `gc`,
+//! through `land_check`), `check_record` (M32: a check's result written as a check record, as
+//! the server's identity), `blob_put`, `blob_has`, `verify` and the maintenance's `gc`,
 //! `repair` and `upgrade` (M6), in `tools/list`'s order; then the git remotes' client-side
 //! operations (M13), which no [`StoreOps`] has: `remote_list`, `fetch`, `push`, `sync` and `sync_status`, run on the
 //! store's own operations ([`operate_local`]) and taking a remote by its name only, never a URL
@@ -294,7 +295,7 @@ const READ_FILE_RESULT_CHARS: u32 = 200_000;
 const RESULT_CHARS_KEY: &str = "anthropic/maxResultSizeChars";
 
 /// The tools, in the order `tools/list` gives them.
-static TOOLS: [Spec; 41] = [
+static TOOLS: [Spec; 42] = [
     Spec {
         tool: Tool::RepoInfo,
         name: "repo_info",
@@ -636,6 +637,23 @@ static TOOLS: [Spec; 41] = [
                       says why. Reads only: nothing runs a check. A check file that does not \
                       read is E_CHECK_FILE with its line and key.",
         effect: Effect::Reads,
+        result_chars: None,
+    },
+    Spec {
+        tool: Tool::CheckRecord,
+        name: "check_record",
+        request: "CheckRecordReq",
+        title: "Record a check's result",
+        description: "Writes a check's result on a tree (rev's, or tree by its full id) as a \
+                      check record, under the key the store computes for that check of the \
+                      tree's .swarmops/checks.toml: its state (pending, passed, failed, \
+                      timed_out, cancelled, error or neutral), its stage (before-land by \
+                      default, one of the check's), a one-line summary of 1 to 255 bytes and \
+                      an optional version 1 report (at most 1,000 findings, 1 MiB), as this \
+                      server's identity. The same record twice is written once (replayed). A \
+                      check the file does not name is E_INVALID_ARG (no_such_check); \
+                      expect_key refuses another key (key_mismatch). Runs no check.",
+        effect: Effect::Adds,
         result_chars: None,
     },
     Spec {
@@ -1671,6 +1689,7 @@ fn operate<O: Operate>(tool: Tool, how: O) -> O::Done {
         Tool::CheckList => how.read(|ops, req| swarmops_ops::check::list(ops, req)),
         Tool::CheckLint => how.read(|ops, req| swarmops_ops::check::lint::lint(ops, req)),
         Tool::CheckPlan => how.read(|ops, req| swarmops_ops::check::plan::plan(ops, req)),
+        Tool::CheckRecord => how.mutate(|ops, who, req| ops.check_record(who, req)),
         Tool::Rebase => how.mutate(|ops, who, req| ops.rebase(who, req)),
         Tool::BlobPut => how.mutate(|ops, who, req| ops.blob_put(who, req)),
         Tool::BlobHas => how.read(|ops, req| ops.blob_has(req)),
@@ -2022,6 +2041,7 @@ impl Refuse for swarmops_api::LandGroupReq {}
 impl Refuse for swarmops_api::CheckListReq {}
 impl Refuse for swarmops_api::CheckLintReq {}
 impl Refuse for swarmops_api::CheckPlanReq {}
+impl Refuse for swarmops_api::CheckRecordReq {}
 impl Refuse for UndoReq {}
 impl Refuse for VerifyReq {}
 impl Refuse for swarmops_api::GcReq {}
@@ -2647,6 +2667,7 @@ enum Tool {
     CheckList,
     CheckLint,
     CheckPlan,
+    CheckRecord,
     Rebase,
     BlobPut,
     BlobHas,
@@ -2940,6 +2961,9 @@ pub(crate) mod probe {
             "moves": [],
             "target": "main",
             "entry": "0".repeat(64),
+            "check": "unit",
+            "state": "passed",
+            "summary": "ok",
         })
     }
 
@@ -2994,7 +3018,9 @@ pub(crate) mod probe {
             // `check_log`'s: the sample gives the name to the request that does not read it bare.
             let mut named = sample();
             named["check"] = json!("probe");
-            let req = (serde_json::from_value(sample()).or_else(|_| serde_json::from_value(named)))
+            let mut bare = sample();
+            bare.as_object_mut().map(|fields| fields.remove("check"));
+            let req = (serde_json::from_value(bare).or_else(|_| serde_json::from_value(named)))
                 .expect("every request reads the sample");
             let root = tempfile::tempdir().expect("a temporary store root");
             let root = Utf8Path::from_path(root.path()).expect("a UTF-8 temporary directory");
@@ -3180,6 +3206,14 @@ pub(crate) mod probe {
             _: swarmops_api::LandGroupReq,
         ) -> Result<swarmops_api::LandGroupResp, OpError> {
             self.called("land_group", "LandGroupReq")
+        }
+
+        fn check_record(
+            &self,
+            _: &Identity,
+            _: swarmops_api::CheckRecordReq,
+        ) -> Result<swarmops_api::CheckRecordResp, OpError> {
+            self.called("check_record", "CheckRecordReq")
         }
 
         fn merge_base(

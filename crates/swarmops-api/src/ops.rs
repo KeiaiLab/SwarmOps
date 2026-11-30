@@ -32,6 +32,7 @@ use std::collections::BTreeMap;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::check::{CheckRecordReq, CheckRecordResp};
 use crate::error::OpError;
 use crate::identity::Identity;
 use crate::queue::{
@@ -5248,6 +5249,18 @@ pub trait StoreOps {
     ) -> Result<QueueEntryOut, OpError> {
         let _ = (who, req);
         Err(not_built("queue_withdraw"))
+    }
+
+    /// Writes a check's result on a tree as a check record, under the check key the store
+    /// computes, and writes nothing when the same record is there (CLI `check record`). A store
+    /// that does not have it answers `E_INVALID_ARG`.
+    fn check_record(
+        &self,
+        who: &Identity,
+        req: CheckRecordReq,
+    ) -> Result<CheckRecordResp, OpError> {
+        let _ = (who, req);
+        Err(not_built("check_record"))
     }
 }
 

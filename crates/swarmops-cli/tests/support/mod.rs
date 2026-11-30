@@ -206,6 +206,82 @@ pub mod queue {
     }
 }
 
+/// What the check record's crash, power-loss and SIGKILL tests share (M32-2): a store whose
+/// `main` names a check, the `check record` line of one result with a report, and the records
+/// the store holds under a key, read through the repository.
+pub mod check {
+    use std::path::Path;
+
+    use swarmops_core::ObjectId;
+    use swarmops_repo::LocalRepo;
+    use swarmops_repo::check::CheckRecord;
+
+    use super::{Store, agent};
+
+    /// The check file `main` holds: one check, `unit`.
+    pub const CHECKS: &str = "version = 1\n[check.unit]\nargv = [\"true\"]\n";
+
+    /// The report every record carries.
+    pub const REPORT: &str = r#"{"version":1,"findings":[],"findings_total":0,"counts":{"error":0,"warning":0,"note":0},"duration_ms":7}"#;
+
+    /// Commits [`CHECKS`] and points a new `main` at it: the changeset.
+    pub fn checked(store: &Store) -> String {
+        let id = store.commit(&agent(0), ".swarmops/checks.toml", CHECKS, None);
+        let create = ["ref", "set", "main", id.as_str(), "--create"];
+        store.run_as(&agent(0), &create, &[]).ok();
+        id
+    }
+
+    /// `check record main unit`, passed, with the report file at `report`.
+    pub fn record_line(report: &Path) -> Vec<String> {
+        let report = report.to_str().expect("a UTF-8 path").to_owned();
+        [
+            "check",
+            "record",
+            "main",
+            "unit",
+            "--state",
+            "passed",
+            "--summary",
+            "ok",
+            "--report",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .chain([report])
+        .collect()
+    }
+
+    /// The records under `key` (64 hex digits) in the store at `root`, in journal order.
+    pub fn records(root: &str, key: &str) -> Vec<CheckRecord> {
+        let repo = LocalRepo::open(camino::Utf8Path::new(root)).expect("open the store");
+        let key = ObjectId::from_hex(key).expect("a key").0;
+        let read = repo.snapshot().expect("a snapshot");
+        read.check_records_by_key(key).expect("the records")
+    }
+
+    /// Asserts that the store at `root` holds no record under `key`, or one, `record`, whose
+    /// report blob it holds. `what` says when. Whether it holds it.
+    #[track_caller]
+    pub fn whole_or_absent(root: &str, key: &str, record: &str, what: &str) -> bool {
+        let held = records(root, key);
+        assert!(held.len() <= 1, "{what}: {held:?}");
+        let Some(found) = held.first() else {
+            return false;
+        };
+        assert_eq!(ObjectId::new(found.record).to_string(), record, "{what}");
+        let repo = LocalRepo::open(camino::Utf8Path::new(root)).expect("open the store");
+        let blob = found.report.expect("a report");
+        let read = repo.snapshot().expect("a snapshot");
+        assert_eq!(
+            read.blob(blob).expect("the report blob"),
+            REPORT.as_bytes(),
+            "{what}"
+        );
+        true
+    }
+}
+
 /// Lowercase hex digits in an operation id's checksum: `<op>:<crc>`.
 const CRC_DIGITS: usize = 8;
 

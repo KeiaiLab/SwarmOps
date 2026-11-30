@@ -35,6 +35,7 @@ In `tools/list`'s order.
 | [`check_list`](check-list.md) | List a tree's checks | [`swarmops check list`](../commands/check-list.md) | no | no |
 | [`check_lint`](check-lint.md) | Lint a tree's checks | [`swarmops check lint`](../commands/check-lint.md) | no | no |
 | [`check_plan`](check-plan.md) | Plan which checks a change needs | [`swarmops check plan`](../commands/check-plan.md) | no | no |
+| [`check_record`](check-record.md) | Record a check's result | [`swarmops check record`](../commands/check-record.md) | adds to it | yes |
 | [`rebase`](rebase.md) | Rebase a change | [`swarmops rebase`](../commands/rebase.md) | adds to it | yes |
 | [`blob_put`](blob-put.md) | Store a blob | [`swarmops blob put`](../commands/blob-put.md) | adds to it | yes |
 | [`blob_has`](blob-has.md) | Find stored blobs | [`swarmops blob has`](../commands/blob-has.md) | no | no |
@@ -142,7 +143,7 @@ Both are the server's, never a call's; no tool argument names either.
 
 - The store is `--repo`, else `SWARMOPS_REPO`, opened anew for each call, so that a call sees what other processes committed. A store that is not there is each call's `E_NOT_A_REPO`, and the server serves on.
 - The identity is `--as`, else `SWARMOPS_AGENT`, with `SWARMOPS_RUN_ID`, as for the CLI. Every change is recorded for it.
-- These tools need it, and without one fail with `E_IDENTITY_REQUIRED`: `ref_set`, `ref_delete`, `ref_txn`, `undo`, `commit`, `land`, `revert`, `land_group`, `rebase`, `blob_put`, `sync`, `queue_enqueue`, `queue_withdraw`.
+- These tools need it, and without one fail with `E_IDENTITY_REQUIRED`: `ref_set`, `ref_delete`, `ref_txn`, `undo`, `commit`, `land`, `revert`, `land_group`, `check_record`, `rebase`, `blob_put`, `sync`, `queue_enqueue`, `queue_withdraw`.
 - These need none: `repo_info`, `resolve_rev`, `read_file`, `read_tree`, `show`, `log`, `ancestry`, `path_history`, `diff`, `merge_base`, `op_log`, `ref_list`, `ref_log`, `land_check`, `check_list`, `check_lint`, `check_plan`, `blob_has`, `verify`, `gc`, `repair`, `upgrade`, `remote_list`, `fetch`, `push`, `sync_status`, `queue_status`, `queue_wait`.
 - The output flags (`--json`, `--human`, `--pretty`) do not apply.
 

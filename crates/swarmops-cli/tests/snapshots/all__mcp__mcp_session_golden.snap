@@ -1837,6 +1837,286 @@ expression: golden.transcript()
                 "openWorldHint": false,
                 "readOnlyHint": false
               },
+              "description": "Writes a check's result on a tree (rev's, or tree by its full id) as a check record, under the key the store computes for that check of the tree's .swarmops/checks.toml: its state (pending, passed, failed, timed_out, cancelled, error or neutral), its stage (before-land by default, one of the check's), a one-line summary of 1 to 255 bytes and an optional version 1 report (at most 1,000 findings, 1 MiB), as this server's identity. The same record twice is written once (replayed). A check the file does not name is E_INVALID_ARG (no_such_check); expect_key refuses another key (key_mismatch). Runs no check.",
+              "inputSchema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "description": "`check_record`: write a check's result on a tree as a check record, under the check key the\nstore computes for that check of the tree's check file. The same record twice is written\nonce: the second answer is the first record, `replayed`. Give `rev` or `tree`, not both.",
+                "properties": {
+                  "check": {
+                    "description": "The check, by its name in the tree's check file.",
+                    "type": "string"
+                  },
+                  "completed_at": {
+                    "default": 0,
+                    "description": "When the check completed, in Unix seconds, no later than the record's time; 0 (the\ndefault) for the record's own time.",
+                    "format": "int64",
+                    "type": "integer"
+                  },
+                  "expect_key": {
+                    "description": "The check key the caller expects, 64 hex digits: another key is refused\n(`E_INVALID_ARG`, `details.reason` `key_mismatch`, `details.key` the store's).",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "report": {
+                    "anyOf": [
+                      {
+                        "description": "A check record's report, version 1, stored as a blob beside the record: at most 1 MiB\nencoded, at most 1,000 findings listed. `check record --report` refuses a file holding a field\nthis version does not know.",
+                        "properties": {
+                          "counts": {
+                            "description": "How many findings of each level the check reported. How many findings of each level a check report counts, the ones it lists and the ones it\ndoes not.",
+                            "properties": {
+                              "error": {
+                                "description": "Findings at level `error`.",
+                                "format": "uint64",
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "note": {
+                                "description": "Findings at level `note`.",
+                                "format": "uint64",
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "warning": {
+                                "description": "Findings at level `warning`.",
+                                "format": "uint64",
+                                "minimum": 0,
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "error",
+                              "warning",
+                              "note"
+                            ],
+                            "type": "object"
+                          },
+                          "duration_ms": {
+                            "description": "How long the check ran, in milliseconds. Omitted when not known.",
+                            "format": "uint64",
+                            "minimum": 0,
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "findings": {
+                            "description": "The findings it lists, at most 1,000.",
+                            "items": {
+                              "description": "One finding of a check: something it reports at a level, about a path and lines of the tree\nor about the tree as a whole. Read from the report file the check writes\n(`SWARMOPS_CHECK_REPORT`, JSON lines), after the check has ended.",
+                              "properties": {
+                                "end_line": {
+                                  "description": "Its last line in `path`, at or after `line`. Omitted when it names none.",
+                                  "format": "uint64",
+                                  "minimum": 0,
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ]
+                                },
+                                "group": {
+                                  "description": "What the report groups it under, when the report gives one. Omitted otherwise.",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "level": {
+                                  "description": "How much it matters. How much a finding matters. Findings change no check's outcome.",
+                                  "oneOf": [
+                                    {
+                                      "const": "error",
+                                      "description": "Something wrong.",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "warning",
+                                      "description": "Something likely wrong, or to look at.",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "notice",
+                                      "description": "Something to know.",
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                "line": {
+                                  "description": "Its first line in `path`, from 1. Omitted when it names none.",
+                                  "format": "uint64",
+                                  "minimum": 0,
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ]
+                                },
+                                "message": {
+                                  "description": "What to know about it, its line breaks kept: at most 4 KiB, cut with `…`. Omitted when\nempty.",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "path": {
+                                  "description": "The file it is about: a repository path from the tree's root. Omitted when the finding\nnames no file.",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "report": {
+                                  "description": "The report it came from: its index, from 0, in its check's `reports`.",
+                                  "format": "uint32",
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "title": {
+                                  "description": "What it is, in one line: at most 200 bytes, cut with `…`.",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "level",
+                                "title",
+                                "report"
+                              ],
+                              "type": "object"
+                            },
+                            "type": "array"
+                          },
+                          "findings_total": {
+                            "description": "How many findings the check reported, those not listed among them.",
+                            "format": "uint64",
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "log_digest": {
+                            "description": "The digest of the check's log: 64 hex digits. Omitted when none.",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "started_at": {
+                            "description": "When the check started, in Unix seconds. Omitted when not known.",
+                            "format": "int64",
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "version": {
+                            "description": "The report's version: 1.",
+                            "format": "uint32",
+                            "minimum": 0,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "version",
+                          "findings",
+                          "findings_total",
+                          "counts"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The report, stored as a blob beside the record. Omitted for none."
+                  },
+                  "rev": {
+                    "anyOf": [
+                      {
+                        "description": "A revision as the caller wrote it, for the store to resolve: a ref name (`main`,\n`release/1.2`), a full 64-hex changeset id or a unique prefix of at least 12 hex digits, or a\nref's earlier value: `<ref>@{N}` the value it held N moves before its current one (`@{0}`\nis the current value), `<ref>@{at=<unix seconds>}` the value set by its newest move\nrecorded at or before that instant (the writer's clock, moves read in journal order);\noptionally followed by `~N` for the N-th first-parent ancestor.",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The changeset whose tree the result is about. Give this or `tree`."
+                  },
+                  "stage": {
+                    "description": "The stage the result is for, one of the check's stages; `before-land` when omitted.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "state": {
+                    "description": "The result. A check record's state: the store's Check fact type, frozen with it.",
+                    "oneOf": [
+                      {
+                        "const": "pending",
+                        "description": "Not final: the check runs, or waits to.",
+                        "type": "string"
+                      },
+                      {
+                        "const": "passed",
+                        "description": "The check passed: the only pass.",
+                        "type": "string"
+                      },
+                      {
+                        "const": "failed",
+                        "description": "The check failed.",
+                        "type": "string"
+                      },
+                      {
+                        "const": "timed_out",
+                        "description": "The check ran out of time.",
+                        "type": "string"
+                      },
+                      {
+                        "const": "cancelled",
+                        "description": "The check was cancelled.",
+                        "type": "string"
+                      },
+                      {
+                        "const": "error",
+                        "description": "The infrastructure failed, not the check: a check that could not be started among them.",
+                        "type": "string"
+                      },
+                      {
+                        "const": "neutral",
+                        "description": "Final, neither a pass nor a failure.",
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  "summary": {
+                    "description": "What the result was, in one line: 1 to 255 bytes, no control characters.",
+                    "type": "string"
+                  },
+                  "tree": {
+                    "description": "The tree the result is about, by its full id. Give this or `rev`.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "check",
+                  "state",
+                  "summary"
+                ],
+                "title": "CheckRecordReq",
+                "type": "object"
+              },
+              "name": "check_record",
+              "title": "Record a check's result"
+            },
+            {
+              "annotations": {
+                "destructiveHint": false,
+                "idempotentHint": false,
+                "openWorldHint": false,
+                "readOnlyHint": false
+              },
               "description": "Merges head (with its first-parent chain since base) three-way onto onto's head, main by default, as land merges it, and records the result as one changeset there without moving any ref: build and test that changeset, then land it with expect_target set to result.onto, so that the landed tree is the one you tested. Pass head, base and resolutions' against as full 64-hex ids, and an idempotency_key to make a retry safe.",
               "inputSchema": {
                 "$schema": "https://json-schema.org/draft/2020-12/schema",

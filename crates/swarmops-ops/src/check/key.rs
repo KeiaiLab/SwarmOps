@@ -12,12 +12,7 @@
 //! resolved once; nothing is kept across calls. Inputs that match more entries than the recipe
 //! lists ([`MAX_KEY_INPUT_ENTRIES`]) are keyed as the whole tree.
 
-#![allow(
-    dead_code,
-    reason = "`check record` and `check status` (M32-2, M32-4) call it"
-)]
-
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use swarmops_api::{EntryKindOut, ErrorCode, OpError, ResolveRevReq, ShowReq, StoreOps};
 use swarmops_core::{
@@ -44,8 +39,8 @@ pub(crate) struct Keyed {
 /// `checks` are the checks of the tree's file, as `check list` reads them. A need that names no
 /// check of the file is `E_CHECK_FILE` (`details.reason` `need`, `details.check`,
 /// `details.need`, as `check run` reports it), and no key is given for it or for anything that
-/// needs it. A wanted name that is no check of the file is `E_INTERNAL`: the caller took it from
-/// the file.
+/// needs it. A wanted name that is no check of the file is the caller's error, `E_INVALID_ARG`
+/// (`details.reason` `no_such_check`, `details.check`), decided before any key is made.
 pub(crate) fn keys_of(
     store: &dyn StoreOps,
     rev: &str,
@@ -71,11 +66,18 @@ pub(super) fn keys_in(
     checks: &[Check],
     wanted: &[&str],
 ) -> Result<BTreeMap<String, Keyed>, OpError> {
+    // 1. Every wanted name a check of the file, before any key is made.
+    if let Some(unknown) = (wanted.iter()).find(|name| !checks.iter().any(|c| c.name == **name)) {
+        return Err(no_such_check(unknown));
+    }
+
+    // 2. Each one's key, its needs first.
     let mut keyer = Keyer {
         tree,
         root,
         checks,
         keyed: BTreeMap::new(),
+        visiting: BTreeSet::new(),
     };
     for name in wanted {
         keyer.key(name, None)?;
@@ -93,12 +95,15 @@ struct Keyer<'a> {
     checks: &'a [Check],
     /// The checks keyed.
     keyed: BTreeMap<String, Keyed>,
+    /// The checks whose keys are being made, each waiting on its needs': one met again is a
+    /// cycle.
+    visiting: BTreeSet<String>,
 }
 
 impl<'a> Keyer<'a> {
     /// The key of the check `name`, made once. `from` is the check that needs it, when one does.
-    /// A chain of needs never leads back (the file's reader refuses a cycle), so the recursion
-    /// ends.
+    /// The file's reader refuses a cycle of needs; one that got past it is `E_INTERNAL`, met
+    /// again among the checks being keyed, so the recursion ends.
     fn key(&mut self, name: &str, from: Option<&'a Check>) -> Result<[u8; 32], OpError> {
         if let Some(done) = self.keyed.get(name) {
             return Ok(done.key);
@@ -107,18 +112,22 @@ impl<'a> Keyer<'a> {
         let Some(check) = checks.iter().find(|check| check.name == name) else {
             return Err(match from {
                 Some(from) => need_refused(from, name),
-                None => error::error(
-                    ErrorCode::Internal,
-                    format!("no check {name:?} in the check file"),
-                ),
+                None => no_such_check(name),
             });
         };
+        if !self.visiting.insert(check.name.clone()) {
+            return Err(error::error(
+                ErrorCode::Internal,
+                format!("the needs of check {name:?} lead back to it: a cycle"),
+            ));
+        }
 
         // 1. The needs' keys, each its own first.
         let mut needs = Vec::with_capacity(check.needs.len());
         for need in &check.needs {
             needs.push((need.as_str(), self.key(need, Some(check))?));
         }
+        self.visiting.remove(&check.name);
 
         // 2. What it reads, and the definition's digest.
         let inputs = self.inputs_of(check)?;
@@ -174,6 +183,20 @@ impl<'a> Keyer<'a> {
         }
         input_digest_v1(&CheckInputs::Entries(&listed)).map_err(key_error)
     }
+}
+
+/// `E_INVALID_ARG`, `reason` `no_such_check`: the caller named `name`, which is no check of the
+/// tree's check file.
+pub(crate) fn no_such_check(name: &str) -> OpError {
+    error::error(
+        ErrorCode::InvalidArg,
+        error::one_line(format!("no check {name:?} in the tree's check file")),
+    )
+    .with_hint("name a check of the tree's .swarmops/checks.toml: swarmops check list <rev>")
+    .with_details(error::details([
+        ("reason", "no_such_check".into()),
+        ("check", name.into()),
+    ]))
 }
 
 /// `E_INTERNAL`: an entry the walk listed that no key can take.

@@ -36,6 +36,9 @@ The limits of the SwarmOps contract: what a request may hold, with the error a r
 | [Group wait default](#group-wait-default) | 900 s | `swarmops_ops::check::DEFAULT_GROUP_WAIT_S` | git's own |
 | [Check reports](#check-reports) | 16 reports | `swarmops_ops::check::MAX_CHECK_REPORTS` | [`E_CHECK_FILE`](errors.md#e_check_file) |
 | [Check inputs](#check-inputs) | 256 patterns | `swarmops_ops::check::MAX_CHECK_INPUTS` | [`E_CHECK_FILE`](errors.md#e_check_file) |
+| [Check record summary](#check-record-summary) | 255 bytes | `swarmops_ops::check::MAX_CHECK_SUMMARY_BYTES` | [`E_INVALID_ARG`](errors.md#e_invalid_arg) |
+| [Check record report](#check-record-report) | 1,048,576 bytes (1 MiB) | `swarmops_ops::check::MAX_CHECK_REPORT_BLOB_BYTES` | [`E_INVALID_ARG`](errors.md#e_invalid_arg) |
+| [Check record findings](#check-record-findings) | 1,000 findings | `swarmops_ops::check::MAX_RECORD_FINDINGS` | [`E_INVALID_ARG`](errors.md#e_invalid_arg) |
 | [Check input pattern](#check-input-pattern) | 4,096 bytes (4 KiB) | `swarmops_ops::check::MAX_INPUT_PATTERN_BYTES` | [`E_CHECK_FILE`](errors.md#e_check_file) |
 | [Check needs](#check-needs) | 32 checks | `swarmops_ops::check::MAX_CHECK_NEEDS` | [`E_CHECK_FILE`](errors.md#e_check_file) |
 | [Lint faults](#lint-faults) | 1,000 faults | `swarmops_ops::check::lint::MAX_LINT_FAULTS` | [`E_CHECK_FILE`](errors.md#e_check_file) |
@@ -116,7 +119,7 @@ The agent name of `--as` or `SWARMOPS_AGENT`, `<family>/<instance>`, which a ref
 
 - Value: 255 bytes.
 - Constant: `swarmops_api::identity::MAX_AGENT_LEN`, in `crates/swarmops-api/src/identity.rs`.
-- Commands: [`whoami`](commands/whoami.md), [`commit`](commands/commit.md), [`land`](commands/land.md), [`land-group`](commands/land-group.md), [`queue enqueue`](commands/queue-enqueue.md), [`queue withdraw`](commands/queue-withdraw.md), [`rebase`](commands/rebase.md), [`revert`](commands/revert.md), [`blob put`](commands/blob-put.md), [`ref set`](commands/ref-set.md), [`ref delete`](commands/ref-delete.md), [`ref txn`](commands/ref-txn.md), [`op undo`](commands/op-undo.md), [`git import`](commands/git-import.md), [`clone`](commands/clone.md), [`ws create`](commands/ws-create.md), [`sync`](commands/sync.md), [`mcp`](commands/mcp.md), [`serve`](commands/serve.md).
+- Commands: [`whoami`](commands/whoami.md), [`commit`](commands/commit.md), [`land`](commands/land.md), [`land-group`](commands/land-group.md), [`queue enqueue`](commands/queue-enqueue.md), [`queue withdraw`](commands/queue-withdraw.md), [`check record`](commands/check-record.md), [`rebase`](commands/rebase.md), [`revert`](commands/revert.md), [`blob put`](commands/blob-put.md), [`ref set`](commands/ref-set.md), [`ref delete`](commands/ref-delete.md), [`ref txn`](commands/ref-txn.md), [`op undo`](commands/op-undo.md), [`git import`](commands/git-import.md), [`clone`](commands/clone.md), [`ws create`](commands/ws-create.md), [`sync`](commands/sync.md), [`mcp`](commands/mcp.md), [`serve`](commands/serve.md).
 - Error: [`E_INVALID_ARG`](errors.md#e_invalid_arg).
 
 ### Ref name
@@ -296,6 +299,33 @@ The path patterns one check's `inputs` declares, from 1: more are refused with `
 - Constant: `swarmops_ops::check::MAX_CHECK_INPUTS`, in `crates/swarmops-ops/src/check.rs`.
 - Commands: [`check list`](commands/check-list.md), [`check lint`](commands/check-lint.md), [`check plan`](commands/check-plan.md), [`check run`](commands/check-run.md).
 - Error: [`E_CHECK_FILE`](errors.md#e_check_file).
+
+### Check record summary
+
+A check record's summary, one line from 1 byte with no control character: a longer one is refused with `details.reason` `summary`.
+
+- Value: 255 bytes.
+- Constant: `swarmops_ops::check::MAX_CHECK_SUMMARY_BYTES`, in `crates/swarmops-ops/src/check.rs`.
+- Commands: [`check record`](commands/check-record.md).
+- Error: [`E_INVALID_ARG`](errors.md#e_invalid_arg).
+
+### Check record report
+
+A check record's report, as its file holds it (measured before it is read) and as its blob is encoded: a larger one is refused with `details.reason` `report`.
+
+- Value: 1,048,576 bytes (1 MiB).
+- Constant: `swarmops_ops::check::MAX_CHECK_REPORT_BLOB_BYTES`, in `crates/swarmops-ops/src/check.rs`.
+- Commands: [`check record`](commands/check-record.md).
+- Error: [`E_INVALID_ARG`](errors.md#e_invalid_arg).
+
+### Check record findings
+
+The findings a check record's report lists: more are refused with `details.reason` `report`; `findings_total` counts every one.
+
+- Value: 1,000 findings.
+- Constant: `swarmops_ops::check::MAX_RECORD_FINDINGS`, in `crates/swarmops-ops/src/check.rs`.
+- Commands: [`check record`](commands/check-record.md).
+- Error: [`E_INVALID_ARG`](errors.md#e_invalid_arg).
 
 ### Check input pattern
 

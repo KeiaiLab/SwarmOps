@@ -18,6 +18,8 @@ use swarmops_api::{
 
 /// Requests and the input types inside them.
 const REQUESTS: &[&str] = &[
+    "CheckReportBlob",
+    "CheckReportCounts",
     "AncestryReq",
     "BlobGetReq",
     "BlobHasReq",
@@ -96,10 +98,13 @@ const REQUESTS: &[&str] = &[
     "QueueVerdictReq",
     "QueueWaitReq",
     "QueueWithdrawReq",
+    "CheckRecordReq",
 ];
 
 /// Responses and the output types inside them.
 const RESPONSES: &[&str] = &[
+    "CheckRecordOut",
+    "CheckRecordResp",
     "Advanced",
     "AncestryResp",
     "Attribution",
@@ -233,6 +238,7 @@ const RESPONSES: &[&str] = &[
 
 /// Enums and newtypes, which have no object fields of their own.
 const SCALARS: &[&str] = &[
+    "CheckRecordState",
     "AutoUpdate",
     "ChangeOp",
     "CheckLintKind",
@@ -407,6 +413,11 @@ fn store_ops_signatures<S: StoreOps + ?Sized>() {
         &Identity,
         swarmops_api::QueueWithdrawReq,
     ) -> Result<swarmops_api::QueueEntryOut, OpError> = S::queue_withdraw;
+    let _: fn(
+        &S,
+        &Identity,
+        swarmops_api::CheckRecordReq,
+    ) -> Result<swarmops_api::CheckRecordResp, OpError> = S::check_record;
 }
 
 #[test]

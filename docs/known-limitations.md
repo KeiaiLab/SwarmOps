@@ -47,7 +47,7 @@ left).
   open: the images come from a model of the disk, not a real device; the runs are recorded through
   the library the binary calls, not the binary; the readers run on the writer's host, so they read
   frames the page cache holds before their fdatasync, which only a power loss can take back; no
-  image covers a check result or an approval (neither exists yet); and the recorded run is
+  image covers an approval (none exists yet); and the recorded run is
   short (its journal ends at 2,460 B on FORMAT 1, 2,732 B on FORMAT 2 and 2,885 B on FORMAT 3,
   17 frames, lengths the default sweep asserts), so a cut
   at 4 KiB is in the model but never differs from dropping there; only the slow variant's bulk frame (1,025 changeset records, about 76 KB) reaches
