@@ -50,6 +50,7 @@ pub mod group;
 pub mod inputs;
 mod intake;
 pub mod junit;
+mod key;
 pub mod lines;
 pub mod lint;
 pub mod log;

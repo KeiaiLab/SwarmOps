@@ -2026,3 +2026,187 @@ fn deep_nesting_is_refused() {
     let keys = format!("version = 1\n{}a = 1\n", "a.".repeat(300_000));
     refuses(&keys, Reason::Syntax, None, None);
 }
+
+// The keys of a tree's checks (M32-1).
+
+/// The checks of a file of the tables `(name, body)`, each body after the check's argv.
+fn file_of(tables: &[(&str, &str)]) -> Vec<Check> {
+    let mut text = "version = 1\n".to_owned();
+    for (name, body) in tables {
+        writeln!(text, "[check.{name}]\nargv = [\"{name}\"]\n{body}").unwrap();
+    }
+    checks(&text)
+}
+
+/// The keys of `wanted` in the tree of main of `ops`.
+#[track_caller]
+fn keys_at(
+    ops: &LocalOps,
+    checks: &[Check],
+    wanted: &[&str],
+) -> std::collections::BTreeMap<String, key::Keyed> {
+    key::keys_of(ops, "main", checks, wanted).unwrap()
+}
+
+#[test]
+fn key_ignores_paths_outside_inputs() {
+    let file = file_of(&[("a", "inputs = [\"src/**\"]")]);
+    let key_of = |src: &str, docs: &str| {
+        let (_dir, ops) = store_with(&[
+            ("src/x.rs", src, ModeInput::File),
+            ("docs/d.md", docs, ModeInput::File),
+        ]);
+        keys_at(&ops, &file, &["a"])["a"]
+    };
+    let base = key_of("1", "a");
+    assert_eq!(key_of("1", "b"), base, "a change outside the inputs");
+    assert_ne!(key_of("2", "a").key, base.key, "a change inside them");
+    assert_ne!(key_of("2", "a").inputs, base.inputs);
+}
+
+#[test]
+fn key_changes_with_definition_not_with_stages_or_group() {
+    let (_dir, ops) = store_with(&[("src/x.rs", "1", ModeInput::File)]);
+    let key_of = |argv: &str, body: &str| {
+        let text = one(
+            "a",
+            &format!("argv = [{argv}]\ninputs = [\"src/**\"]\n{body}"),
+        );
+        keys_at(&ops, &checks(&text), &["a"])["a"].key
+    };
+    let base = key_of("\"x\"", "");
+    assert_ne!(key_of("\"y\"", ""), base, "the definition");
+    assert_ne!(key_of("\"x\"", "timeout_s = 60"), base, "the definition");
+    assert_eq!(
+        key_of("\"x\"", "stages = [\"manual\", \"after-land\"]"),
+        base
+    );
+    let group = "group = { name = \"heavy\", scope = \"host\" }";
+    assert_eq!(key_of("\"x\"", group), base);
+}
+
+/// T (`tests/**`) needs `build` (`src/**`): a change under `src` is a change of T's key, one
+/// under `docs` of neither.
+#[test]
+fn key_changes_when_a_needed_checks_inputs_change() {
+    let file = file_of(&[
+        ("build", "inputs = [\"src/**\"]"),
+        ("t", "inputs = [\"tests/**\"]\nneeds = [\"build\"]"),
+    ]);
+    let keys_with = |src: &str, tests: &str, docs: &str| {
+        let (_dir, ops) = store_with(&[
+            ("src/x.rs", src, ModeInput::File),
+            ("tests/t.rs", tests, ModeInput::File),
+            ("docs/d.md", docs, ModeInput::File),
+        ]);
+        keys_at(&ops, &file, &["t"])
+    };
+    let base = keys_with("1", "1", "1");
+    assert_eq!(base.len(), 2, "t and the build it needs: {base:?}");
+    let t = base["t"];
+    assert_eq!(keys_with("1", "1", "2")["t"], t);
+    let src = keys_with("2", "1", "1");
+    assert_ne!(src["t"].key, t.key, "t's key holds build's");
+    assert_eq!(src["t"].inputs, t.inputs, "what t reads is the same");
+    assert_ne!(src["build"].key, base["build"].key);
+    let tests = keys_with("1", "2", "1");
+    assert_ne!(tests["t"].key, t.key);
+    assert_eq!(tests["build"], base["build"]);
+}
+
+#[test]
+fn no_inputs_key_as_whole_tree() {
+    let (_dir, ops) = store_with(&[("src/x.rs", "1", ModeInput::File)]);
+    let file = file_of(&[("a", "")]);
+    let keyed = keys_at(&ops, &file, &["a"])["a"];
+    let root = ops.show(swarmops_api::ShowReq::new("main")).unwrap().root;
+    let whole = swarmops_core::CheckInputs::Whole {
+        tree: swarmops_core::ObjectId::from_hex(&root).unwrap().0,
+    };
+    assert_eq!(
+        keyed.inputs,
+        swarmops_core::input_digest_v1(&whole).unwrap()
+    );
+}
+
+/// A tree of entries held in memory, all at its root.
+struct Flat(Vec<inputs::Entry>);
+
+impl inputs::Tree for Flat {
+    fn list(&self, dir: Option<&str>) -> Result<Vec<inputs::Entry>, OpError> {
+        Ok(if dir.is_none() {
+            self.0.clone()
+        } else {
+            Vec::new()
+        })
+    }
+}
+
+#[test]
+fn truncated_inputs_key_as_whole_tree() {
+    let id = "01".repeat(32);
+    let entry = |n: usize| {
+        let mut entry = inputs::Entry::new(format!("f{n:06}"), swarmops_api::EntryKindOut::File);
+        entry.id = Some(id.clone());
+        entry
+    };
+    let whole =
+        swarmops_core::input_digest_v1(&swarmops_core::CheckInputs::Whole { tree: [7; 32] })
+            .unwrap();
+    let file = file_of(&[("a", "inputs = [\"**\"]")]);
+    let keyed = |count: usize| {
+        let tree = Flat((0..count).map(entry).collect());
+        key::keys_in(&tree, [7; 32], &file, &["a"]).unwrap()["a"]
+    };
+    // The most the recipe lists is listed; one more is the whole tree.
+    assert_ne!(keyed(100_000).inputs, whole);
+    assert_eq!(keyed(100_001).inputs, whole);
+}
+
+#[test]
+fn need_outside_the_file_is_check_file_error() {
+    let (_dir, ops) = store_with(&[]);
+    let file = file_of(&[("a", "needs = [\"ghost\"]"), ("b", "")]);
+    let error = error_of(key::keys_of(&ops, "main", &file, &["a"]));
+    assert_eq!(error.code, ErrorCode::CheckFile.as_str());
+    assert_eq!(error.details["reason"], "need");
+    assert_eq!(error.details["check"], "a");
+    assert_eq!(error.details["need"], "ghost");
+    // The checks that need nothing missing are keyed.
+    assert_eq!(keys_at(&ops, &file, &["b"]).len(), 1);
+}
+
+/// A tree that counts the times its root is listed: once for each resolution that walks.
+struct Counted<'t> {
+    /// The tree.
+    tree: &'t dyn inputs::Tree,
+    /// The root listings.
+    roots: std::cell::Cell<usize>,
+}
+
+impl inputs::Tree for Counted<'_> {
+    fn list(&self, dir: Option<&str>) -> Result<Vec<inputs::Entry>, OpError> {
+        if dir.is_none() {
+            self.roots.set(self.roots.get() + 1);
+        }
+        self.tree.list(dir)
+    }
+}
+
+#[test]
+fn each_check_resolved_once_per_call() {
+    let file = file_of(&[
+        ("build", "inputs = [\"src/**\"]"),
+        ("a", "inputs = [\"a/**\"]\nneeds = [\"build\"]"),
+        ("b", "inputs = [\"b/**\"]\nneeds = [\"build\"]"),
+        ("c", "inputs = [\"c/**\"]\nneeds = [\"build\"]"),
+    ]);
+    let tree = Flat(Vec::new());
+    let counted = Counted {
+        tree: &tree,
+        roots: std::cell::Cell::new(0),
+    };
+    let keys = key::keys_in(&counted, [7; 32], &file, &["a", "b", "c"]).unwrap();
+    assert_eq!(keys.len(), 4);
+    assert_eq!(counted.roots.get(), 4, "build once, not once per check");
+}
