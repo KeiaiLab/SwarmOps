@@ -870,6 +870,9 @@ What holds for every unit:
   and the targets are those of [Targets](#targets-3), not measured.
 - Every reader of input a stranger may write (the check file, a check's report file, a JUnit
   file, a SARIF file, a schedule, the files the importer reads) gets a fuzz target, as G14 asks.
+- A unit that adds a command an agent uses names the MCP tool that comes with it, or says why
+  there is none (as `clone` has none, so that an agent cannot point the store at a URL); a flag
+  added to a command with a tool is added to the tool's request too.
 - A refusal by a rule is `E_POLICY_DENIED` with the rule in `details`. Five error codes are
   proposed, each fixed by its milestone's plan: `E_CHECK_FILE`, `E_CHECK_PENDING`, `E_RUN_HELD`,
   `E_RUN_LIMIT` and `E_RUNNER_NONE`.
@@ -1119,7 +1122,7 @@ It builds on M21's windows, rules and metrics output, and adds figures, not a se
 
 | Slice | Deliverable | Depends on | State |
 | --- | --- | --- | --- |
-| M40-1 | Check figures in `health`: wait before a claim, claim to start, duration, failure rate, the cancelled and superseded shares, the age of the last trigger pass and of the oldest waiting run, per check and label, in M21's windows and metric names | M21, M33-1 | planned |
+| M40-1 | Check figures in `health`: wait before a claim, claim to start, duration, failure rate, the cancelled and superseded shares, the age of the last trigger pass and of the oldest waiting run, per check and label, in M21's windows and metric names | M21, M21-A1, M33-1 | planned |
 | M40-2 | `check stats --per-land`: runs, reused results and runner-seconds for each landed change (the figure issue #44 measures) | M33-1 | planned |
 | M40-3 | The runner-seconds ledger, from the run records: per check, identity, target and day, as JSON and CSV; seconds, no prices | M33-1 | planned |
 | M40-4 | Budgets: a store may cap runner-seconds per identity or target per period; past it, runs other than `before-land` are refused with `E_RUN_LIMIT` and the reset | M40-3, M33-15 | planned |
@@ -1394,7 +1397,7 @@ Not verified yet, each to be checked by whoever builds the unit that rests on it
 - whether M22's plan already holds any of the proposed slices;
 - whether `ws create --base` accepts a changeset that no ref names (M22-C1);
 - whether an offered candidate's commit id equals the landed one's (M32-12 pins it by a test);
-- the `health` command that M40-1 adds figures to, and the page that M36-12 extends.
+- the `health` command (M21-A1) that M40-1 adds figures to, and the page that M36-12 extends.
 
 Promises that are bounded:
 
@@ -1547,7 +1550,7 @@ also meets a limit a short one never does: a lock wait that gave up used to park
 | M43-6 | The service runs the queue: it starts the runner of every target that holds an open entry, so an entry enqueued over the wire lands with no client waiting | M43-1, M22 | planned |
 | M43-7 | The service runs the trigger pass and the schedules, in place of the host's timer where it is on | M43-1, M33-3 | planned |
 | M43-8 | A forge's events: an address takes Forgejo's, Gitea's and GitHub's push and status events, checks each body's signature against a shared secret and its size against a bound, and starts a fetch or a `check fetch`; an event starts work and carries no verdict, and its reader gets a fuzz target | M43-1, M41-4 | planned |
-| M43-9 | Figures over HTTP: the health records' counts and latencies, in the text format that monitoring systems scrape | M43-1, M21 | planned |
+| M43-9 | Figures over HTTP: the health records' counts and latencies, in the text format that monitoring systems scrape | M43-1, M21, M21-A1 | planned |
 | M43-10 | Guide "Run a store as a service", with a unit file for systemd | M43-5 | planned |
 
 ### M44: A store on a cluster
@@ -1618,6 +1621,48 @@ In this role SwarmOps will not be or have:
   rotates and revokes no key.
 - **Signed build records.** They stay out of the program, as
   [checks and delivery](#non-goals-1) says.
+
+## Agents as users and as the observed
+
+**Proposed: nothing in this section is built but the units whose state below is `on stable` or a
+release.** Agents are SwarmOps's main users, and a person or a supervising agent watches many of
+them at once. What exists: one envelope with a code, `retryable` and `hint`; an MCP tool for most
+commands; the journal's record of who wrote what. What is missing: an id that ties one agent's
+calls together and a record of each call; waits that cannot hold an agent's MCP server without
+bound; a view of who owns a workspace or a queue entry; a feed of what changes. These rows are
+slices proposed to the open milestones that own each part. The `A` in an id keeps them apart from
+the ids those plans use, as the `C` of [checks and delivery's slices](#proposed-slices-of-existing-milestones)
+does. MCP server units sit under M21, which already checks MCP results against their schemas
+(M21-1B), since no open milestone owns the server.
+
+**Proposed to M21, health, drift and housekeeping.**
+
+| Slice | Deliverable | Depends on | State |
+| --- | --- | --- | --- |
+| M21-A1 | Operation records written: every command and MCP call that takes the store's lock or fails appends one record to `health/op-records.jsonl` with its identity, run id, request id and timings, and a `health` command reads them; the record type exists already | M21 | planned |
+| M21-A2 | Ids in every answer: the envelope's `meta` names the caller's identity, its run id and the call's request id, and the run id reaches the serve records and the check run lines | M21-A1 | planned |
+| M21-A3 | Filters by who and when: `op log`, `log`, `ref log` and `queue status` take an identity, a run id and a time range, and `log` shows each change's run id | M21-A2, M22-A1 | proposed |
+| M21-A4 | Bounded waits over MCP: every tool that waits takes `timeout_s` of at most 600 seconds, 60 when omitted, so no call holds the agent's server without a bound | M32-4 | planned |
+| M21-A5 | An MCP server that is not held by one call: it answers other requests while one waits or runs, honours `notifications/cancelled` by stopping the call, and reports progress of a long call | M21-A4 | proposed |
+| M21-A6 | `op follow`: one envelope per new operation after a frame, lands, ref moves, commits and queue changes, read from the journal alone as `derive --follow` reads; its tool is a bounded `op_log` read after a frame | none | proposed |
+| M21-A7 | Errors an agent can act on: every `E_INVALID_ARG` and usage error carries a `details.reason`; an error may say how to retry (`retry_after_ms`, and whether to repeat the call, read again first, or not retry); `E_WS_LOCKED` names its holder | none | proposed |
+| M21-A8 | An agent learns its own name and the answers' shapes: a read-only `whoami` tool, and each tool's response schema served beside its input schema | none | proposed |
+| M21-A9 | Bounded lists: `ref list`, `ws list` and `queue status` take a limit and a cursor, and `queue status` lists open entries only unless asked for the closed ones | none | proposed |
+| M21-A10 | Agent documentation complete: the MCP server's instructions and the agent guides name the queue, workspace and check tools; every tool has its reference page and a recorded example | none | proposed |
+
+**Proposed to M19, workspaces, second round.**
+
+| Slice | Deliverable | Depends on | State |
+| --- | --- | --- | --- |
+| M19-A1 | Who holds a workspace: `ws list` and `ws info` give its creator, its creation time, its session, its last holder and last operation, its unlanded changes, and `stale` past its lease; `ws list` filters by owner and by age | M21-13-a | proposed |
+| M19-A2 | `ws_delete` as a tool, for the workspaces the server's identity created only (`E_POLICY_DENIED` for any other), with the rescue of unlanded work the command makes | M19-A1 | proposed |
+| M19-A3 | Advisory path claims, only if a pilot shows agents colliding: a claim record with a lease, shown by `ws list`; a conflict report already names the other party | M19-A1 | proposed |
+
+**Proposed to M22, the landing queue.**
+
+| Slice | Deliverable | Depends on | State |
+| --- | --- | --- | --- |
+| M22-A1 | Who enqueued an entry, and when: `queue status` gives each entry's `enqueued_by` and `enqueued_at`, read from the entry's own record | M22 | planned |
 
 ## Milestones
 
@@ -1704,10 +1749,10 @@ and M22-C3 stand where the order above puts them, ahead of the rest of M7 and M2
 | ✅ M16 | — | Safety and load: no-follow workspace writes, kill tests for readers and ref moves, sync and import forward only, one lock pass per land, `ancestry`, the land key under the lock, refusal inside the quarantine; v0.9.0 | M15 | The M16 plan's acceptance, with two exceptions: `ancestry`'s p99s are not measured yet ([known limitations](known-limitations.md#commits-refs-and-history)), and five slow cases passed only when run alone ([perf.md](perf.md#m16--2026-11-07), "The slow suite"); G4 re-measured ([perf.md](perf.md#m16--2026-11-07)) |
 | 📋 M17 | 1 | Serve under load: reads off the writer lock, history prepared at land and import, one pack per identical read, pushes in bounded memory, records per request, a differential suite against git's own server; its slices in v0.10.0, its closure slices in v0.11.0, not measured again | M16 | G18–G23 measured, G19, G20, G22 met. So far G18's commit wait beside an import, G19's CPU, G20's land p99 at 50 processes and G22's memory miss, and G21 has not run ([perf.md](perf.md#m17-baselines--2026-11-07)) |
 | 📋 M18 | — | Take back and stay current: revert, `ref log`, the first sync after a clone, conflict attribution, group commit if needed | M16 | 55 of 55 codes pinned; first sync < 1 s on 12,000 commits. Built, in v0.11.0: `revert`, `ref log` (55 of 55 codes pinned), revisions by move and by instant, conflict reports that list every touch, `land-check`, `land-group`, `ref txn`, `merge-base`, the landing-order and undo-per-kind proofs; group commit, D2-1 to D2-7, in v0.10.0. Missed so far: the first sync after a clone, 13.081 s on 12,000 commits and 18.8× on 1,000, against 1 s and 1.5×. G4 on batching met at 50 processes in two gated runs; its 32-process runs, its slow sweeps and the quiet-host run of the sync lag (0.520×, met on a loaded host) not recorded yet ([perf.md](perf.md#d2-8-g4-on-batched-lands--2026-11-08-not-measured-the-host-was-never-quiet)) |
-| 📋 M19 | — | Workspaces, second round: stale workspaces everywhere, edit snapshots, the update's latency | M16 | G9's misses met. Built, in v0.11.0: `E_WS_STALE` from every command that reads or writes a workspace, along every parent; an update that snapshots edits first and carries them; `ws snapshot`; update obstacles refused before the store; `ws status` listing what a sparse commit refuses; one scan walk on 8 threads; unreadable directories and kind changes named; a kill sweep of `ws land -m` (10 kills per format in `just check`); the OpenCode adapter; the large-tree and many-workspace cases. Not met yet: the update after a land and `ws commit` not measured again since v0.6.0's 116.6 ms and 89.0 ms (the host was never quiet), and the commit row stays missed until a change feed exists (the M19 design, decision D1); the 500-kill sweep and the new cases not recorded yet ([perf.md](perf.md#m19-fan-in--2026-11-09-not-measured)) |
+| 📋 M19 | — | Workspaces, second round: stale workspaces everywhere, edit snapshots, the update's latency. Proposed to its plan: who holds a workspace, `ws_delete` for one's own, path claims (M19-A1 to M19-A3) | M16 | G9's misses met. Built, in v0.11.0: `E_WS_STALE` from every command that reads or writes a workspace, along every parent; an update that snapshots edits first and carries them; `ws snapshot`; update obstacles refused before the store; `ws status` listing what a sparse commit refuses; one scan walk on 8 threads; unreadable directories and kind changes named; a kill sweep of `ws land -m` (10 kills per format in `just check`); the OpenCode adapter; the large-tree and many-workspace cases. Not met yet: the update after a land and `ws commit` not measured again since v0.6.0's 116.6 ms and 89.0 ms (the host was never quiet), and the commit row stays missed until a change feed exists (the M19 design, decision D1); the 500-kill sweep and the new cases not recorded yet ([perf.md](perf.md#m19-fan-in--2026-11-09-not-measured)) |
 | 📋 M20 | — | `FORMAT 3`: the sorted views under a manifest, the new record kinds, `upgrade` | its design | G18 at 1,000,000 records. Built, in v0.12.0: FORMAT 3 the default of `init`, its journal frames with a nonce (byte-identical operations get distinct ids), the fact records and their index behind named features, the sorted views as runs built after the lock is released, `upgrade` 2 → 3 keeping every op id, verify and repair on it, every crash, power-loss and kill sweep on all three formats, `E_STORE_TOO_NEW`, the release cut's golden check. Not measured yet: G18 at 1,000,000 records, A5's 1,000,000 commits, A1's commit cost and the 200,000-changeset upgrade ran only as a 20,000-changeset trial under load ([perf.md](perf.md#m20--format-3-at-1000000-records--2026-11-12-not-measured)) |
-| 📋 M21 | — | Health, drift and housekeeping | M17 | G24: a land p99 that climbs from 50 to 120 ms is marked as drift, and a steady run is not; G24 joins [docs/goals.md](goals.md) with its first measurement |
-| ✅ M22 | — | The landing queue | M20 (`FORMAT 3`) | On a local store: entries survive kill and power loss and the queue resumes (C8); candidates checked in parallel, ref moves in queue order, a red isolated by bisection (C2, C4); removal with a machine-readable reason (C3); CLI and MCP control (C9); 50 processes each with a 30 s check measured against A21's numbers, no lock spanning a check (A22). Built, in v0.13.0: `queue enqueue|status|withdraw|wait|run` and the four `queue_*` MCP tools, the kill, power-loss and SIGKILL sweeps of the runner. A22 measured: 50 of 50 landed once in 92.5 s, retries 0 %, the longest hold of the lock 72.4 ms ([perf.md](perf.md#m22--the-landing-queue-under-50-processes--2026-11-18)). Further slices proposed to its plan, not accepted yet: an attempt that prepares the land, landing when the results are final, stacked attempts and queue bounds (M22-C1 to M22-C7) |
+| 📋 M21 | — | Health, drift and housekeeping. Proposed to its plan: the slices for agents (M21-A1 to M21-A10, [Agents as users and as the observed](#agents-as-users-and-as-the-observed)) | M17 | G24: a land p99 that climbs from 50 to 120 ms is marked as drift, and a steady run is not; G24 joins [docs/goals.md](goals.md) with its first measurement |
+| ✅ M22 | — | The landing queue; proposed to its plan: who enqueued an entry and when (M22-A1) | M20 (`FORMAT 3`) | On a local store: entries survive kill and power loss and the queue resumes (C8); candidates checked in parallel, ref moves in queue order, a red isolated by bisection (C2, C4); removal with a machine-readable reason (C3); CLI and MCP control (C9); 50 processes each with a 30 s check measured against A21's numbers, no lock spanning a check (A22). Built, in v0.13.0: `queue enqueue|status|withdraw|wait|run` and the four `queue_*` MCP tools, the kill, power-loss and SIGKILL sweeps of the runner. A22 measured: 50 of 50 landed once in 92.5 s, retries 0 %, the longest hold of the lock 72.4 ms ([perf.md](perf.md#m22--the-landing-queue-under-50-processes--2026-11-18)). Further slices proposed to its plan, not accepted yet: an attempt that prepares the land, landing when the results are final, stacked attempts and queue bounds (M22-C1 to M22-C7) |
 | 📋 M7 | — | Blame and review. Its check record and the gate that reads recorded results come first (M7-C1, M7-C2, accepted 2026-11-28); proposed to its plan, not accepted yet: a change request's new revision becomes a trigger (M7-C3); its remaining work (change requests, approvals, blame) follows M32 | M20 (`FORMAT 3`) | G11: blame, change requests, their classification, approvals and a landing gate ([docs/goals.md](goals.md)) |
 | 📋 M23 | — | Withdrawal and erasure | M20 | Every id kept |
 | 📋 M22-R | 2 | The queue's remote publish (Forgejo or git remote), postland, the land-direct cutover | M22, M13 | A queued land reaches the remote's branch as the checked tree |
