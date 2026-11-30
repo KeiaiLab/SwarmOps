@@ -244,3 +244,39 @@ fn queue_publish_is_judged() {
     let entry = ops.queue_status(by_id).expect("status").entries;
     assert_ne!(entry[0].state, QueueEntryState::Landed, "{entry:?}");
 }
+
+/// M7-C2: a `rules.toml` this build does not read refuses the publish with a tip, whatever the
+/// target: never read as no rules. Nothing is written; `main` stays.
+#[test]
+fn queue_publish_with_invalid_rules_is_refused() {
+    let _queue: Guard = supported_for_tests(&["queue"]);
+    let (dir, ops, base) = store(3);
+    let b = commit(&ops, Some(&base), "b.txt", None);
+    let id = (ops.queue_enqueue(&who(), enqueue_req(&b, None)))
+        .expect("enqueue b")
+        .entry
+        .id;
+    let mut probe = QueueRoundReq::new(MAIN);
+    probe.probes = vec![1];
+    let link = ops.plan_round(probe).expect("a round").items[0].clone();
+    let verdict = QueueVerdictReq::new(MAIN, &id, &link.tree, VerdictState::Passed, CHECK);
+    ops.record_verdict(verdict).expect("verdict");
+    let root = dir.path().join("store");
+    std::fs::write(root.join("rules.toml"), "version = 2\n").expect("write rules.toml");
+
+    let before = newest_op(&ops);
+    let mut publish = QueuePublishReq::new(MAIN, &base);
+    publish.tip = Some(link.candidate.clone());
+    publish.landed = vec![id];
+    let err = ops.publish(publish).unwrap_err();
+    assert_eq!(
+        refusal(&err),
+        (ErrorCode::PolicyDenied.as_str(), Some("rules_file_invalid")),
+        "{err:?}"
+    );
+    assert_eq!(newest_op(&ops), before, "nothing written");
+    let main = ops
+        .show(swarmops_api::ShowReq::new(MAIN))
+        .expect("show main");
+    assert_eq!(main.id, base, "main unmoved");
+}

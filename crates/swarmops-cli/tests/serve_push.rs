@@ -663,6 +663,28 @@ fn serve_push_deletes_with_force() {
     );
 }
 
+/// M7-C2: a push that DELETES a ref the store's `rules.toml` marks is refused (`checks_required`,
+/// op `push`) although the pusher holds the `force` grant that deletes an unmarked one: the ref
+/// stays in the store and in `serve.git`.
+#[test]
+fn serve_push_deleting_a_marked_ref_is_closed() {
+    let site = Site::new();
+    let work = site.clone("work");
+    site.git(
+        &work,
+        &["push", "--quiet", "origin", "HEAD:refs/heads/feature/x"],
+    );
+    let rules = "version = 1\n[[target]]\nref = [\"feature/*\"]\nrequire = [\"tests\"]\n";
+    fs::write(site.served.store(STORE).join("rules.toml"), rules).unwrap();
+    let before = site.refs();
+
+    let refused = site.git_out(&work, &["push", "origin", ":refs/heads/feature/x"]);
+    // Refused by the push's own judge (`push onto`), not by the store's delete under it.
+    assert_rejected(&refused, &["checks_required", "push onto feature/x"]);
+    assert_eq!(site.refs(), before);
+    assert!(site.ref_names().contains(&"feature/x".to_owned()));
+}
+
 /// Criterion 3: a push whose old value is stale, because another clone pushed between its
 /// advertisement and its commands, moves nothing and exits non-zero; the store verifies clean.
 /// Its commit does not reach the other clone's, so `pre-receive` refuses it as a

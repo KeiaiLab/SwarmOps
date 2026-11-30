@@ -6,8 +6,9 @@ use std::cell::Cell;
 use camino::Utf8PathBuf;
 use serde_json::json;
 use swarmops_api::{
-    ChangeInput, ChangeOp, CheckRecordReq, CheckRecordResp, CheckRecordState, CommitReq,
-    ContentInput, ErrorCode, Identity, ModeInput, OpError, ShowReq, StoreOps,
+    ChangeInput, ChangeOp, CheckRecordReq, CheckRecordResp, CheckRecordState, CheckStage,
+    CheckStatusResp, CheckVerdict, CommitReq, ContentInput, ErrorCode, Identity, ModeInput,
+    OpError, ShowReq, StoreOps,
 };
 use swarmops_core::{ChangesetId, ObjectId, TreeId};
 use swarmops_repo::land::{Gated, Seal};
@@ -15,7 +16,7 @@ use swarmops_repo::{CasResult, LandRequest, RepoError};
 use swarmops_testkit::store::grant_checks;
 use tempfile::TempDir;
 
-use super::{Judgement, LandGate};
+use super::{Judgement, LandGate, judgement};
 use crate::LocalOps;
 use crate::check::record::{record_at, tree_id};
 use crate::local::now_secs;
@@ -509,6 +510,22 @@ fn a_gate_reads_the_rules_once() {
     LandGate::new(&s.ops)
         .closed("main", "ref_set")
         .expect("no longer marked");
+}
+
+#[test]
+fn a_roll_up_that_requires_nothing_is_refused() {
+    // `none` is what a roll-up gives when nothing is required, which a valid rules file cannot;
+    // it admits nothing.
+    let s = store(Some(MARK_MAIN));
+    let rule = (LandGate::new(&s.ops).rule("main"))
+        .expect("a rule")
+        .expect("main is marked");
+    let tree = "0".repeat(64);
+    let resp = CheckStatusResp::new(&tree, CheckStage::BeforeLand, CheckVerdict::None, 0, vec![]);
+    let e = error_of(judgement("main", &rule, &resp), "refused");
+    assert_refusal(&e, ErrorCode::PolicyDenied, "no_required_result");
+    assert_eq!(e.details["ref"], "main");
+    assert_eq!(e.details["tree"], tree.as_str());
 }
 
 #[test]

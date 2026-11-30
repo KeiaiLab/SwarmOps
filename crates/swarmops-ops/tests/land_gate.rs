@@ -428,3 +428,23 @@ fn an_invalid_rules_file_refuses_every_writer() {
     invalid(s.ops.ref_set(&who(), create).unwrap_err());
     assert_eq!(s.journal(), journal);
 }
+
+#[test]
+fn undo_with_an_invalid_rules_file_is_refused() {
+    // A move made while no file was there; the file is invalid when it is undone: refused with
+    // the file's own refusal, never read as no rules, and nothing is written.
+    let s = Store::new(None);
+    let mut create = RefSetReq::new("release/1", s.base.as_str());
+    create.create = true;
+    s.ops.ref_set(&who(), create).expect("create release/1");
+    let moved = s.ops.op_log(OpLogReq::default()).expect("op log").ops[0]
+        .id
+        .clone();
+    std::fs::write(s.root.join("rules.toml"), "version = 2\n").unwrap();
+    let journal = s.journal();
+
+    let e = (s.ops.undo(&who(), UndoReq::new(moved.as_str()))).unwrap_err();
+    assert_refusal(&e, ErrorCode::PolicyDenied, "rules_file_invalid");
+    assert_eq!(s.journal(), journal, "nothing recorded");
+    s.ops.show(ShowReq::new("release/1")).expect("still there");
+}
