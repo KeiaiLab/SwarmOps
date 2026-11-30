@@ -1,6 +1,9 @@
 {{- /*
 Dev overlay (values-dev.yaml, CONTRIBUTING.md "Building in the cluster") — the only objects this chart renders.
-Never rendered without dev.namespace and never outside it (swarmops.devNamespaceGuard).
+Never rendered without dev.namespace, and only into it under a -dev release name (swarmops.devNamespaceGuard). The
+dev plane shares the production namespace and is kept apart by: object names swarmops-dev*, pod labels
+app.kubernetes.io/name swarmops-dev + keiailab.dev/plane dev (no production selector or Service matches them), its own
+ServiceAccount without a token, and the swarmops-dev-isolation policy (egressDeny to every swarmops-server pod).
 
   swarmops-dev pod ─ dev   so-sandbox runner image; the tree syncs into /src (devspace), cargo builds here
     /cache/target  PVC ceph-rbd   CARGO_TARGET_DIR — the build directory, off the Mac
@@ -65,6 +68,14 @@ spec:
     - {secretKey: AWS_ACCESS_KEY_ID, remoteRef: {key: {{ $d.sccache.sourceSecret }}, property: AWS_ACCESS_KEY_ID}}
     - {secretKey: AWS_SECRET_ACCESS_KEY, remoteRef: {key: {{ $d.sccache.sourceSecret }}, property: AWS_SECRET_ACCESS_KEY}}
 ---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: swarmops-dev
+  labels:
+    {{- include "swarmops.dev.labels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -83,6 +94,7 @@ spec:
       labels:
         {{- include "swarmops.dev.labels" . | nindent 8 }}
     spec:
+      serviceAccountName: swarmops-dev
       automountServiceAccountToken: false
       enableServiceLinks: false
       terminationGracePeriodSeconds: 10
@@ -162,8 +174,11 @@ spec:
   endpointSelector:
     matchLabels:
       {{- include "swarmops.dev.selector" . | nindent 6 }}
-  # devspace sync and enter go through the API server and kubelet exec, not the pod network
-  ingress: []
+  # devspace sync and enter go through the API server and kubelet exec, not the pod network: ingress default deny
+  # with no allow rule admits nothing. Egress default deny stays off — the build's exits are not narrowed here.
+  enableDefaultDeny:
+    ingress: true
+    egress: false
   egress:
     - toEndpoints:
         - matchLabels:
@@ -195,4 +210,22 @@ spec:
       toPorts:
         - ports:
             - {port: "443", protocol: TCP}
+---
+# Isolation inside the shared namespace: every dev-plane pod is denied egress to every swarmops-server pod on every
+# port (a deny wins over any allow, here or in a later policy). Egress is otherwise not narrowed.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: swarmops-dev-isolation
+  labels:
+    {{- include "swarmops.dev.labels" . | nindent 4 }}
+spec:
+  endpointSelector:
+    matchLabels:
+      keiailab.dev/plane: dev
+  egressDeny:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Release.Namespace }}
+            app.kubernetes.io/name: swarmops-server
 {{- end }}
