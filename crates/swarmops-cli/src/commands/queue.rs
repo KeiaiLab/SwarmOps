@@ -241,7 +241,6 @@ fn drain(
 /// Starts `queue run <target>` on the store at `root`, detached, when `target`'s queue has an
 /// open entry and no runner holds its lane. Best effort: the next queue command looks again.
 fn nudge(ops: &dyn StoreOps, root: &Utf8Path, target: &str) {
-    // 1. Work, and a free lane.
     let mut req = QueueStatusReq::new();
     req.target = Some(target.to_owned());
     let has_work = ops
@@ -250,8 +249,19 @@ fn nudge(ops: &dyn StoreOps, root: &Utf8Path, target: &str) {
     if !has_work {
         return;
     }
-    let free = LocalOps::open(root).and_then(|local| local.lane_free(target));
-    if !matches!(free, Ok(true)) {
+    if let Ok(local) = LocalOps::open(root) {
+        start(&local, root, target);
+    }
+}
+
+/// Starts `queue run <target>` on the store at `root`, detached, unless a runner holds its lane.
+fn start(local: &LocalOps, root: &Utf8Path, target: &str) {
+    // 1. A free lane.
+    if !matches!(local.lane_free(target), Ok(true)) {
+        return;
+    }
+    #[cfg(test)]
+    if started::record(target) {
         return;
     }
 
@@ -352,4 +362,76 @@ fn removed(entry: &QueueEntryOut) -> OpError {
 /// `value` as the JSON the API writes it in.
 fn to_value<T: serde::Serialize>(value: T) -> Value {
     serde_json::to_value(value).unwrap_or(Value::Null)
+}
+
+/// The tests' seam of [`start`]: while [`started::recording`] runs, the runners this thread
+/// would start are recorded by target instead.
+#[cfg(test)]
+pub(crate) mod started {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static TARGETS: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+    }
+
+    /// Runs `f`, recording instead of starting each runner it would start: their targets, in
+    /// order.
+    pub(crate) fn recording(f: impl FnOnce()) -> Vec<String> {
+        TARGETS.with(|targets| *targets.borrow_mut() = Some(Vec::new()));
+        f();
+        TARGETS.with(|targets| targets.borrow_mut().take().unwrap_or_default())
+    }
+
+    /// Records a runner for `target` instead of starting it, while [`recording`] runs: whether
+    /// it did.
+    pub(super) fn record(target: &str) -> bool {
+        TARGETS.with(|targets| match targets.borrow_mut().as_mut() {
+            Some(started) => {
+                started.push(target.to_owned());
+                true
+            }
+            None => false,
+        })
+    }
+
+    /// A FORMAT 3 store whose rules mark `main` and `idle`, requiring `tests`, with an open entry
+    /// on `main` and one on the unmarked `other`, none on `idle`, and its recorder granted every
+    /// check: its temp dir, its root, `main`'s head and the recorder.
+    pub(crate) fn store() -> (tempfile::TempDir, camino::Utf8PathBuf, String, String) {
+        use swarmops_api::{
+            ChangeInput, ChangeOp, CommitReq, ContentInput, Identity, QueueEnqueueReq, RefSetReq,
+            StoreOps,
+        };
+
+        // 1. The store, its three targets on a head that defines `tests`, and a change on it.
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let root = camino::Utf8PathBuf::from_path_buf(dir.path().join("store")).expect("UTF-8");
+        let (ops, _) = swarmops_ops::LocalOps::init_as(&root, "acme", Some(3)).expect("init");
+        let who = Identity::parse("agent/worker-1").expect("an identity");
+        let commit = |path: &str, text: &str, parent: Option<&str>| {
+            let mut change = ChangeInput::new(path.to_owned(), ChangeOp::Put);
+            change.content = Some(ContentInput::Inline(text.to_owned()));
+            let mut req = CommitReq::new(vec![change], format!("put {path}"));
+            req.parent = parent.map(Into::into);
+            ops.commit(&who, req).expect("commit").changeset
+        };
+        let checks = "version = 1\n[check.tests]\nargv = [\"true\"]\n";
+        let head = commit(".swarmops/checks.toml", checks, None);
+        for target in ["main", "other", "idle"] {
+            let mut create = RefSetReq::new(target, head.as_str());
+            create.create = true;
+            ops.ref_set(&who, create).expect("a target");
+        }
+        let change = commit("change.txt", "x\n", Some(&head));
+
+        // 2. Its entries, then the operator's files.
+        for target in ["main", "other"] {
+            let req = QueueEnqueueReq::new(target, change.as_str());
+            ops.queue_enqueue(&who, req).expect("enqueue");
+        }
+        let rules = "version = 1\n[[target]]\nref = [\"main\", \"idle\"]\nrequire = [\"tests\"]\n";
+        std::fs::write(root.join("rules.toml"), rules).expect("write rules.toml");
+        swarmops_testkit::store::grant_checks(&root, who.agent());
+        (dir, root, head, who.agent().to_owned())
+    }
 }

@@ -4030,6 +4030,49 @@ mod tests {
         assert_eq!(envelope["meta"]["resolved"], json!({"main": c1}));
     }
 
+    /// M22-C3: `check_record` through the server starts the queue's runner as `check record`
+    /// does, for the targets the queue command's nudge picks, recorded by the seam rather than
+    /// started; the answer is the record's.
+    #[test]
+    fn mcp_check_record_nudges_the_queue() {
+        use crate::commands::queue::started;
+
+        let (_dir, root, head, recorder) = started::store();
+        let global = Global {
+            repo: Some(root.to_string()),
+            agent: Some(recorder),
+            ..Global::default()
+        };
+        let env = |_: &str| -> Option<OsString> { None };
+        let server = Server::new(&global, &env);
+        let id = json!(1);
+        let reply = Reply {
+            id: &id,
+            era: Era::Previous,
+        };
+        let spec = TOOLS
+            .iter()
+            .find(|spec| spec.name == "check_record")
+            .unwrap();
+        let arguments =
+            json!({"rev": head, "check": "tests", "state": "passed", "summary": "ok"}).to_string();
+        let call = Call {
+            server: &server,
+            spec,
+            reply,
+            arguments: &arguments,
+        };
+
+        let mut answer = String::new();
+        let nudged = started::recording(|| answer = operate(Tool::CheckRecord, call));
+
+        let answer: Value = serde_json::from_str(&answer).unwrap();
+        let envelope = &answer["result"]["structuredContent"];
+        assert_eq!(envelope["ok"], true, "{answer}");
+        assert!(envelope["result"]["record"].is_string(), "{answer}");
+        assert_eq!(nudged, ["main", "other"]);
+    }
+
     /// A line longer than the server's cap (`MAX_REQUEST_BYTES`, small here) is answered with
     /// `-32600` and no `id`, and the server serves on: the next request on the same input is
     /// answered. A line of exactly the cap is served, with a line break and as the last line

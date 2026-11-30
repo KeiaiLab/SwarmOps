@@ -736,3 +736,28 @@ fn stop_on_signals() -> Result<Arc<AtomicBool>, OpError> {
     }
     Ok(stop)
 }
+
+#[cfg(test)]
+mod tests {
+    use swarmops_ops::LocalOps;
+
+    use super::*;
+    use crate::commands::queue::started;
+
+    /// M22-C3: `check record` starts the queue's runner itself, for the targets the queue
+    /// command's nudge picks, recorded by the seam rather than started: no process, no clock.
+    #[test]
+    fn a_check_record_nudges_the_queue() {
+        let (_dir, root, head, recorder) = started::store();
+        let ops = LocalOps::open(&root).expect("open");
+        let who = Identity::parse(&recorder).expect("an identity");
+        let req = CheckRecordReq::new(head.as_str(), "tests", CheckRecordState::Passed, "ok");
+
+        let mut done = None;
+        let nudged = started::recording(|| done = Some(record(&ops, &root, &who, req)));
+
+        let done = done.expect("recorded").expect("the record");
+        assert!(!done.record.is_empty(), "{done:?}");
+        assert_eq!(nudged, ["main", "other"]);
+    }
+}

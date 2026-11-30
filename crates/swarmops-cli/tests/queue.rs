@@ -18,7 +18,7 @@ use swarmops_ops::NOW_ENV;
 use swarmops_store::LaneLock;
 use swarmops_testkit::store::grant_checks;
 
-use crate::mcp::{Names, Server};
+use crate::mcp::Names;
 use crate::ws::{AGENT, Lab, Out, run_in};
 
 /// The repository's check: fails on `bad`, sleeps [`SLOW_S`] seconds on `slow`.
@@ -336,18 +336,6 @@ impl Marked {
         out
     }
 
-    /// Blocks until no runner holds `main`'s lane: one a command started has ended.
-    fn runner_gone(&self) {
-        let deadline = Instant::now() + LAND_WITHIN;
-        while LaneLock::try_acquire(&self.lab.store.layout(), "main")
-            .unwrap()
-            .is_none()
-        {
-            assert!(Instant::now() < deadline, "a runner never ended");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
-
     /// A change putting `path` on `main`'s head, enqueued with no runner started: its entry.
     fn enqueue(&self, path: &str) -> String {
         let head = change(&self.lab, path, "x\n");
@@ -440,29 +428,6 @@ fn marked_entry_with_a_failed_result_is_removed() {
     assert_eq!(m.main(), base, "main unmoved");
 }
 
-/// M22-C3: `check record` starts the queue's runner: after the record of the last result, and
-/// no other command that starts one (`resolve` does not), the entry lands.
-#[test]
-fn check_record_starts_the_runner() {
-    let m = Marked::new();
-    m.enqueue("one.txt");
-    m.queue_run();
-    let listed = m.entries();
-    let tree = listed[0]["tree"].as_str().unwrap().to_owned();
-    let candidate = listed[0]["candidate"].as_str().unwrap().to_owned();
-
-    let recorded = m.record(&tree, "passed");
-    assert!(recorded.ok()["record"].is_string(), "{recorded}");
-
-    // The result is recorded: what follows is decided, and only the runner moves `main`.
-    let deadline = Instant::now() + LAND_WITHIN;
-    while m.main() != candidate {
-        assert!(Instant::now() < deadline, "the record started no runner");
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    m.runner_gone();
-}
-
 /// M22-C3: two entries stacked; a passed result for the second's attempt alone lands both in
 /// one publish: its tree holds the first's change too.
 #[test]
@@ -484,43 +449,6 @@ fn stacked_entries_land_together() {
     assert_eq!(m.main(), second);
     let parents = m.run(&["show", &second]).ok()["parents"].clone();
     assert_eq!(parents, json!([first]));
-}
-
-/// M22-C3: `check_record` through `swarmops mcp` starts the runner too: the entry lands, seen by
-/// `queue_wait` calls that wait no time (`timeout_s` 0); the record's answer is the record's.
-#[test]
-fn mcp_check_record_lands_the_entry() {
-    let m = Marked::new();
-    let entry = m.enqueue("one.txt");
-    m.queue_run();
-    let listed = m.entries();
-    let tree = listed[0]["tree"].as_str().unwrap().to_owned();
-    let candidate = listed[0]["candidate"].as_str().unwrap().to_owned();
-
-    let args = ["--repo", m.lab.path(), "--as", AGENT];
-    let mut server = Server::start(&args, &[(NOW_ENV, MARKED_NOW)]);
-    server.initialize();
-    let completed: i64 = MARKED_NOW.parse().unwrap();
-    let record = json!({
-        "tree": tree, "check": "tests", "state": "passed", "summary": "ok",
-        "completed_at": completed,
-    });
-    let recorded = server.ok("check_record", record);
-    assert!(recorded["result"]["record"].is_string(), "{recorded}");
-
-    let deadline = Instant::now() + LAND_WITHIN;
-    loop {
-        let waited = server.call("queue_wait", json!({"entry": entry, "timeout_s": 0}));
-        if waited.envelope["ok"] == true {
-            assert_eq!(waited.envelope["result"]["landed"], candidate.as_str());
-            break;
-        }
-        let code = &waited.envelope["error"]["code"];
-        assert_eq!(code, "E_QUEUE_WAIT_TIMEOUT", "{}", waited.envelope);
-        assert!(Instant::now() < deadline, "never landed");
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    m.runner_gone();
 }
 
 /// The queue's publish onto a target `signing.toml` marks (M42-3): signed by the runner,
