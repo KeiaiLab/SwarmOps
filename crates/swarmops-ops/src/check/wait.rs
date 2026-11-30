@@ -9,8 +9,9 @@
 //! ```
 //!
 //! Each look is [`StoreOps::check_status`]: the roll-up is that one's and no other, so a wait
-//! reads the results as `check status` does, at the time of the look. A wait writes nothing and
-//! holds no lock between looks. Time goes through a [`WaitClock`], so that a test never sleeps.
+//! reads the results as `check status` does, at the time of the look. The tree is resolved once,
+//! at the first look: every later look asks by that tree, so a land onto the target during the
+//! wait does not change what is waited on. A wait writes nothing and holds no lock between looks. Time goes through a [`WaitClock`], so that a test never sleeps.
 
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
@@ -96,7 +97,8 @@ impl Fingerprint {
 /// when it passed or nothing is required, `E_CHECK_FAILED` when it failed, `E_CHECK_PENDING` when
 /// `timeout_s` passes or nothing changed for `stall_s` (the timeout is tested first). A bound
 /// over [`CHECK_WAIT_MAX_S`] is `E_INVALID_ARG` (`details.reason` `timeout_s` or `stall_s`, and
-/// `details.max`), before any look. What `req.checks` narrows, the failing and the waiting checks
+/// `details.max`), before any look. The tree is resolved at the first look and asked by from then
+/// on. What `req.checks` narrows, the failing and the waiting checks
 /// of an error narrow too: the verdict is of every required check, the lists are of those listed.
 pub fn wait(
     store: &dyn StoreOps,
@@ -127,8 +129,16 @@ pub fn wait(
     // 2. Look until the roll-up is final, the timeout passes or the stall is over.
     let mut last: Option<Fingerprint> = None;
     let mut stall_start = Duration::ZERO;
+    let mut first = true;
     loop {
         let resp = store.check_status(status.clone())?;
+        if first {
+            // The tree this look found is the one every later look asks for.
+            status.rev = None;
+            status.git_commit = None;
+            status.tree = Some(resp.tree.clone());
+            first = false;
+        }
         match resp.verdict {
             CheckVerdict::Passed | CheckVerdict::None => return Ok(resp),
             CheckVerdict::Failed => return Err(errors.failed(&resp)),

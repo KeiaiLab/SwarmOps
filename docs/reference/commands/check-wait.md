@@ -126,8 +126,9 @@ passing of time alone is not, so a check that never gets a result stalls.
 
 The tree, the stage, `--target` and `--check` are those of [`check status`](../commands/check-status.md), with
 the same refusals: at most one of `REV`, `--tree` and `--git-commit`, and a `--check` that names no
-check of the stage is `E_INVALID_ARG`. They are checked at every look, so a request that cannot
-be answered ends the wait at the first one.
+check of the stage is `E_INVALID_ARG`. A request that cannot be answered ends the wait at the
+first look. The tree is resolved once, at the start: every later look asks for that tree, so a
+land onto the target during the wait does not change which tree is waited on.
 
 ### The errors
 

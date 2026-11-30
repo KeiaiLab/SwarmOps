@@ -439,3 +439,27 @@ fn the_look_is_the_requests_status() {
     assert_eq!(looks[0].stage, Some(CheckStage::AfterLand));
     assert_eq!(looks[0].checks, vec!["a".to_owned()]);
 }
+
+#[test]
+fn the_tree_is_resolved_once_at_the_first_look() {
+    let mut asked = req(60, 60);
+    asked.tree = None;
+    asked.rev = Some(swarmops_api::Rev::new("main"));
+    asked.target = Some("main".to_owned());
+    asked.stage = Some(CheckStage::AfterLand);
+    asked.checks = vec!["a".to_owned()];
+    let store = Script::new(vec![pending(), pending(), passed()]);
+    wait(&store, asked, &StepClock::new()).unwrap();
+    let looks = store.asked.borrow();
+    assert_eq!(looks.len(), 3);
+    assert_eq!(looks[0].rev, Some(swarmops_api::Rev::new("main")));
+    assert_eq!(looks[0].tree, None);
+    for look in &looks[1..] {
+        assert_eq!(look.rev, None);
+        assert_eq!(look.git_commit, None);
+        assert_eq!(look.tree.as_deref(), Some(TREE));
+        assert_eq!(look.target.as_deref(), Some("main"));
+        assert_eq!(look.stage, Some(CheckStage::AfterLand));
+        assert_eq!(look.checks, vec!["a".to_owned()]);
+    }
+}
