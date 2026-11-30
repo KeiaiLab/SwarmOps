@@ -84,6 +84,32 @@ fn records_under(root: &Utf8PathBuf, key: &str) -> Vec<swarmops_repo::check::Che
     read.check_records_by_key(key).expect("by key")
 }
 
+/// The bytes of the journal of the store at `root`: `journal.log` and `journal.off`.
+fn journal_bytes(root: &Utf8PathBuf) -> (Vec<u8>, Vec<u8>) {
+    let layout = swarmops_testkit::store::layout_of(root.clone());
+    let log = std::fs::read(layout.journal_log()).expect("the journal");
+    let off = std::fs::read(layout.journal_off()).expect("the offsets");
+    (log, off)
+}
+
+/// The store's features file, as text: empty when the store holds none.
+fn features_text(root: &Utf8PathBuf) -> String {
+    let layout = swarmops_testkit::store::layout_of(root.clone());
+    std::fs::read_to_string(layout.features_file()).unwrap_or_default()
+}
+
+/// A refused record writes nothing and turns on no feature: the journal is as `before` took it,
+/// and the features do not list `check`. Call it in a store that held no record before.
+#[track_caller]
+fn assert_nothing_written(root: &Utf8PathBuf, before: &(Vec<u8>, Vec<u8>)) {
+    assert!(journal_bytes(root) == *before, "the journal is unchanged");
+    assert!(
+        !features_text(root).lines().any(|line| line == "check"),
+        "no `check` feature: {:?}",
+        features_text(root)
+    );
+}
+
 #[test]
 fn check_record_writes_one_fact_and_its_blob() {
     let (_dir, ops, root) = store(3);
@@ -131,11 +157,12 @@ fn check_record_writes_one_fact_and_its_blob() {
 #[test]
 fn check_record_refuses_unknown_check() {
     let (_dir, ops, root) = store(3);
+    let before = journal_bytes(&root);
     let mut req = passed();
     req.check = "ghost".to_owned();
     let err = invalid(ops.check_record(&who(), req), "no_such_check");
     assert_eq!(err.details["check"], "ghost");
-    let _ = root;
+    assert_nothing_written(&root, &before);
 }
 
 #[test]
@@ -177,7 +204,8 @@ fn check_record_refuses_key_mismatch() {
 
 #[test]
 fn check_record_refuses_bad_report() {
-    let (_dir, ops, _root) = store(3);
+    let (_dir, ops, root) = store(3);
+    let before = journal_bytes(&root);
 
     // 1. A field version 1 does not know, read from the file's bytes.
     let unknown = json!({
@@ -221,6 +249,9 @@ fn check_record_refuses_bad_report() {
     let mut req = passed();
     req.report = Some(CheckReportBlob::new(vec![wide; 1_000]));
     invalid(ops.check_record(&who(), req), "report");
+
+    // Every refusal above wrote nothing.
+    assert_nothing_written(&root, &before);
 }
 
 #[test]
@@ -239,12 +270,14 @@ fn check_record_refuses_multiline_summary() {
 
 #[test]
 fn check_record_refuses_completed_at_after_record() {
-    let (_dir, ops, _root) = store(3);
+    let (_dir, ops, root) = store(3);
+    let before = journal_bytes(&root);
     let mut req = passed();
     req.completed_at = NOW + 1;
     invalid(record_at(&ops, &who(), req.clone(), NOW), "completed_at");
     req.completed_at = -1;
     invalid(record_at(&ops, &who(), req.clone(), NOW), "completed_at");
+    assert_nothing_written(&root, &before);
     req.completed_at = NOW;
     assert!(
         record_at(&ops, &who(), req, NOW).is_ok(),
@@ -289,6 +322,20 @@ fn check_record_takes_a_tree_by_its_id() {
     let mut neither = req;
     neither.tree = None;
     invalid(ops.check_record(&who(), neither), "target");
+}
+
+/// Both a revision and a tree, or neither, is refused (`target`) and writes nothing.
+#[test]
+fn check_record_refuses_bad_target_writing_nothing() {
+    let (_dir, ops, root) = store(3);
+    let before = journal_bytes(&root);
+    let mut both = passed();
+    both.tree = Some("00".repeat(32));
+    invalid(ops.check_record(&who(), both), "target");
+    let mut neither = passed();
+    neither.rev = None;
+    invalid(ops.check_record(&who(), neither), "target");
+    assert_nothing_written(&root, &before);
 }
 
 /// A result that comes back after another is a new record, not a replay of the first: passed,

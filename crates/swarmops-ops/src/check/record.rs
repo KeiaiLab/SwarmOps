@@ -112,7 +112,7 @@ fn record_in(
     let mut write = RecordRequest::new(
         root,
         key,
-        state_of(req.state),
+        state_of(req.state)?,
         &check.name,
         who.agent(),
         now,
@@ -123,21 +123,21 @@ fn record_in(
     write.completed_at = req.completed_at;
     write.summary = req.summary;
     let recorded = repo.check_record(&write).map_err(error::op)?;
-    Ok(answer(&recorded.record, recorded.replayed))
+    answer(&recorded.record, recorded.replayed)
 }
 
 /// The answer of `record`, `replayed` or new.
-fn answer(record: &CheckRecord, replayed: bool) -> CheckRecordResp {
+fn answer(record: &CheckRecord, replayed: bool) -> Result<CheckRecordResp, OpError> {
     let mut resp = CheckRecordResp::new(
         hex(&record.record),
         record.tree.to_string(),
         record.name.as_str(),
         hex(&record.key),
-        state_out(record.state),
+        state_out(record.state)?,
         record.stage.as_str(),
     );
     resp.replayed = replayed;
-    resp
+    Ok(resp)
 }
 
 /// The tree `req` names, the check of its file it names, and that check's key.
@@ -357,30 +357,44 @@ fn hex(bytes: &[u8; 32]) -> String {
     ObjectId::new(*bytes).to_string()
 }
 
-/// The store's state of the wire's.
-fn state_of(state: CheckRecordState) -> CheckState {
-    match state {
+/// The store's state of the wire's. Every state is named; both enums are `non_exhaustive`, so
+/// the last arm is the one a state this build does not know falls into: refused, never taken
+/// for `error`.
+fn state_of(state: CheckRecordState) -> Result<CheckState, OpError> {
+    Ok(match state {
         CheckRecordState::Pending => CheckState::Pending,
         CheckRecordState::Passed => CheckState::Passed,
         CheckRecordState::Failed => CheckState::Failed,
         CheckRecordState::TimedOut => CheckState::TimedOut,
         CheckRecordState::Cancelled => CheckState::Cancelled,
+        CheckRecordState::Error => CheckState::Error,
         CheckRecordState::Neutral => CheckState::Neutral,
-        _ => CheckState::Error,
-    }
+        other => {
+            return Err(invalid(
+                "state",
+                format!("the state {other:?} is not known"),
+            ));
+        }
+    })
 }
 
-/// The wire's state of the store's.
-fn state_out(state: CheckState) -> CheckRecordState {
-    match state {
+/// The wire's state of the store's, as [`state_of`] names every state.
+fn state_out(state: CheckState) -> Result<CheckRecordState, OpError> {
+    Ok(match state {
         CheckState::Pending => CheckRecordState::Pending,
         CheckState::Passed => CheckRecordState::Passed,
         CheckState::Failed => CheckRecordState::Failed,
         CheckState::TimedOut => CheckRecordState::TimedOut,
         CheckState::Cancelled => CheckRecordState::Cancelled,
+        CheckState::Error => CheckRecordState::Error,
         CheckState::Neutral => CheckRecordState::Neutral,
-        _ => CheckRecordState::Error,
-    }
+        other => {
+            return Err(error::error(
+                ErrorCode::Internal,
+                format!("the stored state {other:?} has no wire name"),
+            ));
+        }
+    })
 }
 
 /// A tree of the store, read by its id in one snapshot: its directories for the keys' inputs,

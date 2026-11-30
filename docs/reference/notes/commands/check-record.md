@@ -25,6 +25,9 @@ is made from the tree, the check's definition and the keys of the checks it need
 | completed at | `--completed-at` | Unix seconds, no later than the record's time; default the record's own time (`completed_at`). |
 | report | `--report` | A version 1 report file, measured before it is read: at most 1 MiB and 1,000 findings, no field version 1 does not know (`report`). Stored as a blob beside the record. |
 
+Through the API and MCP an unknown field of the report is ignored (the stored report holds only
+the fields of version 1), while the `--report` file is refused when it holds one.
+
 The record also holds who recorded it (`--as` or `SWARMOPS_AGENT`; without one,
 `E_IDENTITY_REQUIRED`), when, and where (`local`).
 

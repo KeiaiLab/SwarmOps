@@ -890,3 +890,36 @@ fn check_record_envelope() {
     ];
     run_in(lab.store.tmp(), &[], &anonymous, None).err("E_IDENTITY_REQUIRED", 5);
 }
+
+/// No identity: `check record` is refused before the store is touched. In a store with no record
+/// yet, the journal is as it was and the store's features do not list `check`.
+#[test]
+fn check_record_without_identity_writes_nothing() {
+    let lab = Lab::new();
+    lab.publish(
+        ".swarmops/checks.toml",
+        "version = 1\n[check.unit]\nargv = [\"true\"]\ninputs = [\"src/**\"]\n",
+    );
+    let layout = layout_of(camino::Utf8PathBuf::from(lab.path()));
+    let journal = || fs::read(layout.journal_log()).unwrap();
+    let before = journal();
+    let anonymous = [
+        "--repo",
+        lab.path(),
+        "check",
+        "record",
+        "main",
+        "unit",
+        "--state",
+        "passed",
+        "--summary",
+        "s",
+    ];
+    run_in(lab.store.tmp(), &[], &anonymous, None).err("E_IDENTITY_REQUIRED", 5);
+    assert!(journal() == before, "the journal is unchanged");
+    let features = fs::read_to_string(layout.features_file()).unwrap_or_default();
+    assert!(
+        !features.lines().any(|line| line == "check"),
+        "{features:?}"
+    );
+}
