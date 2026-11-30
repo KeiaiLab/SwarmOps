@@ -367,6 +367,17 @@ fn store_error(e: StoreError, message: String, during: During<'_>) -> OpError {
         | StoreError::MissingParent(_)
         | StoreError::ExternalIdCorrupt { .. } => corrupt(message, during, "swarmops verify"),
         StoreError::RefName(name) => ref_name_invalid(name, message),
+        StoreError::RefNameCase { name, other } => error(ErrorCode::InvalidArg, message)
+            .with_details(details([
+                ("reason", "ref_name_case_collision".into()),
+                ("name", name.into()),
+                ("other", other.into()),
+            ]))
+            .with_hint(
+                "a FORMAT 1 store names a ref's file by its name, so a name that differs from \
+                 another ref's only in case is refused: use another name, or swarmops upgrade \
+                 for a store whose files are named by a hash",
+            ),
         StoreError::FormatRequired { name, needs, store } => {
             error(ErrorCode::FormatRequired, message)
                 .with_details(details([

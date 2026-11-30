@@ -368,6 +368,12 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
 
 ### Fixed
 
+- A FORMAT 1 store refuses a ref name that differs from another ref's only in case
+  (`release/Foo` beside `release/foo`): `E_INVALID_ARG` with `details.reason`
+  `ref_name_case_collision`, for a creation and for a move alike, before anything is written. A
+  FORMAT 1 ref's file is named by its name, so on a volume that folds case (the macOS default) the
+  two names are one file, and a write to the one changed what the other named, where a rule that
+  marks only the other never saw it. FORMAT 2 and 3 name the files by a hash and take both names.
 - A wait for a store's writer lock or for the serving repository's lock that times out no longer
   leaves behind a thread of its own, blocked for as long as the lock stays held. A process now
   waits for a lock file through one helper thread, which all its waits for that file use and

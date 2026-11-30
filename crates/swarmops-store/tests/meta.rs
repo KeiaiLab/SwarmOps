@@ -738,6 +738,58 @@ fn a_refused_protected_delete_queues_nothing() {
     assert_eq!(ref_file(&root, "main"), Some(ref_content(1, 1)));
 }
 
+/// A FORMAT 1 ref's file is named by its name, so on a volume that folds case `release/Foo` and
+/// `release/foo` would be one file: a write to either would change what the other names. The
+/// refusal is by name, so it holds on any volume.
+#[test]
+fn format_1_refuses_a_ref_name_that_differs_only_in_case() {
+    let (_dir, root, store) = new_store();
+    insert(&store, &[cs(1, &[]), cs(2, &[1])]);
+    assert_eq!(
+        cas(&store, "release/foo", None, Some(1)),
+        CasResult::Applied { old: None }
+    );
+    let frames_before = frames(&root).len();
+
+    // Create, move and delete by the other case: refused, whatever the target ref names.
+    let refused = |result: Result<CasResult, StoreError>, name: &str, other: &str| match result {
+        Err(StoreError::RefNameCase {
+            name: refused,
+            other: held,
+        }) => assert_eq!((refused.as_str(), held.as_str()), (name, other)),
+        unexpected => panic!("expected RefNameCase, got {unexpected:?}"),
+    };
+    for (expected, new) in [
+        (None, Some(id(1))),
+        (Some(id(1)), Some(id(2))),
+        (Some(id(1)), None),
+    ] {
+        let mut write = store.write().unwrap();
+        let result = write.cas_ref("release/Foo", expected, new, ACTOR);
+        refused(result, "release/Foo", "release/foo");
+    }
+
+    // Two names that differ in case, in one transaction.
+    let mut write = store.write().unwrap();
+    write
+        .cas_ref("release/Bar", None, Some(id(1)), ACTOR)
+        .unwrap();
+    let result = write.cas_ref("release/bar", None, Some(id(1)), ACTOR);
+    refused(result, "release/bar", "release/Bar");
+    drop(write);
+    assert_eq!(frames(&root).len(), frames_before, "nothing was written");
+
+    // The ref itself moves as before, and a name no ref holds in another case is as it was.
+    assert_eq!(
+        cas(&store, "release/foo", Some(1), Some(2)),
+        CasResult::Applied { old: Some(id(1)) }
+    );
+    assert_eq!(
+        cas(&store, "release/other", None, Some(1)),
+        CasResult::Applied { old: None }
+    );
+}
+
 #[test]
 fn cas_ref_rejects_unknown_target_and_bad_name() {
     let (_dir, _root, store) = new_store();

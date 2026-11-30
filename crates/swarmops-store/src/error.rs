@@ -83,6 +83,17 @@ pub enum StoreError {
     /// or `release/<name>`).
     #[error("invalid ref name {0:?}")]
     RefName(String),
+    /// A ref name that differs only in case from the name of another ref of a FORMAT 1 store,
+    /// whose ref files are named by the names themselves: on a volume that folds case the two
+    /// are one file, and a write to one would change what the other names. Refused before
+    /// anything is queued; `other` is the ref that holds it.
+    #[error("ref name {name:?} differs only in case from the ref {other:?}")]
+    RefNameCase {
+        /// The name asked for.
+        name: String,
+        /// The ref of the store whose name folds to the same.
+        other: String,
+    },
     /// A ref name the store's format does not take, but a later format does: `needs` is the
     /// first format version that takes it, `store` the store's. An upgrade makes it valid.
     #[error("ref name {name:?} needs store format {needs}; this store is format {store}")]

@@ -1294,6 +1294,19 @@ impl MetaWrite<'_> {
         actor: &str,
     ) -> Result<CasResult, StoreError> {
         self.store.check_ref_name(name)?;
+        // A FORMAT 1 ref's file is named by its name: a name that differs from another ref's only
+        // in case is refused whether it creates or moves, so that on a volume folding case it
+        // never writes the other's file (the rules and the gate read the names as they are).
+        let queued = (self.moved.iter())
+            .filter(|(_, target)| target.is_some())
+            .map(|(moved, _)| moved.clone());
+        if let Some(other) = refs::case_collision(&self.store.layout, &self.store.fs, name, queued)?
+        {
+            return Err(StoreError::RefNameCase {
+                name: name.to_owned(),
+                other,
+            });
+        }
         if actor.len() > MAX_ACTOR_LEN {
             return Err(StoreError::Limit {
                 what: LimitKind::ActorBytes,
