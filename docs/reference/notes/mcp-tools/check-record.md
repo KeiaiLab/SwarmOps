@@ -7,4 +7,6 @@ store the server was started on, as the server's identity: the request names non
 1 MiB, no unknown field) follow the rules of
 [`swarmops check record`](../../commands/check-record.md). The same record twice is written once:
 the second answer is the first record, `replayed: true`. The store must be FORMAT 3. Nothing runs a
-check.
+check. Once the record is written, the landing queue's runner starts, detached, for each target
+with open entries, as `queue_status` starts it: an entry whose attempt's results now pass lands
+with no other call, and the answer is the record's either way.

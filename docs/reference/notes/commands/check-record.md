@@ -15,6 +15,14 @@ is made from the tree, the check's definition and the keys of the checks it need
 `E_CHECK_FILE` (`need`). `--expect-key HEX` refuses another key with `key_mismatch`, and
 `details.key` gives the store's.
 
+### The queue
+
+Once the record is written, `check record` starts the landing queue's runner, detached, for each
+target with open entries and no runner, as `queue status` does: on a target
+[`rules.toml`](../../../operate/serve-over-ssh.md#the-required-list-rulestoml) marks, the entry
+whose attempt's tree this result completes lands with no other call. The answer is the record's
+whatever the start comes to, and no lock is held while the runner works.
+
 ### What a record holds
 
 | Field | From | Rule |

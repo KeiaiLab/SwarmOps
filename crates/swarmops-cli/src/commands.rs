@@ -49,7 +49,7 @@
 //! program to download, check and unpack one.
 
 mod auth;
-mod check;
+pub(crate) mod check;
 mod device_flow;
 mod forge;
 pub(crate) mod prepare;

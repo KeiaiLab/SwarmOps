@@ -2877,7 +2877,7 @@ expression: listed
         "openWorldHint": false,
         "readOnlyHint": false
       },
-      "description": "Puts a change (head, with its first-parent chain since base) in target's landing queue and starts its runner: the entry lands once a check of it on the target's head passes (the repository's check, .swarmops/workspaces.json), with no other call. Pass a key to make a retry safe; wait for it with queue_wait. On a target the store's rules mark, the queue runs no check: it prepares each entry's attempt (candidate and tree in queue_status) for its results to be recorded with check_record.",
+      "description": "Puts a change (head, with its first-parent chain since base) in target's landing queue and starts its runner: the entry lands once a check of it on the target's head passes (the repository's check, .swarmops/workspaces.json), with no other call. Pass a key to make a retry safe; wait for it with queue_wait. On a target the store's rules mark, the queue runs no check: it prepares each entry's attempt (candidate and tree in queue_status) for its results to be recorded with check_record. The entry lands by itself once they pass; check_record starts the queue.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "description": "`queue_enqueue`: put a change in a target's queue. The answer comes once the entry is\ndurable. A store before `FORMAT 3` is `E_FORMAT_REQUIRED`; a change the target holds already\nis `E_NOTHING_TO_LAND`.",

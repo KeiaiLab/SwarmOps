@@ -35,7 +35,8 @@
 //!                                            by the run's line, in place of --dir or --ws
 //! so check record REV|--tree T CHECK …    ─▶ the identity, --state's word, the --report file
 //!                                            (measured, then check::record::parse_report)
-//!                                            ─▶ StoreOps::check_record
+//!                                            ─▶ StoreOps::check_record ─▶ queue status's nudge:
+//!                                            a detached runner for each target with work
 //! so check status [REV] [--tree --git-commit --stage --target --check] ─▶ StoreOps::check_status
 //! so check wait [REV] [… as status] [--timeout --stall] ─▶ check::wait::wait(RealClock), a look
 //!                          at StoreOps::check_status every 2 s until the roll-up is final
@@ -57,8 +58,9 @@ use camino::{Utf8Path, Utf8PathBuf};
 use serde_json::Value;
 use swarmops_api::{
     CheckLintReq, CheckListReq, CheckLogLineOut, CheckLogResp, CheckLogStream, CheckPlanReq,
-    CheckRecordReq, CheckRecordState, CheckReportBlob, CheckRunReq, CheckRunsReq, CheckRunsResp,
-    CheckStatusReq, CheckWaitReq, ErrorCode, OpError, Rev,
+    CheckRecordReq, CheckRecordResp, CheckRecordState, CheckReportBlob, CheckRunReq, CheckRunsReq,
+    CheckRunsResp, CheckStatusReq, CheckWaitReq, ErrorCode, Identity, OpError, QueueStatusReq, Rev,
+    StoreOps,
 };
 use swarmops_ops::check::MAX_CHECK_REPORT_BLOB_BYTES;
 use swarmops_ops::check::follow::{self, Follower};
@@ -190,7 +192,7 @@ fn record_check(ctx: &Ctx<'_>, op: &'static str, command: CheckCommand) -> Print
         unreachable!("record_check runs check record only");
     };
     let agent = ctx.global.agent.as_deref();
-    ctx.on_store(
+    let envelope = ctx.envelope_at_root(
         op,
         || {
             // 1. Who records, then REV and CHECK, or CHECK alone with --tree.
@@ -225,8 +227,25 @@ fn record_check(ctx: &Ctx<'_>, op: &'static str, command: CheckCommand) -> Print
             req.report = report.as_deref().map(read_report).transpose()?;
             Ok((who, req))
         },
-        |ops, (who, req)| ops.check_record(&who, req),
-    )
+        |ops, root, (who, req)| record(&ops, root, &who, req),
+    );
+    output::render(&envelope, ctx.format)
+}
+
+/// `check_record` as `who` on the store at `root`, then the queue's runner started for each
+/// target with open entries and no runner (`queue status`'s nudge): a result recorded for an
+/// attempt's tree can land its entry with no other call. The runner is a detached process, so
+/// nothing here waits on it or holds a lock while it works, and its start is best effort: the
+/// answer is the record's, whatever the start came to.
+pub(crate) fn record(
+    ops: &dyn StoreOps,
+    root: &Utf8Path,
+    who: &Identity,
+    req: CheckRecordReq,
+) -> Result<CheckRecordResp, OpError> {
+    let done = ops.check_record(who, req)?;
+    let _ = super::queue::status(ops, root, QueueStatusReq::new());
+    Ok(done)
 }
 
 /// The report file at `path`, as `check record --report` takes it: measured before it is read

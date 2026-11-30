@@ -15,9 +15,10 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use swarmops_ops::NOW_ENV;
+use swarmops_store::LaneLock;
 use swarmops_testkit::store::grant_checks;
 
-use crate::mcp::Names;
+use crate::mcp::{Names, Server};
 use crate::ws::{AGENT, Lab, Out, run_in};
 
 /// The repository's check: fails on `bad`, sleeps [`SLOW_S`] seconds on `slow`.
@@ -294,6 +295,232 @@ fn marked_queue_prepares_attempts() {
     assert_eq!(status["verdict"], "pending", "{status}");
     assert_eq!(status["checks"][0]["name"], "tests", "{status}");
     assert_eq!(status["checks"][0]["state"], "missing", "{status}");
+}
+
+/// M22-C3: a store whose `main` `rules.toml` marks, requiring `tests`, which `main`'s
+/// `.swarmops/checks.toml` defines (the queue runs no check: nothing reads `workspaces.json`), and
+/// whose access file grants [`AGENT`]; every command it runs has the same
+/// `SWARMOPS_TEST_NOW`, which the runners they start inherit.
+struct Marked {
+    lab: Lab,
+}
+
+/// The time every command of a [`Marked`] store runs at, and its results complete at.
+const MARKED_NOW: &str = "1760000000";
+
+impl Marked {
+    fn new() -> Marked {
+        let lab = Lab::new();
+        let checks = "version = 1\n[check.tests]\nargv = [\"true\"]\n";
+        lab.publish(".swarmops/checks.toml", checks);
+        grant_checks(lab.path(), AGENT);
+        let rules = "version = 1\n[[target]]\nref = [\"main\"]\nrequire = [\"tests\"]\n";
+        std::fs::write(Path::new(lab.path()).join("rules.toml"), rules).unwrap();
+        Marked { lab }
+    }
+
+    /// `args` as [`AGENT`], on the store, at [`MARKED_NOW`].
+    fn run(&self, args: &[&str]) -> Out {
+        let mut line = vec!["--repo", self.lab.path(), "--as", AGENT];
+        line.extend(args);
+        run_in(self.lab.store.tmp(), &[(NOW_ENV, MARKED_NOW)], &line, None)
+    }
+
+    /// `f`, with `main`'s lane held by this process: no command it runs starts a runner, so
+    /// only the test's own `queue run` moves the queue.
+    fn quiet<T>(&self, f: impl FnOnce() -> T) -> T {
+        let lane = LaneLock::try_acquire(&self.lab.store.layout(), "main").unwrap();
+        assert!(lane.is_some(), "no runner holds the lane");
+        let out = f();
+        drop(lane);
+        out
+    }
+
+    /// Blocks until no runner holds `main`'s lane: one a command started has ended.
+    fn runner_gone(&self) {
+        let deadline = Instant::now() + LAND_WITHIN;
+        while LaneLock::try_acquire(&self.lab.store.layout(), "main")
+            .unwrap()
+            .is_none()
+        {
+            assert!(Instant::now() < deadline, "a runner never ended");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// A change putting `path` on `main`'s head, enqueued with no runner started: its entry.
+    fn enqueue(&self, path: &str) -> String {
+        let head = change(&self.lab, path, "x\n");
+        self.quiet(|| {
+            let queued = self.run(&["queue", "enqueue", "main", "--head", &head]);
+            queued.ok()["entry"]["id"].as_str().unwrap().to_owned()
+        })
+    }
+
+    /// `queue run main`, synchronously: its listing of `main`'s queue.
+    fn queue_run(&self) -> Value {
+        self.run(&["queue", "run", "main"]).ok()
+    }
+
+    /// `main`'s entries, listed with no runner started.
+    fn entries(&self) -> Vec<Value> {
+        self.quiet(|| {
+            let status = self.run(&["queue", "status", "main"]).ok();
+            status["entries"].as_array().unwrap().clone()
+        })
+    }
+
+    /// `check record --tree <tree> tests --state <state>`, completed at [`MARKED_NOW`].
+    fn record(&self, tree: &str, state: &str) -> Out {
+        self.run(&[
+            "check",
+            "record",
+            "--tree",
+            tree,
+            "tests",
+            "--state",
+            state,
+            "--summary",
+            "ok",
+            "--completed-at",
+            MARKED_NOW,
+        ])
+    }
+
+    /// What `main` names.
+    fn main(&self) -> String {
+        self.run(&["resolve", "main"]).ok()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+}
+
+/// M22-C3: on a marked `main`, a prepared entry lands once its attempt's result is recorded
+/// passed: the next `queue run` lands it, `main` names its candidate, and `queue wait` with no
+/// time to wait answers it landed.
+#[test]
+fn marked_entry_lands_after_its_result_is_recorded() {
+    let m = Marked::new();
+    let entry = m.enqueue("one.txt");
+    m.queue_run();
+    let listed = m.entries();
+    let tree = listed[0]["tree"].as_str().unwrap().to_owned();
+    let candidate = listed[0]["candidate"].as_str().unwrap().to_owned();
+
+    m.quiet(|| m.record(&tree, "passed")).ok();
+    let ran = m.queue_run();
+
+    assert_eq!(ran["entries"][0]["state"], "landed", "{ran}");
+    assert_eq!(m.main(), candidate);
+    let waited = m.run(&["queue", "wait", &entry, "--timeout", "0"]);
+    assert_eq!(waited.ok()["landed"], candidate.as_str(), "{waited}");
+}
+
+/// M22-C3: an entry whose attempt's result is recorded failed is removed by the next run:
+/// `queue wait` answers `E_CHECK_FAILED`, reason `check_failed`, naming the check `tests`.
+#[test]
+fn marked_entry_with_a_failed_result_is_removed() {
+    let m = Marked::new();
+    let entry = m.enqueue("one.txt");
+    let base = m.main();
+    m.queue_run();
+    let tree = m.entries()[0]["tree"].as_str().unwrap().to_owned();
+
+    m.quiet(|| m.record(&tree, "failed")).ok();
+    m.queue_run();
+
+    let waited = m.run(&["queue", "wait", &entry, "--timeout", "0"]);
+    let envelope = waited.envelope();
+    assert_eq!(envelope["error"]["code"], "E_CHECK_FAILED", "{waited}");
+    let details = &envelope["error"]["details"];
+    assert_eq!(details["reason"], "check_failed", "{waited}");
+    assert_eq!(details["check"], "tests", "{waited}");
+    assert_eq!(details["tree"], tree.as_str(), "{waited}");
+    assert_eq!(m.main(), base, "main unmoved");
+}
+
+/// M22-C3: `check record` starts the queue's runner: after the record of the last result, and
+/// no other command that starts one (`resolve` does not), the entry lands.
+#[test]
+fn check_record_starts_the_runner() {
+    let m = Marked::new();
+    m.enqueue("one.txt");
+    m.queue_run();
+    let listed = m.entries();
+    let tree = listed[0]["tree"].as_str().unwrap().to_owned();
+    let candidate = listed[0]["candidate"].as_str().unwrap().to_owned();
+
+    let recorded = m.record(&tree, "passed");
+    assert!(recorded.ok()["record"].is_string(), "{recorded}");
+
+    // The result is recorded: what follows is decided, and only the runner moves `main`.
+    let deadline = Instant::now() + LAND_WITHIN;
+    while m.main() != candidate {
+        assert!(Instant::now() < deadline, "the record started no runner");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    m.runner_gone();
+}
+
+/// M22-C3: two entries stacked; a passed result for the second's attempt alone lands both in
+/// one publish: its tree holds the first's change too.
+#[test]
+fn stacked_entries_land_together() {
+    let m = Marked::new();
+    m.enqueue("one.txt");
+    m.enqueue("two.txt");
+    m.queue_run();
+    let listed = m.entries();
+    let tree = listed[1]["tree"].as_str().unwrap().to_owned();
+    let second = listed[1]["candidate"].as_str().unwrap().to_owned();
+    let first = listed[0]["candidate"].as_str().unwrap().to_owned();
+
+    m.quiet(|| m.record(&tree, "passed")).ok();
+    let ran = m.queue_run();
+
+    let entries = ran["entries"].as_array().unwrap();
+    assert!(entries.iter().all(|e| e["state"] == "landed"), "{ran}");
+    assert_eq!(m.main(), second);
+    let parents = m.run(&["show", &second]).ok()["parents"].clone();
+    assert_eq!(parents, json!([first]));
+}
+
+/// M22-C3: `check_record` through `swarmops mcp` starts the runner too: the entry lands, seen by
+/// `queue_wait` calls that wait no time (`timeout_s` 0); the record's answer is the record's.
+#[test]
+fn mcp_check_record_lands_the_entry() {
+    let m = Marked::new();
+    let entry = m.enqueue("one.txt");
+    m.queue_run();
+    let listed = m.entries();
+    let tree = listed[0]["tree"].as_str().unwrap().to_owned();
+    let candidate = listed[0]["candidate"].as_str().unwrap().to_owned();
+
+    let args = ["--repo", m.lab.path(), "--as", AGENT];
+    let mut server = Server::start(&args, &[(NOW_ENV, MARKED_NOW)]);
+    server.initialize();
+    let completed: i64 = MARKED_NOW.parse().unwrap();
+    let record = json!({
+        "tree": tree, "check": "tests", "state": "passed", "summary": "ok",
+        "completed_at": completed,
+    });
+    let recorded = server.ok("check_record", record);
+    assert!(recorded["result"]["record"].is_string(), "{recorded}");
+
+    let deadline = Instant::now() + LAND_WITHIN;
+    loop {
+        let waited = server.call("queue_wait", json!({"entry": entry, "timeout_s": 0}));
+        if waited.envelope["ok"] == true {
+            assert_eq!(waited.envelope["result"]["landed"], candidate.as_str());
+            break;
+        }
+        let code = &waited.envelope["error"]["code"];
+        assert_eq!(code, "E_QUEUE_WAIT_TIMEOUT", "{}", waited.envelope);
+        assert!(Instant::now() < deadline, "never landed");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    m.runner_gone();
 }
 
 /// The queue's publish onto a target `signing.toml` marks (M42-3): signed by the runner,

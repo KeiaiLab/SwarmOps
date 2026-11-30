@@ -875,7 +875,8 @@ static TOOLS: [Spec; 44] = [
                       retry safe; wait for it with queue_wait. On a target the store's rules \
                       mark, the queue runs no check: it prepares each entry's attempt \
                       (candidate and tree in queue_status) for its results to be recorded \
-                      with check_record.",
+                      with check_record. The entry lands by itself once they pass; \
+                      check_record starts the queue.",
         effect: Effect::Adds,
         result_chars: None,
     },
@@ -1664,6 +1665,13 @@ trait Operate {
         call: impl FnOnce(&dyn StoreOps, &Identity, R) -> Result<T, OpError>,
     ) -> Self::Done;
 
+    /// Runs a mutation that needs the store's root too: the request `R`, then `call` on the
+    /// store, with the root it was opened at, as the server's identity.
+    fn mutate_at_root<R: Refuse, T: Serialize>(
+        self,
+        call: impl FnOnce(&dyn StoreOps, &Utf8Path, &Identity, R) -> Result<T, OpError>,
+    ) -> Self::Done;
+
     /// Runs a client-side read: the request `R`, then `call` on the store's own operations.
     fn read_local<R: Refuse, T: Serialize>(
         self,
@@ -1761,7 +1769,7 @@ fn operate<O: Operate>(tool: Tool, how: O) -> O::Done {
         Tool::CheckList => how.read(|ops, req| swarmops_ops::check::list(ops, req)),
         Tool::CheckLint => how.read(|ops, req| swarmops_ops::check::lint::lint(ops, req)),
         Tool::CheckPlan => how.read(|ops, req| swarmops_ops::check::plan::plan(ops, req)),
-        Tool::CheckRecord => how.mutate(|ops, who, req| ops.check_record(who, req)),
+        Tool::CheckRecord => how.mutate_at_root(commands::check::record),
         Tool::CheckStatus => how.read(|ops, req| ops.check_status(req)),
         Tool::CheckWait => how.read(|ops, mut req: swarmops_api::CheckWaitReq| {
             mcp_wait_timeout(&mut req.timeout_s);
@@ -1874,6 +1882,49 @@ impl Operate for Call<'_, '_> {
             },
             |ops, (who, req)| call(ops, &who, req),
         )
+    }
+
+    /// The arguments as the request, then the server's identity, then `call` on the store with
+    /// the root it was opened at, as that identity.
+    fn mutate_at_root<R: Refuse, T: Serialize>(
+        self,
+        call: impl FnOnce(&dyn StoreOps, &Utf8Path, &Identity, R) -> Result<T, OpError>,
+    ) -> String {
+        let Call {
+            server,
+            spec,
+            reply,
+            arguments,
+        } = self;
+        let (agent, env) = (server.global.agent.as_deref(), server.env);
+        let ctx = Ctx {
+            global: server.global,
+            env: server.env,
+            format: Format::Json {
+                layout: Layout::Compact,
+            },
+            started: Instant::now(),
+            used: Used::default(),
+        };
+        let op = spec.name();
+        let prepare = || {
+            let req = request_of(spec, arguments)?;
+            Ok((context::mutator(agent, env)?, req))
+        };
+        let run = |ops: Recording<'_>, root: &Utf8Path, (who, req): (Identity, R)| {
+            call(&ops, root, &who, req)
+        };
+        match panic::catch_unwind(AssertUnwindSafe(|| ctx.envelope_at_root(op, prepare, run))) {
+            Ok(envelope) => {
+                server.note_after(op, arguments, &ctx.used, &envelope);
+                reply.tool_result(&envelope)
+            }
+            Err(payload) => {
+                let bug = commands::panicked(&*payload);
+                let envelope = commands::failed_envelope(op, bug, &ctx.used, ctx.started);
+                reply.tool_result(&envelope)
+            }
+        }
     }
 
     /// The arguments as the request, then `call` on the store's own operations.
@@ -3121,6 +3172,17 @@ pub(crate) mod probe {
             let req = serde_json::from_value(sample()).expect("every request reads the sample");
             let who = Identity::parse("test/probe").unwrap();
             let _ = call(&Recorder(self.called), &who, req);
+        }
+
+        fn mutate_at_root<R: Refuse, T: Serialize>(
+            self,
+            call: impl FnOnce(&dyn StoreOps, &Utf8Path, &Identity, R) -> Result<T, OpError>,
+        ) {
+            let req = serde_json::from_value(sample()).expect("every request reads the sample");
+            let who = Identity::parse("test/probe").unwrap();
+            let root = tempfile::tempdir().expect("a temporary store root");
+            let root = Utf8Path::from_path(root.path()).expect("a UTF-8 temporary directory");
+            let _ = call(&Recorder(self.called), root, &who, req);
         }
 
         fn read_local<R: Refuse, T: Serialize>(

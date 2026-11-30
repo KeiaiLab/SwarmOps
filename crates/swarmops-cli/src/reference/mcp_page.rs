@@ -1427,7 +1427,11 @@ fn identity_follows_operate() {
                 format!("Tool::{tool:?} => how.read("),
             ),
         };
-        let found = (source.contains(&mutates), source.contains(&reads));
+        // A mutation that needs the store's root too (`check_record`, which starts the queue's
+        // runner) runs as one all the same.
+        let at_root = mutates.replace("how.mutate(", "how.mutate_at_root(");
+        let mutates = source.contains(&mutates) || source.contains(&at_root);
+        let found = (mutates, source.contains(&reads));
         assert_eq!(
             found,
             (needs_identity(spec.effect), !needs_identity(spec.effect)),

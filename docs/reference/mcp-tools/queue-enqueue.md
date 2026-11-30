@@ -2,7 +2,7 @@
 
 # queue_enqueue
 
-Puts a change (head, with its first-parent chain since base) in target's landing queue and starts its runner: the entry lands once a check of it on the target's head passes (the repository's check, .swarmops/workspaces.json), with no other call. Pass a key to make a retry safe; wait for it with queue\_wait. On a target the store's rules mark, the queue runs no check: it prepares each entry's attempt (candidate and tree in queue\_status) for its results to be recorded with check\_record.
+Puts a change (head, with its first-parent chain since base) in target's landing queue and starts its runner: the entry lands once a check of it on the target's head passes (the repository's check, .swarmops/workspaces.json), with no other call. Pass a key to make a retry safe; wait for it with queue\_wait. On a target the store's rules mark, the queue runs no check: it prepares each entry's attempt (candidate and tree in queue\_status) for its results to be recorded with check\_record. The entry lands by itself once they pass; check\_record starts the queue.
 
 ```yaml
 title: "queue_enqueue"
