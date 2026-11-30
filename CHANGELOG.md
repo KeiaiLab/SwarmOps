@@ -22,6 +22,10 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
 
 ### Added
 
+- The check key, version 1 (M32-1). `swarmops-core` computes a check's key from its name, the
+  digest of its definition, the digest of the inputs it reads in a tree and the keys of the checks
+  it needs, under its own domain, with golden vectors; an outside result's key has no definition.
+  The key is part of the hash contract: a different recipe later is a new kind.
 - The forge kind of a remote (M41-1). A remote in `remotes.toml` may name the forge it lives on,
   `forge` (`github`, `forgejo` or `gitea`), and `api`, the base address of that forge's API, both
   after its `branch`; the two come together, and nothing is derived from the remote's URL. The
