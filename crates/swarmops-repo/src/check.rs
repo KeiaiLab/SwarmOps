@@ -445,8 +445,22 @@ impl<'a> Body<'a> {
     }
 }
 
-/// Whether `held` is the record `req` would write: the same actor, tree, stage and key, and the
-/// same state, summary, report blob, completed_at, run and origin.
+/// How long before a request a held record may have been written and still be its replay, in
+/// seconds: one day, the smallest `retention_days` of the access file (1). A replayed record is
+/// then always still inside what `check status` reads; a held record written earlier is not
+/// answered, a new record is written. A held record time later than the request's (the clock
+/// moved back) counts as inside the window: only the completion times then decide.
+pub const CHECK_REPLAY_WINDOW_S: i64 = 86_400;
+
+/// When a result completed: `completed_at` when set, else the record's own time.
+fn effective_completed_at(completed_at: i64, ts: i64) -> i64 {
+    if completed_at == 0 { ts } else { completed_at }
+}
+
+/// Whether `held` is the record `req` would write: the same actor, tree, stage and key, the
+/// same state, summary, report blob, run and origin, the same effective completion time (see
+/// [`effective_completed_at`]; for `req`, its time is the one the new record would carry), and
+/// `held` written at most [`CHECK_REPLAY_WINDOW_S`] before `req`'s time.
 fn same(held: &CheckRecord, req: &RecordRequest, report: Option<BlobId>) -> bool {
     held.actor == req.actor
         && held.tree == req.tree
@@ -455,7 +469,9 @@ fn same(held: &CheckRecord, req: &RecordRequest, report: Option<BlobId>) -> bool
         && held.state == req.state
         && held.summary == req.summary
         && held.report == report
-        && held.completed_at == req.completed_at
+        && effective_completed_at(held.completed_at, held.ts)
+            == effective_completed_at(req.completed_at, req.ts)
+        && req.ts.saturating_sub(held.ts) <= CHECK_REPLAY_WINDOW_S
         && held.run == req.run
         && held.origin == req.origin
 }
@@ -487,8 +503,10 @@ impl<O: ObjectStore> Repo<O> {
     /// The report, if any, is stored as a blob and flushed first, outside the lock (W9). Then,
     /// under the lock: the last record under the key for the same stage, by anyone and for any
     /// tree, is answered, replayed, writing nothing (the blob stays for gc), when it has the
-    /// same actor, tree, stage, key, state, summary, report blob, completed_at, run and origin;
-    /// otherwise one frame with the one fact. An earlier equal record, with another result after
+    /// same actor, tree, stage, key, state, summary, report blob, run and origin, completed at
+    /// the same time (`completed_at`, or the record's own time when that is 0, so a repeat with
+    /// no `completed_at` is a replay only within the same second), and was written at most
+    /// [`CHECK_REPLAY_WINDOW_S`] before the request; otherwise one frame with the one fact. An earlier equal record, with another result after
     /// it (another recorder's or another tree's too), is not a replay. The first Check fact
     /// enables the store's `check` feature, which no build without it opens after.
     pub fn check_record(&self, req: &RecordRequest) -> Result<Recorded, RepoError> {
@@ -512,9 +530,9 @@ impl<O: ObjectStore> Repo<O> {
         drop(read);
         // Only the LAST record under this key for this stage (journal order), whoever recorded
         // it and for whatever tree, can be replayed, and only when it is equal in every field,
-        // the tree and the actor included: the same content after another result, another
-        // recorder's or another tree's too, is a new record, so the key's latest is always the
-        // newest result.
+        // the tree and the actor included, completed at the same time and written at most a day
+        // before: the same content after another result, another recorder's or another tree's
+        // too, a re-run that completes later, or a repeat past the window, is a new record.
         let last = (held.into_iter())
             .rfind(|held| held.stage == req.stage)
             .filter(|held| same(held, req, report));

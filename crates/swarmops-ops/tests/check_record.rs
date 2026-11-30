@@ -125,7 +125,7 @@ fn check_record_writes_one_fact_and_its_blob() {
     let mut finding = CheckFindingOut::new(CheckFindingLevel::Warning, "slow test");
     finding.path = Some("src/lib.rs".to_owned());
     req.report = Some(CheckReportBlob::new(vec![finding]));
-    let resp = ops.check_record(&who(), req.clone()).expect("record");
+    let resp = record_at(&ops, &who(), req.clone(), NOW).expect("record");
 
     // 1. The answer: the record, the tree of main, the key, as given.
     let tree = ops.show(ShowReq::new("main")).expect("show").root;
@@ -156,7 +156,7 @@ fn check_record_writes_one_fact_and_its_blob() {
     assert_eq!(read, req.report.clone().unwrap());
 
     // 3. The same record again: replayed, still one fact.
-    let again = ops.check_record(&who(), req).expect("record again");
+    let again = record_at(&ops, &who(), req, NOW).expect("record again");
     assert!(again.replayed);
     assert_eq!(again.record, resp.record);
     assert_eq!(records_under(&root, &resp.key).len(), 1);
@@ -308,11 +308,11 @@ fn record_at_uses_the_given_time() {
 #[test]
 fn check_record_takes_a_tree_by_its_id() {
     let (_dir, ops, _root) = store(3);
-    let by_rev = ops.check_record(&who(), passed()).expect("by rev");
+    let by_rev = record_at(&ops, &who(), passed(), NOW).expect("by rev");
     let mut req = passed();
     req.rev = None;
     req.tree = Some(by_rev.tree.clone());
-    let by_tree = ops.check_record(&who(), req.clone()).expect("by tree");
+    let by_tree = record_at(&ops, &who(), req.clone(), NOW).expect("by tree");
     assert_eq!(by_tree.key, by_rev.key);
     assert_eq!(by_tree.tree, by_rev.tree);
     assert!(by_tree.replayed, "the same record");
@@ -373,7 +373,7 @@ fn check_record_replays_only_the_last_record() {
     assert_eq!(records[2].state, CheckState::Passed);
     assert_eq!(hex(&records[2].record), third.record);
 
-    let again = record_at(&ops, &who(), ok, NOW + 3).expect("again");
+    let again = record_at(&ops, &who(), ok, NOW + 2).expect("again");
     assert!(again.replayed);
     assert_eq!(again.record, third.record);
     assert_eq!(records_under(&root, &first.key).len(), 3);
@@ -524,9 +524,9 @@ fn ungranted_record_is_policy_denied() {
 #[test]
 fn granted_record_counts() {
     let (_dir, ops, root) = store(3);
-    let resp = ops.check_record(&who(), passed()).expect("record");
+    let resp = record_at(&ops, &who(), passed(), NOW).expect("record");
     assert!(resp.counted);
-    let again = ops.check_record(&who(), passed()).expect("replay");
+    let again = record_at(&ops, &who(), passed(), NOW).expect("replay");
     assert!(again.replayed && again.counted);
     let records = records_of_tree(&root, &resp.tree);
     assert_eq!(records.len(), 1);

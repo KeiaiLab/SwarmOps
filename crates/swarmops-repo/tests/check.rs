@@ -197,10 +197,8 @@ fn same_record_twice_is_replayed_writing_nothing() {
     let first = repo.check_record(&request()).expect("record");
     let length = journal_len(&root);
 
-    // A later call, the same record but for its time: answered, nothing written.
-    let mut later = request();
-    later.ts = NOW + 60;
-    let again = repo.check_record(&later).expect("record");
+    // The same call again: answered, nothing written.
+    let again = repo.check_record(&request()).expect("record");
     assert!(again.replayed);
     assert_eq!(again.op, None);
     assert_eq!(again.record, first.record);
@@ -284,7 +282,7 @@ fn a_result_after_another_is_not_a_replay_of_the_first() {
 
     // And now that one is the last: its content once more is its replay.
     let mut replay = request();
-    replay.ts = NOW + 90;
+    replay.ts = NOW + 60;
     let replay = repo.check_record(&replay).expect("replay");
     assert!(replay.replayed);
     assert_eq!(replay.record, third.record);
@@ -322,7 +320,7 @@ fn another_recorders_result_between_is_not_skipped_by_a_replay() {
 
     // A's content once more is now the replay of that last record.
     let mut replay = request();
-    replay.ts = NOW + 90;
+    replay.ts = NOW + 60;
     assert!(repo.check_record(&replay).expect("replay").replayed);
 }
 
@@ -364,7 +362,7 @@ fn a_result_for_another_tree_with_an_equal_key_is_not_skipped_by_a_replay() {
 
     // A's content once more is now the replay of that last record.
     let mut replay = request();
-    replay.ts = NOW + 90;
+    replay.ts = NOW + 60;
     assert!(repo.check_record(&replay).expect("replay").replayed);
 }
 
@@ -467,4 +465,61 @@ fn states_and_decoding_are_the_frozen_ones() {
         decode_check(&lineage),
         Err(RepoError::Internal(_))
     ));
+}
+
+/// A result with no `completed_at` completes when it is recorded: the same content an hour later
+/// is a new result, a repeat in the same second is the retry the replay is for.
+#[test]
+fn a_repeat_without_completed_at_is_a_replay_only_in_the_same_second() {
+    let (_dir, _root, repo) = v3_store();
+    let first = repo.check_record(&request()).expect("first");
+    assert!(!first.replayed);
+
+    let mut hour = request();
+    hour.ts = NOW + 3_600;
+    let hour = repo.check_record(&hour).expect("an hour later");
+    assert!(!hour.replayed, "completed an hour later");
+    assert!(hour.op.is_some());
+    assert_eq!(hour.record.ts, NOW + 3_600);
+
+    // The same second as the last: the replay of it.
+    let mut same_second = request();
+    same_second.ts = NOW + 3_600;
+    let same_second = repo.check_record(&same_second).expect("same second");
+    assert!(same_second.replayed);
+    assert_eq!(same_second.record, hour.record);
+
+    let read = repo.snapshot().expect("a snapshot");
+    assert_eq!(read.check_records_by_key(key(1)).unwrap().len(), 2);
+}
+
+/// An explicit `completed_at` is the same completion at any later time, but a replay is a
+/// retry: the held record must be at most a day older than the request.
+#[test]
+fn a_repeat_with_completed_at_is_a_replay_within_a_day_only() {
+    let (_dir, _root, repo) = v3_store();
+    let mut req = request();
+    req.completed_at = NOW - 5;
+    let first = repo.check_record(&req).expect("first");
+    assert!(!first.replayed);
+
+    let mut hour = req.clone();
+    hour.ts = NOW + 3_600;
+    let hour = repo.check_record(&hour).expect("an hour later");
+    assert!(hour.replayed, "the same completion, inside the window");
+    assert_eq!(hour.record, first.record);
+
+    // Exactly a day is inside; a second more is not.
+    let mut day = req.clone();
+    day.ts = NOW + 86_400;
+    assert!(repo.check_record(&day).expect("a day").replayed);
+    let mut past = req.clone();
+    past.ts = NOW + 86_401;
+    let past = repo.check_record(&past).expect("past the day");
+    assert!(!past.replayed);
+    assert!(past.op.is_some());
+    assert_eq!(past.record.ts, NOW + 86_401);
+
+    let read = repo.snapshot().expect("a snapshot");
+    assert_eq!(read.check_records_by_key(key(1)).unwrap().len(), 2);
 }

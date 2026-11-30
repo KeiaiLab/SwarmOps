@@ -361,6 +361,20 @@ fn a_pass_expires_by_max_age_and_a_new_one_renews_it() {
     assert_eq!(state_of(&resp, "unit"), CheckStatusState::Passed);
 }
 
+/// A check re-run every hour that records the same passed result with no `completed_at` is a new
+/// result each time, not a replay of the first: status reads `passed`, not `expired`.
+#[test]
+fn an_identical_rerun_past_max_age_renews_the_pass() {
+    let (_dir, ops, _root) = store(3);
+    let later = NOW + 3_601;
+    record(&ops, "lint", CheckRecordState::Passed, "clean", later);
+    record(&ops, "unit", CheckRecordState::Passed, "ok", NOW);
+    let rerun = record(&ops, "unit", CheckRecordState::Passed, "ok", later);
+    assert!(!rerun.replayed, "a re-run records a new result");
+    let resp = status_at(&ops, CheckStatusReq::new(), later).expect("a roll-up");
+    assert_eq!(state_of(&resp, "unit"), CheckStatusState::Passed);
+}
+
 #[test]
 fn a_result_from_the_future_is_expired() {
     let (_dir, ops, _root) = store(3);

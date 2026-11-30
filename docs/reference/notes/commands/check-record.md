@@ -34,9 +34,12 @@ The record also holds who recorded it (`--as` or `SWARMOPS_AGENT`; without one,
 ### Once only
 
 A record is written once when it equals the last record under its key for its stage: the last by
-anyone, for any tree. Equal means the same actor, tree, stage, key, state, summary, report,
-completion time, run and origin; then the answer is that record, `replayed: true`, and nothing is
-written. After another result, the same content is a new record: a result that returns after
+anyone, for any tree. Equal means the same actor, tree, stage, key, state, summary, report, run
+and origin, completed at the same time, with the held record at most a day (86,400 seconds) older
+than the request; then the answer is that record, `replayed: true`, and nothing is written. A
+result with no completion time completes when it is recorded, so only a repeat within the same
+second is a replay: a re-run records a new result, and so does an identical result after the day.
+After another result, the same content is a new record: a result that returns after
 another, another recorder's or another tree's with an equal key too (passed, failed, passed
 again), is written again, and a `pending` after a final result is written like any other. The answer gives the `record` id (64 hex digits), the
 `tree`, the `check`, the `key`, the `state`, the `stage`, `replayed` and `counted`.

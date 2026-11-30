@@ -651,7 +651,10 @@ static TOOLS: [Spec; 43] = [
                       timed_out, cancelled, error or neutral), its stage (before-land by \
                       default, one of the check's), a one-line summary of 1 to 255 bytes and \
                       an optional version 1 report (at most 1,000 findings, 1 MiB), as this \
-                      server's identity. The same record twice is written once (replayed). A \
+                      server's identity. The same record again is written once (replayed) when it is the last under \
+                      its key for its stage, completed at the same time (no completion time \
+                      completes when recorded: only a repeat within the same second) and the \
+                      held record is at most a day old; a re-run records a new result. A \
                       check the file does not name is E_INVALID_ARG (no_such_check); \
                       expect_key refuses another key (key_mismatch). Needs the check grant of \
                       the store's access.toml for that check: no file is E_AUTH \
