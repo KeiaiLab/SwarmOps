@@ -103,7 +103,11 @@ error_codes! {
     /// Stored data failed verification. A metadata file that does not parse also names
     /// `details.fs_op` and `details.store_file`.
     StoreCorrupt => "E_STORE_CORRUPT", EXIT_ERROR, false;
-    /// A malformed argument or request, including a command-line usage error.
+    /// A malformed argument or request, including a command-line usage error. A ref write in a
+    /// FORMAT 1 store gives it with `details.reason` `ref_name_case_collision` for a name that
+    /// differs only in case from another ref's (`details.name` is the name asked for,
+    /// `details.other` the ref it collides with); the hint is to use another name, or to
+    /// `swarmops upgrade` the store to a format that names its files by a hash.
     InvalidArg => "E_INVALID_ARG", EXIT_USAGE, false;
     /// The store path is not on a native Linux filesystem (for example WSL's `/mnt/*`).
     UnsupportedFs => "E_UNSUPPORTED_FS", EXIT_ERROR, false;

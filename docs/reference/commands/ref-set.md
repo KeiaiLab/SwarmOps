@@ -199,6 +199,12 @@ esac
 - **Changing the trunk.** If `main` is exported to a git trunk, moving it by hand is a change of
   the trunk: keep to [One writer per trunk](../../operate/one-writer-per-trunk.md).
 
+- **A name that differs only in case.** In a FORMAT 1 store, where a ref's file is named by its
+  name, `ref set` and `ref txn` refuse a name that differs from another ref's only in case
+  (`release/Foo` beside `release/foo`): `E_INVALID_ARG` with `details.reason`
+  `ref_name_case_collision`, `details.name` and `details.other`, before anything is written.
+  `swarmops upgrade` to FORMAT 2 or later removes the limit.
+
 ### Through MCP
 
 The MCP tool is `ref_set`, with `name`, `new`, and either `expected_old` or `create: true`. The

@@ -546,6 +546,16 @@ of its own), a `git export` to a branch checked out in a work tree
 ([Git export](#exporting-to-a-checked-out-branch)), and the
 [MCP server's own rules](#a-tool-call-fails-with-e_invalid_arg).
 
+### `E_INVALID_ARG` with `ref_name_case_collision`
+
+A write of a ref name that differs only in case from another ref's, such as `release/Foo` while
+`release/foo` exists, fails with `details.reason` `ref_name_case_collision`: `details.name` is the
+name you asked for and `details.other` the ref it collides with. It happens only in a FORMAT 1
+store, which names a ref's file by the ref's name: on a volume that folds case (the macOS
+default) the two names would be one file. Nothing was written. Use a name that differs in more
+than case, or run `swarmops upgrade` to move the store to FORMAT 2 or later, which names the
+files by a hash and takes both names.
+
 ### `E_REV_NOT_FOUND`
 
 Exit 6, not retryable. The revision names no changeset: no such ref, an id the store does not
