@@ -8728,6 +8728,123 @@ expression: s.redact(&all)
       ],
       "title": "CheckVerdict"
     },
+    "CheckWaitReq": {
+      "$defs": {
+        "CheckStage": {
+          "description": "When a check's answer is wanted. A check names one or more; `check run` runs one stage's\nchecks.",
+          "oneOf": [
+            {
+              "const": "before-land",
+              "description": "Before a change lands: the gate. The default.",
+              "type": "string"
+            },
+            {
+              "const": "after-land",
+              "description": "After a change has landed.",
+              "type": "string"
+            },
+            {
+              "const": "scheduled",
+              "description": "On a schedule.",
+              "type": "string"
+            },
+            {
+              "const": "release",
+              "description": "Before a release is cut.",
+              "type": "string"
+            },
+            {
+              "const": "manual",
+              "description": "Only when someone asks for it.",
+              "type": "string"
+            },
+            {
+              "const": "deploy",
+              "description": "Before a deployment.",
+              "type": "string"
+            }
+          ]
+        },
+        "Rev": {
+          "description": "A revision as the caller wrote it, for the store to resolve: a ref name (`main`,\n`release/1.2`), a full 64-hex changeset id or a unique prefix of at least 12 hex digits, or a\nref's earlier value: `<ref>@{N}` the value it held N moves before its current one (`@{0}`\nis the current value), `<ref>@{at=<unix seconds>}` the value set by its newest move\nrecorded at or before that instant (the writer's clock, moves read in journal order);\noptionally followed by `~N` for the N-th first-parent ancestor.",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`check_wait` (CLI `check wait`): wait until every required check of a tree's stage has a final\nresult, then answer the roll-up `check_status` gives. The subject and the narrowing are\n`check_status`'s; a roll-up that stays `pending` past `timeout_s`, or whose results do not\nchange for `stall_s`, is `E_CHECK_PENDING`, and one that fails is `E_CHECK_FAILED`. Reads only:\nno lock, no identity, nothing written.",
+      "properties": {
+        "checks": {
+          "description": "Only these checks are listed in `checks`, each a check of the stage (or one `removed`);\nempty (the default): every one. The verdict and `required_count` always cover every\nrequired check of the stage, whatever is listed.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "git_commit": {
+          "description": "The git commit whose tree to roll up, by its full oid (40 hex digits), found through the\nstore's external id index: a commit the store neither imported nor exported is\n`E_REV_NOT_FOUND` (`details.reason` `git_commit_unknown`). Give this, `rev` or `tree`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rev": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rev"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The changeset whose tree to roll up. Give this, `tree` or `git_commit`."
+        },
+        "stage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckStage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The stage to roll up; `before-land` when omitted."
+        },
+        "stall_s": {
+          "description": "Ends the wait with `stalled` when no required check's result changed for this long: 600\nwhen omitted; at most 86,400.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "target": {
+          "description": "A ref whose head's check file is read too: a check of the stage that file defines and the\ntree's does not is `removed` and fails the verdict. With none of `rev`, `tree` and\n`git_commit`, the tree is this ref's head. Omitted: the tree's file only.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timeout_s": {
+          "description": "The most seconds to wait: 3,600 when omitted on the command line, 60 over MCP; at most\n86,400, over MCP 600. 0 looks once.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "tree": {
+          "description": "The tree to roll up, by its full id (64 hex digits). Give this, `rev` or `git_commit`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "title": "CheckWaitReq",
+      "type": "object"
+    },
     "CheckWaitsOn": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "What a check that is not decided is waiting for.",
@@ -11025,6 +11142,11 @@ expression: s.redact(&all)
         {
           "const": "E_CHECK_FILE",
           "description": "A check file does not read, or cannot work: `.swarmops/checks.toml` (or, in a tree without\none, `.swarmops/workspaces.json`) is too large, not text, not a file, not TOML (JSON), not\nversion 1, holds a key, a name or a value version 1 does not take, has checks that need\none another in a circle (`details.cycle`), or is one whose need a run cannot satisfy\n(`details.check`, `details.need`, `details.stage`): `details.file`, `details.reason`,\n`details.vouched`, and `details.line` and `details.key` when known. Nothing was listed or\nrun; the hint says what the file takes.",
+          "type": "string"
+        },
+        {
+          "const": "E_CHECK_PENDING",
+          "description": "Required check results are not final yet: a wait reached its timeout or stalled, or a land\nonto a target whose required results are missing, pending or expired was refused\n(`details.reason`). The results may still come: wait again, or see what each check waits\non with `check status`.",
           "type": "string"
         }
       ],
@@ -20555,6 +20677,11 @@ expression: s.redact(&all)
             {
               "const": "E_CHECK_FILE",
               "description": "A check file does not read, or cannot work: `.swarmops/checks.toml` (or, in a tree without\none, `.swarmops/workspaces.json`) is too large, not text, not a file, not TOML (JSON), not\nversion 1, holds a key, a name or a value version 1 does not take, has checks that need\none another in a circle (`details.cycle`), or is one whose need a run cannot satisfy\n(`details.check`, `details.need`, `details.stage`): `details.file`, `details.reason`,\n`details.vouched`, and `details.line` and `details.key` when known. Nothing was listed or\nrun; the hint says what the file takes.",
+              "type": "string"
+            },
+            {
+              "const": "E_CHECK_PENDING",
+              "description": "Required check results are not final yet: a wait reached its timeout or stalled, or a land\nonto a target whose required results are missing, pending or expired was refused\n(`details.reason`). The results may still come: wait again, or see what each check waits\non with `check status`.",
               "type": "string"
             }
           ]

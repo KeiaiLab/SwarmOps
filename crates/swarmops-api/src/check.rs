@@ -2266,6 +2266,56 @@ impl CheckStatusReq {
     }
 }
 
+/// `check_wait` (CLI `check wait`): wait until every required check of a tree's stage has a final
+/// result, then answer the roll-up `check_status` gives. The subject and the narrowing are
+/// `check_status`'s; a roll-up that stays `pending` past `timeout_s`, or whose results do not
+/// change for `stall_s`, is `E_CHECK_PENDING`, and one that fails is `E_CHECK_FAILED`. Reads only:
+/// no lock, no identity, nothing written.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CheckWaitReq {
+    /// The changeset whose tree to roll up. Give this, `tree` or `git_commit`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rev: Option<Rev>,
+    /// The tree to roll up, by its full id (64 hex digits). Give this, `rev` or `git_commit`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tree: Option<String>,
+    /// The git commit whose tree to roll up, by its full oid (40 hex digits), found through the
+    /// store's external id index: a commit the store neither imported nor exported is
+    /// `E_REV_NOT_FOUND` (`details.reason` `git_commit_unknown`). Give this, `rev` or `tree`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_commit: Option<String>,
+    /// The stage to roll up; `before-land` when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage: Option<CheckStage>,
+    /// A ref whose head's check file is read too: a check of the stage that file defines and the
+    /// tree's does not is `removed` and fails the verdict. With none of `rev`, `tree` and
+    /// `git_commit`, the tree is this ref's head. Omitted: the tree's file only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    /// Only these checks are listed in `checks`, each a check of the stage (or one `removed`);
+    /// empty (the default): every one. The verdict and `required_count` always cover every
+    /// required check of the stage, whatever is listed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<String>,
+    /// The most seconds to wait: 3,600 when omitted on the command line, 60 over MCP; at most
+    /// 86,400, over MCP 600. 0 looks once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_s: Option<u64>,
+    /// Ends the wait with `stalled` when no required check's result changed for this long: 600
+    /// when omitted; at most 86,400.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stall_s: Option<u64>,
+}
+
+impl CheckWaitReq {
+    /// A wait on the roll-up of the head of `main` for `before-land`, every check, the default
+    /// timeout and stall.
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
 /// What a check's roll-up reads as: a final state a counted record gave, `pending`, or what no
 /// counted record gives.
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq, Hash)]

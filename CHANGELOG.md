@@ -452,7 +452,7 @@ No security fixes.
 - `E_CHECK_FILE` (exit 1, not retryable): a check file that does not read, `.swarmops/checks.toml`
   or, in a tree without one, `.swarmops/workspaces.json`; `details` name the `file`, the `reason`,
   whether the caller `vouched` for it, and its `line` and `key` when known. Golden envelopes now
-  pin 57 of the 58 error codes.
+  pin 57 of the 59 error codes.
 - API types `CheckListReq`, `CheckListResp`, `CheckOut` and `CheckStage`, the request and
   result of `check list` and a check's stage; `CheckRunReq`, `CheckRunResp`, `CheckRunOut`,
   `CheckOutcome`, `CheckNotStarted` and `CheckSectionOut`, those of `check run`; `CheckLogReq`,

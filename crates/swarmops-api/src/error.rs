@@ -347,6 +347,12 @@ error_codes! {
     /// `details.vouched`, and `details.line` and `details.key` when known. Nothing was listed or
     /// run; the hint says what the file takes.
     CheckFile => "E_CHECK_FILE", EXIT_ERROR, false;
+    // Waiting for checks (M32).
+    /// Required check results are not final yet: a wait reached its timeout or stalled, or a land
+    /// onto a target whose required results are missing, pending or expired was refused
+    /// (`details.reason`). The results may still come: wait again, or see what each check waits
+    /// on with `check status`.
+    CheckPending => "E_CHECK_PENDING", EXIT_RETRYABLE, true;
 }
 
 impl ErrorCode {

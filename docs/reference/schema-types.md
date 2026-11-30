@@ -2,7 +2,7 @@
 
 # Schema types
 
-The 281 request, response and value types of the API, as `swarmops schema` prints their JSON Schemas (2020-12); `swarmops schema <TYPE>` prints one. The command line, the MCP tools and the store exchange exactly this JSON.
+The 282 request, response and value types of the API, as `swarmops schema` prints their JSON Schemas (2020-12); `swarmops schema <TYPE>` prints one. The command line, the MCP tools and the store exchange exactly this JSON.
 
 ## Index
 
@@ -89,6 +89,7 @@ The 281 request, response and value types of the API, as `swarmops schema` print
 | [`CheckStatusState`](#checkstatusstate) | enumeration | What a check's roll-up reads as: a final state a counted record gave, `pending`, or what no counted record gives. |
 | [`CheckUncountedOut`](#checkuncountedout) | object | Why no record counts: the access file cannot be used. |
 | [`CheckVerdict`](#checkverdict) | enumeration | The roll-up's verdict. |
+| [`CheckWaitReq`](#checkwaitreq) | object | `check_wait` (CLI `check wait`): wait until every required check of a tree's stage has a final result, then answer the roll-up `check_status` gives. |
 | [`CheckWaitsOn`](#checkwaitson) | enumeration | What a check that is not decided is waiting for. |
 | [`CloneReq`](#clonereq) | object | `clone`: a new store in a directory of the caller's host, holding a git remote's history, with the remote recorded and its followed branch imported into `main`. |
 | [`CloneResp`](#cloneresp) | object | `clone`: the store made, the remote recorded, its fetch, and where `main` stands. |
@@ -1509,6 +1510,23 @@ Kind: enumeration. `swarmops schema CheckVerdict` prints its JSON Schema.
 | `"passed"` | Every required check passed, and none has expired. |
 | `"pending"` | Otherwise: some required check is pending, missing or expired. |
 
+## CheckWaitReq
+
+`check_wait` (CLI `check wait`): wait until every required check of a tree's stage has a final result, then answer the roll-up `check_status` gives. The subject and the narrowing are `check_status`'s; a roll-up that stays `pending` past `timeout_s`, or whose results do not change for `stall_s`, is `E_CHECK_PENDING`, and one that fails is `E_CHECK_FAILED`. Reads only: no lock, no identity, nothing written.
+
+Kind: object. `swarmops schema CheckWaitReq` prints its JSON Schema.
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `checks` | array of `string` | no | Only these checks are listed in `checks`, each a check of the stage (or one `removed`); empty (the default): every one. The verdict and `required_count` always cover every required check of the stage, whatever is listed. |
+| `git_commit` | `string` or `null` | no | The git commit whose tree to roll up, by its full oid (40 hex digits), found through the store's external id index: a commit the store neither imported nor exported is `E_REV_NOT_FOUND` (`details.reason` `git_commit_unknown`). Give this, `rev` or `tree`. |
+| `rev` | [`Rev`](#rev) or `null` | no | The changeset whose tree to roll up. Give this, `tree` or `git_commit`. |
+| `stage` | [`CheckStage`](#checkstage) or `null` | no | The stage to roll up; `before-land` when omitted. |
+| `stall_s` | `integer` (uint64) or `null` | no | Ends the wait with `stalled` when no required check's result changed for this long: 600 when omitted; at most 86,400. |
+| `target` | `string` or `null` | no | A ref whose head's check file is read too: a check of the stage that file defines and the tree's does not is `removed` and fails the verdict. With none of `rev`, `tree` and `git_commit`, the tree is this ref's head. Omitted: the tree's file only. |
+| `timeout_s` | `integer` (uint64) or `null` | no | The most seconds to wait: 3,600 when omitted on the command line, 60 over MCP; at most 86,400, over MCP 600. 0 looks once. |
+| `tree` | `string` or `null` | no | The tree to roll up, by its full id (64 hex digits). Give this, `rev` or `git_commit`. |
+
 ## CheckWaitsOn
 
 What a check that is not decided is waiting for.
@@ -1868,6 +1886,7 @@ Kind: enumeration. `swarmops schema ErrorCode` prints its JSON Schema.
 | `"E_STORE_TOO_NEW"` | The store is of a later format than this build reads, or lists a feature it lacks (`details.format`, and `details.features`, the features it lacks, none for a later format). Nothing was written; a newer swarmops reads the store. |
 | `"E_QUEUE_WAIT_TIMEOUT"` | `queue wait` reached its timeout with the entry still open (`details.entry`, and `details.state`, `waiting` or `checking`). The entry stays queued; waiting again can see it land. |
 | `"E_CHECK_FILE"` | A check file does not read, or cannot work: `.swarmops/checks.toml` (or, in a tree without one, `.swarmops/workspaces.json`) is too large, not text, not a file, not TOML (JSON), not version 1, holds a key, a name or a value version 1 does not take, has checks that need one another in a circle (`details.cycle`), or is one whose need a run cannot satisfy (`details.check`, `details.need`, `details.stage`): `details.file`, `details.reason`, `details.vouched`, and `details.line` and `details.key` when known. Nothing was listed or run; the hint says what the file takes. |
+| `"E_CHECK_PENDING"` | Required check results are not final yet: a wait reached its timeout or stalled, or a land onto a target whose required results are missing, pending or expired was refused (`details.reason`). The results may still come: wait again, or see what each check waits on with `check status`. |
 
 ## FetchReq
 

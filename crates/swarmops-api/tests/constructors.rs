@@ -42,7 +42,7 @@ use swarmops_api::{
 };
 use swarmops_api::{
     CheckOutsideOut, CheckRecordState, CheckStatusCheckOut, CheckStatusRecordOut, CheckStatusReq,
-    CheckStatusResp, CheckStatusState, CheckUncountedOut, CheckVerdict,
+    CheckStatusResp, CheckStatusState, CheckUncountedOut, CheckVerdict, CheckWaitReq,
 };
 use swarmops_api::{SnapshotWrite, WsSnapshotReq, WsSnapshotResp};
 use swarmops_api::{UpdateOut, UpdatePending, UpdatePendingKind};
@@ -487,6 +487,7 @@ fn every_default_is_the_empty_request() {
     reads_empty::<CheckListReq>();
     reads_empty::<CheckLintReq>();
     reads_empty::<CheckStatusReq>();
+    reads_empty::<CheckWaitReq>();
     reads_empty::<DeriveReq>();
     reads_empty::<InfoReq>();
     reads_empty::<LogReq>();

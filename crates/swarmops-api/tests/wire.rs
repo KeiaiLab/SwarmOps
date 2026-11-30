@@ -390,6 +390,7 @@ fn check_goldens() -> Vec<Golden> {
         golden("check_record_req", req),
         golden("check_record", resp),
         golden("check_status_req", status_req()),
+        golden("check_wait_req", wait_req()),
         golden("check_status", status_resp()),
     ]
 }
@@ -403,6 +404,20 @@ fn status_req() -> CheckStatusReq {
     req.stage = Some(CheckStage::AfterLand);
     req.target = Some("release/1.0".into());
     req.checks = vec!["unit".into(), "lint".into()];
+    req
+}
+
+/// `check_wait`'s request (M32-4), each field set to a value other than its default.
+fn wait_req() -> CheckWaitReq {
+    let mut req = CheckWaitReq::new();
+    req.rev = Some(Rev::from(id('a')));
+    req.tree = Some(id('d'));
+    req.git_commit = Some("c".repeat(40));
+    req.stage = Some(CheckStage::AfterLand);
+    req.target = Some("release/1.0".into());
+    req.checks = vec!["unit".into(), "lint".into()];
+    req.timeout_s = Some(90);
+    req.stall_s = Some(30);
     req
 }
 

@@ -100,6 +100,7 @@ const REQUESTS: &[&str] = &[
     "QueueWithdrawReq",
     "CheckRecordReq",
     "CheckStatusReq",
+    "CheckWaitReq",
 ];
 
 /// Responses and the output types inside them.
@@ -536,6 +537,7 @@ const ROWS: &[(ErrorCode, &str, i32, bool)] = &[
     (ErrorCode::StoreTooNew, "E_STORE_TOO_NEW", 1, false),
     (ErrorCode::QueueWaitTimeout, "E_QUEUE_WAIT_TIMEOUT", 4, true),
     (ErrorCode::CheckFile, "E_CHECK_FILE", 1, false),
+    (ErrorCode::CheckPending, "E_CHECK_PENDING", 4, true),
 ];
 
 #[test]

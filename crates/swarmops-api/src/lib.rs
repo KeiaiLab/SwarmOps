@@ -34,7 +34,7 @@ pub use check::{
     CheckRequiredBy, CheckRunLine, CheckRunOut, CheckRunReq, CheckRunResp, CheckRunsReq,
     CheckRunsResp, CheckRunsSource, CheckSectionOut, CheckSelection, CheckSelectionCheckOut,
     CheckSelectionOut, CheckStage, CheckStatusCheckOut, CheckStatusRecordOut, CheckStatusReq,
-    CheckStatusResp, CheckStatusState, CheckUncountedOut, CheckVerdict, CheckWaitsOn,
+    CheckStatusResp, CheckStatusState, CheckUncountedOut, CheckVerdict, CheckWaitReq, CheckWaitsOn,
     DEFAULT_CHECK_LOG_TAIL, DEFAULT_CHECK_RUNS_LIMIT, MAX_CHECK_LOG_TAIL, MAX_CHECK_RUNS_LIMIT,
     MAX_FAILED_LOGS,
 };

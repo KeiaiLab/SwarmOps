@@ -405,6 +405,7 @@ fn check_schemas() -> serde_json::Value {
         CheckRecordResp,
         CheckRecordOut,
         CheckStatusReq,
+        CheckWaitReq,
         CheckStatusResp,
         CheckStatusCheckOut,
         CheckStatusRecordOut,

@@ -2625,7 +2625,7 @@ fn cat_truncates_to_max_bytes() {
 }
 
 /// The codes of [`NOT_RAISED`] no golden pins: no operation raises them yet.
-const UNPINNED: &[&str] = &["E_QUEUE_WAIT_TIMEOUT"];
+const UNPINNED: &[&str] = &["E_QUEUE_WAIT_TIMEOUT", "E_CHECK_PENDING"];
 
 /// Codes [`error_codes_reach_the_cli`] does not raise, and why: each names the test whose golden
 /// pins it, but those of [`UNPINNED`].
@@ -2689,6 +2689,10 @@ const NOT_RAISED: &[(&str, &str)] = &[
     (
         "E_QUEUE_WAIT_TIMEOUT",
         "no command raises it yet: `queue wait` comes with the queue's commands",
+    ),
+    (
+        "E_CHECK_PENDING",
+        "no command raises it yet: `check wait` comes with the next commit",
     ),
 ];
 
@@ -2938,7 +2942,7 @@ fn init_format_1_and_2_still_create_their_layouts() {
 
 /// How many error codes there are, and how many goldens pin: the counts the known limitations,
 /// the changelog and the goals state, which [`check_doc_counts`] reads.
-const CODE_COUNT: usize = 58;
+const CODE_COUNT: usize = 59;
 const PINNED_COUNT: usize = 57;
 
 /// The documents that state [`CODE_COUNT`] and [`PINNED_COUNT`], from the repository's root.

@@ -365,6 +365,7 @@ expression: s.transcript()
             "CheckStatusState",
             "CheckUncountedOut",
             "CheckVerdict",
+            "CheckWaitReq",
             "CheckWaitsOn",
             "CloneReq",
             "CloneResp",
