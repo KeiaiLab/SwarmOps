@@ -939,7 +939,7 @@ M7-C2. 15 units.
 
 | Slice | Deliverable | Depends on | State |
 | --- | --- | --- | --- |
-| M32-1 | The check key and the input digest, version 1: one id from a version, the check's name, its definition digest, its input digest, its variant values, its image digest, its declared variables' values, its labels and the runner's environment stamp, under a new derived kind of the hash recipe; a changed recipe is a new kind; a need's key is part of its dependant's key, and an outside result's key has no definition | M30-3 | planned |
+| M32-1 | The check key and the input digest, version 1: one id from a version, the check's name, its definition digest, its input digest, its variant values, its image digest, its declared variables' values, its labels and the runner's environment stamp, under a new derived kind of the hash recipe; a changed recipe is a new kind; a need's key is part of its dependant's key, and an outside result's key has no definition | M30-3 | on stable |
 | M32-2 | `check record`: writes a result for a key as M7's Check record: a state, a summary and a report blob (findings, counts, the log's digest, timings) | M7-C1, M32-1 | planned |
 | M32-3 | `check status <rev or tree>`: the roll-up for a stage and a target: each required and optional check's latest counting state, who recorded it, what it waits on and for how long, and the frame and age of the last trigger pass; no runner takes part | M32-2 | planned |
 | M32-4 | `check wait <rev or tree>`: returns when every required check of the stage is final; the exit status says pass, fail or timeout; it ends with the reason `stalled` when nothing was claimed or recorded within a bound | M32-3 | planned |
