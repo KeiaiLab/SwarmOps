@@ -1766,7 +1766,8 @@ static INTERNAL: [Limit; 48] = [
         ),
         Unit::Count("attempts"),
         "How many times `serve` reads a store ref again when the move of its export in \
-             `serve.git` met another writer's, before the connection is refused.",
+             `serve.git` met another writer's, before the connection is refused, and the rounds \
+             a refresh takes its snapshot in, the last with the lock held.",
     ),
     internal_value(
         "Serve pack cache",

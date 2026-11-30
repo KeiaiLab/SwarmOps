@@ -334,8 +334,9 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
   over when another export moved `serve.git` meanwhile; when every round lost so, it gave up
   after 8 of them, long before the lock's 10 s wait. Now the last of the 8 rounds takes its
   snapshot with the lock held, as a push's and a land's export already do, so no export comes
-  between, and the connection is served. Found as an intermittent failure of 8 pushes to
-  `refs/land/main` beside 4 agents' lands.
+  between, and the connection is served. `serve --prepare`, whose rounds refresh the same way,
+  no longer fails with `E_BUSY` after 8 lost rounds either. Found as an intermittent failure of 8
+  pushes to `refs/land/main` beside 4 agents' lands.
 
 ## [0.13.0] - 2026-11-23
 
