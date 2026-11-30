@@ -570,6 +570,58 @@ fn a_format_1_ref_name_that_differs_only_in_case_is_refused() {
         .expect("create release/Foo");
 }
 
+/// An agent whose `access.toml` grants `push` and `land` on `release/Foo` alone is not let move
+/// that ref while `release/foo` exists: the grant names one spelling, and on a volume that folds
+/// case the other is the same file. The grant passes, and the store refuses both the creation
+/// and a move by name (`E_INVALID_ARG` `ref_name_case_collision`); no case-insensitive volume is
+/// needed.
+#[test]
+fn a_grant_on_one_case_of_a_ref_does_not_move_the_other_spelling() {
+    use swarmops_ops::serve::access::{Access, Action};
+
+    let (_dir, root, ops) = v1_store();
+    let who = agent();
+    let first = commit(&ops, None, vec![text("a.txt", "a\n")]);
+    let second = commit(&ops, Some(&first), vec![text("b.txt", "b\n")]);
+    ops.ref_set(&who, set("release/foo", &first, None, true))
+        .expect("create release/foo");
+    fs::write(
+        root.join("access.toml"),
+        "version = 1\n\n[[grant]]\nwho = [\"agent/worker-17\"]\nread = true\n\
+         push = [\"release/Foo\"]\nland = [\"release/Foo\"]\n",
+    )
+    .expect("write access.toml");
+
+    // 1. The grant names release/Foo and not release/foo.
+    let access = Access::load(&ops).expect("access.toml");
+    for action in [Action::Push, Action::Land] {
+        access
+            .check(&who, action, "release/Foo")
+            .expect("release/Foo is granted");
+        access
+            .check(&who, action, "release/foo")
+            .expect_err("release/foo is not granted");
+    }
+
+    // 2. What the grant lets through, the store refuses: a creation and a move of release/Foo.
+    let journal = fs::read(Layout::new(&root).journal_log()).expect("the journal");
+    for refused in [
+        set("release/Foo", &first, None, true),
+        set("release/Foo", &second, Some(&first), false),
+    ] {
+        let e = expect_err(ops.ref_set(&who, refused), ErrorCode::InvalidArg);
+        assert_eq!(e.details["reason"], "ref_name_case_collision", "{e:?}");
+        assert_eq!(e.details["other"], "release/foo", "{e:?}");
+    }
+    assert_eq!(
+        fs::read(Layout::new(&root).journal_log()).expect("the journal"),
+        journal,
+        "nothing was written"
+    );
+    let shown = ops.show(show("release/foo")).expect("release/foo");
+    assert_eq!(shown.id, first);
+}
+
 #[test]
 fn commit_requires_identity() {
     let no_env = |_: &str| None::<OsString>;
