@@ -269,7 +269,8 @@ impl QueueWithdrawReq {
 pub struct QueueWaitReq {
     /// The entry's id.
     pub entry: String,
-    /// The most seconds to wait; without limit when omitted.
+    /// The most seconds to wait. On the command line, without limit when omitted; over MCP, 60
+    /// when omitted and at most 600.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timeout_s: Option<u64>,
 }

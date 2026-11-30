@@ -208,7 +208,7 @@ const fn internal_value(
 // ---- The tables ----
 
 /// The limits a request is refused past, with the error it gets.
-static CONTRACT: [Limit; 51] = [
+static CONTRACT: [Limit; 53] = [
     Limit {
         name: "Request text",
         constant: code(
@@ -637,6 +637,35 @@ static CONTRACT: [Limit; 51] = [
         errors: &[],
         what: "The names under which `check status` lists a tree's results that no check file \
                    defines, by name; the rest are counted in `outside_omitted`.",
+    },
+    Limit {
+        name: "MCP wait timeout (default)",
+        constant: declared(
+            "swarmops_cli::mcp::MCP_WAIT_DEFAULT_S",
+            "crates/swarmops-cli/src/mcp.rs",
+            "const MCP_WAIT_DEFAULT_S: u64 = 60;",
+            || 60,
+        ),
+        unit: Unit::Seconds,
+        commands: &["mcp"],
+        errors: &[],
+        what: "The `timeout_s` of the MCP tools that wait, `queue_wait` and `check_wait`, when a \
+                   call names none: the server answers nothing else while it waits.",
+    },
+    Limit {
+        name: "MCP wait timeout (most)",
+        constant: declared(
+            "swarmops_cli::mcp::MCP_WAIT_MAX_S",
+            "crates/swarmops-cli/src/mcp.rs",
+            "const MCP_WAIT_MAX_S: u64 = 600;",
+            || 600,
+        ),
+        unit: Unit::Seconds,
+        commands: &["mcp"],
+        errors: &[ErrorCode::InvalidArg],
+        what: "The most a call of `queue_wait` or `check_wait` may name as `timeout_s`: more is \
+                   refused before the store is opened, with `details.reason` `timeout_s` and \
+                   `details.max`.",
     },
     Limit {
         name: "Check wait timeout (default)",

@@ -307,6 +307,10 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
 
 ### Changed
 
+- Over MCP, `queue_wait` waits 60 seconds when `timeout_s` is omitted and refuses more than 600
+  (M21-A4): a wait no longer holds the MCP server without bound. The command line's `queue wait`
+  is unchanged.
+
 - `git export`, and so `push` and `sync`, also records in the external id index a commit that
   its changeset holds as its `git.oid` and exports to, where the index has no entry for it: a
   signed land's, or that of a changeset another store sent over `so://`. Before, it recorded the

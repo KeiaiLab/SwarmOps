@@ -2886,7 +2886,7 @@ Kind: object. `swarmops schema QueueWaitReq` prints its JSON Schema.
 | Property | Type | Required | Description |
 | --- | --- | --- | --- |
 | `entry` | `string` | yes | The entry's id. |
-| `timeout_s` | `integer` (uint64) or `null` | no | The most seconds to wait; without limit when omitted. |
+| `timeout_s` | `integer` (uint64) or `null` | no | The most seconds to wait. On the command line, without limit when omitted; over MCP, 60 when omitted and at most 600. |
 
 ## QueueWithdrawReq
 

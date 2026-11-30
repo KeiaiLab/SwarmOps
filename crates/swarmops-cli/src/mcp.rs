@@ -35,7 +35,9 @@
 //!
 //! Notifications get no answer, `notifications/initialized` included; a
 //! `notifications/cancelled` finds nothing to cancel, since a request is answered before the
-//! next message is read.
+//! next message is read. A tool that waits (`queue_wait`, `check_wait`) waits at most `timeout_s`,
+//! 60 seconds when omitted and never more than 600, since the server answers nothing else
+//! meanwhile.
 //!
 //! # Errors
 //!
@@ -295,6 +297,14 @@ const READ_FILE_RESULT_CHARS: u32 = 200_000;
 /// The `_meta` key of a tool's entry in `tools/list` under which Claude Code reads the most
 /// characters of the tool's text results to keep in the conversation.
 const RESULT_CHARS_KEY: &str = "anthropic/maxResultSizeChars";
+
+/// The seconds a tool that waits (`queue_wait`, `check_wait`) waits when its call names no
+/// `timeout_s` (M21-A4).
+const MCP_WAIT_DEFAULT_S: u64 = 60;
+
+/// The most seconds a call may name as `timeout_s` for a tool that waits (M21-A4): the server
+/// answers nothing else while it waits.
+const MCP_WAIT_MAX_S: u64 = 600;
 
 /// The tools, in the order `tools/list` gives them.
 static TOOLS: [Spec; 44] = [
@@ -886,8 +896,8 @@ static TOOLS: [Spec; 44] = [
         title: "Wait for a queued change",
         description: "Waits for an entry to land and answers it; a removed entry is its \
                       removal's error (details.reason), and one still open after timeout_s is \
-                      E_QUEUE_WAIT_TIMEOUT, retryable: pass a timeout_s of 600 or less and call \
-                      again.",
+                      E_QUEUE_WAIT_TIMEOUT, retryable: timeout_s defaults to 60 and may be \
+                      at most 600; call again.",
         effect: Effect::Reads,
         result_chars: None,
     },
@@ -1742,7 +1752,8 @@ fn operate<O: Operate>(tool: Tool, how: O) -> O::Done {
         Tool::CheckPlan => how.read(|ops, req| swarmops_ops::check::plan::plan(ops, req)),
         Tool::CheckRecord => how.mutate(|ops, who, req| ops.check_record(who, req)),
         Tool::CheckStatus => how.read(|ops, req| ops.check_status(req)),
-        Tool::CheckWait => how.read(|ops, req| {
+        Tool::CheckWait => how.read(|ops, mut req: swarmops_api::CheckWaitReq| {
+            req.timeout_s.get_or_insert(MCP_WAIT_DEFAULT_S);
             swarmops_ops::check::wait::wait(ops, req, &swarmops_ops::check::wait::RealClock::new())
         }),
         Tool::Rebase => how.mutate(|ops, who, req| ops.rebase(who, req)),
@@ -1775,9 +1786,10 @@ fn operate_queue<O: Operate>(tool: QueueTool, how: O) -> O::Done {
         QueueTool::Withdraw => {
             how.workspace(|ops, root, who, _, req| commands::queue::withdraw(ops, root, who, req))
         }
-        QueueTool::Wait => {
-            how.workspace(|ops, root, _, _, req| commands::queue::wait(ops, root, &req))
-        }
+        QueueTool::Wait => how.workspace(|ops, root, _, _, mut req: swarmops_api::QueueWaitReq| {
+            req.timeout_s.get_or_insert(MCP_WAIT_DEFAULT_S);
+            commands::queue::wait(ops, root, &req)
+        }),
     }
 }
 
@@ -2098,7 +2110,11 @@ impl Refuse for swarmops_api::CheckLintReq {}
 impl Refuse for swarmops_api::CheckPlanReq {}
 impl Refuse for swarmops_api::CheckRecordReq {}
 impl Refuse for swarmops_api::CheckStatusReq {}
-impl Refuse for swarmops_api::CheckWaitReq {}
+impl Refuse for swarmops_api::CheckWaitReq {
+    fn refuse(&self) -> Result<(), OpError> {
+        refuse_long_wait(self.timeout_s)
+    }
+}
 impl Refuse for UndoReq {}
 impl Refuse for VerifyReq {}
 impl Refuse for swarmops_api::GcReq {}
@@ -2113,7 +2129,31 @@ impl Refuse for SyncStatusReq {}
 impl Refuse for swarmops_api::QueueEnqueueReq {}
 impl Refuse for swarmops_api::QueueStatusReq {}
 impl Refuse for swarmops_api::QueueWithdrawReq {}
-impl Refuse for swarmops_api::QueueWaitReq {}
+impl Refuse for swarmops_api::QueueWaitReq {
+    fn refuse(&self) -> Result<(), OpError> {
+        refuse_long_wait(self.timeout_s)
+    }
+}
+
+/// `E_INVALID_ARG` (`details.reason` `timeout_s`, `details.max`) for a `timeout_s` over
+/// [`MCP_WAIT_MAX_S`]: a wait holds the server, so the bound is checked before the store is
+/// opened.
+fn refuse_long_wait(timeout_s: Option<u64>) -> Result<(), OpError> {
+    let Some(seconds) = timeout_s.filter(|seconds| *seconds > MCP_WAIT_MAX_S) else {
+        return Ok(());
+    };
+    let mut details = serde_json::Map::new();
+    details.insert("reason".to_owned(), "timeout_s".into());
+    details.insert("max".to_owned(), MCP_WAIT_MAX_S.into());
+    Err(OpError::new(
+        ErrorCode::InvalidArg,
+        format!("timeout_s of {seconds}: at most {MCP_WAIT_MAX_S} over MCP"),
+    )
+    .with_details(details)
+    .with_hint(format!(
+        "pass a timeout_s of {MCP_WAIT_MAX_S} or less and call again"
+    )))
+}
 
 /// A commit that advances a ref names its parent by its full id ([`full_parent`]). A change's
 /// client file is read by this server, so its path must be absolute (the agent

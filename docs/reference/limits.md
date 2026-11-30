@@ -35,6 +35,8 @@ The limits of the SwarmOps contract: what a request may hold, with the error a r
 | [Check maximum age](#check-maximum-age) | 31,536,000 s | `swarmops_ops::check::MAX_CHECK_MAX_AGE_S` | [`E_CHECK_FILE`](errors.md#e_check_file) |
 | [Check clock skew](#check-clock-skew) | 300 s | `swarmops_ops::check::CLOCK_SKEW_S` | git's own |
 | [Check status outside results](#check-status-outside-results) | 100 names | `swarmops_ops::check::MAX_STATUS_OUTSIDE` | git's own |
+| [MCP wait timeout (default)](#mcp-wait-timeout-default) | 60 s | `swarmops_cli::mcp::MCP_WAIT_DEFAULT_S` | git's own |
+| [MCP wait timeout (most)](#mcp-wait-timeout-most) | 600 s | `swarmops_cli::mcp::MCP_WAIT_MAX_S` | [`E_INVALID_ARG`](errors.md#e_invalid_arg) |
 | [Check wait timeout (default)](#check-wait-timeout-default) | 3,600 s | `swarmops_ops::check::CHECK_WAIT_DEFAULT_S` | git's own |
 | [Check wait timeout and stall (most)](#check-wait-timeout-and-stall-most) | 86,400 s | `swarmops_ops::check::CHECK_WAIT_MAX_S` | [`E_INVALID_ARG`](errors.md#e_invalid_arg) |
 | [Check wait stall (default)](#check-wait-stall-default) | 600 s | `swarmops_ops::check::CHECK_STALL_DEFAULT_S` | [`E_CHECK_PENDING`](errors.md#e_check_pending) |
@@ -299,6 +301,23 @@ The names under which `check status` lists a tree's results that no check file d
 - Value: 100 names.
 - Constant: `swarmops_ops::check::MAX_STATUS_OUTSIDE`, in `crates/swarmops-ops/src/check.rs`.
 - Commands: [`check status`](commands/check-status.md).
+
+### MCP wait timeout (default)
+
+The `timeout_s` of the MCP tools that wait, `queue_wait` and `check_wait`, when a call names none: the server answers nothing else while it waits.
+
+- Value: 60 s.
+- Constant: `swarmops_cli::mcp::MCP_WAIT_DEFAULT_S`, in `crates/swarmops-cli/src/mcp.rs`.
+- Commands: [`mcp`](commands/mcp.md).
+
+### MCP wait timeout (most)
+
+The most a call of `queue_wait` or `check_wait` may name as `timeout_s`: more is refused before the store is opened, with `details.reason` `timeout_s` and `details.max`.
+
+- Value: 600 s.
+- Constant: `swarmops_cli::mcp::MCP_WAIT_MAX_S`, in `crates/swarmops-cli/src/mcp.rs`.
+- Commands: [`mcp`](commands/mcp.md).
+- Error: [`E_INVALID_ARG`](errors.md#e_invalid_arg).
 
 ### Check wait timeout (default)
 

@@ -3034,7 +3034,7 @@ expression: golden.transcript()
                 "openWorldHint": false,
                 "readOnlyHint": true
               },
-              "description": "Waits for an entry to land and answers it; a removed entry is its removal's error (details.reason), and one still open after timeout_s is E_QUEUE_WAIT_TIMEOUT, retryable: pass a timeout_s of 600 or less and call again.",
+              "description": "Waits for an entry to land and answers it; a removed entry is its removal's error (details.reason), and one still open after timeout_s is E_QUEUE_WAIT_TIMEOUT, retryable: timeout_s defaults to 60 and may be at most 600; call again.",
               "inputSchema": {
                 "$schema": "https://json-schema.org/draft/2020-12/schema",
                 "description": "`queue_wait`: wait for an entry to land. The answer is the landed entry; a removed one is\nan error naming its removal, and one still open at the timeout is `E_QUEUE_WAIT_TIMEOUT`.",
@@ -3044,7 +3044,7 @@ expression: golden.transcript()
                     "type": "string"
                   },
                   "timeout_s": {
-                    "description": "The most seconds to wait; without limit when omitted.",
+                    "description": "The most seconds to wait. On the command line, without limit when omitted; over MCP, 60\nwhen omitted and at most 600.",
                     "format": "uint64",
                     "minimum": 0,
                     "type": [

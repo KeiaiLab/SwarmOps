@@ -594,6 +594,43 @@ fn mcp_check_wait_pending_is_a_retryable_error() {
     server.finish_clean();
 }
 
+/// A tool that waits takes a `timeout_s` of at most 600 over MCP (M21-A4): more is
+/// `E_INVALID_ARG` (`details.reason` `timeout_s`, `details.max` 600) for `queue_wait` and
+/// `check_wait`, before the store is read: on a store that is not there it is still the refusal,
+/// not `E_NOT_A_REPO`. The bound itself is accepted, and a wait that names no `timeout_s` is bound
+/// to 60 (a look of a wait of 60 seconds that finds the result final answers at once).
+#[test]
+fn mcp_waits_are_bounded() {
+    let store = Store::init();
+    let missing = format!("{}/missing", store.tmp().to_str().unwrap());
+    let mut server = Server::start(&["--repo", &missing, "--as", AGENT], &[]);
+    server.initialize();
+    for (tool, arguments) in [
+        ("queue_wait", json!({"entry": "q-1", "timeout_s": 601})),
+        ("check_wait", json!({"timeout_s": 601})),
+        ("check_wait", json!({"timeout_s": u64::MAX})),
+    ] {
+        let refused = server.err(tool, arguments, "E_INVALID_ARG");
+        let error = &refused["error"];
+        assert_eq!(error["details"]["reason"], "timeout_s", "{refused}");
+        assert_eq!(error["details"]["max"], 600, "{refused}");
+        assert_eq!(error["exit"], 2, "{refused}");
+        let message = error["message"].as_str().unwrap();
+        assert!(message.ends_with(": at most 600 over MCP"), "{message}");
+        assert_eq!(refused["meta"]["resolved"], json!({}), "{refused}");
+    }
+    // At the bound the request is fine: it reaches the store, which is not there.
+    server.err("check_wait", json!({"timeout_s": 600}), "E_NOT_A_REPO");
+    server.err(
+        "queue_wait",
+        json!({"entry": "q-1", "timeout_s": 600}),
+        "E_NOT_A_REPO",
+    );
+    // No timeout_s: the default applies, and the request is as valid as one that names it.
+    server.err("check_wait", json!({}), "E_NOT_A_REPO");
+    server.finish_clean();
+}
+
 /// Every tool's result goes through [`check_tool_result`], which checks it against the schema
 /// `schema_for_all` publishes (the M21 design §2.5): sessions call each of [`TOOLS`] at least
 /// once, the golden calls and the maintenance's on one store, the git remotes' on a clone of a

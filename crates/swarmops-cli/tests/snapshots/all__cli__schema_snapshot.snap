@@ -17831,7 +17831,7 @@ expression: s.redact(&all)
           "type": "string"
         },
         "timeout_s": {
-          "description": "The most seconds to wait; without limit when omitted.",
+          "description": "The most seconds to wait. On the command line, without limit when omitted; over MCP, 60\nwhen omitted and at most 600.",
           "format": "uint64",
           "minimum": 0,
           "type": [
