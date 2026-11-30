@@ -1,0 +1,1 @@
+Every MCP tool that waits takes timeout_s of at most 600 s, 60 when omitted, so no call holds the server without a bound.
