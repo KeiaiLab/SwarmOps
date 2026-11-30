@@ -589,3 +589,69 @@ fn a_wait_that_can_never_succeed_says_why() {
     let error = wait(&store, req(0, 60), &StepClock::new()).unwrap_err();
     assert!(detail_map(&error).get("uncounted_because").is_none());
 }
+
+/// A check the store's rules do not require: listed, never waited on.
+fn listed(name: &str, state: CheckStatusState, record: Option<u8>) -> CheckStatusCheckOut {
+    let mut out = check(name, state, record);
+    out.required = false;
+    out
+}
+
+#[test]
+fn a_wait_on_a_target_with_rules_waits_only_on_the_required_checks() {
+    // 1. A not-required check that is failed neither holds the wait nor fails it.
+    let first = rollup(
+        CheckVerdict::Pending,
+        vec![
+            check("a", CheckStatusState::Pending, Some(1)),
+            listed("b", CheckStatusState::Failed, Some(2)),
+        ],
+    );
+    let last = rollup(
+        CheckVerdict::Passed,
+        vec![
+            check("a", CheckStatusState::Passed, Some(3)),
+            listed("b", CheckStatusState::Failed, Some(2)),
+        ],
+    );
+    let store = Script::new(vec![first.clone(), last.clone()]);
+    let resp = wait(&store, req(60, 60), &StepClock::new()).unwrap();
+    assert_eq!(resp, last);
+    assert_eq!(store.looks(), 2);
+
+    // 2. The lists of an answer that is not final name the required checks only.
+    let store = Script::new(vec![first]);
+    let error = wait(&store, req(0, 60), &StepClock::new()).unwrap_err();
+    assert_eq!(
+        detail_map(&error)["waiting"],
+        json!([{"name": "a", "state": "pending"}])
+    );
+    let failed = rollup(
+        CheckVerdict::Failed,
+        vec![
+            check("a", CheckStatusState::Failed, Some(1)),
+            listed("b", CheckStatusState::Failed, Some(2)),
+        ],
+    );
+    let error = wait(&Script::new(vec![failed]), req(60, 60), &StepClock::new()).unwrap_err();
+    assert_eq!(
+        detail_map(&error)["failed"],
+        json!([{"name": "a", "state": "failed", "record": record_id(1)}])
+    );
+
+    // 3. A change in a check that is not required does not restart the stall.
+    let busy = |n| {
+        rollup(
+            CheckVerdict::Pending,
+            vec![
+                check("a", CheckStatusState::Pending, Some(1)),
+                listed("b", CheckStatusState::Pending, Some(n)),
+            ],
+        )
+    };
+    let store = Script::new(vec![busy(5), busy(6), busy(7), busy(8)]);
+    let clock = StepClock::new();
+    let error = wait(&store, req(3_600, 4), &clock).unwrap_err();
+    assert_eq!(detail_map(&error)["reason"], "stalled");
+    assert_eq!(clock.total(), Duration::from_secs(4));
+}

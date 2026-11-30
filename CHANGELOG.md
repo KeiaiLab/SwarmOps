@@ -22,6 +22,10 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
 
 ### Added
 
+- `rules.toml` (M32-15): beside `access.toml`, the checks a land onto each target needs, per target
+  pattern and stage; `check status --target` rolls up that list, lists the stage's other checks as
+  not required, and judges a required name no check file defines as an outside result. An invalid
+  file refuses `check status --target` with its line; from the landing gate on, every land.
 - `so check wait` (M32-4) and the MCP tool `check_wait`: wait until a tree's required checks are
   final; the roll-up when they passed, `E_CHECK_FAILED` when one failed, and the new
   `E_CHECK_PENDING` (exit 4, retryable) when the timeout passes or no result changed for `--stall`

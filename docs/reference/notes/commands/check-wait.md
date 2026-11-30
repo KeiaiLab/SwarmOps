@@ -32,7 +32,11 @@ The tree, the stage, `--target` and `--check` are those of [`check status`](../.
 the same refusals: at most one of `REV`, `--tree` and `--git-commit`, and a `--check` that names no
 check of the stage is `E_INVALID_ARG`. A request that cannot be answered ends the wait at the
 first look. The tree is resolved once, at the start: every later look asks for that tree, so a
-land onto the target during the wait does not change which tree is waited on.
+land onto the target during the wait does not change which tree is waited on. Only the tree is
+pinned: `--target`'s check file, the rules file and the access file are read as they are at each
+look, so a land onto the target during the wait can add or drop a required check. With a rule of
+`rules.toml` for the target, the wait is on the names the rule requires; the stage's other checks
+are listed, never waited on.
 
 ### The errors
 

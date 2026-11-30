@@ -7,7 +7,8 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use swarmops_api::{
-    CheckExpiredBy, CheckStage, CheckStatusState, CheckVerdict, EntryKindOut, OpError,
+    CheckExpiredBy, CheckRequiredBy, CheckStage, CheckStatusState, CheckVerdict, EntryKindOut,
+    OpError,
 };
 use swarmops_core::{ObjectId, TreeId};
 use swarmops_repo::check::{CheckRecord, CheckState, RecordRequest, decode_check};
@@ -187,6 +188,8 @@ struct Run<'a> {
     checks: &'a [Check],
     /// The target's checks, if compared with.
     target: Option<&'a [Check]>,
+    /// The names the store's rules require, if they name any.
+    require: Option<&'a [String]>,
     /// The stage.
     stage: CheckStage,
     /// The recorders granted every check.
@@ -204,6 +207,7 @@ impl<'a> Run<'a> {
         Run {
             checks,
             target: None,
+            require: None,
             stage: CheckStage::BeforeLand,
             granted: &[GRANTED],
             retention_days: DEFAULT_RETENTION_DAYS,
@@ -222,6 +226,7 @@ impl<'a> Run<'a> {
             root: self::tree(),
             checks: self.checks,
             target: self.target,
+            require: self.require,
             stage: self.stage,
             held,
             counts: &counts,
@@ -812,6 +817,7 @@ needs = ["build", "deep"]
         root: self::tree(),
         checks: &checks,
         target: None,
+        require: None,
         stage: CheckStage::BeforeLand,
         held: &held,
         counts: &counts,
@@ -840,6 +846,7 @@ fn a_check_whose_need_is_outside_the_file_fails_the_roll_up() {
         root: self::tree(),
         checks: &checks,
         target: None,
+        require: None,
         stage: CheckStage::BeforeLand,
         held: &held,
         counts: &counts,
@@ -1053,4 +1060,248 @@ fn the_newest_final_of_thousands_of_records_wins() {
     let mut more = recs;
     more.push(rec("lint", CheckState::Passed, NOW - 1));
     assert_eq!(roll(&checks, &more).verdict, CheckVerdict::Passed);
+}
+
+/// Two before-land checks, `a` and `b`, that read the whole tree.
+const AB: &str = "version = 1\n[check.a]\nargv = [\"x\"]\n[check.b]\nargv = [\"x\"]\n";
+
+/// The names `names` as the list the store's rules require.
+fn required(names: &[&str]) -> Vec<String> {
+    names.iter().map(|name| (*name).to_owned()).collect()
+}
+
+/// A roll-up of `checks` where the rules require `names`, over `recs` (which may name checks of
+/// `defs` too, that the roll-up is not given: results from outside the file).
+fn by_rules(checks: &[Check], names: &[&str], defs: &[Check], recs: &[Rec]) -> Rolled {
+    let list = required(names);
+    let mut run = Run::new(checks);
+    run.require = Some(list.as_slice());
+    let mut all = checks.to_vec();
+    all.extend_from_slice(defs);
+    run.over(&records(&all, recs))
+}
+
+/// A record of the outside result `name` on this tree, under its outside key, with no definition.
+fn outside_rec(name: &'static str, state: CheckState, ts: i64) -> Rec {
+    let mut out = rec(name, state, ts);
+    out.key = Some(outside_key(tree_root(), name).expect("a key"));
+    out.definition = Def::None;
+    out
+}
+
+/// A file that defines `names`, so that [`records`] can describe their results.
+fn ghosts(names: &[&str]) -> Vec<Check> {
+    let mut text = "version = 1\n".to_owned();
+    for name in names {
+        let _ = writeln!(text, "[check.{name}]\nargv = [\"x\"]");
+    }
+    checks_of(&text)
+}
+
+/// A file of the one check `a`.
+const A: &str = "version = 1\n[check.a]\nargv = [\"x\"]\n";
+
+#[test]
+fn rules_require_only_their_names() {
+    let checks = checks_of(AB);
+    let recs = [
+        rec("a", CheckState::Passed, NOW - 5),
+        rec("b", CheckState::Failed, NOW - 5),
+    ];
+    let rolled = by_rules(&checks, &["a"], &[], &recs);
+    assert_eq!(rolled.checks.len(), 2);
+    assert!(of(&rolled, "a").required);
+    assert_eq!(of(&rolled, "a").state, CheckStatusState::Passed);
+    assert!(!of(&rolled, "b").required);
+    assert_eq!(of(&rolled, "b").state, CheckStatusState::Failed);
+    assert_eq!(rolled.verdict, CheckVerdict::Passed);
+
+    // A required check that failed fails it; one that is missing leaves it pending; a
+    // not-required one that is missing changes nothing.
+    let failing = by_rules(&checks, &["b"], &[], &recs);
+    assert_eq!(failing.verdict, CheckVerdict::Failed);
+    let waiting = by_rules(&checks, &["a", "b"], &[], &recs[..1]);
+    assert_eq!(waiting.verdict, CheckVerdict::Pending);
+    let quiet = by_rules(&checks, &["a"], &[], &recs[..1]);
+    assert_eq!(of(&quiet, "b").state, CheckStatusState::Missing);
+    assert_eq!(quiet.verdict, CheckVerdict::Passed);
+}
+
+#[test]
+fn rules_required_count_is_the_list() {
+    let checks = checks_of(AB);
+    let recs = [rec("a", CheckState::Passed, NOW - 5)];
+    let rolled = by_rules(&checks, &["a"], &[], &recs);
+    assert_eq!(rolled.required_count, 1);
+    assert_eq!(rolled.required_by, CheckRequiredBy::Rules);
+
+    // Without rules: every check of the stage, by the stage.
+    let plain = roll(&checks, &recs);
+    assert_eq!(plain.required_count, 2);
+    assert_eq!(plain.required_by, CheckRequiredBy::Stage);
+    assert!(plain.checks.iter().all(|check| check.required));
+}
+
+#[test]
+fn required_name_removed_from_the_tree_fails() {
+    let tree_file = checks_of("version = 1\n[check.b]\nargv = [\"x\"]\n");
+    let target = checks_of(AB);
+    let list = required(&["a"]);
+    let mut run = Run::new(&tree_file);
+    run.target = Some(target.as_slice());
+    run.require = Some(list.as_slice());
+    let rolled = run.over(&records(
+        &tree_file,
+        &[rec("b", CheckState::Passed, NOW - 5)],
+    ));
+    assert_eq!(rolled.removed, ["a"]);
+    assert_eq!(rolled.verdict, CheckVerdict::Failed);
+    assert_eq!(rolled.required_count, 1);
+    // The removed name is not judged as an outside result too.
+    assert!(rolled.checks.iter().all(|check| check.name != "a"));
+}
+
+#[test]
+fn unrequired_removal_does_not_fail() {
+    let tree_file = checks_of(A);
+    let target = checks_of("version = 1\n[check.a]\nargv = [\"x\"]\n[check.c]\nargv = [\"x\"]\n");
+    let list = required(&["a"]);
+    let mut run = Run::new(&tree_file);
+    run.target = Some(target.as_slice());
+    run.require = Some(list.as_slice());
+    let rolled = run.over(&records(
+        &tree_file,
+        &[rec("a", CheckState::Passed, NOW - 5)],
+    ));
+    assert_eq!(rolled.removed, ["c"]);
+    assert_eq!(rolled.verdict, CheckVerdict::Passed);
+}
+
+#[test]
+fn outside_required_name_judged_under_its_outside_key() {
+    let checks = checks_of(A);
+    let defs = ghosts(&["ext"]);
+
+    // 1. A counted pass under this tree's outside key.
+    let key = outside_key(tree_root(), "ext").expect("a key");
+    let passed = [
+        rec("a", CheckState::Passed, NOW - 5),
+        outside_rec("ext", CheckState::Passed, NOW - 5),
+    ];
+    let rolled = by_rules(&checks, &["a", "ext"], &defs, &passed);
+    let ext = of(&rolled, "ext");
+    assert_eq!(ext.state, CheckStatusState::Passed);
+    assert!(ext.required && ext.outside && !ext.reused);
+    assert_eq!(ext.definition_digest, "");
+    assert_eq!(ext.key, hex(&key));
+    assert_eq!(ext.max_age_s, None);
+    assert!(ext.record.is_some());
+    assert!(!of(&rolled, "a").outside);
+    assert_eq!(rolled.verdict, CheckVerdict::Passed);
+
+    // 2. A pass under another tree's outside key is under a different key: it does not count.
+    let mut other = outside_rec("ext", CheckState::Passed, NOW - 5);
+    other.key = Some(outside_key([2; 32], "ext").expect("a key"));
+    other.tree = other_tree();
+    let rolled = by_rules(&checks, &["a", "ext"], &defs, &[passed[0].clone(), other]);
+    let ext = of(&rolled, "ext");
+    assert_eq!(ext.state, CheckStatusState::Missing);
+    assert_eq!(ext.waits_on, Some(CheckWaitsOn::Record));
+    assert_eq!(rolled.verdict, CheckVerdict::Pending);
+
+    // 3. None at all.
+    let rolled = by_rules(&checks, &["a", "ext"], &defs, &passed[..1]);
+    assert_eq!(of(&rolled, "ext").state, CheckStatusState::Missing);
+    assert_eq!(rolled.verdict, CheckVerdict::Pending);
+
+    // 4. A failure fails the verdict; the latest final one stands.
+    let failed = [
+        rec("a", CheckState::Passed, NOW - 5),
+        outside_rec("ext", CheckState::Passed, NOW - 50),
+        outside_rec("ext", CheckState::Failed, NOW - 5),
+    ];
+    let rolled = by_rules(&checks, &["a", "ext"], &defs, &failed);
+    assert_eq!(of(&rolled, "ext").state, CheckStatusState::Failed);
+    assert_eq!(rolled.verdict, CheckVerdict::Failed);
+}
+
+#[test]
+fn outside_required_pending_and_clock() {
+    let checks = checks_of(A);
+    let defs = ghosts(&["ext"]);
+    let a = rec("a", CheckState::Passed, NOW - 5);
+
+    // A counted pending one of this tree: pending, with how long.
+    let pending = [a.clone(), outside_rec("ext", CheckState::Pending, NOW - 20)];
+    let rolled = by_rules(&checks, &["a", "ext"], &defs, &pending);
+    let ext = of(&rolled, "ext");
+    assert_eq!(ext.state, CheckStatusState::Pending);
+    assert_eq!(ext.waiting_s, Some(20));
+    assert_eq!(ext.waits_on, Some(CheckWaitsOn::Record));
+    assert_eq!(rolled.verdict, CheckVerdict::Pending);
+
+    // A pending one never shadows a final one.
+    let both = [
+        a.clone(),
+        outside_rec("ext", CheckState::Passed, NOW - 30),
+        outside_rec("ext", CheckState::Pending, NOW - 20),
+    ];
+    let rolled = by_rules(&checks, &["a", "ext"], &defs, &both);
+    assert_eq!(of(&rolled, "ext").state, CheckStatusState::Passed);
+
+    // A final one recorded past now + 300 is expired by the clock, never a pass.
+    let future = [
+        a.clone(),
+        outside_rec("ext", CheckState::Passed, NOW + CLOCK_SKEW_S + 1),
+    ];
+    let rolled = by_rules(&checks, &["a", "ext"], &defs, &future);
+    let ext = of(&rolled, "ext");
+    assert_eq!(ext.state, CheckStatusState::Expired);
+    assert_eq!(ext.expired_by, Some(CheckExpiredBy::Clock));
+    assert_eq!(rolled.verdict, CheckVerdict::Pending);
+
+    // At the skew itself it still counts.
+    let edge = [
+        a,
+        outside_rec("ext", CheckState::Passed, NOW + CLOCK_SKEW_S),
+    ];
+    let rolled = by_rules(&checks, &["a", "ext"], &defs, &edge);
+    assert_eq!(of(&rolled, "ext").state, CheckStatusState::Passed);
+}
+
+#[test]
+fn outside_list_leaves_out_required_names() {
+    let checks = checks_of(A);
+    let defs = ghosts(&["ext", "other"]);
+    let recs = [
+        rec("a", CheckState::Passed, NOW - 5),
+        outside_rec("ext", CheckState::Passed, NOW - 5),
+        outside_rec("other", CheckState::Passed, NOW - 5),
+    ];
+    let rolled = by_rules(&checks, &["a", "ext"], &defs, &recs);
+    let names: Vec<&str> = rolled.outside.iter().map(|o| o.name.as_str()).collect();
+    assert_eq!(names, ["other"]);
+
+    // Without the rule both are listed, and neither is required.
+    let plain = Run::new(&checks).over(&records(&[checks.clone(), defs].concat(), &recs));
+    let names: Vec<&str> = plain.outside.iter().map(|o| o.name.as_str()).collect();
+    assert_eq!(names, ["ext", "other"]);
+}
+
+#[test]
+fn uncounted_required_is_missing() {
+    let checks = checks_of(A);
+    let defs = ghosts(&["ext"]);
+    let mut by_stranger = rec("a", CheckState::Passed, NOW - 5);
+    by_stranger.actor = STRANGER;
+    let mut outside = outside_rec("ext", CheckState::Passed, NOW - 5);
+    outside.actor = STRANGER;
+    let rolled = by_rules(&checks, &["a", "ext"], &defs, &[by_stranger, outside]);
+    for name in ["a", "ext"] {
+        let check = of(&rolled, name);
+        assert_eq!(check.state, CheckStatusState::Missing, "{name}");
+        assert_eq!(check.uncounted, 1, "{name}");
+        assert!(check.record.is_none(), "{name}");
+    }
+    assert_eq!(rolled.verdict, CheckVerdict::Pending);
 }

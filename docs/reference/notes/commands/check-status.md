@@ -36,6 +36,32 @@ does not change the verdict. Without `--target`, `removed` is empty and the answ
 `target`. A check file that does not read, in either tree, is `E_CHECK_FILE`, as is a need that
 names no check of the file.
 
+### The required list of a target
+
+With `--target REF`, the store's `rules.toml` is read too
+([the required list](../../../operate/serve-over-ssh.md#the-required-list-rulestoml)). When its
+first `[[target]]` that matches `REF` names the stage asked (`--stage`, default `before-land`),
+the answer is by the rules, `required_by` `rules`, and `required_count` is the number of names
+in the rule's `require`:
+
+- each name the tree's check file defines for the stage is judged as above and says `required`
+  true; the stage's other checks are listed with `required` false, and never move the verdict;
+- a name the tree's file lacks and the target's file defines is in `removed`, and fails the
+  verdict; a check that is removed and not required does not;
+- a name no check file defines is judged as an **outside** result: `outside` true, no
+  `definition_digest`, and a `key` made of the name and the tree alone, so a result recorded for
+  another tree never counts for this one. The latest counting final record under that key is its
+  state (or `expired`, `clock`), else the latest counting `pending` one, else `missing`. Such a
+  name is left out of the answer's `outside` list;
+- `checks` lists every one of these by name; `--check` narrows it as before.
+
+A rule for another stage, a `--target` no rule matches, a store with no `rules.toml`, and a
+request without `--target` change nothing: `required_by` `stage`. A `rules.toml` that does not
+read refuses every `--target` call with
+[`E_POLICY_DENIED`](../../errors.md#e_policy_denied), `details.reason` `rules_file_invalid`,
+`details.line` (or `bytes` and `limit` for a file over 1 MiB); a call without `--target` is not
+refused. `definition_changed` is worked out as before and does not move the verdict.
+
 ### A check's state
 
 A check's key is computed for the tree once, its needs first. Its state is read from the records
@@ -91,7 +117,7 @@ recorder supplies. The records, their reports and the journal stay as they are.
 
 | Verdict | When |
 | --- | --- |
-| `failed` | a required check's latest counting result is final and not a pass (`failed`, `timed_out`, `cancelled`, `error`, `neutral`), or a check was `removed` |
+| `failed` | a required check's latest counting result is final and not a pass (`failed`, `timed_out`, `cancelled`, `error`, `neutral`), or a required check was `removed` |
 | `none` | no check is required: never `passed` |
 | `passed` | something is required and every required check is `passed` |
 | `pending` | otherwise: some check is `pending`, `missing` or `expired` |
@@ -105,7 +131,8 @@ whole stage; a gate, not this command, decides what a verdict allows.
   renames or redefines a check, or changes its `max_age_s`, is judged by its own file, so such an
   answer is not a gate. An answer that names a target is judged against the target's file as well
   (`removed`, the stricter `max_age_s`, `definition_changed`).
-- Until a required list exists, "required" is every check of the stage in the file.
+- "Required" is every check of the stage in the file, unless the store's `rules.toml` names the
+  target's required list for the stage (`required_by` says which); the file is read at each look.
 - `narrowed` says `checks` listed fewer than the required ones; the verdict and `required_count`
   always cover every required check.
 - Retention is by the record's own time; age is by `completed_at` when it is set.
@@ -114,7 +141,7 @@ whole stage; a gate, not this command, decides what a verdict allows.
 
 `outside` lists, by name and at most 100 of them, the latest counting result of this tree for the
 stage under a name that no check file read defines (a result recorded by a tool, say); it is never
-required, and `outside_omitted` counts the names past the bound. `file` and `version` are those of
+required (a name the rules require is a check of `checks`, not of this list), and `outside_omitted` counts the names past the bound. `file` and `version` are those of
 the tree's check file, as [`check list`](../../commands/check-list.md) gives them.
 
 ### The store

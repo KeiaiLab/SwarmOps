@@ -82,7 +82,7 @@ The 282 request, response and value types of the API, as `swarmops schema` print
 | [`CheckSelectionCheckOut`](#checkselectioncheckout) | object | One check's counts in a selection. |
 | [`CheckSelectionOut`](#checkselectionout) | object | The counts `check runs --selection` gives: every shadow line the other filters take, by check. |
 | [`CheckStage`](#checkstage) | enumeration | When a check's answer is wanted. |
-| [`CheckStatusCheckOut`](#checkstatuscheckout) | object | One required check of a roll-up. |
+| [`CheckStatusCheckOut`](#checkstatuscheckout) | object | One check of a roll-up: a required one, or with the store's rules a listed one that is not. |
 | [`CheckStatusRecordOut`](#checkstatusrecordout) | object | One check record as the roll-up shows it. |
 | [`CheckStatusReq`](#checkstatusreq) | object | `check_status` (CLI `check status`): the roll-up of a tree's checks for a stage, from the check records the store holds. |
 | [`CheckStatusResp`](#checkstatusresp) | object | `check_status`'s answer: each required check's latest counting result, and the verdict. |
@@ -1168,6 +1168,7 @@ Kind: enumeration. `swarmops schema CheckRequiredBy` prints its JSON Schema.
 | Value | Description |
 | --- | --- |
 | `"stage"` | Every check of the stage in the tree's check file is required. |
+| `"rules"` | The store's rules.toml names the target's required checks for this stage; the stage's other checks are listed, not required. |
 
 ## CheckRunLine
 
@@ -1388,7 +1389,7 @@ Kind: enumeration. `swarmops schema CheckStage` prints its JSON Schema.
 
 ## CheckStatusCheckOut
 
-One required check of a roll-up.
+One check of a roll-up: a required one, or with the store's rules a listed one that is not.
 
 Kind: object. `swarmops schema CheckStatusCheckOut` prints its JSON Schema.
 
@@ -1400,8 +1401,9 @@ Kind: object. `swarmops schema CheckStatusCheckOut` prints its JSON Schema.
 | `key` | `string` | yes | Its check key on the tree: 64 hex digits. |
 | `max_age_s` | `integer` (uint64) or `null` | no | The `max_age_s` in force, when there is one: the tree's own, or with `target`, the stricter (the smaller) of the tree's and the target's for the same check. |
 | `name` | `string` | yes | The check's name. |
+| `outside` | `boolean` | no | True for a required name that no check file defines: judged under its outside key, with no definition. |
 | `record` | [`CheckStatusRecordOut`](#checkstatusrecordout) or `null` | no | The record `state` comes from: the latest counted final result, or the pending one shown, or the expired one. Omitted for `missing`. |
-| `required` | `boolean` | yes | Whether it is required: always `true` for now (`required_by` says why). |
+| `required` | `boolean` | yes | Whether it is required: by the stage, or by the store's rules for the target (`required_by` says which). |
 | `reused` | `boolean` | yes | Whether `record` is about another tree, with the same key. |
 | `state` | [`CheckStatusState`](#checkstatusstate) | yes | What it reads as. |
 | `uncounted` | `integer` (uint64) | yes | How many records for this check on this tree's key and stage the store holds that do not count (their recorder is not granted the check now), those past retention excepted. Counted, never shown. |
@@ -1459,7 +1461,7 @@ Kind: object. `swarmops schema CheckStatusResp` prints its JSON Schema.
 | `outside_omitted` | `integer` (uint64) | no | How many more such names there were. Omitted when none. |
 | `removed` | array of `string` | yes | The checks of the stage that `target`'s file defines and the tree's does not, by name. Empty without `target`. |
 | `required_by` | [`CheckRequiredBy`](#checkrequiredby) | yes | What makes a check required. |
-| `required_count` | `integer` (uint64) | yes | How many checks are required: those of the stage in the tree's file, whatever `checks` lists. |
+| `required_count` | `integer` (uint64) | yes | How many checks are required: those of the stage in the tree's file, or with `required_by` `rules` the names the rules list, whatever `checks` lists. |
 | `retention_days` | `integer` (uint32) | yes | The days results stay in the roll-up: the access file's `[checks] retention_days`, 90 when it names none or the file cannot be used. |
 | `stage` | [`CheckStage`](#checkstage) | yes | The stage rolled up. |
 | `target` | `string` or `null` | no | The ref whose check file was compared, when `target` was given. |

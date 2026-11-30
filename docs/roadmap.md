@@ -856,8 +856,8 @@ the answer.
 One unit is what one slice ships: one command, one record kind, one file format, one protocol or
 one guide. A unit's id is its slice id. It lands when what it depends on is in, and its record is
 then the status file `docs/status/<milestone>/<slice-id>.txt`. The eleven tables below hold the
-169 units of M30 to M40; the twelve proposed slices of M7, M22, M11 and M26 follow, and are not
-counted among the 169. "Depends on" names milestones, proposed slices and units that must exist
+170 units of M30 to M40; the twelve proposed slices of M7, M22, M11 and M26 follow, and are not
+counted among the 170. "Depends on" names milestones, proposed slices and units that must exist
 first. Every unit's state is `planned`, `on stable` once it lands, and the release that first
 holds it once one does (`in X.Y.Z`).
 
@@ -938,13 +938,13 @@ land --check`. 22 units.
 #### M32: Results on a tree: the key, the required list, reuse, status, and the bridge to GitHub
 
 It extends M7's check records and does not define them. M32-2 onward need M7-C1, and M32-7 needs
-M7-C2. 15 units.
+M7-C2. 16 units.
 
 | Slice | Deliverable | Depends on | State |
 | --- | --- | --- | --- |
 | M32-1 | The check key and the input digest, version 1: one id from a version, the check's name, its definition digest, its input digest, its variant values, its image digest, its declared variables' values, its labels and the runner's environment stamp, under a new derived kind of the hash recipe; a changed recipe is a new kind; a need's key is part of its dependant's key, and an outside result's key has no definition | M30-3 | on stable |
 | M32-2 | `check record`: writes a result for a key as M7's Check record: a state, a summary and a report blob (version 1: up to 1,000 listed findings and the total reported, the counts of findings by level, the log's digest, how long the check ran and when it started) | M7-C1, M32-1 | on stable |
-| M32-3 | `check status <rev or tree>`: the roll-up for a stage and a target: each check of the stage (all are required until the required list of M32-15): its latest counting result, who recorded it, its age and what it waits on; no runner takes part. Optional checks join with M32-15 and the frame and age of the last trigger pass with M33-3 (there are no optional checks and no trigger pass yet) | M32-2 | on stable |
+| M32-3 | `check status <rev or tree>`: the roll-up for a stage and a target: each check of the stage (all are required unless the store's `rules.toml` names the target's required list, M32-15): its latest counting result, who recorded it, its age and what it waits on; no runner takes part. Optional checks join with M32-15 and the frame and age of the last trigger pass with M33-3 (there are no optional checks and no trigger pass yet) | M32-2 | on stable |
 | M32-4 | `check wait <rev or tree>`: returns when every required check of the stage is final; the exit status says pass, fail or timeout; it ends with the reason `stalled` when nothing was claimed or recorded within a bound; `E_CHECK_PENDING` (exit 4, retryable) is its timeout and its stall; over MCP it waits at most 600 s, 60 by default | M32-3 | on stable |
 | M32-5 | Reuse (issue #43): `check run`, the gate, the queue and runners take a passing record under the same key in place of a run; the plan says `reused` and names the record | M32-2 | planned |
 | M32-6 | Reuse rules: a result counts only when it passed, came from a granted recorder, carries the same definition digest, is for the rule's stage and is younger than the check's maximum age | M32-5, M32-8 | planned |
@@ -956,7 +956,8 @@ M7-C2. 15 units.
 | M32-12 | `check offer --remote <name>`: pushes a queue attempt's prepared changeset to a candidate branch on the remote, so that the remote's checks run on the tree the land would have, and removes the branch when the attempt ends | M22-C1, M13 | planned |
 | M32-13 | Result retention: results older than `retention_days` of the access file's `[checks]` table (90 by default) leave the roll-ups; the records stay until M23 erases them | M32-3 | on stable |
 | M32-14 | Guide "Gate a land on recorded checks", which says where the gate defends and where it only guides (D12) | M32-7 | planned |
-| M32-15 | The required list: a rules file beside the access file, `version = 1`: per target pattern, the names of the checks a land needs with their stage, and the longest timeout any check of that target may set; an invalid file refuses every land with its line | M14 | planned |
+| M32-15 | The required list: `rules.toml` beside the access file, `version = 1`: per target pattern, the stage and the names of the checks a land needs, a name no check file defines being an outside result; an invalid file refuses every land with its line | M14 | planned |
+| M32-16 | The required list's timeout bound: a `[[target]]` of `rules.toml` may set the longest `timeout_s` a check of that target's file may set; a check over it fails `check lint` and its plan | M32-15 | planned |
 
 #### M33: Triggers and admission
 

@@ -10,10 +10,13 @@
 //!
 //! Each look is [`StoreOps::check_status`]: the roll-up is that one's and no other, so a wait
 //! reads the results as `check status` does, at the time of the look. The tree is resolved once,
-//! at the first look: every later look asks by that tree, so a land onto the target during the
-//! wait does not change what is waited on. Every look is of every required check of the stage;
-//! the checks named only narrow the answer of a pass, by [`narrow`], as `check status` does. A
-//! wait writes nothing and holds no lock between looks. Time goes through a [`WaitClock`], so that a test never sleeps.
+//! at the first look: every later look asks by that tree. Only the tree is pinned: the target's
+//! check file, the rules file and the access file are read at each look. Every look is of every
+//! required check of the stage (with a rule of the store's `rules.toml` for the target, of the
+//! names it requires; the stage's other checks are listed, never waited on); the checks named
+//! only narrow the answer of a pass, by [`narrow`], as `check status` does. A wait writes
+//! nothing and holds no lock between looks. Time goes through a [`WaitClock`], so that a test
+//! never sleeps.
 
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
@@ -71,7 +74,7 @@ impl WaitClock for RealClock {
 }
 
 /// What of a roll-up a change of makes the stall start again: the verdict, the checks removed,
-/// and of each listed check its name, state, record and uncounted results.
+/// and of each required check its name, state, record and uncounted results.
 #[derive(PartialEq, Eq)]
 struct Fingerprint {
     verdict: CheckVerdict,
@@ -87,6 +90,7 @@ impl Fingerprint {
             checks: resp
                 .checks
                 .iter()
+                .filter(|check| check.required)
                 .map(|check| {
                     let record = check.record.as_ref().map(|record| record.id.clone());
                     (check.name.clone(), check.state, record, check.uncounted)
@@ -213,6 +217,7 @@ impl Errors {
         let failing: Vec<Value> = resp
             .checks
             .iter()
+            .filter(|check| check.required)
             .filter(|check| is_final(check.state) && check.state != CheckStatusState::Passed)
             .map(|check| {
                 let mut one = Map::new();
@@ -249,6 +254,7 @@ impl Errors {
         let waiting: Vec<Value> = resp
             .checks
             .iter()
+            .filter(|check| check.required)
             .filter(|check| !is_final(check.state))
             .map(|check| {
                 let mut one = Map::new();

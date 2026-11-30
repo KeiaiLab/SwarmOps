@@ -256,3 +256,87 @@ fn check_status_retention_across_invocations() {
     assert!(late["checks"][0].get("record").is_none(), "{late}");
     assert_eq!(late["verdict"], "pending");
 }
+
+/// `check status --target` with a `rules.toml` (M32-15) through the binary: the required list
+/// rolls up by the rules (`required_by` `rules`), the stage's other check is listed and not
+/// required, a required name no file defines is an outside result, `check wait --target`
+/// follows, and a file that does not read refuses with its line. Every invocation has the same
+/// `SWARMOPS_TEST_NOW`, and the record states the time it completed.
+#[test]
+fn check_status_with_rules_envelope() {
+    let lab = Lab::new();
+    lab.publish(
+        ".swarmops/checks.toml",
+        "version = 1\n[check.unit]\nargv = [\"true\"]\n[check.lint]\nargv = [\"true\"]\n",
+    );
+    grant_checks(lab.path(), AGENT);
+    let at = 1_760_000_000_i64;
+    let now = at.to_string();
+    let run = |args: &[&str]| {
+        let mut line = vec!["--repo", lab.path(), "--as", AGENT];
+        line.extend(args);
+        run_in(lab.store.tmp(), &[(NOW_ENV, &now)], &line, None)
+    };
+    let rules = |text: &str| fs::write(Path::new(lab.path()).join("rules.toml"), text).unwrap();
+    let record = [
+        "check",
+        "record",
+        "main",
+        "unit",
+        "--state",
+        "passed",
+        "--summary",
+        "ok",
+        "--completed-at",
+        &now,
+    ];
+    run(&record).ok();
+
+    // 1. `unit` is required and passed; `lint` is listed, missing and not required.
+    rules("version = 1\n[[target]]\nref = [\"main\"]\nrequire = [\"unit\"]\n");
+    let out = run(&["check", "status", "--target", "main"]);
+    assert_eq!(out.envelope()["op"], "check_status", "{out}");
+    let result = out.ok();
+    assert_eq!(result["required_by"], "rules");
+    assert_eq!(result["required_count"], 1);
+    assert_eq!(result["verdict"], "passed");
+    assert_eq!(result["checks"][0]["name"], "lint");
+    assert_eq!(result["checks"][0]["required"], false);
+    assert_eq!(result["checks"][0]["state"], "missing");
+    assert_eq!(result["checks"][1]["name"], "unit");
+    assert_eq!(result["checks"][1]["required"], true);
+    assert!(result["checks"][1].get("outside").is_none(), "{result}");
+
+    // 2. Without `--target` nothing reads the file.
+    let plain = run(&["check", "status"]).ok();
+    assert_eq!(plain["required_by"], "stage");
+    assert_eq!(plain["required_count"], 2);
+
+    // 3. A required name no file defines: an outside result, missing, so the verdict is pending
+    //    and `check wait --target` waits on it alone.
+    rules("version = 1\n[[target]]\nref = [\"main\"]\nrequire = [\"unit\", \"ci-ext\"]\n");
+    let result = run(&["check", "status", "--target", "main"]).ok();
+    assert_eq!(result["required_count"], 2);
+    assert_eq!(result["verdict"], "pending");
+    assert_eq!(result["checks"][0]["name"], "ci-ext");
+    assert_eq!(result["checks"][0]["outside"], true);
+    assert_eq!(result["checks"][0]["definition_digest"], "");
+    assert_eq!(result["checks"][0]["state"], "missing");
+    let wait = run(&["check", "wait", "--target", "main", "--timeout", "0"]);
+    let pending = wait.err("E_CHECK_PENDING", 4);
+    assert_eq!(
+        pending["details"]["waiting"],
+        json!([{"name": "ci-ext", "state": "missing"}]),
+        "{pending}"
+    );
+
+    // 4. A file that does not read refuses `--target`, with its line, and nothing else.
+    rules("version = 1\n[[target]]\nref = [\"main\"]\nrequire = []\n");
+    let refused = run(&["check", "status", "--target", "main"]).err("E_POLICY_DENIED", 5);
+    assert_eq!(
+        refused["details"]["reason"], "rules_file_invalid",
+        "{refused}"
+    );
+    assert_eq!(refused["details"]["line"], 4, "{refused}");
+    run(&["check", "status"]).ok();
+}

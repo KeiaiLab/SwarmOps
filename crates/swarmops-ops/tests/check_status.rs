@@ -6,9 +6,9 @@
 
 use camino::Utf8PathBuf;
 use swarmops_api::{
-    ChangeInput, ChangeOp, CheckRecordReq, CheckRecordState, CheckStage, CheckStatusReq,
-    CheckStatusResp, CheckStatusState, CheckVerdict, CommitReq, ContentInput, ErrorCode,
-    GitImportReq, Identity, ModeInput, OpError, Rev, ShowReq, StoreOps,
+    ChangeInput, ChangeOp, CheckRecordReq, CheckRecordState, CheckRequiredBy, CheckStage,
+    CheckStatusReq, CheckStatusResp, CheckStatusState, CheckVerdict, CommitReq, ContentInput,
+    ErrorCode, GitImportReq, Identity, ModeInput, OpError, Rev, ShowReq, StoreOps,
 };
 use swarmops_ops::LocalOps;
 use swarmops_ops::check::record::record_at;
@@ -607,4 +607,109 @@ fn a_target_whose_check_file_does_not_read_is_a_check_file_error() {
     req.target = Some("main".to_owned());
     let err = status_at(&ops, req, NOW).expect_err("the target's file does not read");
     assert_eq!(err.code, ErrorCode::CheckFile.as_str(), "{err:?}");
+}
+
+/// The roll-up of `main` as the target, at [`NOW`].
+fn status_for_main(ops: &LocalOps, stage: Option<CheckStage>) -> Result<CheckStatusResp, OpError> {
+    let mut req = CheckStatusReq::new();
+    req.target = Some("main".to_owned());
+    req.stage = stage;
+    status_at(ops, req, NOW)
+}
+
+#[test]
+fn status_with_invalid_rules_is_policy_denied() {
+    let (_dir, ops, root) = store(3);
+    std::fs::write(
+        root.join("rules.toml"),
+        "version = 1\n[[target]]\nref = [\"main\"]\nrequire = []\n",
+    )
+    .expect("a rules file");
+
+    // With a target the file is read, and refuses; without one nothing reads it.
+    let err = status_for_main(&ops, None).expect_err("refused");
+    assert_eq!(err.code, ErrorCode::PolicyDenied.as_str(), "{err:?}");
+    assert_eq!(err.details["reason"], "rules_file_invalid", "{err:?}");
+    assert_eq!(err.details["line"], 4, "{err:?}");
+    status(&ops);
+}
+
+#[test]
+fn status_by_rules_end_to_end() {
+    let (_dir, ops, root) = store(3);
+    std::fs::write(
+        root.join("rules.toml"),
+        "version = 1\n[[target]]\nref = [\"main\"]\nrequire = [\"unit\"]\n",
+    )
+    .expect("a rules file");
+    record(&ops, "unit", CheckRecordState::Passed, "ok", NOW - 10);
+
+    // Only `unit` is required: it passed, `lint` (not recorded) is listed and not required.
+    let resp = status_for_main(&ops, None).expect("a roll-up");
+    assert_eq!(resp.required_by, CheckRequiredBy::Rules);
+    assert_eq!(
+        (resp.required_count, resp.verdict),
+        (1, CheckVerdict::Passed)
+    );
+    let lint = resp.checks.iter().find(|c| c.name == "lint").expect("lint");
+    assert_eq!(
+        (lint.required, lint.state),
+        (false, CheckStatusState::Missing)
+    );
+    assert!(
+        resp.checks
+            .iter()
+            .find(|c| c.name == "unit")
+            .unwrap()
+            .required
+    );
+
+    // A name no check file defines is an outside result, which nothing can record yet: pending.
+    std::fs::write(
+        root.join("rules.toml"),
+        "version = 1\n[[target]]\nref = [\"main\"]\nrequire = [\"unit\", \"ext\"]\n",
+    )
+    .expect("a rules file");
+    let resp = status_for_main(&ops, None).expect("a roll-up");
+    let ext = resp.checks.iter().find(|c| c.name == "ext").expect("ext");
+    assert_eq!((ext.outside, ext.state), (true, CheckStatusState::Missing));
+    assert_eq!(
+        (resp.required_count, resp.verdict),
+        (2, CheckVerdict::Pending)
+    );
+
+    // On the wire: `outside` only where true, checks by name.
+    let json = serde_json::to_value(&resp).unwrap();
+    assert_eq!(json["required_by"], "rules");
+    assert_eq!(json["checks"][0]["name"], "ext");
+    assert_eq!(json["checks"][0]["outside"], true);
+    assert_eq!(json["checks"][0]["definition_digest"], "");
+    assert!(json["checks"][2].get("outside").is_none(), "{json}");
+}
+
+#[test]
+fn other_stage_ignores_the_rules() {
+    let (_dir, ops, root) = store(3);
+    std::fs::write(
+        root.join("rules.toml"),
+        "version = 1\n[[target]]\nref = [\"main\"]\nrequire = [\"unit\"]\n",
+    )
+    .expect("a rules file");
+    let resp = status_for_main(&ops, Some(CheckStage::Manual)).expect("a roll-up");
+    assert_eq!(resp.required_by, CheckRequiredBy::Stage);
+    assert_eq!(resp.checks.len(), 1);
+    assert!(resp.checks[0].required);
+}
+
+#[test]
+fn without_target_ignores_the_rules() {
+    let (_dir, ops, root) = store(3);
+    std::fs::write(
+        root.join("rules.toml"),
+        "version = 1\n[[target]]\nref = [\"main\"]\nrequire = [\"unit\"]\n",
+    )
+    .expect("a rules file");
+    let resp = status(&ops);
+    assert_eq!(resp.required_by, CheckRequiredBy::Stage);
+    assert_eq!(resp.required_count, 2);
 }

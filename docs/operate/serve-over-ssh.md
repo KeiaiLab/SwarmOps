@@ -230,6 +230,44 @@ with the line, for every caller. Update every build that serves the store before
 fatal: remote error: E_POLICY_DENIED: access.toml has force "**", which covers main (line 22)
 ```
 
+### The required list: `rules.toml`
+
+Which checks a land onto a target needs is the operator's to say, in `rules.toml` in the store's
+root, beside `access.toml`. Write it as the serving account; no command writes it. It is read
+whenever it is needed, so a change applies to the next read.
+
+```toml
+version = 1
+
+[[target]]                       # zero or more; the first table whose ref matches decides
+ref = ["main", "release/*"]      # 1 to 64 patterns, the access file's grammar; a first segment
+                                 # `tags`, `remote`, `*` or `**` is refused
+stage = "before-land"            # optional, default "before-land": one of the six stages
+require = ["tests", "lint"]      # 1 to 64 names; each 1 to 128 bytes, no control character, no
+                                 # space, no name twice
+definition_change = "refuse"     # optional, "refuse" (default) | "allow"
+```
+
+- `ref` names the targets the table is for, as the access file's patterns do; the first table in
+  the file that matches a ref decides, and a ref no table matches has no rule.
+- `stage` is the stage whose results are required. A [`check status --target`](../reference/commands/check-status.md)
+  of another stage ignores the table.
+- `require` names the checks a land onto the target needs. A name a check file defines is held to
+  its result for the tree; a name no check file defines is an outside result, read under a key
+  made of the name and the tree, with no definition. The stage's other checks are listed and are
+  not required.
+- `definition_change` says whether a land that alters a required check's definition is refused
+  (the default) or allowed. Nothing reads it yet.
+- A key not listed here, such as a longest timeout for a check, makes the file invalid.
+- The file holds at most 1 MiB ([Required list file](../reference/limits.md#required-list-file)).
+
+Until the landing gate reads it, only [`check status --target`](../reference/commands/check-status.md)
+(and so [`check wait --target`](../reference/commands/check-wait.md)) reads this file. A file it
+cannot read refuses every `check status --target`, and from the landing gate on every land:
+[`E_POLICY_DENIED`](../reference/errors.md#e_policy_denied) `details.reason` `rules_file_invalid`,
+with the line (`details.line`), or with `details.bytes` and `details.limit` for a file over 1 MiB.
+A store with no `rules.toml` requires every check of the stage, as before.
+
 ## Add a key line
 
 In `~/.ssh/authorized_keys` of the serving account, one line per person or tool, each naming its

@@ -2372,6 +2372,9 @@ pub enum CheckWaitsOn {
 pub enum CheckRequiredBy {
     /// Every check of the stage in the tree's check file is required.
     Stage,
+    /// The store's rules.toml names the target's required checks for this stage; the stage's
+    /// other checks are listed, not required.
+    Rules,
 }
 
 /// The roll-up's verdict. `passed` only when there is a required check and every one of them
@@ -2452,13 +2455,18 @@ impl CheckStatusRecordOut {
     }
 }
 
-/// One required check of a roll-up.
+/// One check of a roll-up: a required one, or with the store's rules a listed one that is not.
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "four independent facts of a check, each a key of the wire type"
+)]
 #[non_exhaustive]
 pub struct CheckStatusCheckOut {
     /// The check's name.
     pub name: String,
-    /// Whether it is required: always `true` for now (`required_by` says why).
+    /// Whether it is required: by the stage, or by the store's rules for the target
+    /// (`required_by` says which).
     pub required: bool,
     /// What it reads as.
     pub state: CheckStatusState,
@@ -2493,6 +2501,10 @@ pub struct CheckStatusCheckOut {
     /// count (their recorder is not granted the check now), those past retention excepted.
     /// Counted, never shown.
     pub uncounted: u64,
+    /// True for a required name that no check file defines: judged under its outside key, with no
+    /// definition.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub outside: bool,
 }
 
 impl CheckStatusCheckOut {
@@ -2518,6 +2530,7 @@ impl CheckStatusCheckOut {
             waits_on: None,
             waiting_s: None,
             uncounted: 0,
+            outside: false,
         }
     }
 }
@@ -2592,8 +2605,8 @@ pub struct CheckStatusResp {
     pub version: Option<u32>,
     /// What makes a check required.
     pub required_by: CheckRequiredBy,
-    /// How many checks are required: those of the stage in the tree's file, whatever `checks`
-    /// lists.
+    /// How many checks are required: those of the stage in the tree's file, or with
+    /// `required_by` `rules` the names the rules list, whatever `checks` lists.
     pub required_count: u64,
     /// Whether `checks` was narrowed by the request's `checks`: the verdict and `required_count`
     /// still cover every required check. Omitted when false.

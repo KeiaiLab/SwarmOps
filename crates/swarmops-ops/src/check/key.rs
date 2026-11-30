@@ -204,6 +204,14 @@ fn unlisted(path: &str, what: &str) -> OpError {
     error::error(ErrorCode::Internal, format!("input entry {path:?} {what}"))
 }
 
+/// The key of the result named `name` that no check file defines (an outside result), on the tree
+/// whose root is `root`: no definition, and the whole tree as its inputs, so that it names one
+/// tree.
+pub(super) fn outside_key(root: [u8; 32], name: &str) -> Result<[u8; 32], OpError> {
+    let inputs = input_digest_v1(&CheckInputs::Whole { tree: root }).map_err(key_error)?;
+    check_key_v1(&CheckKeyV1::new(name, None, inputs)).map_err(key_error)
+}
+
 /// `E_INTERNAL`: what the recipe refuses, which the walk and the file's reader never give it.
 fn key_error(e: swarmops_core::KeyError) -> OpError {
     error::error(ErrorCode::Internal, format!("a check key: {e}"))

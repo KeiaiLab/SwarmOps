@@ -56,7 +56,6 @@ pub mod lint;
 pub mod log;
 pub mod plan;
 pub mod record;
-#[allow(dead_code, reason = "check status reads the rules in the next commit")]
 pub(crate) mod rules;
 pub mod run;
 pub mod runs;

@@ -27,9 +27,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use swarmops_api::{
-    CheckExpiredBy, CheckOutsideOut, CheckRecordState, CheckStage, CheckStatusCheckOut,
-    CheckStatusRecordOut, CheckStatusReq, CheckStatusResp, CheckStatusState, CheckUncountedOut,
-    CheckVerdict, CheckWaitsOn, ErrorCode, OpError, ResolveRevReq, ShowReq, StoreOps,
+    CheckExpiredBy, CheckOutsideOut, CheckRecordState, CheckRequiredBy, CheckStage,
+    CheckStatusCheckOut, CheckStatusRecordOut, CheckStatusReq, CheckStatusResp, CheckStatusState,
+    CheckUncountedOut, CheckVerdict, CheckWaitsOn, ErrorCode, OpError, ResolveRevReq, ShowReq,
+    StoreOps,
 };
 use swarmops_core::{ObjectId, TreeId};
 use swarmops_repo::RepoRead;
@@ -37,8 +38,9 @@ use swarmops_repo::check::{CheckOrigin, CheckRecord, CheckState};
 use swarmops_store::{FsObjectStore, SYSTEM_GIT};
 
 use super::inputs::Tree;
-use super::key::{keys_in, no_such_check};
+use super::key::{keys_in, no_such_check, outside_key};
 use super::record::{RepoTree, hex, invalid, state_out, tree_id};
+use super::rules::Rules;
 use super::{CLOCK_SKEW_S, Check, DEFAULT_RETENTION_DAYS, MAX_STATUS_OUTSIDE, Sources, read_from};
 use crate::LocalOps;
 use crate::error;
@@ -82,6 +84,17 @@ fn status_in(
     now: i64,
 ) -> Result<CheckStatusResp, OpError> {
     let stage = req.stage.unwrap_or(DEFAULT_STAGE);
+
+    // 0. With a target, the store's rules: a file that does not read refuses the call; a rule that
+    // names the target for this stage gives the required list.
+    let rules = match &req.target {
+        Some(_) => Rules::load(ops.ops)?,
+        None => None,
+    };
+    let require = (rules.as_ref().zip(req.target.as_deref()))
+        .and_then(|(rules, target)| rules.rule(target))
+        .filter(|rule| rule.stage == stage)
+        .map(|rule| rule.require.as_slice());
 
     // 1. The tree and the changeset it came from, then one snapshot of the store.
     let subject = subject_of(ops, &req)?;
@@ -141,6 +154,7 @@ fn status_in(
         root: subject.root,
         checks: &checks,
         target: at_target.as_deref(),
+        require,
         stage,
         held: &held,
         counts: &counts,
@@ -154,9 +168,10 @@ fn status_in(
         subject.root.to_string(),
         stage,
         rolled.verdict,
-        u64::try_from(rolled.checks.len()).unwrap_or(u64::MAX),
+        rolled.required_count,
         rolled.checks,
     );
+    resp.required_by = rolled.required_by;
     resp.changeset = subject.changeset;
     resp.target = req.target;
     resp.file = file.map(str::to_owned);
@@ -339,6 +354,9 @@ pub(crate) struct Asked<'a> {
     pub(crate) checks: &'a [Check],
     /// The checks of the target's file, when a target is compared with.
     pub(crate) target: Option<&'a [Check]>,
+    /// The names the store's rules require for the target and stage, when they name any: each
+    /// required, and the stage's other checks listed, not required.
+    pub(crate) require: Option<&'a [String]>,
     /// The stage.
     pub(crate) stage: CheckStage,
     /// The records.
@@ -354,7 +372,11 @@ pub(crate) struct Asked<'a> {
 
 /// The roll-up, before what was asked to be listed narrows it.
 pub(crate) struct Rolled {
-    /// Every required check, by name.
+    /// What makes a check required.
+    pub(crate) required_by: CheckRequiredBy,
+    /// How many checks are required, whatever `checks` lists.
+    pub(crate) required_count: u64,
+    /// Every check listed, by name: the required ones, and with rules the stage's others.
     pub(crate) checks: Vec<CheckStatusCheckOut>,
     /// The checks of the stage the target defines and the tree does not, by name.
     pub(crate) removed: Vec<String>,
@@ -376,31 +398,45 @@ struct Seen<'r> {
     counted: bool,
 }
 
-/// The roll-up of `asked`: each required check's state, the removed, the outside results, and the
-/// verdict. The keys of the checks are made once each, in one call.
+/// The roll-up of `asked`: each check's state, the removed, the outside results, and the verdict.
+/// The keys of the checks are made once each, in one call.
+///
+/// Which checks are required: every check of the stage in the tree's file, or, when `asked.require`
+/// names them (the store's rules for the target), exactly those names. Then the stage's other
+/// checks are listed, not required, and a required name the tree's file lacks is `removed` when
+/// the target's file defines it, else judged as an outside result under its outside key.
 pub(crate) fn roll_up(asked: &Asked<'_>) -> Result<Rolled, OpError> {
     let stage = asked.stage.as_str();
     let of_stage = |check: &&Check| check.is_of(asked.stage);
+    let wanted_by_rules: Option<BTreeSet<&str>> = asked
+        .require
+        .map(|names| names.iter().map(String::as_str).collect());
+    let is_required = |name: &str| {
+        wanted_by_rules
+            .as_ref()
+            .is_none_or(|set| set.contains(name))
+    };
 
-    // 1. The required checks, and what the target defines that the tree no longer does.
-    let required: Vec<&Check> = asked.checks.iter().filter(of_stage).collect();
+    // 1. The checks of the stage in the tree's file, and what the target defines that the tree no
+    // longer does.
+    let in_file: Vec<&Check> = asked.checks.iter().filter(of_stage).collect();
     let mut removed: Vec<String> = (asked.target.into_iter().flatten())
         .filter(of_stage)
-        .filter(|old| !required.iter().any(|check| check.name == old.name))
+        .filter(|old| !in_file.iter().any(|check| check.name == old.name))
         .map(|old| old.name.clone())
         .collect();
     removed.sort();
 
     // 2. Their keys, each once, the needs among them.
-    let wanted: Vec<&str> = required.iter().map(|check| check.name.as_str()).collect();
+    let wanted: Vec<&str> = in_file.iter().map(|check| check.name.as_str()).collect();
     let keys = keys_in(asked.tree, asked.root.0.0, asked.checks, &wanted)?;
 
     // 3. The records about the tree, read once: the other keys' results, and the outside ones.
     let about_tree = asked.held.by_tree(asked.root)?;
 
-    // 4. Each required check.
-    let mut checks = Vec::with_capacity(required.len());
-    for check in &required {
+    // 4. Each check of the file.
+    let mut checks = Vec::with_capacity(in_file.len());
+    for check in &in_file {
         let Some(keyed) = keys.get(&check.name) else {
             return Err(no_such_check(&check.name));
         };
@@ -415,18 +451,50 @@ pub(crate) fn roll_up(asked: &Asked<'_>) -> Result<Rolled, OpError> {
             })
             .filter_map(|record| seen_of(asked, record))
             .collect();
-        checks.push(judge(asked, check, keyed.key, &here, &elsewhere)?);
+        let mut judged = judge(asked, check, keyed.key, &here, &elsewhere)?;
+        judged.required = is_required(&check.name);
+        checks.push(judged);
     }
 
-    // 5. What the tree holds under names no file defines.
+    // 5. With rules, each required name the tree's file lacks: removed, or an outside result.
+    if let Some(names) = asked.require {
+        for name in names {
+            let in_tree = in_file.iter().any(|check| check.name == *name);
+            if in_tree || removed.contains(name) {
+                continue;
+            }
+            let key = outside_key(asked.root.0.0, name)?;
+            let under_key = asked.held.by_key(key)?;
+            let here: Vec<Seen<'_>> = (under_key.iter())
+                .filter(|record| record.stage == stage && record.name == *name)
+                .filter_map(|record| seen_of(asked, record))
+                .collect();
+            checks.push(judge_outside(asked, name, key, &here)?);
+        }
+        checks.sort_by(|a, b| a.name.cmp(&b.name));
+    }
+
+    // 6. What the tree holds under names no file defines, those the rules require left out.
     let defined: BTreeSet<&str> = (asked.checks.iter())
         .chain(asked.target.into_iter().flatten())
         .map(|check| check.name.as_str())
+        .chain(asked.require.into_iter().flatten().map(String::as_str))
         .collect();
     let (outside, outside_omitted) = outside_of(asked, &about_tree, &defined)?;
 
-    let verdict = verdict_of(&checks, &removed);
+    // 7. The verdict: a removed name fails it only when it is required.
+    let removal_fails = removed.iter().any(|name| is_required(name));
+    let verdict = verdict_of(&checks, removal_fails);
+    let required_count = match asked.require {
+        Some(names) => names.len(),
+        None => checks.len(),
+    };
     Ok(Rolled {
+        required_by: match asked.require {
+            Some(_) => CheckRequiredBy::Rules,
+            None => CheckRequiredBy::Stage,
+        },
+        required_count: u64::try_from(required_count).unwrap_or(u64::MAX),
         checks,
         removed,
         outside,
@@ -523,6 +591,51 @@ fn judge(
     Ok(out)
 }
 
+/// The state of the required name `name` that no check file defines, whose outside key on the tree
+/// is `key`: `here` are the records under the key for the stage, past retention left out, in
+/// journal order. It has no definition and no maximum age, and its key names one tree, so it is
+/// never `reused`.
+///
+/// 1. The latest counted final record: its state, or `expired` (`clock`) when recorded in the
+///    future.
+/// 2. Without one, the latest counted `pending` record.
+/// 3. Otherwise `missing`.
+fn judge_outside(
+    asked: &Asked<'_>,
+    name: &str,
+    key: [u8; 32],
+    here: &[Seen<'_>],
+) -> Result<CheckStatusCheckOut, OpError> {
+    let mut out =
+        CheckStatusCheckOut::new(name, CheckStatusState::Missing, hex(&key), String::new());
+    out.outside = true;
+    out.uncounted =
+        u64::try_from(here.iter().filter(|seen| !seen.counted).count()).unwrap_or(u64::MAX);
+    let counted = || here.iter().filter(|seen| seen.counted);
+
+    if let Some(last) = counted().rfind(|seen| seen.record.state.is_final()) {
+        let expired = last.record.ts > asked.now.saturating_add(CLOCK_SKEW_S);
+        out.state = if expired {
+            CheckStatusState::Expired
+        } else {
+            final_state(last.record.state)?
+        };
+        out.expired_by = expired.then_some(CheckExpiredBy::Clock);
+        out.record = Some(record_out(last)?);
+    } else if let Some(pending) = counted().next_back() {
+        out.state = CheckStatusState::Pending;
+        out.waiting_s = Some(pending.age);
+        out.record = Some(record_out(pending)?);
+    }
+    if matches!(
+        out.state,
+        CheckStatusState::Missing | CheckStatusState::Pending | CheckStatusState::Expired
+    ) {
+        out.waits_on = Some(CheckWaitsOn::Record);
+    }
+    Ok(out)
+}
+
 /// The state of a final result: never `pending`, which is no final one.
 fn final_state(state: CheckState) -> Result<CheckStatusState, OpError> {
     Ok(match state {
@@ -578,10 +691,11 @@ fn outside_of<'r>(
     Ok((outside, u64::try_from(omitted).unwrap_or(u64::MAX)))
 }
 
-/// The verdict: `failed` when the target's check was removed or a required check's latest counted
-/// result is final and not a pass; else `none` when nothing is required (never `passed`); else
-/// `passed` when every required check passed; else `pending`.
-fn verdict_of(checks: &[CheckStatusCheckOut], removed: &[String]) -> CheckVerdict {
+/// The verdict: `failed` when a required check was removed from the tree (`removal_fails`) or a
+/// required check's latest counted result is final and not a pass; else `none` when nothing is
+/// required (never `passed`); else `passed` when every required check passed; else `pending`. A
+/// check listed and not required never moves it.
+fn verdict_of(checks: &[CheckStatusCheckOut], removal_fails: bool) -> CheckVerdict {
     let failing = |state: CheckStatusState| {
         matches!(
             state,
@@ -592,14 +706,12 @@ fn verdict_of(checks: &[CheckStatusCheckOut], removed: &[String]) -> CheckVerdic
                 | CheckStatusState::Neutral
         )
     };
-    if !removed.is_empty() || checks.iter().any(|check| failing(check.state)) {
+    let mut required = checks.iter().filter(|check| check.required).peekable();
+    if removal_fails || checks.iter().any(|c| c.required && failing(c.state)) {
         CheckVerdict::Failed
-    } else if checks.is_empty() {
+    } else if required.peek().is_none() {
         CheckVerdict::None
-    } else if checks
-        .iter()
-        .all(|check| check.state == CheckStatusState::Passed)
-    {
+    } else if required.all(|check| check.state == CheckStatusState::Passed) {
         CheckVerdict::Passed
     } else {
         CheckVerdict::Pending

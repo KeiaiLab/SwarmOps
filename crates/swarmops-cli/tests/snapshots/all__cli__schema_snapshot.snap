@@ -5178,6 +5178,11 @@ expression: s.redact(&all)
           "const": "stage",
           "description": "Every check of the stage in the tree's check file is required.",
           "type": "string"
+        },
+        {
+          "const": "rules",
+          "description": "The store's rules.toml names the target's required checks for this stage; the stage's\nother checks are listed, not required.",
+          "type": "string"
         }
       ],
       "title": "CheckRequiredBy"
@@ -7796,7 +7801,7 @@ expression: s.redact(&all)
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "One required check of a roll-up.",
+      "description": "One check of a roll-up: a required one, or with the store's rules a listed one that is not.",
       "properties": {
         "definition_changed": {
           "description": "With `target`: the check is in both check files and its definition digest differs between\nthem. Omitted when false. It does not change the verdict.",
@@ -7834,6 +7839,10 @@ expression: s.redact(&all)
           "description": "The check's name.",
           "type": "string"
         },
+        "outside": {
+          "description": "True for a required name that no check file defines: judged under its outside key, with no\ndefinition.",
+          "type": "boolean"
+        },
         "record": {
           "anyOf": [
             {
@@ -7846,7 +7855,7 @@ expression: s.redact(&all)
           "description": "The record `state` comes from: the latest counted final result, or the pending one shown,\nor the expired one. Omitted for `missing`."
         },
         "required": {
-          "description": "Whether it is required: always `true` for now (`required_by` says why).",
+          "description": "Whether it is required: by the stage, or by the store's rules for the target\n(`required_by` says which).",
           "type": "boolean"
         },
         "reused": {
@@ -8200,6 +8209,11 @@ expression: s.redact(&all)
               "const": "stage",
               "description": "Every check of the stage in the tree's check file is required.",
               "type": "string"
+            },
+            {
+              "const": "rules",
+              "description": "The store's rules.toml names the target's required checks for this stage; the stage's\nother checks are listed, not required.",
+              "type": "string"
             }
           ]
         },
@@ -8239,7 +8253,7 @@ expression: s.redact(&all)
           ]
         },
         "CheckStatusCheckOut": {
-          "description": "One required check of a roll-up.",
+          "description": "One check of a roll-up: a required one, or with the store's rules a listed one that is not.",
           "properties": {
             "definition_changed": {
               "description": "With `target`: the check is in both check files and its definition digest differs between\nthem. Omitted when false. It does not change the verdict.",
@@ -8277,6 +8291,10 @@ expression: s.redact(&all)
               "description": "The check's name.",
               "type": "string"
             },
+            "outside": {
+              "description": "True for a required name that no check file defines: judged under its outside key, with no\ndefinition.",
+              "type": "boolean"
+            },
             "record": {
               "anyOf": [
                 {
@@ -8289,7 +8307,7 @@ expression: s.redact(&all)
               "description": "The record `state` comes from: the latest counted final result, or the pending one shown,\nor the expired one. Omitted for `missing`."
             },
             "required": {
-              "description": "Whether it is required: always `true` for now (`required_by` says why).",
+              "description": "Whether it is required: by the stage, or by the store's rules for the target\n(`required_by` says which).",
               "type": "boolean"
             },
             "reused": {
@@ -8564,7 +8582,7 @@ expression: s.redact(&all)
           "description": "What makes a check required."
         },
         "required_count": {
-          "description": "How many checks are required: those of the stage in the tree's file, whatever `checks`\nlists.",
+          "description": "How many checks are required: those of the stage in the tree's file, or with\n`required_by` `rules` the names the rules list, whatever `checks` lists.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
