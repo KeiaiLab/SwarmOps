@@ -61,6 +61,7 @@ pub mod runs;
 pub mod sarif;
 pub mod selection;
 pub mod status;
+pub mod wait;
 
 use std::fs::OpenOptions;
 use std::io::{ErrorKind, Read as _};
@@ -185,6 +186,24 @@ pub const MAX_CHECK_MAX_AGE_S: u64 = 31_536_000;
 /// How far past the clock a check record's time may be before `check status` reads its result as
 /// `expired` by `clock` (M32-9): 5 minutes, for the clocks of hosts that differ a little.
 pub const CLOCK_SKEW_S: i64 = 300;
+
+/// The seconds `check wait` waits when the request names no timeout (M32-4): an hour. Over MCP
+/// the server's own default, 60, is given first.
+pub const CHECK_WAIT_DEFAULT_S: u64 = 3_600;
+
+/// The most seconds a `check wait` may name for its timeout or its stall (M32-4): a day.
+pub const CHECK_WAIT_MAX_S: u64 = 86_400;
+
+/// The seconds without a change in any required check's result after which `check wait` gives up
+/// when the request names no stall (M32-4): ten minutes.
+pub const CHECK_STALL_DEFAULT_S: u64 = 600;
+
+/// The milliseconds between two looks of `check wait` (M32-4).
+pub const CHECK_WAIT_POLL_MS: u64 = 2_000;
+
+/// The most checks `check wait` lists by name in the details of `E_CHECK_FAILED` or
+/// `E_CHECK_PENDING` (M32-4); the rest are counted in `failed_omitted` or `waiting_omitted`.
+pub const MAX_WAIT_LISTED: usize = 32;
 
 /// The most results under names no check file defines that `check status` lists (M32-3); the
 /// rest are counted in `outside_omitted`.
