@@ -790,6 +790,45 @@ fn format_1_refuses_a_ref_name_that_differs_only_in_case() {
     );
 }
 
+/// A name the transaction created and deleted is still held: its file is removed only when the
+/// transaction materialises, after a case variant created later has been written.
+#[test]
+fn format_1_counts_a_name_created_and_deleted_in_the_transaction_as_held() {
+    let (_dir, _root, store) = new_store();
+    insert(&store, &[cs(1, &[])]);
+    let mut write = store.write().unwrap();
+    write
+        .cas_ref("release/bar", None, Some(id(1)), ACTOR)
+        .unwrap();
+    write
+        .cas_ref("release/bar", Some(id(1)), None, ACTOR)
+        .unwrap();
+    match write.cas_ref("release/Bar", None, Some(id(1)), ACTOR) {
+        Err(StoreError::RefNameCase { name, other }) => {
+            assert_eq!(
+                (name.as_str(), other.as_str()),
+                ("release/Bar", "release/bar")
+            );
+        }
+        unexpected => panic!("expected RefNameCase, got {unexpected:?}"),
+    }
+}
+
+/// A read of a name held only under another case answers "no such ref", as a reader does, whatever
+/// the volume does with the path.
+#[test]
+fn format_1_write_reads_a_case_variant_as_absent() {
+    let (_dir, _root, store) = new_store();
+    insert(&store, &[cs(1, &[])]);
+    assert_eq!(
+        cas(&store, "release/foo", None, Some(1)),
+        CasResult::Applied { old: None }
+    );
+    let write = store.write().unwrap();
+    assert_eq!(write.get_ref("release/foo").unwrap(), Some(id(1)));
+    assert_eq!(write.get_ref("release/Foo").unwrap(), None);
+}
+
 #[test]
 fn cas_ref_rejects_unknown_target_and_bad_name() {
     let (_dir, _root, store) = new_store();
