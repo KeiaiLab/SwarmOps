@@ -940,7 +940,7 @@ M7-C2. 15 units.
 | Slice | Deliverable | Depends on | State |
 | --- | --- | --- | --- |
 | M32-1 | The check key and the input digest, version 1: one id from a version, the check's name, its definition digest, its input digest, its variant values, its image digest, its declared variables' values, its labels and the runner's environment stamp, under a new derived kind of the hash recipe; a changed recipe is a new kind; a need's key is part of its dependant's key, and an outside result's key has no definition | M30-3 | on stable |
-| M32-2 | `check record`: writes a result for a key as M7's Check record: a state, a summary and a report blob (findings, counts, the log's digest, timings) | M7-C1, M32-1 | planned |
+| M32-2 | `check record`: writes a result for a key as M7's Check record: a state, a summary and a report blob (findings, counts, the log's digest, timings) | M7-C1, M32-1 | on stable |
 | M32-3 | `check status <rev or tree>`: the roll-up for a stage and a target: each required and optional check's latest counting state, who recorded it, what it waits on and for how long, and the frame and age of the last trigger pass; no runner takes part | M32-2 | planned |
 | M32-4 | `check wait <rev or tree>`: returns when every required check of the stage is final; the exit status says pass, fail or timeout; it ends with the reason `stalled` when nothing was claimed or recorded within a bound | M32-3 | planned |
 | M32-5 | Reuse (issue #43): `check run`, the gate, the queue and runners take a passing record under the same key in place of a run; the plan says `reused` and names the record | M32-2 | planned |
@@ -1143,7 +1143,7 @@ rows are accepted and read `planned` (2026-11-28): M7-C1, M7-C2, M22-C1 and M22-
 
 | Slice | Deliverable | Depends on | State |
 | --- | --- | --- | --- |
-| M7-C1 | The `check` feature is released ahead of change requests and blame: a Check record carries the check's name, the check key, the root tree it is for, a state, a one-line summary and a report blob | M20 | planned |
+| M7-C1 | The `check` feature is released ahead of change requests and blame: a Check record carries the check's name, the check key, the root tree it is for, a state, a one-line summary and a report blob | M20 | on stable |
 | M7-C2 | The landing gate reads recorded results: a land onto a target with required checks (M32-15) is refused unless each has a counting result for the tree the land produces; the refusal names what is missing, under a code M7's plan names; the land's result names the results that admitted it | M7-C1, M32-15, M32-8 | planned |
 | M7-C3 | Trigger: a change request's new revision starts the `before-land` stage on its tree; drafts by option | M7, M33-3 | proposed |
 
