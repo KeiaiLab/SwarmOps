@@ -567,8 +567,16 @@ fn checks_required_hint_depends_on_the_op() {
         assert!(!operator.contains("swarmops land"), "{op}: {operator}");
     }
 
-    // The queue cannot pass a marked target yet: no hint offers it.
-    for op in ["push", "land_group", "ref_set", "sync"] {
+    // The queue lands onto a marked target (M22-C3): a group and a ref move are offered it, for
+    // their own ref; a push, a sync, a clone and an undo are not.
+    for op in ["land_group", "ref_set", "commit_advance", "git_import"] {
+        let queued = hint("release/1", op);
+        assert!(
+            queued.contains("swarmops queue enqueue release/1"),
+            "{op}: {queued}"
+        );
+    }
+    for op in ["push", "sync", "clone", "op_undo"] {
         assert!(!hint("main", op).contains("queue"), "{op}");
     }
 }

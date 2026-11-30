@@ -320,7 +320,7 @@ expression: s.transcript()
           "reason": "checks_required",
           "ref": "main"
         },
-        "hint": "land the change with swarmops land, which is judged on the results recorded for its tree"
+        "hint": "land the change with swarmops land, which is judged on the results recorded for its tree, or queue it with swarmops queue enqueue main --head <change>: it lands once the results recorded for its attempt's tree pass"
       },
       "meta": {
         "repo": "[tmp]/store",

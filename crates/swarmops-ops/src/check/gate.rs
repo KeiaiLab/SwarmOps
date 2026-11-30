@@ -424,16 +424,20 @@ pub(crate) fn checks_required(target: &str, op: &'static str) -> OpError {
             "push to refs/land/{target} instead: a served land is judged on the results \
              recorded for its tree"
         ),
-        "land_group" => "land the changes one by one with swarmops land, which is judged on the \
-                         results recorded for each tree"
-            .to_owned(),
+        "land_group" => format!(
+            "land the changes one by one with swarmops land, which is judged on the results \
+             recorded for each tree, or queue them with swarmops queue enqueue {target} --head \
+             <change>: each lands once the results recorded for its attempt's tree pass"
+        ),
         "sync" | "clone" | "op_undo" => format!(
             "{target} is marked by the store's rules.toml; only an operator can change that, \
              by editing the file: there is no step for an agent to take"
         ),
-        _ => "land the change with swarmops land, which is judged on the results recorded for \
-              its tree"
-            .to_owned(),
+        _ => format!(
+            "land the change with swarmops land, which is judged on the results recorded for its \
+             tree, or queue it with swarmops queue enqueue {target} --head <change>: it lands \
+             once the results recorded for its attempt's tree pass"
+        ),
     };
     let mut e =
         refused(ErrorCode::PolicyDenied, "checks_required", message).with_hint(error::hint(hint));
