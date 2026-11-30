@@ -1297,11 +1297,9 @@ impl MetaWrite<'_> {
         // A FORMAT 1 ref's file is named by its name: a name that differs from another ref's only
         // in case is refused whether it creates or moves, so that on a volume folding case it
         // never writes the other's file (the rules and the gate read the names as they are).
-        let queued = (self.moved.iter())
-            .filter(|(_, target)| target.is_some())
-            .map(|(moved, _)| moved.clone());
-        if let Some(other) = refs::case_collision(&self.store.layout, &self.store.fs, name, queued)?
-        {
+        // Every name the transaction moved counts, deleted or not: a deleted one's file goes only
+        // when the transaction materialises.
+        if let Some(other) = self.case_collision(name)? {
             return Err(StoreError::RefNameCase {
                 name: name.to_owned(),
                 other,
@@ -1784,13 +1782,28 @@ impl MetaWrite<'_> {
 
     /// What ref `name` (a valid name) names for this transaction: the target its last queued
     /// move leaves, or else what the ref's file says.
+    ///
+    /// In a FORMAT 1 store a name held only under another case is no ref: it answers `None`, as
+    /// a reader does, though a volume that folds case would read the other name's file.
     fn current(&self, name: &str) -> Result<Option<ChangesetId>, StoreError> {
-        match self.moved.get(name) {
-            Some(&target) => Ok(target),
-            None => {
-                Ok(refs::read(&self.store.layout, &self.store.fs, name)?.map(|state| state.target))
-            }
+        if let Some(&target) = self.moved.get(name) {
+            return Ok(target);
         }
+        if self.case_collision(name)?.is_some() {
+            return Ok(None);
+        }
+        Ok(refs::read(&self.store.layout, &self.store.fs, name)?.map(|state| state.target))
+    }
+
+    /// The ref `name` differs from only in case ([`refs::case_collision`]), counting every name
+    /// this transaction moved.
+    fn case_collision(&self, name: &str) -> Result<Option<String>, StoreError> {
+        refs::case_collision(
+            &self.store.layout,
+            &self.store.fs,
+            name,
+            self.moved.keys().cloned(),
+        )
     }
 
     /// The generation of changeset `id` if this transaction queued it or the store holds

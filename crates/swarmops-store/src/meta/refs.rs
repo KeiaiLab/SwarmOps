@@ -274,9 +274,9 @@ pub fn check_ref_name(name: &str) -> Result<(), StoreError> {
 
 /// The ref of a FORMAT 1 store whose name differs from `name` only in case, when `name` is not
 /// itself a ref's: the file of `name` would be the other's on a volume that folds case. `queued`
-/// are the names a transaction has moved so far. `None` for `main` (a valid name has one form),
-/// for a name that exists as it is, and for a store of another format, which names its files by
-/// a hash.
+/// are every name a transaction has moved so far, deleted or not. `None` for `main` (a valid name
+/// has one form), for a name that exists as it is, and for a store of another format, which
+/// names its files by a hash.
 pub(crate) fn case_collision(
     layout: &Layout,
     fs: &StoreFs,
@@ -286,14 +286,27 @@ pub(crate) fn case_collision(
     if layout.format() != StoreFormat::V1 || name == "main" {
         return Ok(None);
     }
-    let mut held = release_names(layout, fs)?;
-    held.extend(queued);
+    Ok(collision_among(release_names(layout, fs)?, queued, name))
+}
+
+/// The held name that `name` differs from only in ASCII case, `None` when `name` is held byte
+/// for byte or collides with nothing. `held` are the names the store's listing gives and
+/// `queued` every name the transaction moved (a name created and then deleted in it counts: its
+/// file goes only when the transaction materialises).
+///
+/// Invariant: the decision is made from the case-preserving listing, never by a lookup of the
+/// asked path, which a volume that folds case answers with the other name's file.
+pub(crate) fn collision_among(
+    held: impl IntoIterator<Item = String>,
+    queued: impl IntoIterator<Item = String>,
+    name: &str,
+) -> Option<String> {
+    let held: Vec<String> = held.into_iter().chain(queued).collect();
     if held.iter().any(|held| held == name) {
-        return Ok(None);
+        return None;
     }
-    Ok(held
-        .into_iter()
-        .find(|held| held.eq_ignore_ascii_case(name)))
+    held.into_iter()
+        .find(|held| held.eq_ignore_ascii_case(name))
 }
 
 /// The state of ref `name` (a valid name) as its file says; `None` if it has no file.
@@ -660,6 +673,31 @@ fn read_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The exists-decision over names alone: a name held byte for byte is no collision, one that
+    /// differs only in ASCII case from a held or transaction name is, and a name the transaction
+    /// created and deleted is still held (the caller passes every name it moved).
+    #[test]
+    fn collision_among_decides_from_the_names() {
+        let names = |list: &[&str]| list.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+        let held = names(&["release/foo", "release/Baz"]);
+        let decide =
+            |queued: &[&str], name: &str| collision_among(held.clone(), names(queued), name);
+        assert_eq!(decide(&[], "release/foo"), None, "byte-equal");
+        assert_eq!(decide(&[], "release/Baz"), None, "byte-equal");
+        assert_eq!(decide(&[], "release/other"), None, "unrelated");
+        assert_eq!(decide(&[], "release/Foo"), Some("release/foo".to_owned()));
+        assert_eq!(decide(&[], "release/baz"), Some("release/Baz".to_owned()));
+        assert_eq!(
+            decide(&["release/bar"], "release/Bar"),
+            Some("release/bar".to_owned())
+        );
+        assert_eq!(
+            decide(&["release/Foo"], "release/Foo"),
+            None,
+            "the name is itself held"
+        );
+    }
 
     /// Each reserved first segment has its own rule, any other path is a branch, and a name
     /// no rule takes is `None`.
