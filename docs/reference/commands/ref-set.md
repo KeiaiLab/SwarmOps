@@ -198,6 +198,10 @@ esac
   changeset shares it. The CLI accepts all three; the `--expect` help warns.
 - **Changing the trunk.** If `main` is exported to a git trunk, moving it by hand is a change of
   the trunk: keep to [One writer per trunk](../../operate/one-writer-per-trunk.md).
+- **A ref the store's rules mark.** Onto a ref `rules.toml` marks, `ref set` (and `ref txn`) is
+  refused before anything is read: `E_POLICY_DENIED` `checks_required`, `details.ref` and
+  `details.op`. Only a land, judged on the results recorded for its tree, moves such a ref
+  ([the landing gate](../../operate/serve-over-ssh.md#the-landing-gate)).
 
 ### Through MCP
 

@@ -1289,6 +1289,23 @@ check file with its stages, `check list` and `check run` are built
   of which the newest 20 are kept, for `check run`), and the files a check makes stay there.
   Nothing is kept beside the store, by digest or for a set time, and a log is read on its own
   host only. *Target: M36. Found: requirement CD-E20.*
+- **A land's results are judged once per attempt.** The landing gate judges the tree a land
+  would publish on the results recorded for it, outside the store's lock, then the land publishes
+  exactly that changeset or makes another attempt, judged again. A grant taken away from the
+  recorder of a result, or a result recorded afterwards, between the judgement and the publish
+  is not seen: the land lands on the results as they were when it was judged. *Found: the M7-C2
+  plan.*
+- **No one bypasses the landing gate yet.** On a target `rules.toml` marks, only `land`,
+  `revert` and the queue's publish move the target, each judged; every other writer
+  (`land-group`, `ref set`, `ref txn`, `ref delete`, `commit --advance`, `git import`, `op undo`,
+  a push through `serve`, either sync's move of `main`, a clone) is refused
+  (`checks_required`), whoever asks. Until bypass by grant, moving a marked target any other way
+  means editing `rules.toml` on the store's host. *Target: M37-4. Found: the M7-C2 plan.*
+- **The queue does not land onto a marked target yet.** The queue's publish is judged on
+  recorded results, and its runner records verdicts of its own, not check records: until the
+  runner records its results, a publish onto a target `rules.toml` marks is `E_CHECK_PENDING`
+  unless the results for the candidate's tree were recorded by other means. *Target: the queue's
+  recorded-results mode. Found: the M7-C2 plan.*
 
 ## Git's verbs on the command line
 

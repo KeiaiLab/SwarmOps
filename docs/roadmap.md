@@ -1148,7 +1148,7 @@ rows are accepted and read `planned` (2026-11-28): M7-C1, M7-C2, M22-C1 and M22-
 | Slice | Deliverable | Depends on | State |
 | --- | --- | --- | --- |
 | M7-C1 | The `check` feature is released ahead of change requests and blame: a Check record carries the check's name, the check key, the root tree it is for, a state, a one-line summary and a report blob | M20 | on stable |
-| M7-C2 | The landing gate reads recorded results: a land onto a target with required checks (M32-15) is refused unless each has a counting result for the tree the land produces; the refusal names what is missing, under a code M7's plan names; the land's result names the results that admitted it | M7-C1, M32-15, M32-8 | planned |
+| M7-C2 | The landing gate reads recorded results: a land onto a target with required checks (M32-15) is refused unless each has a counting result for the tree the land produces; the refusal names what is missing, `E_CHECK_PENDING` while a result is missing, pending or expired and `E_CHECK_FAILED` when one failed; every other writer onto the target is refused, and nobody bypasses before M37-4; the land's result names the results that admitted it | M7-C1, M32-15, M32-8 | planned |
 | M7-C3 | Trigger: a change request's new revision starts the `before-land` stage on its tree; drafts by option | M7, M33-3 | proposed |
 
 **Proposed to M22, the landing queue.**

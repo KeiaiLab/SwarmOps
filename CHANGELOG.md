@@ -22,6 +22,12 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
 
 ### Added
 
+- The landing gate (M7-C2): on a target `rules.toml` marks, `land`, `revert` and the queue's
+  publish land only a tree whose required results passed, as `check status --target` reads them;
+  otherwise `E_CHECK_PENDING` (missing, pending or expired) or `E_CHECK_FAILED`. The answer's
+  `admitted_by` names the records. `land-group`, ref moves, `commit --advance`, imports, undo,
+  pushes and syncs onto such a target are refused (`checks_required`). The queue does not land
+  onto a marked target until its recorded-results mode arrives.
 - `rules.toml` (M32-15): beside `access.toml`, the checks a land onto each target needs, per target
   pattern and stage; `check status --target` rolls up that list, lists the stage's other checks as
   not required, and judges a required name no check file defines as an outside result. An invalid

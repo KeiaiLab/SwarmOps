@@ -72,6 +72,9 @@ swarmops op undo "$ID"
   protects nothing. An id prefix pins the id only while no other changeset shares it.
 - **No cleanup.** Deleting a ref frees no space: the changesets it named, and their objects,
   stay.
+- **A ref the store's rules mark** is not deleted: `E_POLICY_DENIED` `checks_required`
+  (`details.op` `ref_delete`), before anything is read
+  ([the landing gate](../../../operate/serve-over-ssh.md#the-landing-gate)).
 
 ### Through MCP
 

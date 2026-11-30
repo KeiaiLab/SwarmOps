@@ -272,19 +272,50 @@ definition_change = "refuse"     # optional, "refuse" (default) | "allow"
   (the default) or allowed. A required check that a change introduces counts as a changed
   definition: with `--target`, a name the table requires that the target's check file does not
   define and the change's tree does is reported with `definition_changed` true, so a change cannot
-  satisfy a required name by defining it itself. Nothing reads `definition_change` yet.
+  satisfy a required name by defining it itself. The landing gate (below) reads
+  `definition_change`: with the default `refuse`, a land that changes a required check's
+  definition, or that introduces a required check the target's check file does not define yet, is
+  refused (`definition_changed`). An operator who adds a required check either lands the check
+  file first, before the rule names it, or sets `definition_change = "allow"` for that land.
 - A key not listed here, such as a longest timeout for a check, makes the file invalid.
 - The file holds at most 1 MiB ([Required list file](../reference/limits.md#required-list-file)).
 
-Until the landing gate reads it, only [`check status --target`](../reference/commands/check-status.md)
-(and so [`check wait --target`](../reference/commands/check-wait.md)) reads this file. A file it
-cannot read refuses every `check status --target`, and from the landing gate on every land:
+[`check status --target`](../reference/commands/check-status.md) (and so
+[`check wait --target`](../reference/commands/check-wait.md)) and the landing gate read this file.
+A file they cannot read refuses every `check status --target` and every writer the gate is asked
+about, whatever its ref:
 [`E_POLICY_DENIED`](../reference/errors.md#e_policy_denied) `details.reason` `rules_file_invalid`,
 with the line (`details.line`), or with `details.bytes` and `details.limit` for a file over 1 MiB.
 A store with no `rules.toml` requires every check of the stage, as before. "No `rules.toml`" means
 nothing at all at that path: a path that is there and cannot be read as a regular file (a dangling
 symlink, a symlink loop, a directory, a read error) is refused with the store's I/O error, never
 read as no rules. `signing.toml` is read the same way.
+
+### The landing gate
+
+On a target `rules.toml` marks, [`land`](../reference/commands/land.md) (on the store's host,
+through `serve`'s `refs/land/<target>`, or the native wire), `revert` and the queue's publish
+publish only a tree whose required results passed, as
+`check status --tree <tree> --target <ref>` reads them at that moment. The file is read once per
+request, and the roll-up is made with that reading. Each attempt's tree is judged outside the
+store's lock, before `signing.toml` signs it; the land then publishes exactly the changeset that
+was judged, or, when the target moved meanwhile, merges onto the new head and is judged again. A
+judged land is never relocated.
+
+| What the roll-up says | The land |
+| --- | --- |
+| No result can count (no `access.toml`, or one that does not read) | [`E_POLICY_DENIED`](../reference/errors.md#e_policy_denied) `results_uncounted`, `details.because` |
+| A required check whose definition the change alters, or which only the change defines, with `definition_change = "refuse"` | `E_POLICY_DENIED` `definition_changed`, `details.checks` |
+| A required result failed, or a required check was removed | [`E_CHECK_FAILED`](../reference/errors.md#e_check_failed) `checks_failed`, `details.failed`, `details.removed` |
+| A required result missing, pending or expired | [`E_CHECK_PENDING`](../reference/errors.md#e_check_pending) `checks_pending` (exit 4, retryable), `details.waiting` |
+| Every required result passed | Lands; `admitted_by` names each record that admitted it |
+
+Every other writer onto a marked target is refused, whoever asks:
+`E_POLICY_DENIED` `checks_required`, with `details.ref` and `details.op` (`land_group`, `ref_set`,
+`ref_txn`, `ref_delete`, `commit_advance`, `git_import`, `op_undo`, `push`, `sync`, `clone`). A
+push to `refs/heads/main` of a marked `main` is refused in `pre-receive`; push to
+`refs/land/main` instead. No flag, grant or variable bypasses the gate: the operator's way out is
+editing `rules.toml`.
 
 ## Add a key line
 
