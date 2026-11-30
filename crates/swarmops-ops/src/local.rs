@@ -503,8 +503,8 @@ const MAX_LAND_KEY: usize = 64;
 ///   `{ref, op}`, before it writes anything: `land_group`, `ref_set`, `ref_txn` (any move or
 ///   deletion), `ref_delete`, `commit` with `advance` (`commit_advance`), `git_import`, `undo` of
 ///   an operation that moved such a ref (`op_undo`), a push through `serve` that moves or deletes
-///   it (`push`), either sync's move of `main` (`sync`) and a clone into a store that marks
-///   `main` (`clone`). Nothing bypasses it.
+///   it (`push`), either sync (`sync`: refused first, before the fetch, and again at its move of
+///   `main`) and a clone into a store that marks `main` (`clone`). Nothing bypasses it.
 ///
 /// `git_import`'s failures map as follows, the source repository named by the path the request
 /// gave and its objects by their git ids:

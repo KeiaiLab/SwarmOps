@@ -1418,14 +1418,23 @@ fn serve_push_onto_a_main_the_rules_mark_is_closed() {
     assert_eq!(p.main_oid(), before);
 }
 
+/// The length of the journal of the store at `path`: what a sync that fetched would have grown.
+fn journal_len(path: &str) -> u64 {
+    let layout = swarmops_testkit::store::layout_of(path);
+    fs::metadata(layout.journal_log())
+        .expect("the journal")
+        .len()
+}
+
 /// M7-C2: a git sync whose move of `main` `rules.toml` marks is refused (`checks_required`, op
-/// `sync`): `main` stays.
+/// `sync`) before it fetches anything: `main` stays and the store's journal does not grow.
 #[test]
 fn a_git_sync_move_of_a_main_the_rules_mark_is_closed() {
     let s = GitSync::new();
     fs::write(Path::new(s.store.path()).join("rules.toml"), RULES_MAIN).expect("write");
     let main = s.main();
     s.remote_commit("theirs", Sign::Not);
+    let journal = journal_len(s.store.path());
     let refused = s.sync();
     let envelope = refused.err("E_POLICY_DENIED");
     assert_eq!(
@@ -1435,10 +1444,11 @@ fn a_git_sync_move_of_a_main_the_rules_mark_is_closed() {
     assert_eq!(envelope["details"]["op"], "sync", "{refused}");
     assert_eq!(envelope["details"]["ref"], "main", "{refused}");
     assert_eq!(s.main(), main);
+    assert_eq!(journal_len(s.store.path()), journal, "nothing was fetched");
 }
 
 /// M7-C2: a native sync whose move of `main` `rules.toml` marks is refused (`checks_required`,
-/// op `sync`): the host's `main` stays.
+/// op `sync`) before it fetches anything: the host's `main` stays and its journal does not grow.
 #[test]
 fn a_native_sync_move_of_a_main_the_rules_mark_is_closed() {
     let served = ServeSite::new::<Swarmops>();
@@ -1463,6 +1473,7 @@ fn a_native_sync_move_of_a_main_the_rules_mark_is_closed() {
     fs::write(Path::new(host.path()).join("rules.toml"), RULES_MAIN).expect("write the file");
     let before = host.show("main")["id"].clone();
     advance(&upstream, &agent(2), "theirs.txt", &[]);
+    let journal = journal_len(host.path());
 
     let line = ["--repo", host.path(), "--as", AGENT, "sync", "origin"];
     let refused = run(&line, &env);
@@ -1473,4 +1484,5 @@ fn a_native_sync_move_of_a_main_the_rules_mark_is_closed() {
     );
     assert_eq!(envelope["details"]["op"], "sync", "{refused}");
     assert_eq!(host.show("main")["id"], before);
+    assert_eq!(journal_len(host.path()), journal, "nothing was fetched");
 }

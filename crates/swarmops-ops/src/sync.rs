@@ -94,6 +94,10 @@ impl Recording<'_> {
         // 1. The request's rules, the remote and the lander's signature, before the lock.
         attempts_in_range(max_attempts)?;
         let remote = self.sync_remote(&remote)?;
+        // A sync, in either mode, can move `main`: onto one the store's rules mark it is refused
+        // now, before the lock, the fetch, any relocation or the signing tool. The move asks
+        // again (`move_main`), under the lock.
+        LandGate::new(self.ops).closed(MAIN, "sync")?;
         let lander = self.ops.native_signature(who, None)?;
 
         // 2. The mirror's lock, once, held by every attempt.

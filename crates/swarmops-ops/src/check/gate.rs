@@ -8,7 +8,8 @@
 //!                                     relocated: a target that moved is merged and judged again
 //!   queue publish ──────── admit ───► the chain's tip tree judged before its exact publish
 //!   land group, ref set, ref txn, ref delete, commit --advance, git import, op undo, a push,
-//!   a sync's move of main, a clone ─── closed ──► checks_required onto a marked ref
+//!   a sync (at its start and at its move of main), a clone ─── closed ──► checks_required onto a
+//!                                     marked ref
 //! ```
 //!
 //! A judgement is `check status --tree <tree> --target <ref>`'s roll-up for the rule's stage
