@@ -508,3 +508,61 @@ fn status_by_tree_and_by_git_commit_agree() {
     );
     assert_eq!(commit.file, None);
 }
+
+#[test]
+fn a_narrowed_answer_says_so() {
+    let (_dir, ops, _root) = store(3);
+    record(&ops, "unit", CheckRecordState::Passed, "ok", NOW - 10);
+
+    // With `checks` the answer is narrowed, though the verdict and the count cover everything.
+    let mut req = CheckStatusReq::new();
+    req.checks = vec!["unit".to_owned()];
+    let narrowed = status_at(&ops, req, NOW).expect("narrowed");
+    assert!(narrowed.narrowed);
+    assert_eq!(narrowed.required_count, 2);
+    let json = serde_json::to_value(&narrowed).unwrap();
+    assert_eq!(json["narrowed"], true, "{json}");
+
+    // Without it the field is left out.
+    let whole = status(&ops);
+    assert!(!whole.narrowed);
+    let json = serde_json::to_value(&whole).unwrap();
+    assert!(json.get("narrowed").is_none(), "{json}");
+}
+
+#[test]
+fn a_tree_with_no_check_file_is_verdict_none() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).expect("UTF-8");
+    let (ops, _) = LocalOps::init_as(&root, "check", Some(3)).expect("init");
+    let mut req = CommitReq::new(vec![put("src/lib.rs", "fn main() {}\n")], "bare".to_owned());
+    req.advance = Some("main".to_owned());
+    ops.commit(&who(), req).expect("commit");
+    grant_checks(&root, who().agent());
+
+    let resp = status(&ops);
+    assert_eq!(resp.file, None);
+    assert_eq!((resp.required_count, resp.verdict), (0, CheckVerdict::None));
+    assert!(resp.checks.is_empty() && resp.removed.is_empty());
+}
+
+#[test]
+fn a_target_whose_check_file_does_not_read_is_a_check_file_error() {
+    let (_dir, ops, _root) = store(3);
+    let good = ops.show(ShowReq::new("main")).expect("show").id;
+    // The head of main now holds a check file that is not TOML.
+    let mut req = CommitReq::new(
+        vec![put(".swarmops/checks.toml", "version = 1\n[check.lint\n")],
+        "break the file".to_owned(),
+    );
+    req.advance = Some("main".to_owned());
+    ops.commit(&who(), req).expect("commit");
+
+    // The good tree alone rolls up; compared with the broken target it is refused.
+    let mut req = CheckStatusReq::new();
+    req.rev = Some(Rev::from(good.as_str()));
+    status_at(&ops, req.clone(), NOW).expect("the tree's own file reads");
+    req.target = Some("main".to_owned());
+    let err = status_at(&ops, req, NOW).expect_err("the target's file does not read");
+    assert_eq!(err.code, ErrorCode::CheckFile.as_str(), "{err:?}");
+}

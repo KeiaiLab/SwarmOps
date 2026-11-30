@@ -1393,10 +1393,11 @@ Kind: object. `swarmops schema CheckStatusCheckOut` prints its JSON Schema.
 
 | Property | Type | Required | Description |
 | --- | --- | --- | --- |
+| `definition_changed` | `boolean` | no | With `target`: the check is in both check files and its definition digest differs between them. Omitted when false. It does not change the verdict. |
 | `definition_digest` | `string` | yes | The digest of its definition in the tree's check file: 64 hex digits. |
 | `expired_by` | [`CheckExpiredBy`](#checkexpiredby) or `null` | no | Why `state` is `expired`. |
 | `key` | `string` | yes | Its check key on the tree: 64 hex digits. |
-| `max_age_s` | `integer` (uint64) or `null` | no | Its `max_age_s`, when it sets one. |
+| `max_age_s` | `integer` (uint64) or `null` | no | The `max_age_s` in force, when there is one: the tree's own, or with `target`, the stricter (the smaller) of the tree's and the target's for the same check. |
 | `name` | `string` | yes | The check's name. |
 | `record` | [`CheckStatusRecordOut`](#checkstatusrecordout) or `null` | no | The record `state` comes from: the latest counted final result, or the pending one shown, or the expired one. Omitted for `missing`. |
 | `required` | `boolean` | yes | Whether it is required: always `true` for now (`required_by` says why). |
@@ -1452,6 +1453,7 @@ Kind: object. `swarmops schema CheckStatusResp` prints its JSON Schema.
 | `changeset` | `string` or `null` | no | The changeset `rev` or `git_commit` named, or the head `target` or `main` gave. Omitted for a tree named by its id. |
 | `checks` | array of [`CheckStatusCheckOut`](#checkstatuscheckout) | yes | The checks listed, by name. |
 | `file` | `string` or `null` | no | The check file the tree's checks came from, as `check list` names it. Omitted when the tree holds none. |
+| `narrowed` | `boolean` | no | Whether `checks` was narrowed by the request's `checks`: the verdict and `required_count` still cover every required check. Omitted when false. |
 | `outside` | array of [`CheckOutsideOut`](#checkoutsideout) | yes | Counted results for the tree and stage under names no check file read defines, by name, at most 100; never required. |
 | `outside_omitted` | `integer` (uint64) | no | How many more such names there were. Omitted when none. |
 | `removed` | array of `string` | yes | The checks of the stage that `target`'s file defines and the tree's does not, by name. Empty without `target`. |

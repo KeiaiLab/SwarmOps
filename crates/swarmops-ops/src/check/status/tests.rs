@@ -863,3 +863,194 @@ fn the_set_of_states_is_closed() {
         assert!(final_state(*state).is_ok());
     }
 }
+
+/// A file of one check, `unit`, that sets `max_age_s` to `max_age` (none when `None`).
+fn aging_unit(max_age: Option<u64>) -> Vec<Check> {
+    let age = max_age.map_or_else(String::new, |max| format!("max_age_s = {max}\n"));
+    checks_of(&format!("version = 1\n[check.unit]\nargv = [\"x\"]\n{age}"))
+}
+
+/// The roll-up of `recs` (recorded for the tree's checks) of `tree_checks`, with `target`'s file.
+fn against(tree_checks: &[Check], target: &[Check], recs: &[Rec]) -> Rolled {
+    let mut run = Run::new(tree_checks);
+    run.target = Some(target);
+    run.over(&records(tree_checks, recs))
+}
+
+#[test]
+fn with_a_target_the_stricter_max_age_rules() {
+    let old_pass = [rec("unit", CheckState::Passed, NOW - 500)];
+
+    // 1. A tree that raises `max_age_s` over the target's still sees the pass expire at the
+    // target's value.
+    let (tree_file, target) = (aging_unit(Some(1_000)), aging_unit(Some(100)));
+    let rolled = against(&tree_file, &target, &old_pass);
+    let unit = of(&rolled, "unit");
+    assert_eq!(unit.state, CheckStatusState::Expired);
+    assert_eq!(unit.expired_by, Some(CheckExpiredBy::MaxAge));
+    assert_eq!(unit.max_age_s, Some(100));
+    assert_ne!(rolled.verdict, CheckVerdict::Passed);
+
+    // 2. A tree that sets none where the target sets one uses the target's.
+    let rolled = against(&aging_unit(None), &target, &old_pass);
+    assert_eq!(of(&rolled, "unit").state, CheckStatusState::Expired);
+    assert_eq!(of(&rolled, "unit").max_age_s, Some(100));
+
+    // 3. The smaller wins when the tree's is smaller.
+    let seventy = [rec("unit", CheckState::Passed, NOW - 70)];
+    let rolled = against(&aging_unit(Some(50)), &target, &seventy);
+    assert_eq!(of(&rolled, "unit").state, CheckStatusState::Expired);
+    assert_eq!(of(&rolled, "unit").max_age_s, Some(50));
+
+    // 4. Only the tree sets one: the tree's.
+    let rolled = against(&aging_unit(Some(100)), &aging_unit(None), &old_pass);
+    assert_eq!(of(&rolled, "unit").state, CheckStatusState::Expired);
+    assert_eq!(of(&rolled, "unit").max_age_s, Some(100));
+
+    // 5. Neither sets one: no aging. And without a target the tree's own rules, however loose.
+    let rolled = against(&aging_unit(None), &aging_unit(None), &old_pass);
+    assert_eq!(of(&rolled, "unit").state, CheckStatusState::Passed);
+    assert_eq!(of(&rolled, "unit").max_age_s, None);
+    let loose = aging_unit(Some(1_000));
+    let rolled = roll(&loose, &old_pass);
+    assert_eq!(of(&rolled, "unit").state, CheckStatusState::Passed);
+    assert_eq!(of(&rolled, "unit").max_age_s, Some(1_000));
+}
+
+#[test]
+fn definition_changed_is_for_a_check_in_both_files_whose_definition_differs() {
+    let file = |argv: &str| checks_of(&format!("version = 1\n[check.lint]\nargv = [\"{argv}\"]\n"));
+    let flag = |tree_file: &[Check], target: &[Check]| {
+        let rolled = against(tree_file, target, &[]);
+        let lint = of(&rolled, "lint");
+        let json = serde_json::to_value(lint).unwrap();
+        assert_eq!(
+            json.get("definition_changed").is_some(),
+            lint.definition_changed,
+            "left out of the JSON exactly when false: {json}"
+        );
+        (lint.definition_changed, rolled.verdict)
+    };
+
+    // 1. The same definition: no flag. 2. A different one: the flag, and the verdict is no
+    // different for it.
+    let same = file("x");
+    assert_eq!(flag(&same, &same), (false, CheckVerdict::Pending));
+    assert_eq!(flag(&file("y"), &same), (true, CheckVerdict::Pending));
+
+    // 3. A check only the tree defines is new, not changed.
+    let target = checks_of("version = 1\n[check.other]\nargv = [\"x\"]\n");
+    let rolled = against(&same, &target, &[]);
+    assert!(!of(&rolled, "lint").definition_changed);
+    assert_eq!(rolled.removed, ["other"]);
+
+    // 4. Without a target there is nothing to differ from.
+    let rolled = Run::new(&same).over(&records(&same, &[]));
+    assert!(!of(&rolled, "lint").definition_changed);
+}
+
+#[test]
+fn retention_is_by_the_records_own_time_never_completed_at() {
+    let checks = checks_of(FILE);
+    // A pass, then a failure recorded now that claims to have completed before retention began.
+    let mut ancient = rec("lint", CheckState::Failed, NOW - 5);
+    ancient.completed_at = NOW - 100 * DAY;
+    let rolled = roll(
+        &checks,
+        &[rec("lint", CheckState::Passed, NOW - 1_000), ancient],
+    );
+    let lint = of(&rolled, "lint");
+    assert_eq!(lint.state, CheckStatusState::Failed);
+    assert_eq!(rolled.verdict, CheckVerdict::Failed);
+    // Its age still counts from `completed_at`.
+    let age = u64::try_from(100 * DAY).unwrap();
+    assert_eq!(lint.record.as_ref().unwrap().age_s, age);
+
+    // A record past retention by its own time leaves, whatever it says of completion.
+    let mut claims_recent = rec("lint", CheckState::Failed, NOW - 91 * DAY);
+    claims_recent.completed_at = NOW - 1;
+    let rolled = roll(
+        &checks,
+        &[rec("lint", CheckState::Passed, NOW - 1_000), claims_recent],
+    );
+    assert_eq!(of(&rolled, "lint").state, CheckStatusState::Passed);
+}
+
+#[test]
+fn a_recorder_granted_now_counts_whenever_it_recorded() {
+    // The roll-up knows the access file as it is now and no history of it: a record by an actor
+    // granted now counts, by design.
+    let checks = checks_of(FILE);
+    let mut late = rec("lint", CheckState::Passed, NOW - 5);
+    late.actor = "ci/late";
+    let held = records(&checks, &[late]);
+    let mut run = Run::new(&checks);
+    assert_eq!(
+        of(&run.over(&held), "lint").state,
+        CheckStatusState::Missing
+    );
+    run.granted = &[GRANTED, "ci/late"];
+    assert_eq!(of(&run.over(&held), "lint").state, CheckStatusState::Passed);
+}
+
+#[test]
+fn a_check_moved_or_renamed_in_the_tree_is_removed_against_the_target() {
+    let target = checks_of("version = 1\n[check.lint]\nargv = [\"x\"]\n");
+    for (what, name, text) in [
+        (
+            "moved",
+            "lint",
+            "version = 1\n[check.lint]\nargv = [\"x\"]\nstages = [\"manual\"]\n",
+        ),
+        (
+            "renamed",
+            "lint2",
+            "version = 1\n[check.lint2]\nargv = [\"x\"]\n",
+        ),
+    ] {
+        let tree_file = checks_of(text);
+        let passed = [rec(name, CheckState::Passed, NOW - 5)];
+        let rolled = against(&tree_file, &target, &passed);
+        assert_eq!(rolled.removed, ["lint"], "{what}");
+        assert_eq!(rolled.verdict, CheckVerdict::Failed, "{what}");
+    }
+}
+
+#[test]
+fn every_final_failure_alone_is_a_failed_verdict() {
+    let checks = checks_of("version = 1\n[check.lint]\nargv = [\"x\"]\n");
+    for (bad, state) in [
+        (CheckState::Error, CheckStatusState::Error),
+        (CheckState::Cancelled, CheckStatusState::Cancelled),
+        (CheckState::TimedOut, CheckStatusState::TimedOut),
+    ] {
+        let rolled = roll(&checks, &[rec("lint", bad, NOW - 1)]);
+        assert_eq!(of(&rolled, "lint").state, state, "{bad:?}");
+        assert_eq!(rolled.verdict, CheckVerdict::Failed, "{bad:?}");
+    }
+}
+
+#[test]
+fn the_newest_final_of_thousands_of_records_wins() {
+    let checks = checks_of("version = 1\n[check.lint]\nargv = [\"x\"]\n");
+    // 3,000 records under one key, alternating, the newest a failure after a pass.
+    let recs: Vec<Rec> = (0..3_000_i64)
+        .map(|at| {
+            let state = if at % 2 == 0 {
+                CheckState::Passed
+            } else {
+                CheckState::Failed
+            };
+            rec("lint", state, NOW - 10_000 + at)
+        })
+        .collect();
+    let rolled = roll(&checks, &recs);
+    let lint = of(&rolled, "lint");
+    assert_eq!(lint.state, CheckStatusState::Failed);
+    assert_eq!(lint.record.as_ref().unwrap().at, NOW - 10_000 + 2_999);
+    assert_eq!(rolled.verdict, CheckVerdict::Failed);
+    // A pass after all of them wins in turn.
+    let mut more = recs;
+    more.push(rec("lint", CheckState::Passed, NOW - 1));
+    assert_eq!(roll(&checks, &more).verdict, CheckVerdict::Passed);
+}

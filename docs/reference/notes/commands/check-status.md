@@ -25,13 +25,16 @@ Every check of the `--stage` (default `before-land`) in the tree's `.swarmops/ch
 required, and the answer says so with `required_by` `stage`. `required_count` is how many there
 are; `--check NAME` (repeatable) lists only those named in `checks`, each a check of the stage
 (`no_such_check` otherwise), and changes neither `required_count` nor the verdict, which always
-cover every required check.
+cover every required check; such an answer says `narrowed` (left out otherwise).
 
 With `--target REF`, the file at the head of `REF` is read too, as
 [`check plan`](../../commands/check-plan.md) reads it: a check of the stage that file defines and the tree's does
-not is in `removed`, and the verdict is `failed`. Without `--target`, `removed` is empty and the
-answer has no `target`. A check file that does not read, in either tree, is `E_CHECK_FILE`, as is a
-need that names no check of the file.
+not is in `removed`, and the verdict is `failed`. A check in both files is held to the
+stricter `max_age_s` of the two, and says `definition_changed` (left out when false, as
+[`check plan`](../../commands/check-plan.md) does) when its definition digest differs between them; that flag
+does not change the verdict. Without `--target`, `removed` is empty and the answer has no
+`target`. A check file that does not read, in either tree, is `E_CHECK_FILE`, as is a need that
+names no check of the file.
 
 ### A check's state
 
@@ -72,13 +75,17 @@ A result reads `expired`, never `passed`, when, as the answer is made:
 Expiry is worked out when the answer is made and never written: the record is not touched, and
 the same record reads `passed` again for a clock that is earlier, or a check file that raises
 `max_age_s`. A record's age is counted from when its check completed (`completed_at`, never later
-than the record's own time), else from when it was recorded, and is never negative.
+than the record's own time), else from when it was recorded, and is never negative. With
+`--target`, `max_age_s` is the stricter of the tree's and the target's for the same check (the
+smaller when both set one, the one that is set when only one does), and the check's `max_age_s`
+in the answer is the value used.
 
 ### Retention
 
-A record older than `retention_days` of the access file's `[checks]` table (90 days by default)
-leaves the answer, `uncounted` included, whether or not it counts; the answer gives the number as
-`retention_days`. The records, their reports and the journal stay as they are.
+A record recorded longer ago than `retention_days` of the access file's `[checks]` table (90 days
+by default) leaves the answer, `uncounted` included, whether or not it counts; the answer gives the
+number as `retention_days`. The time is the record's own, never its `completed_at`, which the
+recorder supplies. The records, their reports and the journal stay as they are.
 
 ### The verdict
 
@@ -91,6 +98,17 @@ leaves the answer, `uncounted` included, whether or not it counts; the answer gi
 
 A red verdict is still an answer: `ok` is true and the exit status is 0. The verdict is for the
 whole stage; a gate, not this command, decides what a verdict allows.
+
+### What a gate must know
+
+- Without `--target` the answer trusts the tree's own check file: a change that drops, moves,
+  renames or redefines a check, or changes its `max_age_s`, is judged by its own file, so such an
+  answer is not a gate. An answer that names a target is judged against the target's file as well
+  (`removed`, the stricter `max_age_s`, `definition_changed`).
+- Until a required list exists, "required" is every check of the stage in the file.
+- `narrowed` says `checks` listed fewer than the required ones; the verdict and `required_count`
+  always cover every required check.
+- Retention is by the record's own time; age is by `completed_at` when it is set.
 
 ### Other fields
 

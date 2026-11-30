@@ -2413,9 +2413,14 @@ pub struct CheckStatusCheckOut {
     pub key: String,
     /// The digest of its definition in the tree's check file: 64 hex digits.
     pub definition_digest: String,
-    /// Its `max_age_s`, when it sets one.
+    /// The `max_age_s` in force, when there is one: the tree's own, or with `target`, the stricter
+    /// (the smaller) of the tree's and the target's for the same check.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_age_s: Option<u64>,
+    /// With `target`: the check is in both check files and its definition digest differs between
+    /// them. Omitted when false. It does not change the verdict.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub definition_changed: bool,
     /// The record `state` comes from: the latest counted final result, or the pending one shown,
     /// or the expired one. Omitted for `missing`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2453,6 +2458,7 @@ impl CheckStatusCheckOut {
             key: key.into(),
             definition_digest: definition_digest.into(),
             max_age_s: None,
+            definition_changed: false,
             record: None,
             reused: false,
             expired_by: None,
@@ -2536,6 +2542,10 @@ pub struct CheckStatusResp {
     /// How many checks are required: those of the stage in the tree's file, whatever `checks`
     /// lists.
     pub required_count: u64,
+    /// Whether `checks` was narrowed by the request's `checks`: the verdict and `required_count`
+    /// still cover every required check. Omitted when false.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub narrowed: bool,
     /// The roll-up: `none`, `failed`, `passed` or `pending`.
     pub verdict: CheckVerdict,
     /// The checks listed, by name.
@@ -2566,6 +2576,15 @@ fn is_zero(n: &u64) -> bool {
     *n == 0
 }
 
+/// Whether `flag` is false, for a flag that is left out then.
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if takes a reference"
+)]
+fn is_false(flag: &bool) -> bool {
+    !*flag
+}
+
 impl CheckStatusResp {
     /// A roll-up of `tree` for `stage` with `verdict` over `required_count` required checks listed
     /// in `checks`: no file, no changeset, no target, nothing removed or outside, 90 days.
@@ -2585,6 +2604,7 @@ impl CheckStatusResp {
             version: None,
             required_by: CheckRequiredBy::Stage,
             required_count,
+            narrowed: false,
             verdict,
             checks,
             removed: Vec::new(),

@@ -18,10 +18,10 @@
 //! [`status_at`] and nowhere else: expiry is never written.
 //!
 //! Which records count. A record is found by the check's key, on the tree or on any other with
-//! the same key, for the stage; one that is older than the access file's `retention_days` is not
-//! looked at again. It counts only when its recorder is granted the check now
-//! ([`Access::grants_check`]): the access file as it is at the time of the read, so that a grant
-//! taken away uncounts what was recorded under it. Without a usable access file nothing counts,
+//! the same key, for the stage; one recorded longer ago than the access file's `retention_days`
+//! (by its own time, never its `completed_at`) is not looked at again. It counts only when its
+//! recorder is granted the check now ([`Access::grants_check`]): the access file as it is at the
+//! time of the read, so that a grant taken away uncounts what was recorded under it. Without a usable access file nothing counts,
 //! and the answer says why (`uncounted_because`) instead of failing.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -168,6 +168,7 @@ fn status_in(
         u64::try_from(rolled.checks.len()).unwrap_or(u64::MAX),
         listed,
     );
+    resp.narrowed = !wanted.is_empty();
     resp.changeset = subject.changeset;
     resp.target = req.target;
     resp.file = file.map(str::to_owned);
@@ -435,6 +436,10 @@ pub(crate) fn roll_up(asked: &Asked<'_>) -> Result<Rolled, OpError> {
 /// 3. Without one, a counted final record of this tree under another key: `expired`, the
 ///    definition replaced.
 /// 4. Otherwise `missing`.
+///
+/// With a target, the maximum age is the stricter of the tree's and the target's for the same
+/// check of the stage, and `definition_changed` says the two definitions differ (the verdict does
+/// not change for it).
 fn judge(
     asked: &Asked<'_>,
     check: &Check,
@@ -446,13 +451,23 @@ fn judge(
     let current = ObjectId::from_hex(&digest)
         .map_err(|e| error::error(ErrorCode::Internal, format!("a definition digest: {e}")))?
         .0;
+    // With a target, the same check of its file bounds the tree's: a change cannot loosen its own
+    // gate through `max_age_s`, and a definition that differs is flagged.
+    let before = (asked.target.into_iter().flatten())
+        .find(|old| old.name == check.name && old.is_of(asked.stage));
+    let max_age_s = match (check.max_age_s, before.and_then(|old| old.max_age_s)) {
+        (Some(own), Some(theirs)) => Some(own.min(theirs)),
+        (own, theirs) => own.or(theirs),
+    };
+    let definition_changed = before.is_some_and(|old| old.definition_digest() != digest);
     let mut out = CheckStatusCheckOut::new(
         check.name.clone(),
         CheckStatusState::Missing,
         hex(&key),
         digest,
     );
-    out.max_age_s = check.max_age_s;
+    out.max_age_s = max_age_s;
+    out.definition_changed = definition_changed;
     out.uncounted =
         u64::try_from(here.iter().filter(|seen| !seen.counted).count()).unwrap_or(u64::MAX);
     let counted = || here.iter().filter(|seen| seen.counted);
@@ -464,8 +479,7 @@ fn judge(
             Some(CheckExpiredBy::Clock)
         } else if record.definition != Some(current) {
             Some(CheckExpiredBy::DefinitionReplaced)
-        } else if record.state == CheckState::Passed
-            && check.max_age_s.is_some_and(|max| last.age > max)
+        } else if record.state == CheckState::Passed && max_age_s.is_some_and(|max| last.age > max)
         {
             Some(CheckExpiredBy::MaxAge)
         } else {
@@ -584,16 +598,17 @@ fn verdict_of(checks: &[CheckStatusCheckOut], removed: &[String]) -> CheckVerdic
     }
 }
 
-/// `record` as the roll-up sees it, or `None` when it is past retention: older than the access
-/// file's `retention_days`, which takes it out of the roll-up, `uncounted` included.
+/// `record` as the roll-up sees it, or `None` when it is past retention: recorded longer ago than
+/// the access file's `retention_days`, which takes it out of the roll-up, `uncounted` included.
+/// Retention is by the record's own time, never by `completed_at`, which the recorder supplies.
 fn seen_of<'r>(asked: &Asked<'_>, record: &'r CheckRecord) -> Option<Seen<'r>> {
-    let age = age_s(record, asked.now);
-    if age > u64::from(asked.retention_days) * DAY_S {
+    let held = u64::try_from(asked.now.saturating_sub(record.ts)).unwrap_or(0);
+    if held > u64::from(asked.retention_days) * DAY_S {
         return None;
     }
     Some(Seen {
         record,
-        age,
+        age: age_s(record, asked.now),
         counted: (asked.counts)(&record.actor, &record.name),
     })
 }

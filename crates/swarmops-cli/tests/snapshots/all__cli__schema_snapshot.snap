@@ -7798,6 +7798,10 @@ expression: s.redact(&all)
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "One required check of a roll-up.",
       "properties": {
+        "definition_changed": {
+          "description": "With `target`: the check is in both check files and its definition digest differs between\nthem. Omitted when false. It does not change the verdict.",
+          "type": "boolean"
+        },
         "definition_digest": {
           "description": "The digest of its definition in the tree's check file: 64 hex digits.",
           "type": "string"
@@ -7818,7 +7822,7 @@ expression: s.redact(&all)
           "type": "string"
         },
         "max_age_s": {
-          "description": "Its `max_age_s`, when it sets one.",
+          "description": "The `max_age_s` in force, when there is one: the tree's own, or with `target`, the stricter\n(the smaller) of the tree's and the target's for the same check.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -8237,6 +8241,10 @@ expression: s.redact(&all)
         "CheckStatusCheckOut": {
           "description": "One required check of a roll-up.",
           "properties": {
+            "definition_changed": {
+              "description": "With `target`: the check is in both check files and its definition digest differs between\nthem. Omitted when false. It does not change the verdict.",
+              "type": "boolean"
+            },
             "definition_digest": {
               "description": "The digest of its definition in the tree's check file: 64 hex digits.",
               "type": "string"
@@ -8257,7 +8265,7 @@ expression: s.redact(&all)
               "type": "string"
             },
             "max_age_s": {
-              "description": "Its `max_age_s`, when it sets one.",
+              "description": "The `max_age_s` in force, when there is one: the tree's own, or with `target`, the stricter\n(the smaller) of the tree's and the target's for the same check.",
               "format": "uint64",
               "minimum": 0,
               "type": [
@@ -8526,6 +8534,10 @@ expression: s.redact(&all)
             "string",
             "null"
           ]
+        },
+        "narrowed": {
+          "description": "Whether `checks` was narrowed by the request's `checks`: the verdict and `required_count`\nstill cover every required check. Omitted when false.",
+          "type": "boolean"
         },
         "outside": {
           "description": "Counted results for the tree and stage under names no check file read defines, by name, at\nmost 100; never required.",

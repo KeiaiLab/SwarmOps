@@ -22,13 +22,19 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
 
 ### Added
 
-- `so check status` (M32-3, M32-9, M32-13): the roll-up of a tree's checks for a stage, by
-  revision, tree or git commit, each check's latest counting result with who recorded it and its
-  age; a tree with no required check is `none`, never `passed`, and with `--target` a check the
-  target defines and the tree dropped fails it. A check may set `max_age_s`: an older pass, or one
-  under a replaced definition, reads `expired`. Results older than `retention_days` leave the
-  roll-up; the records stay. A build before this one refuses a check file that holds `max_age_s`
-  (`unknown_key`). The MCP tool `check_status` is the same read.
+- `so check status` (M32-3, M32-9, M32-13): the roll-up of a tree's checks for a stage, by revision,
+  tree or git commit, each check's latest counting result with who recorded it and its age; a tree
+  with no required check is `none`, never `passed`, and with `--target` a check the target defines
+  and the tree dropped fails it, and with it a check is held to the stricter `max_age_s` of the two
+  files and says `definition_changed` when its definition differs (the verdict is not changed by
+  it). Without `--target` the answer trusts the tree's own check file, so it is not a gate against a
+  change that drops, moves, renames or redefines a check or changes its `max_age_s`; until a
+  required list exists every check of the stage is required; `--check` narrows the list only, and
+  the answer says `narrowed`. A check may set `max_age_s`: an older pass, or one under a replaced
+  definition, reads `expired`. Results recorded longer ago than `retention_days` (by the record's
+  own time, never its `completed_at`) leave the roll-up; the records stay. A build before this one
+  refuses a check file that holds `max_age_s` (`unknown_key`). The MCP tool `check_status` is the
+  same read.
 - The `check` grant (M32-8). A grant of `access.toml` names, in `check`, the check names its
   identities may record results for; `check record` is refused in a store without an access file
   and for an identity no grant covers. A recorded result counts only while the access file grants
