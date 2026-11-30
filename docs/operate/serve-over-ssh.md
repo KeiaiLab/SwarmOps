@@ -275,8 +275,11 @@ definition_change = "refuse"     # optional, "refuse" (default) | "allow"
   satisfy a required name by defining it itself. The landing gate (below) reads
   `definition_change`: with the default `refuse`, a land that changes a required check's
   definition, or that introduces a required check the target's check file does not define yet, is
-  refused (`definition_changed`). An operator who adds a required check either lands the check
-  file first, before the rule names it, or sets `definition_change = "allow"` for that land.
+  refused (`definition_changed`). `definition_change` is per target and stays as it is set: while
+  it is `allow`, any change may redefine a required check (to `true`, or narrow its `inputs`) and
+  land on results it recorded itself, so set it back to `refuse` after the land that needed it.
+  The safer way to introduce or change a required check is to land the check file change first,
+  while the rule does not yet require it, and then add the name to `require`.
 - A key not listed here, such as a longest timeout for a check, makes the file invalid.
 - The file holds at most 1 MiB ([Required list file](../reference/limits.md#required-list-file)).
 
@@ -309,6 +312,11 @@ judged land is never relocated.
 | A required result failed, or a required check was removed | [`E_CHECK_FAILED`](../reference/errors.md#e_check_failed) `checks_failed`, `details.failed`, `details.removed` |
 | A required result missing, pending or expired | [`E_CHECK_PENDING`](../reference/errors.md#e_check_pending) `checks_pending` (exit 4, retryable), `details.waiting` |
 | Every required result passed | Lands; `admitted_by` names each record that admitted it |
+
+A result counts for every tree with the same check key, which covers the check's definition, its
+declared inputs and its needs: a result recorded for another tree under an equal key admits the
+land (`admitted_by.tree` is the record's own tree, not the land's). Narrowing `inputs` is a
+changed definition, and is refused by default.
 
 Every other writer onto a marked target is refused, whoever asks:
 `E_POLICY_DENIED` `checks_required`, with `details.ref` and `details.op` (`land_group`, `ref_set`,
