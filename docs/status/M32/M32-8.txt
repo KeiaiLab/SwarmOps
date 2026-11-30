@@ -1,0 +1,1 @@
+The access file's check grant names who may record results for which checks; others are refused, and a result counts only while its recorder is granted.
