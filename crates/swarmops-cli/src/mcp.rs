@@ -872,7 +872,10 @@ static TOOLS: [Spec; 44] = [
                       landing queue and starts its runner: the entry lands once a check of it \
                       on the target's head passes (the repository's check, \
                       .swarmops/workspaces.json), with no other call. Pass a key to make a \
-                      retry safe; wait for it with queue_wait.",
+                      retry safe; wait for it with queue_wait. On a target the store's rules \
+                      mark, the queue runs no check: it prepares each entry's attempt \
+                      (candidate and tree in queue_status) for its results to be recorded \
+                      with check_record.",
         effect: Effect::Adds,
         result_chars: None,
     },

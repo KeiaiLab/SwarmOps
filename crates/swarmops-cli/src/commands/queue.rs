@@ -135,7 +135,8 @@ pub(crate) fn enqueue(
     req: QueueEnqueueReq,
 ) -> Result<QueueEnqueueResp, OpError> {
     // 1. The entry, durable when this returns.
-    let wctx = ws::context(ops, root, who);
+    let local = LocalOps::open(root)?;
+    let wctx = ws::context(ops, root, who).with_queue(&local);
     let done = swarmops_ws::queue::enqueue(&wctx, req)?;
 
     // 2. Its runner, after the entry (I-6).

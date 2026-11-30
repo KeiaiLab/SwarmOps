@@ -60,6 +60,10 @@ pub trait QueueDriver {
     /// Whether no runner holds `target`'s lane.
     fn lane_free(&self, target: &str) -> Result<bool, OpError>;
 
+    /// Whether the store's rules mark `target`: its queue then runs no check and only prepares
+    /// each entry's attempt. A rules file that does not read is the call's error.
+    fn marked(&self, target: &str) -> Result<bool, OpError>;
+
     /// Builds the target's open entries into a chain on its head, and records the candidates
     /// `req.probes` names.
     fn plan_round(&self, req: QueueRoundReq) -> Result<QueueRoundResp, OpError>;

@@ -1302,10 +1302,12 @@ check file with its stages, `check list` and `check run` are built
   its start, before any fetch, even when it has nothing to move, a clone) is refused
   (`checks_required`), whoever asks. Until bypass by grant, moving a marked target any other way
   means editing `rules.toml` on the store's host. *Target: M37-4. Found: the M7-C2 plan.*
-- **The queue does not land onto a marked target yet.** The queue's publish is judged on
-  recorded results, and its runner records verdicts of its own, not check records: until the
-  runner records its results, a publish onto a target `rules.toml` marks is `E_CHECK_PENDING`
-  unless the results for the candidate's tree were recorded by other means. A publish with a tip
+- **The queue does not land onto a marked target yet.** On a target `rules.toml` marks, the queue
+  runs no check: it prepares each entry's attempt (`candidate` and `tree` in `queue status`) and
+  its results are recorded by other means (`check record --tree`). Its publish is judged on
+  recorded results, and its runner records no results of its own: until it judges and lands
+  what it prepared, a publish onto such a target is `E_CHECK_PENDING` unless the results for
+  the candidate's tree were recorded by other means. A publish with a tip
   onto a marked target fails as a whole, so the red entries it would also remove stay until the
   next round without a tip. *Target: the queue's
   recorded-results mode. Found: the M7-C2 plan.*

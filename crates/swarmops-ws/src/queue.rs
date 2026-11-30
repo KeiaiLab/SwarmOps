@@ -16,6 +16,10 @@
 //! An entry is blamed only when its prefix is red and the one before is green (I-9); a check
 //! killed from outside is `cancelled` and counts on its entry only when it is that next entry,
 //! its third such verdict removing it.
+//!
+//! On a target the store's rules mark (`QueueDriver::marked`), the runner runs no check and
+//! makes no workspace: it prepares each open entry's attempt (the candidate and tree the land
+//! would produce, which no ref names), once, and returns.
 
 use std::sync::mpsc;
 use std::thread;
@@ -86,7 +90,8 @@ pub struct RunResp {
 }
 
 /// `queue_enqueue`: refused with `E_INVALID_ARG` (`details.missing` `check`) when the target's
-/// head names no check, before the store is asked; else the store's answer.
+/// head names no check, before the store is asked, unless the store's rules mark the target (its
+/// attempts are prepared, not checked here); else the store's answer.
 pub fn enqueue(ctx: &Ctx<'_>, req: QueueEnqueueReq) -> Result<QueueEnqueueResp, OpError> {
     // 1. Who asks: the entry is a store write.
     let Some(who) = ctx.who.as_ref() else {
@@ -97,15 +102,23 @@ pub fn enqueue(ctx: &Ctx<'_>, req: QueueEnqueueReq) -> Result<QueueEnqueueResp, 
         .with_hint("pass --as <family>/<instance>, or set SWARMOPS_AGENT"));
     };
 
-    // 2. A check to run, read from the store at the target's head (design §6).
-    check::configured(ctx.store, &req.target)?.ok_or_else(check::missing)?;
+    // 2. A check to run, read from the store at the target's head (design §6); a target the
+    //    rules mark runs none.
+    let marked = match ctx.queue {
+        Some(driver) => driver.marked(&req.target)?,
+        None => false,
+    };
+    if !marked {
+        check::configured(ctx.store, &req.target)?.ok_or_else(check::missing)?;
+    }
 
     // 3. The store's entry.
     ctx.store.queue_enqueue(who, req)
 }
 
 /// `queue run`: drains `req.target`'s queue while it holds its lane; returns at once when
-/// another runner holds it. `E_INVALID_ARG` when the context has no queue driver, or for an
+/// another runner holds it. On a target the store's rules mark it prepares each entry's attempt
+/// once and returns, with entries still open. `E_INVALID_ARG` when the context has no queue driver, or for an
 /// `inflight` outside 1 to [`QUEUE_INFLIGHT_MAX`].
 pub fn run(ctx: &Ctx<'_>, req: &RunReq) -> Result<RunResp, OpError> {
     // 1. A driver, a width, the workspaces' directory.
@@ -130,6 +143,8 @@ pub fn run(ctx: &Ctx<'_>, req: &RunReq) -> Result<RunResp, OpError> {
         let Some(lane) = driver.try_lane(&req.target)? else {
             return Ok(out);
         };
+        // The rules as they are now, asked once for this round.
+        let marked = driver.marked(&req.target)?;
         let drained = Runner {
             ctx,
             driver,
@@ -137,10 +152,10 @@ pub fn run(ctx: &Ctx<'_>, req: &RunReq) -> Result<RunResp, OpError> {
             req,
             out: &mut out,
         }
-        .drain();
+        .drain(marked);
         drop(lane);
         drained?;
-        if !has_open(ctx, &req.target)? {
+        if marked || !has_open(ctx, &req.target)? {
             return Ok(out);
         }
     }
@@ -200,8 +215,12 @@ struct Job {
 }
 
 impl Runner<'_, '_> {
-    /// Rounds until the target's queue has no open entry, or the target is gone.
-    fn drain(&mut self) -> Result<(), OpError> {
+    /// Rounds until the target's queue has no open entry, or the target is gone; on a `marked`
+    /// target, the one round that prepares the attempts.
+    fn drain(&mut self, marked: bool) -> Result<(), OpError> {
+        if marked {
+            return self.prepare();
+        }
         let mut suspect: Option<Suspect> = None;
         loop {
             // 1. The chain on the target's head; none left, or the target gone, ends it.
@@ -249,6 +268,42 @@ impl Runner<'_, '_> {
                 entry: planned.items[index(place)].entry.clone(),
             });
         }
+    }
+
+    /// A marked target's round: the chain on its head, then one round recording the candidate
+    /// of each place whose entry's recorded one is not the chain's (none when all are current).
+    /// No workspace is made, no command runs and no verdict is recorded.
+    fn prepare(&mut self) -> Result<(), OpError> {
+        // 1. The chain on the head, as the store builds it now.
+        let round = (self.driver).plan_round(QueueRoundReq::new(&self.req.target))?;
+        let Some(head) = round.head else {
+            return Ok(());
+        };
+        if round.items.is_empty() {
+            return Ok(());
+        }
+
+        // 2. The places whose entry's latest recorded candidate is another.
+        let mut req = QueueStatusReq::new();
+        req.target = Some(self.req.target.clone());
+        let status = self.ctx.store.queue_status(req)?;
+        let recorded: std::collections::HashMap<&str, Option<&str>> = (status.entries.iter())
+            .map(|entry| (entry.id.as_str(), entry.candidate.as_deref()))
+            .collect();
+        let probes: Vec<u32> = (round.items.iter().enumerate())
+            .filter(|(_, item)| recorded.get(item.entry.as_str()) != Some(&Some(&*item.candidate)))
+            .map(|(at, _)| place(at))
+            .collect();
+        if probes.is_empty() {
+            return Ok(());
+        }
+
+        // 3. Recorded on the same head; a head that moved meanwhile is the next run's.
+        let mut ask = QueueRoundReq::new(&self.req.target);
+        ask.expect_head = Some(head);
+        ask.probes = probes;
+        self.driver.plan_round(ask)?;
+        Ok(())
     }
 
     /// Publishes what `found` decides on `head`: the green prefix, and the next entry when its

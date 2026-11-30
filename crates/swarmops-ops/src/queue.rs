@@ -170,6 +170,10 @@ impl QueueDriver for LocalOps {
         Ok(self.try_lane(target)?.is_some())
     }
 
+    fn marked(&self, target: &str) -> Result<bool, OpError> {
+        Ok(LandGate::new(self).rule(target)?.is_some())
+    }
+
     fn plan_round(&self, req: QueueRoundReq) -> Result<QueueRoundResp, OpError> {
         // 0. Onto a target the signing file marks, a round whose publish the runner cannot sign
         //    ends the run before any check runs: its key and its tool, checked, and no tool run.

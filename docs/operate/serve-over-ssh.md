@@ -328,6 +328,14 @@ import lands the change with `swarmops land`; a sync, a clone and an undo have n
 can take, since only the operator changes `rules.toml`. No flag, grant or variable bypasses the
 gate: the operator's way out is editing `rules.toml`.
 
+On a marked target the landing queue runs no check. `queue enqueue` needs no check in the
+repository's `.swarmops/workspaces.json`, and `queue run` prepares each open entry's attempt, the
+changeset the land would produce, stacked on the entries ahead of it, which no ref names, and
+records it: `queue status` lists its `candidate` and its `tree`, `ws create NAME --base
+<candidate>` writes it out, and `check record --tree <tree>` and `check status --tree <tree>
+--target <ref>` write and read its results. A run prepares once and returns with the entries
+still open; an entry on a marked target does not land by the queue yet.
+
 ## Add a key line
 
 In `~/.ssh/authorized_keys` of the serving account, one line per person or tool, each naming its

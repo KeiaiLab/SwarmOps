@@ -22,6 +22,9 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
 
 ### Added
 
+- On a target `rules.toml` marks, the landing queue runs no check (M22-C1): it prepares each
+  entry's attempt, the changeset the land would produce, which no ref names, so its tree can be
+  checked and its results recorded first; the landing follows.
 - `queue status` names each entry's `enqueued_by` and `enqueued_at` (M22-A1): who enqueued it, and
   when, in Unix seconds by the enqueuing host's clock, read from the entry's own record.
 - The landing gate (M7-C2): on a target `rules.toml` marks, `land`, `revert` and the queue's

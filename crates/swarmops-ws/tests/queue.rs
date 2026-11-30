@@ -112,6 +112,12 @@ struct State {
     lane: bool,
     /// The next publish fails as a runner killed before it would.
     crash_publish: bool,
+    /// Whether the store's rules mark the target.
+    marked: bool,
+    /// The candidate each entry's latest probed round recorded.
+    recorded: HashMap<String, String>,
+    /// Every round asked for: the head it expected and the probes it named.
+    rounds: Vec<(Option<String>, Vec<u32>)>,
 }
 
 impl State {
@@ -244,7 +250,15 @@ impl QueueDriver for Queue<'_> {
         Ok(!self.state().lane)
     }
 
+    fn marked(&self, _target: &str) -> Result<bool, OpError> {
+        Ok(self.state().marked)
+    }
+
     fn plan_round(&self, req: QueueRoundReq) -> Result<QueueRoundResp, OpError> {
+        self.state()
+            .rounds
+            .push((req.expect_head.clone(), req.probes.clone()));
+
         // 1. The target gone: every open entry removed.
         let mut out = QueueRoundResp::new(TARGET, Vec::new());
         let Some(head) = self.head() else {
@@ -287,6 +301,15 @@ impl QueueDriver for Queue<'_> {
             item.cancelled = entry.cancelled;
             out.items.push(item);
             tip = candidate;
+        }
+
+        // 3. A probed place's candidate recorded on its entry.
+        let mut state = self.state();
+        for &place in &req.probes {
+            let item = &out.items[usize::try_from(place).unwrap() - 1];
+            state
+                .recorded
+                .insert(item.entry.clone(), item.candidate.clone());
         }
         Ok(out)
     }
@@ -377,7 +400,10 @@ impl StoreOps for Queue<'_> {
                     Fate::Landed => QueueEntryState::Landed,
                     Fate::Removed(_) => QueueEntryState::Removed,
                 };
-                QueueEntryOut::new(entry.id.clone(), TARGET, entry.head.clone(), "", at)
+                let mut out =
+                    QueueEntryOut::new(entry.id.clone(), TARGET, entry.head.clone(), "", at);
+                out.candidate = state.recorded.get(&entry.id).cloned();
+                out
             })
             .collect();
         Ok(QueueStatusResp::new(entries))
@@ -1147,4 +1173,147 @@ fn a_deleted_target_removes_its_entries() {
     for id in &ids {
         assert_eq!(q.fate(id), Fate::Removed(RemovalReason::TargetGone));
     }
+}
+
+// ---- M22-C1: a target the rules mark ----
+
+/// A setup whose target the rules mark: no check in its files.
+fn marked_setup() -> Setup {
+    let f = Fixture::new();
+    let base = f.commit(None, &[Put::File("README", "queue\n")]);
+    f.point(TARGET, &base);
+    let stamps = f.beside("stamps");
+    let marker = f.beside("marker");
+    Setup {
+        f,
+        stamps,
+        marker,
+        base,
+    }
+}
+
+/// The probes each round asked for, in order, of rounds that named any.
+fn probed(q: &Queue<'_>) -> Vec<Vec<u32>> {
+    (q.state().rounds.iter())
+        .filter(|(_, probes)| !probes.is_empty())
+        .map(|(_, probes)| probes.clone())
+        .collect()
+}
+
+/// M22-C1: on a marked target the enqueue needs no check in the repository's files.
+#[test]
+fn marked_enqueue_needs_no_argv() {
+    let s = marked_setup();
+    let q = Queue::new(&s.f);
+    let ctx = ctx_of(&s, &q);
+
+    // 1. Unmarked, the missing check refuses it.
+    let head = s.change(&q, "e1", &[]);
+    let req = QueueEnqueueReq::new(TARGET, head.as_str());
+    let err = queue::enqueue(&ctx, req).unwrap_err();
+    assert_eq!(err.details["missing"], "check", "{err:?}");
+
+    // 2. Marked, it is queued.
+    q.state().marked = true;
+    let req = QueueEnqueueReq::new(TARGET, head.as_str());
+    let queued = queue::enqueue(&ctx, req).expect("a marked target needs no check");
+    assert_eq!(queued.entry.state, QueueEntryState::Waiting);
+}
+
+/// M22-C1: the runner prepares every open entry in one probed round, makes no workspace, runs no
+/// command and records no verdict.
+#[test]
+fn marked_runner_prepares_every_open_entry_and_runs_nothing() {
+    let s = marked_setup();
+    let q = Queue::new(&s.f);
+    q.state().marked = true;
+    let ctx = ctx_of(&s, &q);
+    for name in ["e1", "e2", "e3"] {
+        s.enqueue(&ctx, &q, name, &[]);
+    }
+
+    let out = drain(&s, &q, 4);
+
+    assert_eq!(probed(&q), [vec![1, 2, 3]], "{out:?}");
+    assert_eq!(out.checks, 0, "{out:?}");
+    assert_eq!(out.publishes, 0, "{out:?}");
+    assert!(q.state().log.is_empty(), "no verdict recorded");
+    let made = std::fs::read_dir(s.f.beside("queue-ws").as_std_path()).expect("the directory");
+    assert_eq!(made.count(), 0, "no workspace made");
+    assert!(s.started().is_empty(), "no command ran");
+    assert_eq!(q.state().published.len(), 0, "nothing landed");
+    assert_eq!(q.state().recorded.len(), 3);
+}
+
+/// M22-C1: attempts that are current are not written again.
+#[test]
+fn marked_runner_writes_nothing_when_attempts_are_current() {
+    let s = marked_setup();
+    let q = Queue::new(&s.f);
+    q.state().marked = true;
+    let ctx = ctx_of(&s, &q);
+    for name in ["e1", "e2"] {
+        s.enqueue(&ctx, &q, name, &[]);
+    }
+    drain(&s, &q, 4);
+    assert_eq!(probed(&q), [vec![1, 2]]);
+
+    drain(&s, &q, 4);
+    assert_eq!(probed(&q), [vec![1, 2]], "the second run probed nothing");
+}
+
+/// M22-C1: after the head moves every place is prepared again; a new entry alone is the only
+/// place whose candidate is not recorded.
+#[test]
+fn marked_runner_prepares_again_after_the_head_moves() {
+    let s = marked_setup();
+    let q = Queue::new(&s.f);
+    q.state().marked = true;
+    let ctx = ctx_of(&s, &q);
+    for name in ["e1", "e2"] {
+        s.enqueue(&ctx, &q, name, &[]);
+    }
+    drain(&s, &q, 4);
+
+    // 1. A third entry: only its place.
+    s.enqueue(&ctx, &q, "e3", &[]);
+    drain(&s, &q, 4);
+    assert_eq!(probed(&q), [vec![1, 2], vec![3]]);
+
+    // 2. The head moves: every candidate is another.
+    let moved = s.f.commit(Some(&s.base), &[Put::File("moved", "1\n")]);
+    s.f.point(TARGET, &moved);
+    drain(&s, &q, 4);
+    assert_eq!(probed(&q), [vec![1, 2], vec![3], vec![1, 2, 3]]);
+}
+
+/// M22-C1: a marked run returns with its entries open, and does not loop on them.
+#[test]
+fn marked_run_returns_with_entries_open() {
+    let s = marked_setup();
+    let q = Queue::new(&s.f);
+    q.state().marked = true;
+    let ctx = ctx_of(&s, &q);
+    let id = s.enqueue(&ctx, &q, "e1", &[]);
+
+    let before = q.state().rounds.len();
+    drain(&s, &q, 4);
+
+    assert_eq!(q.fate(&id), Fate::Open);
+    // One round without probes, one with: a loop on `has_open` would ask for more.
+    assert_eq!(q.state().rounds.len() - before, 2);
+}
+
+/// M22-C1: with no rule the runner is what it was: the target's checks run and land the entry.
+#[test]
+fn unmarked_runner_is_unchanged() {
+    let s = Setup::new(QUICK);
+    let q = Queue::new(&s.f);
+    let ctx = ctx_of(&s, &q);
+    let id = s.enqueue(&ctx, &q, "e1", &[]);
+
+    let out = drain(&s, &q, 4);
+
+    assert_eq!(q.fate(&id), Fate::Landed);
+    assert_eq!(out.checks, 1, "{out:?}");
 }
