@@ -142,9 +142,15 @@ const CHECK_COMMANDS: [&str; 4] = ["check list", "check run", "check runs", "che
 const CHECK_SINCE: &str = "0.13.0";
 
 /// The plan of a change's checks (M30-4), the lint of a tree's (M30-16), the record of a
-/// check's result (M32-2) and the roll-up of a tree's (M32-3), and the release they first ship
-/// in: the one after 0.13.0.
-const CHECK_PLAN_COMMANDS: [&str; 4] = ["check plan", "check lint", "check record", "check status"];
+/// check's result (M32-2), the roll-up of a tree's (M32-3) and the wait for it (M32-4), and the
+/// release they first ship in: the one after 0.13.0.
+const CHECK_PLAN_COMMANDS: [&str; 5] = [
+    "check plan",
+    "check lint",
+    "check record",
+    "check status",
+    "check wait",
+];
 const CHECK_PLAN_SINCE: &str = "0.14.0";
 
 /// The release the command at `path` first shipped in.
@@ -309,7 +315,7 @@ struct Meta {
 
 /// Every command, in the grammar's order. `meta_matches_the_code` checks each column it can
 /// against the code.
-const META: [Meta; 79] = [
+const META: [Meta; 80] = [
     meta("init", Group::Store, true, false, Returns::Type("RepoInfo")),
     meta(
         "info",
@@ -561,6 +567,13 @@ const META: [Meta; 79] = [
     ),
     meta(
         "check status",
+        Group::Checks,
+        false,
+        false,
+        Returns::Type("CheckStatusResp"),
+    ),
+    meta(
+        "check wait",
         Group::Checks,
         false,
         false,
@@ -1613,7 +1626,7 @@ fn source(path: &str) -> String {
 }
 
 /// Where each result type is returned: the file, and the function whose signature names it.
-const RETURN_SITES: [(&str, &str, &str); 74] = [
+const RETURN_SITES: [(&str, &str, &str); 75] = [
     ("init", "src/commands/run.rs", "fn init("),
     ("info", "../swarmops-api/src/ops.rs", "fn repo_info("),
     (
@@ -1709,6 +1722,11 @@ const RETURN_SITES: [(&str, &str, &str); 74] = [
         "check status",
         "../swarmops-api/src/ops.rs",
         "fn check_status(",
+    ),
+    (
+        "check wait",
+        "../swarmops-ops/src/check/wait.rs",
+        "pub fn wait(",
     ),
     (
         "ws delete",

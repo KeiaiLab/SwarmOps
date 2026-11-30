@@ -451,6 +451,10 @@ pub(crate) const FAMILIES: [Family; 9] = [
                 "status",
                 "Roll up a tree's checks for a stage into a verdict",
             ),
+            entry(
+                "wait",
+                "Wait until a tree's required checks have final results",
+            ),
         ],
         examples: &[
             Step::Shell("mkdir -p .swarmops"),

@@ -122,7 +122,7 @@ SwarmOps records an identity and does not verify it: every envelope's `meta.auth
 treats every agent that runs against a store as a trusted local user acting for the same owner, and
 the store directory's permissions are the access boundary.
 
-## The 58 MCP tools
+## The 59 MCP tools
 
 A changeset is what a commit records, and a ref, such as `main`, is a name that points at one.
 `swarmops mcp` lists one tool for each store operation but `derive`, which `swarmops derive` runs
@@ -228,6 +228,15 @@ annotations say whether it changes the store and how.
   recorded it and its age, and a verdict that is `passed` only when something is required and all
   of it passed. A result counts only while the access file grants its recorder the check. A red
   verdict is an answer, not an error. Nothing runs and nothing is written.
+
+- **`check_wait`**
+
+  Waits until every required check of a tree's stage has a final result, then answers the roll-up
+  `check_status` gives. A required check that failed is `E_CHECK_FAILED`, with the failing checks in
+  `details`; one still pending after `timeout_s` (60 seconds when omitted, at most 600) is
+  `E_CHECK_PENDING`, which is retryable: call again. A tree that requires nothing is answered at
+  once, its verdict `none`, which is not a pass. The server answers nothing else while it waits, so
+  keep `timeout_s` small.
 
 - **`blob_has`**
 

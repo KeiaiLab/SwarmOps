@@ -885,7 +885,7 @@ pub enum Command {
     /// One tool per operation (repo_info, resolve_rev, read_file, read_tree, show, log, ancestry,
     /// path_history, diff, merge_base, op_log, ref_list, ref_set, ref_delete, ref_log, ref_txn,
     /// undo, commit, land, revert, land_check, land_group, check_list, check_lint, check_plan,
-    /// check_record, check_status,
+    /// check_record, check_status, check_wait,
     /// rebase,
     /// blob_put, blob_has, verify, the maintenance's gc, repair and upgrade, the git remotes'
     /// remote_list, fetch, push, sync and sync_status, the landing queue's queue_enqueue,
@@ -2078,6 +2078,47 @@ pub enum CheckCommand {
         #[arg(long = "check", value_name = "NAME")]
         checks: Vec<String>,
     },
+    /// Wait until a tree's required checks have final results, then roll them up.
+    ///
+    /// The tree, the stage, --target and --check are `check status`'s, with its refusals. It
+    /// looks at the roll-up every 2 seconds until it is final: when every required check passed
+    /// it prints the roll-up, as `check status` does; with nothing required it prints it at once,
+    /// its verdict none, which is not a pass; when a required check's result is final and not a
+    /// pass, or a check was removed, it is E_CHECK_FAILED (exit 1), whose details name the
+    /// failing checks. Still pending when --timeout seconds have passed, or when no required
+    /// check's result changed for --stall seconds, it is E_CHECK_PENDING (exit 4, retryable;
+    /// details.reason timeout or stalled, details.waiting the checks that are not final): run it
+    /// again. A --timeout or --stall over 86,400 is E_INVALID_ARG (reason timeout_s or stall_s,
+    /// details.max). 0 looks once and answers. Each look is a `check status` of its own: on a
+    /// large tree, a wait costs that every 2 seconds. Reads only: no identity, no lock, nothing
+    /// written, no check run.
+    Wait {
+        /// The changeset whose tree to wait on (default: the head of --target, or of main).
+        #[arg(value_name = "REV")]
+        rev: Option<String>,
+        /// The tree to wait on, by its full id (64 hex digits), in place of REV.
+        #[arg(long, value_name = "TREE")]
+        tree: Option<String>,
+        /// The git commit whose tree to wait on, by its full oid (40 hex digits).
+        #[arg(long = "git-commit", value_name = "OID")]
+        git_commit: Option<String>,
+        /// The stage to wait on (default before-land).
+        #[arg(long, value_enum, value_name = "STAGE")]
+        stage: Option<StageArg>,
+        /// Compare the checks with those the head of this ref defines.
+        #[arg(long, value_name = "REF")]
+        target: Option<String>,
+        /// List only this check, a check of the stage; repeatable. The verdict covers them all.
+        #[arg(long = "check", value_name = "NAME")]
+        checks: Vec<String>,
+        /// The most seconds to wait: 3,600 by default, at most 86,400. 0 looks once.
+        #[arg(long, value_name = "S")]
+        timeout: Option<u64>,
+        /// Give up as stalled when no required check's result changed for this many seconds: 600
+        /// by default, at most 86,400.
+        #[arg(long, value_name = "S")]
+        stall: Option<u64>,
+    },
 }
 
 /// What `check runs` takes: where the lines are, the filters, and the page. Boxed in its
@@ -2686,6 +2727,7 @@ pub fn op_name<S: AsRef<str>>(path: &[S]) -> Option<&'static str> {
         ["check", "log"] => "check_log",
         ["check", "record"] => "check_record",
         ["check", "status"] => "check_status",
+        ["check", "wait"] => "check_wait",
         ["cat"] => "read_file",
         ["ls"] => "read_tree",
         ["show"] => "show",
@@ -2867,10 +2909,10 @@ mod tests {
             .iter()
             .map(|path| op_name(path).unwrap_or_else(|| panic!("{path:?} names no op")))
             .collect();
-        assert_eq!(ops.len(), 79);
+        assert_eq!(ops.len(), 80);
         ops.sort_unstable();
         ops.dedup();
-        assert_eq!(ops.len(), 79, "two subcommands name one op");
+        assert_eq!(ops.len(), 80, "two subcommands name one op");
         assert_eq!(op_name(&["remote", "set"]), Some("remote_set"));
 
         // Automatic update follows every operation but these, and not `serve --prepare`,

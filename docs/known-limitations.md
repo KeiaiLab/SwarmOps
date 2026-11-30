@@ -1672,7 +1672,7 @@ These do not change what SwarmOps does, only how well the tests can see it.
   allocations (the decoder's context and window) can fail there, and the zstd crate reports those
   as `ErrorKind::Other`: the read comes back as `E_STORE_CORRUPT`, not as a failed read.
   *Unscheduled. Found: issue #4 item 14.*
-- **Golden envelopes cover 57 of the 59 error codes.** `error_codes_reach_the_cli` pins the
+- **Golden envelopes cover 58 of the 59 error codes.** `error_codes_reach_the_cli` pins the
   envelope of 44, the nine workspace codes (M5), `E_WS_OUTSIDE_PREFIXES` and `E_WS_STALE` (M15),
   `E_FORMAT_REQUIRED` (M6), `E_AUTH` and `E_POLICY_DENIED` (M14), `E_REF_NOT_FOUND` (`ref log`
   of a name that never moved, M18) and `E_CHECK_FILE` (`check list --dir` of a file with a key
@@ -1683,8 +1683,7 @@ These do not change what SwarmOps does, only how well the tests can see it.
   `E_AMBIGUOUS_ID`, `E_IO_TRANSIENT`, `E_INTERNAL`, `E_CAS_RETRY_EXHAUSTED`, `E_BUSY` in the slow
   `op_log_behind_a_held_lock_is_e_busy`, and `E_UNKNOWN_PARENT` as an error object, since every
   operation resolves a parent first. What remains: `E_QUEUE_WAIT_TIMEOUT` (M22), which `queue wait`
-  raises and the queue's own tests pin, not the golden test; `E_CHECK_PENDING` (M32-4), which no
-  command raises until `check wait` comes; and a code a later milestone adds
+  raises and the queue's own tests pin, not the golden test; and a code a later milestone adds
   joins the same test, which fails until it is pinned or listed. *Closed for today's codes in M18 (the M18 design
   §3.2; `E_IO` joined in M1.6, the six `E_GIT_*` codes in M3, `E_WS_OUTSIDE_PREFIXES` and
   `E_WS_STALE` in M15). Found: the 2026-10-16 comparison.*

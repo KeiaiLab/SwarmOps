@@ -115,6 +115,100 @@ fn check_status_envelope() {
     stage.err("E_INVALID_ARG", 2);
 }
 
+/// `check wait` through the binary (M32-4): its envelope, `op` `check_wait`; a result that
+/// passed is the roll-up with exit 0, one that failed is `E_CHECK_FAILED` with exit 1, none
+/// recorded is `E_CHECK_PENDING` (`timeout`) with exit 4, retryable; a bound over a day is
+/// refused. It looks once (`--timeout 0`): no test waits on the clock. Every invocation has the
+/// same `SWARMOPS_TEST_NOW`, and each record states the time it completed.
+#[test]
+fn check_wait_envelope() {
+    let lab = Lab::new();
+    lab.publish(
+        ".swarmops/checks.toml",
+        "version = 1\n[check.unit]\nargv = [\"true\"]\n",
+    );
+    grant_checks(lab.path(), AGENT);
+    let at = 1_760_000_000_i64;
+    let run = |now: i64, args: &[&str]| {
+        let now = now.to_string();
+        let mut line = vec!["--repo", lab.path(), "--as", AGENT];
+        line.extend(args);
+        run_in(lab.store.tmp(), &[(NOW_ENV, &now)], &line, None)
+    };
+    let record = |now: i64, state: &str| {
+        let done = now.to_string();
+        let line = [
+            "check",
+            "record",
+            "main",
+            "unit",
+            "--state",
+            state,
+            "--summary",
+            state,
+            "--completed-at",
+            &done,
+        ];
+        run(now, &line).ok();
+    };
+    let tree = run(at, &["check", "status"]).ok()["tree"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let wait = |now: i64| run(now, &["check", "wait", "--tree", &tree, "--timeout", "0"]);
+
+    // 1. Nothing recorded: pending at once, E_CHECK_PENDING, exit 4, retryable, naming the
+    //    check it waits on and the line to run again.
+    let out = wait(at);
+    assert_eq!(out.envelope()["op"], "check_wait", "{out}");
+    let pending = out.err("E_CHECK_PENDING", 4);
+    assert_eq!(pending["retryable"], true, "{pending}");
+    assert_eq!(pending["details"]["reason"], "timeout", "{pending}");
+    assert_eq!(pending["details"]["tree"], tree.as_str());
+    assert_eq!(pending["details"]["timeout_s"], 0);
+    assert_eq!(pending["details"]["stall_s"], 600);
+    assert_eq!(
+        pending["details"]["waiting"],
+        json!([{"name": "unit", "state": "missing"}]),
+        "{pending}"
+    );
+    let hint = pending["hint"].as_str().unwrap();
+    assert!(hint.starts_with("swarmops check wait --tree "), "{hint}");
+
+    // 2. A pass: the roll-up, as `check status` gives it, exit 0.
+    record(at, "passed");
+    let out = wait(at);
+    assert_eq!(out.exit, 0, "{out}");
+    let waited = out.ok();
+    assert_eq!(waited["verdict"], "passed");
+    assert_eq!(waited["checks"][0]["state"], "passed");
+    let status = run(at, &["check", "status", "--tree", &tree]).ok();
+    assert_eq!(waited, status);
+
+    // 3. A failure after it: E_CHECK_FAILED, exit 1, not retryable, naming the check and the
+    //    record that failed it.
+    record(at + 10, "failed");
+    let failed = wait(at + 10).err("E_CHECK_FAILED", 1);
+    assert_eq!(failed["retryable"], false, "{failed}");
+    assert_eq!(failed["details"]["reason"], "checks_failed", "{failed}");
+    assert_eq!(failed["details"]["failed"][0]["name"], "unit");
+    assert_eq!(failed["details"]["failed"][0]["state"], "failed");
+    assert_eq!(
+        failed["details"]["failed"][0]["record"]
+            .as_str()
+            .map(str::len),
+        Some(64)
+    );
+
+    // 4. The bounds: a day at most, for the timeout and the stall.
+    for (flag, reason) in [("--timeout", "timeout_s"), ("--stall", "stall_s")] {
+        let line = ["check", "wait", "--tree", &tree, flag, "86401"];
+        let refused = run(at, &line).err("E_INVALID_ARG", 2);
+        assert_eq!(refused["details"]["reason"], reason, "{refused}");
+        assert_eq!(refused["details"]["max"], 86_400, "{refused}");
+    }
+}
+
 /// Retention across invocations (M32-13): a result recorded at one time, read two days later
 /// with `retention_days = 1`, has left the roll-up (`missing`, nothing uncounted), and an hour
 /// after it is still there. Each is a binary of its own, its clock `SWARMOPS_TEST_NOW`.

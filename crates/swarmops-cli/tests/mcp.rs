@@ -61,7 +61,7 @@ type Startup<'a> = (&'a [&'a str], &'a [(&'a str, &'a str)]);
 /// remotes (M13), then the landing queue's (M22), in the order `tools/list` gives them, each with the request type its arguments
 /// are and the response type its envelope's `result` is. A task that adds a tool adds its line
 /// here and in `mcp_parity.rs`' `PARITY` or `PARITY_EXEMPT`, in the same commit.
-pub(crate) const TOOLS: [(&str, &str, &str); 58] = [
+pub(crate) const TOOLS: [(&str, &str, &str); 59] = [
     ("repo_info", "InfoReq", "RepoInfo"),
     ("resolve_rev", "ResolveRevReq", "ResolvedRev"),
     ("read_file", "ReadFileReq", "FileContent"),
@@ -89,6 +89,7 @@ pub(crate) const TOOLS: [(&str, &str, &str); 58] = [
     ("check_plan", "CheckPlanReq", "CheckPlanResp"),
     ("check_record", "CheckRecordReq", "CheckRecordResp"),
     ("check_status", "CheckStatusReq", "CheckStatusResp"),
+    ("check_wait", "CheckWaitReq", "CheckStatusResp"),
     ("rebase", "RebaseReq", "RebaseResp"),
     ("blob_put", "BlobPutReq", "BlobPutResp"),
     ("blob_has", "BlobHasReq", "BlobHasResp"),
@@ -543,26 +544,54 @@ fn call_the_store_tools(golden: &mut Golden, store: &Store) {
     // 10. Two release refs made at once, then moved together.
     ref_txn_calls(golden, &c1, &grouped);
 
-    // 11. A check's result recorded on a tree whose check file names the check, then the same
-    //     record again, replayed; and the store verified.
-    let checked = json!({
-        "message": "add a check",
-        "parent": c1,
-        "changes": [{"path": ".swarmops/checks.toml", "op": "put",
-                     "content": {"inline": "version = 1\n[check.unit]\nargv = [\"true\"]\n"}}],
-    });
-    let checked = golden.ok("commit", checked);
-    let checked = golden.name_at(&checked, "/result/changeset", "checked");
-    swarmops_testkit::store::grant_checks(store.path(), AGENT);
-    // A stated completion time: without one a repeat is a replay only within the second.
-    let record = json!({"rev": checked, "check": "unit", "state": "passed", "summary": "ok",
-                        "completed_at": 1_700_000_000});
-    let recorded = golden.ok("check_record", record.clone());
-    golden.name_at(&recorded, "/result/record", "record");
-    golden.name_at(&recorded, "/result/tree", "checked_tree");
-    golden.ok("check_record", record);
-    golden.ok("check_status", json!({"rev": checked}));
+    // 11. A check's result recorded and read, then the store verified.
+    check_calls(golden, store, &c1);
     golden.ok("verify", json!({}));
+}
+
+/// `check_wait` over MCP (M32-4): a check no result was recorded for is `E_CHECK_PENDING`
+/// (`isError`, retryable, exit 4, `details.reason` `timeout`) after one look, `timeout_s` of 0;
+/// a tree that requires nothing is answered at once, its verdict `none`. No call waits on the
+/// clock.
+#[test]
+fn mcp_check_wait_pending_is_a_retryable_error() {
+    let store = Store::init();
+    let checks = "version = 1\n[check.unit]\nargv = [\"true\"]\n";
+    let c1 = store.commit(AGENT, ".swarmops/checks.toml", checks, None);
+    let mut server = Server::start(&["--repo", store.path(), "--as", AGENT], &[]);
+    server.initialize();
+    server.ok(
+        "ref_set",
+        json!({"name": "main", "new": c1, "create": true}),
+    );
+
+    let pending = server.err(
+        "check_wait",
+        json!({"rev": "main", "timeout_s": 0}),
+        "E_CHECK_PENDING",
+    );
+    assert_eq!(pending["error"]["exit"], 4, "{pending}");
+    assert_eq!(pending["error"]["retryable"], true, "{pending}");
+    assert_eq!(
+        pending["error"]["details"]["reason"], "timeout",
+        "{pending}"
+    );
+    assert_eq!(
+        pending["error"]["details"]["waiting"],
+        json!([{"name": "unit", "state": "missing"}]),
+        "{pending}"
+    );
+    let call = server.call("check_wait", json!({"rev": "main", "timeout_s": 0}));
+    assert_eq!(call.result["isError"], true, "{}", call.envelope);
+
+    // A stage the file gives no check: nothing is required, the answer is the roll-up and says
+    // `none`.
+    let none = server.ok(
+        "check_wait",
+        json!({"rev": "main", "stage": "manual", "timeout_s": 0}),
+    );
+    assert_eq!(none["result"]["verdict"], "none", "{none}");
+    server.finish_clean();
 }
 
 /// Every tool's result goes through [`check_tool_result`], which checks it against the schema
@@ -718,6 +747,31 @@ fn history_calls(golden: &mut Golden, [c1, head, landed]: [&str; 3]) {
     golden.ok("diff", json!({"from": c1, "to": "main", "format": "stat"}));
     let base = json!({"rev": head, "onto": "main", "limit": 1});
     golden.ok("merge_base", base);
+}
+
+/// [`mcp_tool_calls_golden`]'s checks: a result recorded on a tree whose check file names the
+/// check (on `parent`), then the same record again, replayed; the roll-up read, and waited for
+/// with one look (`timeout_s` 0), since the result passed.
+fn check_calls(golden: &mut Golden, store: &Store, parent: &str) {
+    let checked = json!({
+        "message": "add a check",
+        "parent": parent,
+        "changes": [{"path": ".swarmops/checks.toml", "op": "put",
+                     "content": {"inline": "version = 1\n[check.unit]\nargv = [\"true\"]\n"}}],
+    });
+    let checked = golden.ok("commit", checked);
+    let checked = golden.name_at(&checked, "/result/changeset", "checked");
+    swarmops_testkit::store::grant_checks(store.path(), AGENT);
+    // A stated completion time: without one a repeat is a replay only within the second.
+    let record = json!({"rev": checked, "check": "unit", "state": "passed", "summary": "ok",
+                        "completed_at": 1_700_000_000});
+    let recorded = golden.ok("check_record", record.clone());
+    golden.name_at(&recorded, "/result/record", "record");
+    golden.name_at(&recorded, "/result/tree", "checked_tree");
+    golden.ok("check_record", record);
+    golden.ok("check_status", json!({"rev": checked}));
+    // One look: the result passed, so the wait answers the roll-up at once.
+    golden.ok("check_wait", json!({"rev": checked, "timeout_s": 0}));
 }
 
 /// [`mcp_tool_calls_golden`]'s transactions: `release/a` and `release/b` made at `from` in

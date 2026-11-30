@@ -174,6 +174,7 @@ List the checks a tree names in .swarmops/checks.toml, lint them, plan which a c
 - [`swarmops check log`](commands/check-log.md): Read a check's log of a run, or with --failed the logs of its checks that did not pass.
 - [`swarmops check record`](commands/check-record.md): Write a check's result on a tree as a check record, under the key the store computes.
 - [`swarmops check status`](commands/check-status.md): Roll up a tree's checks for a stage: each one's latest counting result, and a verdict.
+- [`swarmops check wait`](commands/check-wait.md): Wait until a tree's required checks have final results, then roll them up.
 
 ## Server
 

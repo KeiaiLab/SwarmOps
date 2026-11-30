@@ -208,7 +208,7 @@ const fn internal_value(
 // ---- The tables ----
 
 /// The limits a request is refused past, with the error it gets.
-static CONTRACT: [Limit; 46] = [
+static CONTRACT: [Limit; 51] = [
     Limit {
         name: "Request text",
         constant: code(
@@ -637,6 +637,79 @@ static CONTRACT: [Limit; 46] = [
         errors: &[],
         what: "The names under which `check status` lists a tree's results that no check file \
                    defines, by name; the rest are counted in `outside_omitted`.",
+    },
+    Limit {
+        name: "Check wait timeout (default)",
+        constant: code(
+            "swarmops_ops::check::CHECK_WAIT_DEFAULT_S",
+            CHECK,
+            "pub const CHECK_WAIT_DEFAULT_S: u64 = 3_600;",
+            || swarmops_ops::check::CHECK_WAIT_DEFAULT_S,
+        ),
+        unit: Unit::Seconds,
+        commands: &["check wait"],
+        errors: &[],
+        what: "How long `check wait` waits when `--timeout` names no time, and the request's \
+                   `timeout_s` when it is omitted. Over MCP the default is 60 seconds.",
+    },
+    Limit {
+        name: "Check wait timeout and stall (most)",
+        constant: code(
+            "swarmops_ops::check::CHECK_WAIT_MAX_S",
+            CHECK,
+            "pub const CHECK_WAIT_MAX_S: u64 = 86_400;",
+            || swarmops_ops::check::CHECK_WAIT_MAX_S,
+        ),
+        unit: Unit::Seconds,
+        commands: &["check wait"],
+        errors: &[ErrorCode::InvalidArg],
+        what: "The most a `check wait` may name for its timeout or its stall: more is refused \
+                   with `details.reason` `timeout_s` or `stall_s`, and `details.max`. 0 looks \
+                   once.",
+    },
+    Limit {
+        name: "Check wait stall (default)",
+        constant: code(
+            "swarmops_ops::check::CHECK_STALL_DEFAULT_S",
+            CHECK,
+            "pub const CHECK_STALL_DEFAULT_S: u64 = 600;",
+            || swarmops_ops::check::CHECK_STALL_DEFAULT_S,
+        ),
+        unit: Unit::Seconds,
+        commands: &["check wait"],
+        errors: &[ErrorCode::CheckPending],
+        what: "How long no required check's result may stay unchanged before `check wait` gives \
+                   up with `E_CHECK_PENDING` (`details.reason` `stalled`), when `--stall` names \
+                   no time.",
+    },
+    Limit {
+        name: "Check wait poll",
+        constant: code(
+            "swarmops_ops::check::CHECK_WAIT_POLL_MS",
+            CHECK,
+            "pub const CHECK_WAIT_POLL_MS: u64 = 2_000;",
+            || swarmops_ops::check::CHECK_WAIT_POLL_MS,
+        ),
+        unit: Unit::Millis,
+        commands: &["check wait"],
+        errors: &[],
+        what: "The time between two looks of `check wait`, each a `check status`; the last sleep \
+                   is cut to the time the timeout leaves.",
+    },
+    Limit {
+        name: "Check wait listed checks",
+        constant: code(
+            "swarmops_ops::check::MAX_WAIT_LISTED",
+            CHECK,
+            "pub const MAX_WAIT_LISTED: usize = 32;",
+            || bytes::to_u64(swarmops_ops::check::MAX_WAIT_LISTED),
+        ),
+        unit: Unit::Count("checks"),
+        commands: &["check wait"],
+        errors: &[],
+        what: "The checks `E_CHECK_FAILED` (`details.failed`) and `E_CHECK_PENDING` \
+                   (`details.waiting`) of a wait list by name; the rest are counted in \
+                   `failed_omitted` or `waiting_omitted`.",
     },
     Limit {
         name: "Group wait",

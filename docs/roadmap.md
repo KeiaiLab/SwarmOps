@@ -875,7 +875,7 @@ What holds for every unit:
   added to a command with a tool is added to the tool's request too.
 - A refusal by a rule is `E_POLICY_DENIED` with the rule in `details`. Five error codes are
   proposed, each fixed by its milestone's plan: `E_CHECK_FILE`, `E_CHECK_PENDING`, `E_RUN_HELD`,
-  `E_RUN_LIMIT` and `E_RUNNER_NONE`.
+  `E_RUN_LIMIT` and `E_RUNNER_NONE`. `E_CHECK_PENDING` is fixed by M32-4.
 - Every command of M30 and M31 also has the directory form.
 - The tables use some longer provisional spellings (`release …`, `notify …`); they are placed
   under the four command families when built, as `deploy release` and `check notify`.
@@ -945,7 +945,7 @@ M7-C2. 15 units.
 | M32-1 | The check key and the input digest, version 1: one id from a version, the check's name, its definition digest, its input digest, its variant values, its image digest, its declared variables' values, its labels and the runner's environment stamp, under a new derived kind of the hash recipe; a changed recipe is a new kind; a need's key is part of its dependant's key, and an outside result's key has no definition | M30-3 | on stable |
 | M32-2 | `check record`: writes a result for a key as M7's Check record: a state, a summary and a report blob (version 1: up to 1,000 listed findings and the total reported, the counts of findings by level, the log's digest, how long the check ran and when it started) | M7-C1, M32-1 | on stable |
 | M32-3 | `check status <rev or tree>`: the roll-up for a stage and a target: each check of the stage (all are required until the required list of M32-15): its latest counting result, who recorded it, its age and what it waits on; no runner takes part. Optional checks join with M32-15 and the frame and age of the last trigger pass with M33-3 (there are no optional checks and no trigger pass yet) | M32-2 | on stable |
-| M32-4 | `check wait <rev or tree>`: returns when every required check of the stage is final; the exit status says pass, fail or timeout; it ends with the reason `stalled` when nothing was claimed or recorded within a bound | M32-3 | planned |
+| M32-4 | `check wait <rev or tree>`: returns when every required check of the stage is final; the exit status says pass, fail or timeout; it ends with the reason `stalled` when nothing was claimed or recorded within a bound; `E_CHECK_PENDING` (exit 4, retryable) is its timeout and its stall; over MCP it waits at most 600 s, 60 by default | M32-3 | planned |
 | M32-5 | Reuse (issue #43): `check run`, the gate, the queue and runners take a passing record under the same key in place of a run; the plan says `reused` and names the record | M32-2 | planned |
 | M32-6 | Reuse rules: a result counts only when it passed, came from a granted recorder, carries the same definition digest, is for the rule's stage and is younger than the check's maximum age | M32-5, M32-8 | planned |
 | M32-7 | "Not applicable" is an answer: a required check the plan marks `not_applicable` or `reused` satisfies the gate; a required check that the candidate's file no longer defines refuses the land; nothing waits for a result that will not come | M7-C2, M32-5, M30-5, M30-11 | planned |

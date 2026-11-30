@@ -35,6 +35,11 @@ The limits of the SwarmOps contract: what a request may hold, with the error a r
 | [Check maximum age](#check-maximum-age) | 31,536,000 s | `swarmops_ops::check::MAX_CHECK_MAX_AGE_S` | [`E_CHECK_FILE`](errors.md#e_check_file) |
 | [Check clock skew](#check-clock-skew) | 300 s | `swarmops_ops::check::CLOCK_SKEW_S` | git's own |
 | [Check status outside results](#check-status-outside-results) | 100 names | `swarmops_ops::check::MAX_STATUS_OUTSIDE` | git's own |
+| [Check wait timeout (default)](#check-wait-timeout-default) | 3,600 s | `swarmops_ops::check::CHECK_WAIT_DEFAULT_S` | git's own |
+| [Check wait timeout and stall (most)](#check-wait-timeout-and-stall-most) | 86,400 s | `swarmops_ops::check::CHECK_WAIT_MAX_S` | [`E_INVALID_ARG`](errors.md#e_invalid_arg) |
+| [Check wait stall (default)](#check-wait-stall-default) | 600 s | `swarmops_ops::check::CHECK_STALL_DEFAULT_S` | [`E_CHECK_PENDING`](errors.md#e_check_pending) |
+| [Check wait poll](#check-wait-poll) | 2,000 ms | `swarmops_ops::check::CHECK_WAIT_POLL_MS` | git's own |
+| [Check wait listed checks](#check-wait-listed-checks) | 32 checks | `swarmops_ops::check::MAX_WAIT_LISTED` | git's own |
 | [Group wait](#group-wait) | 86,400 s | `swarmops_ops::check::MAX_GROUP_WAIT_S` | [`E_CHECK_FILE`](errors.md#e_check_file) |
 | [Group wait default](#group-wait-default) | 900 s | `swarmops_ops::check::DEFAULT_GROUP_WAIT_S` | git's own |
 | [Check reports](#check-reports) | 16 reports | `swarmops_ops::check::MAX_CHECK_REPORTS` | [`E_CHECK_FILE`](errors.md#e_check_file) |
@@ -294,6 +299,48 @@ The names under which `check status` lists a tree's results that no check file d
 - Value: 100 names.
 - Constant: `swarmops_ops::check::MAX_STATUS_OUTSIDE`, in `crates/swarmops-ops/src/check.rs`.
 - Commands: [`check status`](commands/check-status.md).
+
+### Check wait timeout (default)
+
+How long `check wait` waits when `--timeout` names no time, and the request's `timeout_s` when it is omitted. Over MCP the default is 60 seconds.
+
+- Value: 3,600 s.
+- Constant: `swarmops_ops::check::CHECK_WAIT_DEFAULT_S`, in `crates/swarmops-ops/src/check.rs`.
+- Commands: [`check wait`](commands/check-wait.md).
+
+### Check wait timeout and stall (most)
+
+The most a `check wait` may name for its timeout or its stall: more is refused with `details.reason` `timeout_s` or `stall_s`, and `details.max`. 0 looks once.
+
+- Value: 86,400 s.
+- Constant: `swarmops_ops::check::CHECK_WAIT_MAX_S`, in `crates/swarmops-ops/src/check.rs`.
+- Commands: [`check wait`](commands/check-wait.md).
+- Error: [`E_INVALID_ARG`](errors.md#e_invalid_arg).
+
+### Check wait stall (default)
+
+How long no required check's result may stay unchanged before `check wait` gives up with `E_CHECK_PENDING` (`details.reason` `stalled`), when `--stall` names no time.
+
+- Value: 600 s.
+- Constant: `swarmops_ops::check::CHECK_STALL_DEFAULT_S`, in `crates/swarmops-ops/src/check.rs`.
+- Commands: [`check wait`](commands/check-wait.md).
+- Error: [`E_CHECK_PENDING`](errors.md#e_check_pending).
+
+### Check wait poll
+
+The time between two looks of `check wait`, each a `check status`; the last sleep is cut to the time the timeout leaves.
+
+- Value: 2,000 ms.
+- Constant: `swarmops_ops::check::CHECK_WAIT_POLL_MS`, in `crates/swarmops-ops/src/check.rs`.
+- Commands: [`check wait`](commands/check-wait.md).
+
+### Check wait listed checks
+
+The checks `E_CHECK_FAILED` (`details.failed`) and `E_CHECK_PENDING` (`details.waiting`) of a wait list by name; the rest are counted in `failed_omitted` or `waiting_omitted`.
+
+- Value: 32 checks.
+- Constant: `swarmops_ops::check::MAX_WAIT_LISTED`, in `crates/swarmops-ops/src/check.rs`.
+- Commands: [`check wait`](commands/check-wait.md).
 
 ### Group wait
 

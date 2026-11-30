@@ -37,6 +37,8 @@
 //!                                            (measured, then check::record::parse_report)
 //!                                            ─▶ StoreOps::check_record
 //! so check status [REV] [--tree --git-commit --stage --target --check] ─▶ StoreOps::check_status
+//! so check wait [REV] [… as status] [--timeout --stall] ─▶ check::wait::wait(RealClock), a look
+//!                          at StoreOps::check_status every 2 s until the roll-up is final
 //! ```
 //!
 //! `check log --follow` prints more than one envelope: the first with the last `--tail` lines,
@@ -56,7 +58,7 @@ use serde_json::Value;
 use swarmops_api::{
     CheckLintReq, CheckListReq, CheckLogLineOut, CheckLogResp, CheckLogStream, CheckPlanReq,
     CheckRecordReq, CheckRecordState, CheckReportBlob, CheckRunReq, CheckRunsReq, CheckRunsResp,
-    CheckStatusReq, ErrorCode, OpError, Rev,
+    CheckStatusReq, CheckWaitReq, ErrorCode, OpError, Rev,
 };
 use swarmops_ops::check::MAX_CHECK_REPORT_BLOB_BYTES;
 use swarmops_ops::check::follow::{self, Follower};
@@ -65,6 +67,7 @@ use swarmops_ops::check::plan::{self, Changed, ChangedFile};
 use swarmops_ops::check::record::parse_report;
 use swarmops_ops::check::run::{self as check_run, RunOpts, WS_RUNS_DIR};
 use swarmops_ops::check::runs;
+use swarmops_ops::check::wait::{self as check_wait, RealClock};
 use swarmops_ws::RealFs;
 use swarmops_ws::registry::Registry;
 use swarmops_ws::workspace::{self, Locate};
@@ -141,6 +144,31 @@ pub(super) fn run(ctx: &Ctx<'_>, op: &'static str, command: CheckCommand) -> Pri
                 Ok(req)
             },
             |ops, req| ops.check_status(req),
+        ),
+        CheckCommand::Wait {
+            rev,
+            tree,
+            git_commit,
+            stage,
+            target,
+            checks,
+            timeout,
+            stall,
+        } => ctx.on_store(
+            op,
+            || {
+                let mut req = CheckWaitReq::new();
+                req.rev = rev.map(Rev::from);
+                req.tree = tree;
+                req.git_commit = git_commit;
+                req.stage = stage.map(StageArg::stage);
+                req.target = target;
+                req.checks = checks;
+                req.timeout_s = timeout;
+                req.stall_s = stall;
+                Ok(req)
+            },
+            |ops, req| check_wait::wait(ops, req, &RealClock::new()),
         ),
     }
 }

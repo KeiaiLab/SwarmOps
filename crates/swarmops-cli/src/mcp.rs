@@ -74,7 +74,8 @@
 //! the same reads), `check_plan` (M30: which of them a change needs, planned
 //! through `land_check`), `check_record` (M32: a check's result written as a check record, as
 //! the server's identity), `check_status` (M32: a tree's checks rolled up, with their latest
-//! counting results and a verdict), `blob_put`, `blob_has`, `verify` and the maintenance's `gc`,
+//! counting results and a verdict), `check_wait` (M32: waits for a tree's checks, bounded; the
+//! roll-up once they are final, else `E_CHECK_FAILED` or `E_CHECK_PENDING`), `blob_put`, `blob_has`, `verify` and the maintenance's `gc`,
 //! `repair` and `upgrade` (M6), in `tools/list`'s order; then the git remotes' client-side
 //! operations (M13), which no [`StoreOps`] has: `remote_list`, `fetch`, `push`, `sync` and `sync_status`, run on the
 //! store's own operations ([`operate_local`]) and taking a remote by its name only, never a URL
@@ -296,7 +297,7 @@ const READ_FILE_RESULT_CHARS: u32 = 200_000;
 const RESULT_CHARS_KEY: &str = "anthropic/maxResultSizeChars";
 
 /// The tools, in the order `tools/list` gives them.
-static TOOLS: [Spec; 43] = [
+static TOOLS: [Spec; 44] = [
     Spec {
         tool: Tool::RepoInfo,
         name: "repo_info",
@@ -686,6 +687,23 @@ static TOOLS: [Spec; 43] = [
                       verdict covers all. Reads only: nothing runs, nothing is written, and a \
                       red verdict is still an answer. A git_commit the store does not know is \
                       E_REV_NOT_FOUND (git_commit_unknown).",
+        effect: Effect::Reads,
+        result_chars: None,
+    },
+    Spec {
+        tool: Tool::CheckWait,
+        name: "check_wait",
+        request: "CheckWaitReq",
+        title: "Wait for a tree's checks",
+        description: "Waits until every required check of a tree's stage has a final result \
+                      and answers the roll-up, as check_status does. A failed or removed \
+                      required check is E_CHECK_FAILED with the failing checks in details. \
+                      Still waiting after timeout_s (default 60, at most 600) is \
+                      E_CHECK_PENDING, retryable: details.reason timeout, or stalled when no \
+                      result changed for stall_s; call again, or call check_status to see what \
+                      each check waits on. A tree with no required check answers at once with \
+                      verdict none, which is not a pass. It holds this server while it waits: \
+                      keep timeout_s small.",
         effect: Effect::Reads,
         result_chars: None,
     },
@@ -1724,6 +1742,9 @@ fn operate<O: Operate>(tool: Tool, how: O) -> O::Done {
         Tool::CheckPlan => how.read(|ops, req| swarmops_ops::check::plan::plan(ops, req)),
         Tool::CheckRecord => how.mutate(|ops, who, req| ops.check_record(who, req)),
         Tool::CheckStatus => how.read(|ops, req| ops.check_status(req)),
+        Tool::CheckWait => how.read(|ops, req| {
+            swarmops_ops::check::wait::wait(ops, req, &swarmops_ops::check::wait::RealClock::new())
+        }),
         Tool::Rebase => how.mutate(|ops, who, req| ops.rebase(who, req)),
         Tool::BlobPut => how.mutate(|ops, who, req| ops.blob_put(who, req)),
         Tool::BlobHas => how.read(|ops, req| ops.blob_has(req)),
@@ -2077,6 +2098,7 @@ impl Refuse for swarmops_api::CheckLintReq {}
 impl Refuse for swarmops_api::CheckPlanReq {}
 impl Refuse for swarmops_api::CheckRecordReq {}
 impl Refuse for swarmops_api::CheckStatusReq {}
+impl Refuse for swarmops_api::CheckWaitReq {}
 impl Refuse for UndoReq {}
 impl Refuse for VerifyReq {}
 impl Refuse for swarmops_api::GcReq {}
@@ -2704,6 +2726,7 @@ enum Tool {
     CheckPlan,
     CheckRecord,
     CheckStatus,
+    CheckWait,
     Rebase,
     BlobPut,
     BlobHas,
@@ -3342,6 +3365,7 @@ mod tests {
             ("check_list", ("resolve_rev", "ResolveRevReq")),
             ("check_lint", ("resolve_rev", "ResolveRevReq")),
             ("check_plan", ("land_check", "LandCheckReq")),
+            ("check_wait", ("check_status", "CheckStatusReq")),
         ];
         for spec in &TOOLS {
             let (called, outcome) = (RefCell::new(Vec::new()), RefCell::new(Vec::new()));

@@ -140,6 +140,7 @@ swarmops schema NoSuchType
         "CheckStatusState",
         "CheckUncountedOut",
         "CheckVerdict",
+        "CheckWaitReq",
         "CheckWaitsOn",
         "CloneReq",
         "CloneResp",

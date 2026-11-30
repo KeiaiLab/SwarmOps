@@ -54,6 +54,7 @@ const PARITY: &[&str] = &[
     "check_lint",
     "check_plan",
     "check_status",
+    "check_wait",
     "blob_has",
     "verify",
     "gc",
@@ -242,6 +243,11 @@ fn case(tool: &str, fixture: &Fixture) -> (Value, Vec<String>) {
         "check_lint" => (json!({"rev": c1}), &["check", "lint", c1]),
         "check_plan" => (json!({"head": FEATURE}), &["check", "plan", FEATURE]),
         "check_status" => (json!({"rev": c1}), &["check", "status", c1]),
+        // One look, as a wait of an hour or a minute would make: c1 requires nothing.
+        "check_wait" => (
+            json!({"rev": c1, "timeout_s": 0}),
+            &["check", "wait", c1, "--timeout", "0"],
+        ),
         "blob_has" => (json!({"ids": [blob]}), &["blob", "has", blob]),
         "verify" => (json!({}), &["verify"]),
         "gc" => (json!({"dry_run": true}), &["gc", "--dry-run"]),

@@ -95,6 +95,7 @@ Commands:
   log     Read a check's log of a run, or follow it as it grows
   record  Write a check's result on a tree as a check record
   status  Roll up a tree's checks for a stage into a verdict
+  wait    Wait until a tree's required checks have final results
 
 Examples:
   $ mkdir -p .swarmops
