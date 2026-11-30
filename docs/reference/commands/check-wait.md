@@ -4,7 +4,7 @@
 
 Wait until a tree's required checks have final results, then roll them up.
 
-The tree, the stage, --target and --check are `check status`'s, with its refusals; the tree is resolved once, at the first look. It looks at the roll-up every 2 seconds until it is final: when every required check passed it prints the roll-up, as `check status` does, listing only the checks --check names; with nothing required it prints it at once, its verdict none, which is not a pass; when a required check's result is final and not a pass, or a check was removed, it is E\_CHECK\_FAILED (exit 1), whose details name the failing checks. Still pending when --timeout seconds have passed, or when no required check's result changed for --stall seconds, it is E\_CHECK\_PENDING (exit 4, retryable; details.reason timeout or stalled, details.waiting the checks that are not final): run it again. The verdict, the failing and waiting checks and the stall always cover every required check: --check narrows only the checks a pass lists. A --timeout or --stall over 86,400 is E\_INVALID\_ARG (reason timeout\_s or stall\_s, details.max). 0 looks once and answers. Each look is a `check status` of its own: on a large tree, a wait costs that every 2 seconds. Reads only: no identity, no lock, nothing written, no check run.
+The tree, the stage, --target and --check are `check status`'s, with its refusals; the tree is resolved once, at the first look. It looks at the roll-up every 2 seconds until it is final: when every required check passed it prints the roll-up, as `check status` does, listing only the checks --check names; with nothing required it prints it at once, its verdict none, which is not a pass; when a required check's result is final and not a pass, or a required check was removed (with --target and a matching rule in rules.toml, only the rule's checks are required; without one, every check of the stage), it is E\_CHECK\_FAILED (exit 1), whose details name the failing checks and the required checks removed. Still pending when --timeout seconds have passed, or when no required check's result changed for --stall seconds, it is E\_CHECK\_PENDING (exit 4, retryable; details.reason timeout or stalled, details.waiting the checks that are not final): run it again. The verdict, the failing and waiting checks and the stall always cover every required check: --check narrows only the checks a pass lists. A --timeout or --stall over 86,400 is E\_INVALID\_ARG (reason timeout\_s or stall\_s, details.max). 0 looks once and answers. Each look is a `check status` of its own: on a large tree, a wait costs that every 2 seconds. Reads only: no identity, no lock, nothing written, no check run.
 
 ```yaml
 title: "swarmops check wait"
@@ -62,13 +62,13 @@ The stage to wait on (default before-land). Values: `before-land`: Before a chan
 
 Syntax: `--target <REF>`.
 
-Compare the checks with those the head of this ref defines.
+Compare the checks with those the head of this ref defines, and read the store's rules.toml for it: a matching rule names the required checks; none, every check of the stage. With a rules.toml it must be a ref. An unreadable rules.toml refuses the call.
 
 ### `--check`
 
 Syntax: `--check <NAME>...`.
 
-List only this check in a pass, a check of the stage; repeatable. The verdict, the failures and the waits cover every required check.
+List only this check in a pass, a check of the stage or a name the rules require; repeatable. The verdict, the failures and the waits cover every required check.
 
 ### `--timeout`
 
@@ -190,7 +190,7 @@ costs it many times over. Prefer a stage's few checks to a wait of a day on a la
 | `narrowed` | `boolean` | no | Whether `checks` was narrowed by the request's `checks`: the verdict and `required_count` still cover every required check. Omitted when false. |
 | `outside` | `array of CheckOutsideOut` | yes | Counted results for the tree and stage under names no check file read defines, by name, at most 100; never required. |
 | `outside_omitted` | `integer` | no | How many more such names there were. Omitted when none. |
-| `removed` | `array of string` | yes | The checks of the stage that `target`'s file defines and the tree's does not, by name. Empty without `target`. |
+| `removed` | `array of string` | yes | The checks of the stage that `target`'s file defines and the tree's does not, by name. Only a required one fails the verdict: with a matching rule, a name the rule lists; without one, every removed check. Empty without `target`. |
 | `required_by` | `CheckRequiredBy` | yes | What makes a check required. |
 | `required_count` | `integer` | yes | How many checks are required: those of the stage in the tree's file, or with `required_by` `rules` the names the rules list, whatever `checks` lists. |
 | `retention_days` | `integer` | yes | The days results stay in the roll-up: the access file's `[checks] retention_days`, 90 when it names none or the file cannot be used. |

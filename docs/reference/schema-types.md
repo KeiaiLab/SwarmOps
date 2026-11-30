@@ -1438,16 +1438,16 @@ Kind: object. `swarmops schema CheckStatusReq` prints its JSON Schema.
 
 | Property | Type | Required | Description |
 | --- | --- | --- | --- |
-| `checks` | array of `string` | no | Only these checks are listed in `checks`, each a check of the stage (or one `removed`); empty (the default): every one. The verdict and `required_count` always cover every required check of the stage, whatever is listed. |
+| `checks` | array of `string` | no | Only these checks are listed in `checks`, each a check of the stage, a name the rules require that no file defines, or one `removed`; empty (the default): every one. The verdict and `required_count` always cover every required check of the stage, whatever is listed. |
 | `git_commit` | `string` or `null` | no | The git commit whose tree to roll up, by its full oid (40 hex digits), found through the store's external id index: a commit the store neither imported nor exported is `E_REV_NOT_FOUND` (`details.reason` `git_commit_unknown`). Give this, `rev` or `tree`. |
 | `rev` | [`Rev`](#rev) or `null` | no | The changeset whose tree to roll up. Give this, `tree` or `git_commit`. |
 | `stage` | [`CheckStage`](#checkstage) or `null` | no | The stage to roll up; `before-land` when omitted. |
-| `target` | `string` or `null` | no | A ref whose head's check file is read too: a check of the stage that file defines and the tree's does not is `removed` and fails the verdict. With none of `rev`, `tree` and `git_commit`, the tree is this ref's head. Omitted: the tree's file only. |
+| `target` | `string` or `null` | no | A ref whose head's check file is read too: a check of the stage that file defines and the tree's does not is `removed`, and fails the verdict when it is required. With a matching `[[target]]` of the store's `rules.toml` for the stage, only that rule's checks are required (`required_by` `rules`) and only their removal fails; without a rule, every check of the stage is required. With a `rules.toml` in the store, `target` must name a ref (`E_INVALID_ARG`, `details.reason` `target_not_a_ref`), and one that cannot be read refuses the call (`E_POLICY_DENIED`, `rules_file_invalid`). With none of `rev`, `tree` and `git_commit`, the tree is this ref's head. Omitted: the tree's file only. |
 | `tree` | `string` or `null` | no | The tree to roll up, by its full id (64 hex digits). Give this, `rev` or `git_commit`. |
 
 ## CheckStatusResp
 
-`check_status`'s answer: each required check's latest counting result, and the verdict. A roll-up that reads red is still an answer.
+`check_status`'s answer: each required check's latest counting result, and the verdict. With `target` and a matching rule in the store's `rules.toml`, only the rule's checks are required (the stage's other checks are listed, not required); without a rule, every check of the stage is. A roll-up that reads red is still an answer.
 
 Kind: object. `swarmops schema CheckStatusResp` prints its JSON Schema.
 
@@ -1459,7 +1459,7 @@ Kind: object. `swarmops schema CheckStatusResp` prints its JSON Schema.
 | `narrowed` | `boolean` | no | Whether `checks` was narrowed by the request's `checks`: the verdict and `required_count` still cover every required check. Omitted when false. |
 | `outside` | array of [`CheckOutsideOut`](#checkoutsideout) | yes | Counted results for the tree and stage under names no check file read defines, by name, at most 100; never required. |
 | `outside_omitted` | `integer` (uint64) | no | How many more such names there were. Omitted when none. |
-| `removed` | array of `string` | yes | The checks of the stage that `target`'s file defines and the tree's does not, by name. Empty without `target`. |
+| `removed` | array of `string` | yes | The checks of the stage that `target`'s file defines and the tree's does not, by name. Only a required one fails the verdict: with a matching rule, a name the rule lists; without one, every removed check. Empty without `target`. |
 | `required_by` | [`CheckRequiredBy`](#checkrequiredby) | yes | What makes a check required. |
 | `required_count` | `integer` (uint64) | yes | How many checks are required: those of the stage in the tree's file, or with `required_by` `rules` the names the rules list, whatever `checks` lists. |
 | `retention_days` | `integer` (uint32) | yes | The days results stay in the roll-up: the access file's `[checks] retention_days`, 90 when it names none or the file cannot be used. |
@@ -1520,12 +1520,12 @@ Kind: object. `swarmops schema CheckWaitReq` prints its JSON Schema.
 
 | Property | Type | Required | Description |
 | --- | --- | --- | --- |
-| `checks` | array of `string` | no | Only these checks are listed in `checks` of a pass, each a check of the stage (or one `removed`); empty (the default): every one. The verdict, `required_count`, the failing and waiting checks of an error and the stall always cover every required check of the stage. |
+| `checks` | array of `string` | no | Only these checks are listed in `checks` of a pass, each a check of the stage, a name the rules require that no file defines, or one `removed`; empty (the default): every one. The verdict, `required_count`, the failing and waiting checks of an error and the stall always cover every required check of the stage. |
 | `git_commit` | `string` or `null` | no | The git commit whose tree to roll up, by its full oid (40 hex digits), found through the store's external id index: a commit the store neither imported nor exported is `E_REV_NOT_FOUND` (`details.reason` `git_commit_unknown`). Give this, `rev` or `tree`. |
 | `rev` | [`Rev`](#rev) or `null` | no | The changeset whose tree to roll up. Give this, `tree` or `git_commit`. |
 | `stage` | [`CheckStage`](#checkstage) or `null` | no | The stage to roll up; `before-land` when omitted. |
 | `stall_s` | `integer` (uint64) or `null` | no | Ends the wait with `stalled` when no required check's result changed for this long: 600 when omitted; at most 86,400. |
-| `target` | `string` or `null` | no | A ref whose head's check file is read too: a check of the stage that file defines and the tree's does not is `removed` and fails the verdict. With none of `rev`, `tree` and `git_commit`, the tree is this ref's head. Omitted: the tree's file only. |
+| `target` | `string` or `null` | no | A ref whose head's check file is read too: a check of the stage that file defines and the tree's does not is `removed`, and fails the verdict when it is required. With a matching `[[target]]` of the store's `rules.toml` for the stage, only that rule's checks are required (`required_by` `rules`) and only their removal fails; without a rule, every check of the stage is required. With a `rules.toml` in the store, `target` must name a ref (`E_INVALID_ARG`, `details.reason` `target_not_a_ref`), and one that cannot be read refuses the call (`E_POLICY_DENIED`, `rules_file_invalid`). With none of `rev`, `tree` and `git_commit`, the tree is this ref's head. Omitted: the tree's file only. |
 | `timeout_s` | `integer` (uint64) or `null` | no | The most seconds to wait: 3,600 when omitted on the command line, 60 over MCP; at most 86,400, over MCP 600. 0 looks once. |
 | `tree` | `string` or `null` | no | The tree to roll up, by its full id (64 hex digits). Give this, `rev` or `git_commit`. |
 

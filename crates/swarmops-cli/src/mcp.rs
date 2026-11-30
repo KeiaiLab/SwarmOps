@@ -687,8 +687,14 @@ static TOOLS: [Spec; 44] = [
                       (passed, failed, timed_out, cancelled, error, neutral, pending, missing \
                       or expired), the record, who recorded it, its age, and a verdict that is \
                       passed only when something is required and all of it passed (none when \
-                      nothing is; failed on a final result that is no pass, or on a check the \
-                      target's file defines and the tree's does not). A record counts when its \
+                      nothing is; failed on a final result that is no pass, or on a required \
+                      check the target's file defines and the tree's does not). Which checks \
+                      are required: with target and a matching rule in the store's rules.toml \
+                      for the stage, only the rule's checks (required_by rules), and only \
+                      their removal fails the verdict; without a rule, every check of the \
+                      stage (required_by stage). With a rules.toml, target must name a ref \
+                      (E_INVALID_ARG, target_not_a_ref), and a rules.toml that cannot be read \
+                      refuses the call (E_POLICY_DENIED, rules_file_invalid). A record counts when its \
                       recorder is granted the check by the store's access.toml now; with no \
                       usable file nothing counts, and uncounted_because says why. A pass older \
                       than the check's max_age_s, a result under a replaced definition or \
@@ -707,7 +713,9 @@ static TOOLS: [Spec; 44] = [
         title: "Wait for a tree's checks",
         description: "Waits until every required check of a tree's stage has a final result \
                       and answers the roll-up, as check_status does. A failed or removed \
-                      required check is E_CHECK_FAILED with the failing checks in details. \
+                      required check is E_CHECK_FAILED with the failing checks in details; \
+                      with target and a matching rule in rules.toml only the rule's checks are \
+                      required, else every check of the stage. \
                       Still waiting after timeout_s (default 60, at most 600) is \
                       E_CHECK_PENDING, retryable: details.reason timeout, or stalled when no \
                       result changed for stall_s; call again, or call check_status to see what \

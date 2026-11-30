@@ -29,7 +29,9 @@ cover every required check; such an answer says `narrowed` (left out otherwise).
 
 With `--target REF`, the file at the head of `REF` is read too, as
 [`check plan`](../../commands/check-plan.md) reads it: a check of the stage that file defines and the tree's does
-not is in `removed`, and the verdict is `failed`. A check in both files is held to the
+not is in `removed`, and, when it is required, the verdict is `failed`: every check of the stage
+is required unless a rule of `rules.toml` names the required ones (below), and then only its
+removal fails. A check in both files is held to the
 stricter `max_age_s` of the two, and says `definition_changed` (left out when false, as
 [`check plan`](../../commands/check-plan.md) does) when its definition digest differs between them; that flag
 does not change the verdict. Without `--target`, `removed` is empty and the answer has no

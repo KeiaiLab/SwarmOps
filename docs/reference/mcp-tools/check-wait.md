@@ -2,7 +2,7 @@
 
 # check_wait
 
-Waits until every required check of a tree's stage has a final result and answers the roll-up, as check\_status does. A failed or removed required check is E\_CHECK\_FAILED with the failing checks in details. Still waiting after timeout\_s (default 60, at most 600) is E\_CHECK\_PENDING, retryable: details.reason timeout, or stalled when no result changed for stall\_s; call again, or call check\_status to see what each check waits on. A tree with no required check answers at once with verdict none, which is not a pass. It holds this server while it waits: keep timeout\_s small.
+Waits until every required check of a tree's stage has a final result and answers the roll-up, as check\_status does. A failed or removed required check is E\_CHECK\_FAILED with the failing checks in details; with target and a matching rule in rules.toml only the rule's checks are required, else every check of the stage. Still waiting after timeout\_s (default 60, at most 600) is E\_CHECK\_PENDING, retryable: details.reason timeout, or stalled when no result changed for stall\_s; call again, or call check\_status to see what each check waits on. A tree with no required check answers at once with verdict none, which is not a pass. It holds this server while it waits: keep timeout\_s small.
 
 ```yaml
 title: "check_wait"
@@ -23,12 +23,12 @@ max_result_chars: null
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `checks` | array of string | no |  | Only these checks are listed in `checks` of a pass, each a check of the stage (or one `removed`); empty (the default): every one. The verdict, `required_count`, the failing and waiting checks of an error and the stall always cover every required check of the stage. |
+| `checks` | array of string | no |  | Only these checks are listed in `checks` of a pass, each a check of the stage, a name the rules require that no file defines, or one `removed`; empty (the default): every one. The verdict, `required_count`, the failing and waiting checks of an error and the stall always cover every required check of the stage. |
 | `git_commit` | string or null | no |  | The git commit whose tree to roll up, by its full oid (40 hex digits), found through the store's external id index: a commit the store neither imported nor exported is `E_REV_NOT_FOUND` (`details.reason` `git_commit_unknown`). Give this, `rev` or `tree`. |
 | `rev` | string or null | no |  | The changeset whose tree to roll up. Give this, `tree` or `git_commit`. |
 | `stage` | string or null | no |  | The stage to roll up; `before-land` when omitted. |
 | `stall_s` | integer or null | no |  | Ends the wait with `stalled` when no required check's result changed for this long: 600 when omitted; at most 86,400. |
-| `target` | string or null | no |  | A ref whose head's check file is read too: a check of the stage that file defines and the tree's does not is `removed` and fails the verdict. With none of `rev`, `tree` and `git_commit`, the tree is this ref's head. Omitted: the tree's file only. |
+| `target` | string or null | no |  | A ref whose head's check file is read too: a check of the stage that file defines and the tree's does not is `removed`, and fails the verdict when it is required. With a matching `[[target]]` of the store's `rules.toml` for the stage, only that rule's checks are required (`required_by` `rules`) and only their removal fails; without a rule, every check of the stage is required. With a `rules.toml` in the store, `target` must name a ref (`E_INVALID_ARG`, `details.reason` `target_not_a_ref`), and one that cannot be read refuses the call (`E_POLICY_DENIED`, `rules_file_invalid`). With none of `rev`, `tree` and `git_commit`, the tree is this ref's head. Omitted: the tree's file only. |
 | `timeout_s` | integer or null | no |  | The most seconds to wait: 3,600 when omitted on the command line, 60 over MCP; at most 86,400, over MCP 600. 0 looks once. |
 | `tree` | string or null | no |  | The tree to roll up, by its full id (64 hex digits). Give this, `rev` or `git_commit`. |
 
@@ -42,7 +42,7 @@ As `tools/list` gives it: each `$ref` replaced by its definition, so that it sta
   "description": "`check_wait` (CLI `check wait`): wait until every required check of a tree's stage has a final\nresult, then answer the roll-up `check_status` gives. The subject and the narrowing are\n`check_status`'s; a roll-up that stays `pending` past `timeout_s`, or whose results do not\nchange for `stall_s`, is `E_CHECK_PENDING`, and one that fails is `E_CHECK_FAILED`. Reads only:\nno lock, no identity, nothing written.",
   "properties": {
     "checks": {
-      "description": "Only these checks are listed in `checks` of a pass, each a check of the stage (or one\n`removed`); empty (the default): every one. The verdict, `required_count`, the failing and\nwaiting checks of an error and the stall always cover every required check of the stage.",
+      "description": "Only these checks are listed in `checks` of a pass, each a check of the stage, a name the\nrules require that no file defines, or one `removed`; empty (the default): every one. The verdict, `required_count`, the failing and\nwaiting checks of an error and the stall always cover every required check of the stage.",
       "items": {
         "type": "string"
       },
@@ -120,7 +120,7 @@ As `tools/list` gives it: each `$ref` replaced by its definition, so that it sta
       ]
     },
     "target": {
-      "description": "A ref whose head's check file is read too: a check of the stage that file defines and the\ntree's does not is `removed` and fails the verdict. With none of `rev`, `tree` and\n`git_commit`, the tree is this ref's head. Omitted: the tree's file only.",
+      "description": "A ref whose head's check file is read too: a check of the stage that file defines and the\ntree's does not is `removed`, and fails the verdict when it is required. With a matching\n`[[target]]` of the store's `rules.toml` for the stage, only that rule's checks are\nrequired (`required_by` `rules`) and only their removal fails; without a rule, every\ncheck of the stage is required. With a `rules.toml` in the store, `target` must name a ref\n(`E_INVALID_ARG`, `details.reason` `target_not_a_ref`), and one that cannot be read\nrefuses the call (`E_POLICY_DENIED`, `rules_file_invalid`). With none of `rev`, `tree` and\n`git_commit`, the tree is this ref's head. Omitted: the tree's file only.",
       "type": [
         "string",
         "null"

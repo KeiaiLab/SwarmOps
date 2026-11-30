@@ -2,7 +2,7 @@
 
 # check_status
 
-Rolls up the checks of one stage (before-land by default) of a tree, named by rev, tree (a full id) or git\_commit (a full oid the store imported or exported), at most one of them; none is the head of target, or of main: each required check with its latest counting result (passed, failed, timed\_out, cancelled, error, neutral, pending, missing or expired), the record, who recorded it, its age, and a verdict that is passed only when something is required and all of it passed (none when nothing is; failed on a final result that is no pass, or on a check the target's file defines and the tree's does not). A record counts when its recorder is granted the check by the store's access.toml now; with no usable file nothing counts, and uncounted\_because says why. A pass older than the check's max\_age\_s, a result under a replaced definition or dated in the future reads expired; results older than the file's retention\_days (90) leave the answer. checks lists only those named; the verdict covers all. Reads only: nothing runs, nothing is written, and a red verdict is still an answer. A git\_commit the store does not know is E\_REV\_NOT\_FOUND (git\_commit\_unknown).
+Rolls up the checks of one stage (before-land by default) of a tree, named by rev, tree (a full id) or git\_commit (a full oid the store imported or exported), at most one of them; none is the head of target, or of main: each required check with its latest counting result (passed, failed, timed\_out, cancelled, error, neutral, pending, missing or expired), the record, who recorded it, its age, and a verdict that is passed only when something is required and all of it passed (none when nothing is; failed on a final result that is no pass, or on a required check the target's file defines and the tree's does not). Which checks are required: with target and a matching rule in the store's rules.toml for the stage, only the rule's checks (required\_by rules), and only their removal fails the verdict; without a rule, every check of the stage (required\_by stage). With a rules.toml, target must name a ref (E\_INVALID\_ARG, target\_not\_a\_ref), and a rules.toml that cannot be read refuses the call (E\_POLICY\_DENIED, rules\_file\_invalid). A record counts when its recorder is granted the check by the store's access.toml now; with no usable file nothing counts, and uncounted\_because says why. A pass older than the check's max\_age\_s, a result under a replaced definition or dated in the future reads expired; results older than the file's retention\_days (90) leave the answer. checks lists only those named; the verdict covers all. Reads only: nothing runs, nothing is written, and a red verdict is still an answer. A git\_commit the store does not know is E\_REV\_NOT\_FOUND (git\_commit\_unknown).
 
 ```yaml
 title: "check_status"
@@ -23,11 +23,11 @@ max_result_chars: null
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `checks` | array of string | no |  | Only these checks are listed in `checks`, each a check of the stage (or one `removed`); empty (the default): every one. The verdict and `required_count` always cover every required check of the stage, whatever is listed. |
+| `checks` | array of string | no |  | Only these checks are listed in `checks`, each a check of the stage, a name the rules require that no file defines, or one `removed`; empty (the default): every one. The verdict and `required_count` always cover every required check of the stage, whatever is listed. |
 | `git_commit` | string or null | no |  | The git commit whose tree to roll up, by its full oid (40 hex digits), found through the store's external id index: a commit the store neither imported nor exported is `E_REV_NOT_FOUND` (`details.reason` `git_commit_unknown`). Give this, `rev` or `tree`. |
 | `rev` | string or null | no |  | The changeset whose tree to roll up. Give this, `tree` or `git_commit`. |
 | `stage` | string or null | no |  | The stage to roll up; `before-land` when omitted. |
-| `target` | string or null | no |  | A ref whose head's check file is read too: a check of the stage that file defines and the tree's does not is `removed` and fails the verdict. With none of `rev`, `tree` and `git_commit`, the tree is this ref's head. Omitted: the tree's file only. |
+| `target` | string or null | no |  | A ref whose head's check file is read too: a check of the stage that file defines and the tree's does not is `removed`, and fails the verdict when it is required. With a matching `[[target]]` of the store's `rules.toml` for the stage, only that rule's checks are required (`required_by` `rules`) and only their removal fails; without a rule, every check of the stage is required. With a `rules.toml` in the store, `target` must name a ref (`E_INVALID_ARG`, `details.reason` `target_not_a_ref`), and one that cannot be read refuses the call (`E_POLICY_DENIED`, `rules_file_invalid`). With none of `rev`, `tree` and `git_commit`, the tree is this ref's head. Omitted: the tree's file only. |
 | `tree` | string or null | no |  | The tree to roll up, by its full id (64 hex digits). Give this, `rev` or `git_commit`. |
 
 ### JSON Schema
@@ -40,7 +40,7 @@ As `tools/list` gives it: each `$ref` replaced by its definition, so that it sta
   "description": "`check_status` (CLI `check status`): the roll-up of a tree's checks for a stage, from the\ncheck records the store holds. Give at most one of `rev`, `tree` and `git_commit`; with none,\nthe head of `target`, or of `main` when that is omitted too. Reads only: no lock, no identity,\nnothing written.",
   "properties": {
     "checks": {
-      "description": "Only these checks are listed in `checks`, each a check of the stage (or one `removed`);\nempty (the default): every one. The verdict and `required_count` always cover every\nrequired check of the stage, whatever is listed.",
+      "description": "Only these checks are listed in `checks`, each a check of the stage, a name the rules\nrequire that no file defines, or one `removed`; empty (the default): every one. The\nverdict and `required_count` always cover every required check of the stage, whatever is\nlisted.",
       "items": {
         "type": "string"
       },
@@ -109,7 +109,7 @@ As `tools/list` gives it: each `$ref` replaced by its definition, so that it sta
       "description": "The stage to roll up; `before-land` when omitted."
     },
     "target": {
-      "description": "A ref whose head's check file is read too: a check of the stage that file defines and the\ntree's does not is `removed` and fails the verdict. With none of `rev`, `tree` and\n`git_commit`, the tree is this ref's head. Omitted: the tree's file only.",
+      "description": "A ref whose head's check file is read too: a check of the stage that file defines and the\ntree's does not is `removed`, and fails the verdict when it is required. With a matching\n`[[target]]` of the store's `rules.toml` for the stage, only that rule's checks are\nrequired (`required_by` `rules`) and only their removal fails; without a rule, every\ncheck of the stage is required. With a `rules.toml` in the store, `target` must name a ref\n(`E_INVALID_ARG`, `details.reason` `target_not_a_ref`), and one that cannot be read\nrefuses the call (`E_POLICY_DENIED`, `rules_file_invalid`). With none of `rev`, `tree` and\n`git_commit`, the tree is this ref's head. Omitted: the tree's file only.",
       "type": [
         "string",
         "null"

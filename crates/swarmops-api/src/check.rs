@@ -2248,13 +2248,19 @@ pub struct CheckStatusReq {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stage: Option<CheckStage>,
     /// A ref whose head's check file is read too: a check of the stage that file defines and the
-    /// tree's does not is `removed` and fails the verdict. With none of `rev`, `tree` and
+    /// tree's does not is `removed`, and fails the verdict when it is required. With a matching
+    /// `[[target]]` of the store's `rules.toml` for the stage, only that rule's checks are
+    /// required (`required_by` `rules`) and only their removal fails; without a rule, every
+    /// check of the stage is required. With a `rules.toml` in the store, `target` must name a ref
+    /// (`E_INVALID_ARG`, `details.reason` `target_not_a_ref`), and one that cannot be read
+    /// refuses the call (`E_POLICY_DENIED`, `rules_file_invalid`). With none of `rev`, `tree` and
     /// `git_commit`, the tree is this ref's head. Omitted: the tree's file only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
-    /// Only these checks are listed in `checks`, each a check of the stage (or one `removed`);
-    /// empty (the default): every one. The verdict and `required_count` always cover every
-    /// required check of the stage, whatever is listed.
+    /// Only these checks are listed in `checks`, each a check of the stage, a name the rules
+    /// require that no file defines, or one `removed`; empty (the default): every one. The
+    /// verdict and `required_count` always cover every required check of the stage, whatever is
+    /// listed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checks: Vec<String>,
 }
@@ -2289,12 +2295,17 @@ pub struct CheckWaitReq {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stage: Option<CheckStage>,
     /// A ref whose head's check file is read too: a check of the stage that file defines and the
-    /// tree's does not is `removed` and fails the verdict. With none of `rev`, `tree` and
+    /// tree's does not is `removed`, and fails the verdict when it is required. With a matching
+    /// `[[target]]` of the store's `rules.toml` for the stage, only that rule's checks are
+    /// required (`required_by` `rules`) and only their removal fails; without a rule, every
+    /// check of the stage is required. With a `rules.toml` in the store, `target` must name a ref
+    /// (`E_INVALID_ARG`, `details.reason` `target_not_a_ref`), and one that cannot be read
+    /// refuses the call (`E_POLICY_DENIED`, `rules_file_invalid`). With none of `rev`, `tree` and
     /// `git_commit`, the tree is this ref's head. Omitted: the tree's file only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
-    /// Only these checks are listed in `checks` of a pass, each a check of the stage (or one
-    /// `removed`); empty (the default): every one. The verdict, `required_count`, the failing and
+    /// Only these checks are listed in `checks` of a pass, each a check of the stage, a name the
+    /// rules require that no file defines, or one `removed`; empty (the default): every one. The verdict, `required_count`, the failing and
     /// waiting checks of an error and the stall always cover every required check of the stage.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checks: Vec<String>,
@@ -2582,8 +2593,10 @@ impl CheckUncountedOut {
     }
 }
 
-/// `check_status`'s answer: each required check's latest counting result, and the verdict. A
-/// roll-up that reads red is still an answer.
+/// `check_status`'s answer: each required check's latest counting result, and the verdict. With
+/// `target` and a matching rule in the store's `rules.toml`, only the rule's checks are required
+/// (the stage's other checks are listed, not required); without a rule, every check of the stage
+/// is. A roll-up that reads red is still an answer.
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct CheckStatusResp {
@@ -2619,7 +2632,8 @@ pub struct CheckStatusResp {
     /// The checks listed, by name.
     pub checks: Vec<CheckStatusCheckOut>,
     /// The checks of the stage that `target`'s file defines and the tree's does not, by name.
-    /// Empty without `target`.
+    /// Only a required one fails the verdict: with a matching rule, a name the rule lists; without
+    /// one, every removed check. Empty without `target`.
     pub removed: Vec<String>,
     /// Counted results for the tree and stage under names no check file read defines, by name, at
     /// most 100; never required.

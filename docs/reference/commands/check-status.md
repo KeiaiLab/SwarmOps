@@ -4,11 +4,11 @@
 
 Roll up a tree's checks for a stage: each one's latest counting result, and a verdict.
 
-The tree is REV's, or --tree's (a full id), or the git commit's --git-commit (a full oid, found through the store's external id index: a commit the store neither imported nor exported is E\_REV\_NOT\_FOUND, reason git\_commit\_unknown); at most one of them, else E\_INVALID\_ARG (subject). With none it is the head of --target, or of main. Every check of the --stage (default before-land) in the tree's .swarmops/checks.toml is required. With --target REF the file at REF's head is read too: a check of the stage it defines and the tree's file does not is listed in removed, and fails the verdict. Without --target there is no removed and no target in the answer.
+The tree is REV's, or --tree's (a full id), or the git commit's --git-commit (a full oid, found through the store's external id index: a commit the store neither imported nor exported is E\_REV\_NOT\_FOUND, reason git\_commit\_unknown); at most one of them, else E\_INVALID\_ARG (subject). With none it is the head of --target, or of main. Which checks are required: with --target REF and a matching \[\[target\]\] of the store's rules.toml for the --stage (default before-land), only the checks that rule requires (required\_by rules), and only their removal fails the verdict; the stage's other checks are listed, not required. Without such a rule, every check of the stage in the tree's .swarmops/checks.toml is required (required\_by stage). With a rules.toml, --target must name a ref (E\_INVALID\_ARG, reason target\_not\_a\_ref); a rules.toml that cannot be read refuses the call (E\_POLICY\_DENIED, reason rules\_file\_invalid). With --target REF the file at REF's head is read too: a check of the stage it defines and the tree's file does not is listed in removed, and fails the verdict when it is required. Without --target there is no removed and no target in the answer.
 
 A check's result is its latest final record under its check key, on this tree or another with the same key, recorded by someone the access file grants that check now: a later record of another granted recorder replaces an earlier one, pass to fail or fail to pass. A pending record shows only where no final one counts, and only if it is of this tree. The state is passed, failed, timed\_out, cancelled, error, neutral, pending, missing or expired; only passed passes. A result reads expired, never passed, when it is older than its check's max\_age\_s (a passed one), was recorded under a definition of the check since replaced, or is dated more than 300 seconds past the clock; this is worked out when read and never written. A record older than the access file's retention\_days (90 by default) leaves the answer, and stays in the store.
 
-The verdict is passed only when something is required and every required check passed; none when nothing is required (never passed); failed when a required check's result is final and not a pass, or a check was removed; else pending. It is the verdict of all the required checks, whatever --check lists. A red verdict is still ok: true, exit 0. Without a usable access file (none, or one that does not read) nothing counts: the answer says so in uncounted\_because instead of failing. Reads only: no identity, no lock, nothing written, no check run; a store with no check record reads as every check missing.
+The verdict is passed only when something is required and every required check passed; none when nothing is required (never passed); failed when a required check's result is final and not a pass, or a required check was removed; else pending. It is the verdict of all the required checks, whatever --check lists. A red verdict is still ok: true, exit 0. Without a usable access file (none, or one that does not read) nothing counts: the answer says so in uncounted\_because instead of failing. Reads only: no identity, no lock, nothing written, no check run; a store with no check record reads as every check missing.
 
 ```yaml
 title: "swarmops check status"
@@ -66,13 +66,13 @@ The stage to roll up (default before-land). Values: `before-land`: Before a chan
 
 Syntax: `--target <REF>`.
 
-Compare the checks with those the head of this ref defines.
+Compare the checks with those the head of this ref defines, and read the store's rules.toml for it: a matching rule names the required checks; none, every check of the stage. With a rules.toml it must be a ref. An unreadable rules.toml refuses the call.
 
 ### `--check`
 
 Syntax: `--check <NAME>...`.
 
-List only this check, a check of the stage; repeatable. The verdict covers them all.
+List only this check, a check of the stage or a name the rules require; repeatable. The verdict covers them all.
 
 ## Examples
 
@@ -117,7 +117,9 @@ cover every required check; such an answer says `narrowed` (left out otherwise).
 
 With `--target REF`, the file at the head of `REF` is read too, as
 [`check plan`](../commands/check-plan.md) reads it: a check of the stage that file defines and the tree's does
-not is in `removed`, and the verdict is `failed`. A check in both files is held to the
+not is in `removed`, and, when it is required, the verdict is `failed`: every check of the stage
+is required unless a rule of `rules.toml` names the required ones (below), and then only its
+removal fails. A check in both files is held to the
 stricter `max_age_s` of the two, and says `definition_changed` (left out when false, as
 [`check plan`](../commands/check-plan.md) does) when its definition digest differs between them; that flag
 does not change the verdict. Without `--target`, `removed` is empty and the answer has no
@@ -254,7 +256,7 @@ answers with every check `missing`. The answer is made from one snapshot of the 
 | `narrowed` | `boolean` | no | Whether `checks` was narrowed by the request's `checks`: the verdict and `required_count` still cover every required check. Omitted when false. |
 | `outside` | `array of CheckOutsideOut` | yes | Counted results for the tree and stage under names no check file read defines, by name, at most 100; never required. |
 | `outside_omitted` | `integer` | no | How many more such names there were. Omitted when none. |
-| `removed` | `array of string` | yes | The checks of the stage that `target`'s file defines and the tree's does not, by name. Empty without `target`. |
+| `removed` | `array of string` | yes | The checks of the stage that `target`'s file defines and the tree's does not, by name. Only a required one fails the verdict: with a matching rule, a name the rule lists; without one, every removed check. Empty without `target`. |
 | `required_by` | `CheckRequiredBy` | yes | What makes a check required. |
 | `required_count` | `integer` | yes | How many checks are required: those of the stage in the tree's file, or with `required_by` `rules` the names the rules list, whatever `checks` lists. |
 | `retention_days` | `integer` | yes | The days results stay in the roll-up: the access file's `[checks] retention_days`, 90 when it names none or the file cannot be used. |

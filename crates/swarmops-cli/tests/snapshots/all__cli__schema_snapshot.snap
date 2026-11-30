@@ -8064,7 +8064,7 @@ expression: s.redact(&all)
       "description": "`check_status` (CLI `check status`): the roll-up of a tree's checks for a stage, from the\ncheck records the store holds. Give at most one of `rev`, `tree` and `git_commit`; with none,\nthe head of `target`, or of `main` when that is omitted too. Reads only: no lock, no identity,\nnothing written.",
       "properties": {
         "checks": {
-          "description": "Only these checks are listed in `checks`, each a check of the stage (or one `removed`);\nempty (the default): every one. The verdict and `required_count` always cover every\nrequired check of the stage, whatever is listed.",
+          "description": "Only these checks are listed in `checks`, each a check of the stage, a name the rules\nrequire that no file defines, or one `removed`; empty (the default): every one. The\nverdict and `required_count` always cover every required check of the stage, whatever is\nlisted.",
           "items": {
             "type": "string"
           },
@@ -8100,7 +8100,7 @@ expression: s.redact(&all)
           "description": "The stage to roll up; `before-land` when omitted."
         },
         "target": {
-          "description": "A ref whose head's check file is read too: a check of the stage that file defines and the\ntree's does not is `removed` and fails the verdict. With none of `rev`, `tree` and\n`git_commit`, the tree is this ref's head. Omitted: the tree's file only.",
+          "description": "A ref whose head's check file is read too: a check of the stage that file defines and the\ntree's does not is `removed`, and fails the verdict when it is required. With a matching\n`[[target]]` of the store's `rules.toml` for the stage, only that rule's checks are\nrequired (`required_by` `rules`) and only their removal fails; without a rule, every\ncheck of the stage is required. With a `rules.toml` in the store, `target` must name a ref\n(`E_INVALID_ARG`, `details.reason` `target_not_a_ref`), and one that cannot be read\nrefuses the call (`E_POLICY_DENIED`, `rules_file_invalid`). With none of `rev`, `tree` and\n`git_commit`, the tree is this ref's head. Omitted: the tree's file only.",
           "type": [
             "string",
             "null"
@@ -8530,7 +8530,7 @@ expression: s.redact(&all)
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "`check_status`'s answer: each required check's latest counting result, and the verdict. A\nroll-up that reads red is still an answer.",
+      "description": "`check_status`'s answer: each required check's latest counting result, and the verdict. With\n`target` and a matching rule in the store's `rules.toml`, only the rule's checks are required\n(the stage's other checks are listed, not required); without a rule, every check of the stage\nis. A roll-up that reads red is still an answer.",
       "properties": {
         "changeset": {
           "description": "The changeset `rev` or `git_commit` named, or the head `target` or `main` gave. Omitted\nfor a tree named by its id.",
@@ -8571,7 +8571,7 @@ expression: s.redact(&all)
           "type": "integer"
         },
         "removed": {
-          "description": "The checks of the stage that `target`'s file defines and the tree's does not, by name.\nEmpty without `target`.",
+          "description": "The checks of the stage that `target`'s file defines and the tree's does not, by name.\nOnly a required one fails the verdict: with a matching rule, a name the rule lists; without\none, every removed check. Empty without `target`.",
           "items": {
             "type": "string"
           },
@@ -8792,7 +8792,7 @@ expression: s.redact(&all)
       "description": "`check_wait` (CLI `check wait`): wait until every required check of a tree's stage has a final\nresult, then answer the roll-up `check_status` gives. The subject and the narrowing are\n`check_status`'s; a roll-up that stays `pending` past `timeout_s`, or whose results do not\nchange for `stall_s`, is `E_CHECK_PENDING`, and one that fails is `E_CHECK_FAILED`. Reads only:\nno lock, no identity, nothing written.",
       "properties": {
         "checks": {
-          "description": "Only these checks are listed in `checks` of a pass, each a check of the stage (or one\n`removed`); empty (the default): every one. The verdict, `required_count`, the failing and\nwaiting checks of an error and the stall always cover every required check of the stage.",
+          "description": "Only these checks are listed in `checks` of a pass, each a check of the stage, a name the\nrules require that no file defines, or one `removed`; empty (the default): every one. The verdict, `required_count`, the failing and\nwaiting checks of an error and the stall always cover every required check of the stage.",
           "items": {
             "type": "string"
           },
@@ -8837,7 +8837,7 @@ expression: s.redact(&all)
           ]
         },
         "target": {
-          "description": "A ref whose head's check file is read too: a check of the stage that file defines and the\ntree's does not is `removed` and fails the verdict. With none of `rev`, `tree` and\n`git_commit`, the tree is this ref's head. Omitted: the tree's file only.",
+          "description": "A ref whose head's check file is read too: a check of the stage that file defines and the\ntree's does not is `removed`, and fails the verdict when it is required. With a matching\n`[[target]]` of the store's `rules.toml` for the stage, only that rule's checks are\nrequired (`required_by` `rules`) and only their removal fails; without a rule, every\ncheck of the stage is required. With a `rules.toml` in the store, `target` must name a ref\n(`E_INVALID_ARG`, `details.reason` `target_not_a_ref`), and one that cannot be read\nrefuses the call (`E_POLICY_DENIED`, `rules_file_invalid`). With none of `rev`, `tree` and\n`git_commit`, the tree is this ref's head. Omitted: the tree's file only.",
           "type": [
             "string",
             "null"

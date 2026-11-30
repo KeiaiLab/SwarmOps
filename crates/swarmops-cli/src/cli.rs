@@ -2035,10 +2035,16 @@ pub enum CheckCommand {
     /// The tree is REV's, or --tree's (a full id), or the git commit's --git-commit (a full oid,
     /// found through the store's external id index: a commit the store neither imported nor
     /// exported is E_REV_NOT_FOUND, reason git_commit_unknown); at most one of them, else
-    /// E_INVALID_ARG (subject). With none it is the head of --target, or of main. Every check of
-    /// the --stage (default before-land) in the tree's .swarmops/checks.toml is required. With
-    /// --target REF the file at REF's head is read too: a check of the stage it defines and the
-    /// tree's file does not is listed in removed, and fails the verdict. Without --target there
+    /// E_INVALID_ARG (subject). With none it is the head of --target, or of main. Which checks
+    /// are required: with --target REF and a matching [[target]] of the store's rules.toml for
+    /// the --stage (default before-land), only the checks that rule requires (required_by
+    /// rules), and only their removal fails the verdict; the stage's other checks are listed,
+    /// not required. Without such a rule, every check of the stage in the tree's
+    /// .swarmops/checks.toml is required (required_by stage). With a rules.toml, --target must
+    /// name a ref (E_INVALID_ARG, reason target_not_a_ref); a rules.toml that cannot be read
+    /// refuses the call (E_POLICY_DENIED, reason rules_file_invalid). With --target REF the file
+    /// at REF's head is read too: a check of the stage it defines and the tree's file does not
+    /// is listed in removed, and fails the verdict when it is required. Without --target there
     /// is no removed and no target in the answer.
     ///
     /// A check's result is its latest final record under its check key, on this tree or another
@@ -2053,8 +2059,8 @@ pub enum CheckCommand {
     ///
     /// The verdict is passed only when something is required and every required check passed;
     /// none when nothing is required (never passed); failed when a required check's result is
-    /// final and not a pass, or a check was removed; else pending. It is the verdict of all the
-    /// required checks, whatever --check lists. A red verdict is still ok: true, exit 0. Without
+    /// final and not a pass, or a required check was removed; else pending. It is the verdict of
+    /// all the required checks, whatever --check lists. A red verdict is still ok: true, exit 0. Without
     /// a usable access file (none, or one that does not read) nothing counts: the answer says so
     /// in uncounted_because instead of failing. Reads only: no identity, no lock, nothing
     /// written, no check run; a store with no check record reads as every check missing.
@@ -2071,10 +2077,13 @@ pub enum CheckCommand {
         /// The stage to roll up (default before-land).
         #[arg(long, value_enum, value_name = "STAGE")]
         stage: Option<StageArg>,
-        /// Compare the checks with those the head of this ref defines.
+        /// Compare the checks with those the head of this ref defines, and read the store's
+        /// rules.toml for it: a matching rule names the required checks; none, every check of the
+        /// stage. With a rules.toml it must be a ref. An unreadable rules.toml refuses the call.
         #[arg(long, value_name = "REF")]
         target: Option<String>,
-        /// List only this check, a check of the stage; repeatable. The verdict covers them all.
+        /// List only this check, a check of the stage or a name the rules require; repeatable.
+        /// The verdict covers them all.
         #[arg(long = "check", value_name = "NAME")]
         checks: Vec<String>,
     },
@@ -2085,8 +2094,10 @@ pub enum CheckCommand {
     /// is final: when every required check passed it prints the roll-up, as `check status` does,
     /// listing only the checks --check names; with nothing required it prints it at once,
     /// its verdict none, which is not a pass; when a required check's result is final and not a
-    /// pass, or a check was removed, it is E_CHECK_FAILED (exit 1), whose details name the
-    /// failing checks. Still pending when --timeout seconds have passed, or when no required
+    /// pass, or a required check was removed (with --target and a matching rule in rules.toml,
+    /// only the rule's checks are required; without one, every check of the stage), it is
+    /// E_CHECK_FAILED (exit 1), whose details name the failing checks and the required checks
+    /// removed. Still pending when --timeout seconds have passed, or when no required
     /// check's result changed for --stall seconds, it is E_CHECK_PENDING (exit 4, retryable;
     /// details.reason timeout or stalled, details.waiting the checks that are not final): run it
     /// again. The verdict, the failing and waiting checks and the stall always cover every
@@ -2107,11 +2118,13 @@ pub enum CheckCommand {
         /// The stage to wait on (default before-land).
         #[arg(long, value_enum, value_name = "STAGE")]
         stage: Option<StageArg>,
-        /// Compare the checks with those the head of this ref defines.
+        /// Compare the checks with those the head of this ref defines, and read the store's
+        /// rules.toml for it: a matching rule names the required checks; none, every check of the
+        /// stage. With a rules.toml it must be a ref. An unreadable rules.toml refuses the call.
         #[arg(long, value_name = "REF")]
         target: Option<String>,
-        /// List only this check in a pass, a check of the stage; repeatable. The verdict, the
-        /// failures and the waits cover every required check.
+        /// List only this check in a pass, a check of the stage or a name the rules require;
+        /// repeatable. The verdict, the failures and the waits cover every required check.
         #[arg(long = "check", value_name = "NAME")]
         checks: Vec<String>,
         /// The most seconds to wait: 3,600 by default, at most 86,400. 0 looks once.
