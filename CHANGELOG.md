@@ -22,6 +22,8 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
 
 ### Added
 
+- `queue status` names each entry's `enqueued_by` and `enqueued_at` (M22-A1): who enqueued it, and
+  when, in Unix seconds by the enqueuing host's clock, read from the entry's own record.
 - The landing gate (M7-C2): on a target `rules.toml` marks, `land`, `revert` and the queue's
   publish land only a tree whose required results passed, as `check status --target` reads them;
   otherwise `E_CHECK_PENDING` (missing, pending or expired) or `E_CHECK_FAILED`. The answer's

@@ -374,6 +374,8 @@ fn entry_out(fold: &QueueFold, entry: &Entry) -> Result<QueueEntryOut, OpError> 
     );
     out.key.clone_from(&entry.key);
     out.landed = entry.landed.map(|landed| landed.to_string());
+    out.enqueued_by = Some(entry.enqueued_by.clone());
+    out.enqueued_at = Some(entry.enqueued_at);
 
     // 2. Its place in line, while open.
     if entry.is_open() {

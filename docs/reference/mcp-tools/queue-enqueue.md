@@ -118,7 +118,7 @@ Its entry in `tools/list` carries no `_meta`.
   "result": {
     "content": [
       {
-        "text": "{\"api\":1,\"meta\":{\"auth\":\"trust\",\"elapsed_ms\":\"[elapsed_ms]\",\"repo\":\"[tmp]/store\",\"resolved\":{\"[first]\":\"[first]\",\"main\":\"[main]\"}},\"ok\":true,\"op\":\"queue_enqueue\",\"result\":{\"entry\":{\"base\":\"[main]\",\"head\":\"[first]\",\"id\":\"[entry1]\",\"key\":\"k-1\",\"position\":1,\"state\":\"waiting\",\"target\":\"main\"},\"replayed\":false}}",
+        "text": "{\"api\":1,\"meta\":{\"auth\":\"trust\",\"elapsed_ms\":\"[elapsed_ms]\",\"repo\":\"[tmp]/store\",\"resolved\":{\"[first]\":\"[first]\",\"main\":\"[main]\"}},\"ok\":true,\"op\":\"queue_enqueue\",\"result\":{\"entry\":{\"base\":\"[main]\",\"enqueued_at\":\"[enqueued_at]\",\"enqueued_by\":\"agent/worker-17\",\"head\":\"[first]\",\"id\":\"[entry1]\",\"key\":\"k-1\",\"position\":1,\"state\":\"waiting\",\"target\":\"main\"},\"replayed\":false}}",
         "type": "text"
       }
     ],
@@ -139,6 +139,8 @@ Its entry in `tools/list` carries no `_meta`.
       "result": {
         "entry": {
           "base": "[main]",
+          "enqueued_at": "[enqueued_at]",
+          "enqueued_by": "agent/worker-17",
           "head": "[first]",
           "id": "[entry1]",
           "key": "k-1",

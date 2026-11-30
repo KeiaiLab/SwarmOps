@@ -89,7 +89,7 @@ Its entry in `tools/list` carries no `_meta`.
   "result": {
     "content": [
       {
-        "text": "{\"api\":1,\"meta\":{\"auth\":\"trust\",\"elapsed_ms\":\"[elapsed_ms]\",\"repo\":\"[tmp]/store\",\"resolved\":{}},\"ok\":true,\"op\":\"queue_withdraw\",\"result\":{\"base\":\"[main]\",\"head\":\"[second]\",\"id\":\"[entry2]\",\"removal\":\"withdrawn\",\"state\":\"removed\",\"target\":\"main\"}}",
+        "text": "{\"api\":1,\"meta\":{\"auth\":\"trust\",\"elapsed_ms\":\"[elapsed_ms]\",\"repo\":\"[tmp]/store\",\"resolved\":{}},\"ok\":true,\"op\":\"queue_withdraw\",\"result\":{\"base\":\"[main]\",\"enqueued_at\":\"[enqueued_at]\",\"enqueued_by\":\"agent/worker-17\",\"head\":\"[second]\",\"id\":\"[entry2]\",\"removal\":\"withdrawn\",\"state\":\"removed\",\"target\":\"main\"}}",
         "type": "text"
       }
     ],
@@ -106,6 +106,8 @@ Its entry in `tools/list` carries no `_meta`.
       "op": "queue_withdraw",
       "result": {
         "base": "[main]",
+        "enqueued_at": "[enqueued_at]",
+        "enqueued_by": "agent/worker-17",
         "head": "[second]",
         "id": "[entry2]",
         "removal": "withdrawn",

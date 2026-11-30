@@ -277,6 +277,10 @@ pub struct Entry {
     pub cancelled: u32,
     /// How many facts are about it: the version its next fact is written at.
     pub version: u32,
+    /// Who enqueued it: the actor of its Enqueue fact.
+    pub enqueued_by: String,
+    /// When it was enqueued, in Unix seconds: the time of its Enqueue fact.
+    pub enqueued_at: i64,
 }
 
 impl Entry {
@@ -752,7 +756,7 @@ fn entry_of(
 ) -> Option<Entry> {
     // 1. Its Enqueue, the first fact about it.
     let Some((
-        _,
+        first,
         Body::Enqueue {
             target,
             head: h,
@@ -775,6 +779,8 @@ fn entry_of(
         removal: None,
         cancelled: 0,
         version: u32::try_from(facts.len()).unwrap_or(u32::MAX),
+        enqueued_by: first.actor().to_owned(),
+        enqueued_at: first.ts(),
     };
 
     // 2. The others, in journal order: the first Landed or Removed ends it.
@@ -1009,6 +1015,7 @@ impl<O: ObjectStore> Repo<O> {
             key: req.key.clone(),
         };
         let enqueue = fact(id, &req.target, 0, &body, &req.actor)?;
+        let (enqueued_by, enqueued_at) = (enqueue.actor().to_owned(), enqueue.ts());
         expect_applied(write.put_fact(enqueue, Expect::Version(0))?)?;
 
         // 5. The commit: the answer only once the frame is durable.
@@ -1025,6 +1032,8 @@ impl<O: ObjectStore> Repo<O> {
             removal: None,
             cancelled: 0,
             version: 1,
+            enqueued_by,
+            enqueued_at,
         };
         Ok(Enqueued {
             entry,

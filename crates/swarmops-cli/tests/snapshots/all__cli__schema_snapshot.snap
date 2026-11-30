@@ -16761,6 +16761,21 @@ expression: s.redact(&all)
                 "null"
               ]
             },
+            "enqueued_at": {
+              "description": "When it was enqueued, in Unix seconds, by the enqueuing host's clock.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "enqueued_by": {
+              "description": "Who enqueued it: the identity of its enqueue.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "head": {
               "description": "The change's head, a full id.",
               "type": "string"
@@ -17055,6 +17070,21 @@ expression: s.redact(&all)
         },
         "check": {
           "description": "The check a verdict or a removal names.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "enqueued_at": {
+          "description": "When it was enqueued, in Unix seconds, by the enqueuing host's clock.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "enqueued_by": {
+          "description": "Who enqueued it: the identity of its enqueue.",
           "type": [
             "string",
             "null"
@@ -17679,6 +17709,21 @@ expression: s.redact(&all)
             },
             "check": {
               "description": "The check a verdict or a removal names.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "enqueued_at": {
+              "description": "When it was enqueued, in Unix seconds, by the enqueuing host's clock.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "enqueued_by": {
+              "description": "Who enqueued it: the identity of its enqueue.",
               "type": [
                 "string",
                 "null"

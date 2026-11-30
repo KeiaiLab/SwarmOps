@@ -3293,7 +3293,14 @@ fn without_elapsed(text: &str) -> String {
 // ---------------------------------------------------------------------------------------------
 
 /// The keys whose numbers are times or durations, replaced by `[<key>]` in snapshots.
-const TIME_KEYS: [&str; 5] = ["elapsed_ms", "created_at", "secs", "at", "age_s"];
+const TIME_KEYS: [&str; 6] = [
+    "elapsed_ms",
+    "created_at",
+    "enqueued_at",
+    "secs",
+    "at",
+    "age_s",
+];
 
 /// A server whose exchange a golden snapshot pins: the command line that started it, then each
 /// message the client sent (`request`) with the server's reply (`response`, none for a

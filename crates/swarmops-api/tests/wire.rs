@@ -326,6 +326,8 @@ fn queue_goldens() -> Vec<Golden> {
     checking.candidate = Some(id('c'));
     checking.tree = Some(id('d'));
     checking.verdict = Some(VerdictState::Passed);
+    checking.enqueued_by = Some("agent/1".into());
+    checking.enqueued_at = Some(1_760_000_000);
     let mut removed =
         QueueEntryOut::new(id('f'), "main", id('a'), id('b'), QueueEntryState::Removed);
     removed.key = Some("lq-8".into());

@@ -453,3 +453,25 @@ fn the_chain_passes_over_a_conflict() {
     let open: Vec<EntryId> = folded.open().map(|e| e.id).collect();
     assert_eq!(open, [ids[0], ids[2]]);
 }
+
+/// M22-A1: an entry names who enqueued it and when, read from its Enqueue fact's own envelope,
+/// in the answer of the enqueue and in a fold of a store opened again.
+#[test]
+fn entry_names_its_enqueuer_and_time() {
+    let (store, base) = v3_store();
+    let repo = &store.repo;
+    let a = change(repo, base, "a.txt", b"a\n");
+
+    let queued = repo.queue_enqueue(&enqueue_req(a, None)).expect("enqueue");
+    let id = queued.entry.id;
+    let read = repo.snapshot().expect("snapshot");
+    let facts = read.queue_facts(id).expect("facts");
+    let enqueue = facts.first().expect("the Enqueue");
+    assert_eq!(enqueue.actor(), ACTOR);
+    assert!(enqueue.ts() > 0, "a real time");
+
+    for entry in [queued.entry.clone(), entry(repo, id)] {
+        assert_eq!(entry.enqueued_by, ACTOR);
+        assert_eq!(entry.enqueued_at, enqueue.ts());
+    }
+}
