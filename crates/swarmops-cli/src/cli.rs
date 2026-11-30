@@ -2036,8 +2036,8 @@ pub enum CheckCommand {
     /// found through the store's external id index: a commit the store neither imported nor
     /// exported is E_REV_NOT_FOUND, reason git_commit_unknown); at most one of them, else
     /// E_INVALID_ARG (subject). With none it is the head of --target, or of main. Which checks
-    /// are required: with --target REF and a matching [[target]] of the store's rules.toml for
-    /// the --stage (default before-land), only the checks that rule requires (required_by
+    /// are required: with --target REF and a matching target table of the store's rules.toml
+    /// for the --stage (default before-land), only the checks that rule requires (required_by
     /// rules), and only their removal fails the verdict; the stage's other checks are listed,
     /// not required. Without such a rule, every check of the stage in the tree's
     /// .swarmops/checks.toml is required (required_by stage). With a rules.toml, --target must
