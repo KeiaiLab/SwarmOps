@@ -9,7 +9,8 @@
 use camino::Utf8PathBuf;
 use swarmops_api::{
     ChangeInput, ChangeOp, CheckRecordReq, CheckRecordState, CommitReq, ContentInput, ErrorCode,
-    Identity, LandReq, ModeInput, OpError, RevertReq, ShowReq, StoreOps,
+    GitImportReq, Identity, LandGroupReq, LandItemIn, LandReq, ModeInput, OpError, OpLogReq,
+    RefDeleteReq, RefSetReq, RefTxnMoveIn, RefTxnReq, RevertReq, ShowReq, StoreOps, UndoReq,
 };
 use swarmops_ops::LocalOps;
 use swarmops_testkit::store::grant_checks;
@@ -248,4 +249,182 @@ fn a_replayed_land_is_not_judged_again() {
     assert_eq!(replayed.status, swarmops_api::LandStatus::Replayed);
     assert_eq!(replayed.landed, landed.landed);
     assert_eq!(replayed.admitted_by.len(), 0);
+}
+
+/// `result` is `E_POLICY_DENIED` `checks_required` for `op` onto `name`, and the store's journal
+/// is `journal` still.
+#[track_caller]
+fn assert_closed<T: std::fmt::Debug>(
+    s: &Store,
+    journal: &[u8],
+    result: Result<T, OpError>,
+    name: &str,
+    op: &str,
+) {
+    let e = result.expect_err("closed");
+    assert_refusal(&e, ErrorCode::PolicyDenied, "checks_required");
+    assert_eq!(e.details["ref"], name, "{e:?}");
+    assert_eq!(e.details["op"], op, "{e:?}");
+    assert_eq!(s.journal(), journal, "{op}: nothing recorded");
+}
+
+#[test]
+fn land_group_is_closed() {
+    let s = Store::new(Some(MARK_MAIN));
+    let head = s.change(&s.base, "a.txt");
+    // A pass for the change's tree does not open it: a group land is not judged.
+    s.record(&head, CheckRecordState::Passed);
+    let journal = s.journal();
+    let group = LandGroupReq::new(vec![LandItemIn::new(head.as_str())]);
+    assert_closed(
+        &s,
+        &journal,
+        s.ops.land_group(&who(), group),
+        "main",
+        "land_group",
+    );
+    assert_eq!(s.main(), s.base);
+}
+
+#[test]
+fn ref_set_is_closed() {
+    let s = Store::new(Some(MARK_MAIN));
+    let head = s.change(&s.base, "a.txt");
+    s.record(&head, CheckRecordState::Passed);
+    let journal = s.journal();
+    let mut set = RefSetReq::new("main", head.as_str());
+    set.expected_old = Some(s.base.as_str().into());
+    assert_closed(&s, &journal, s.ops.ref_set(&who(), set), "main", "ref_set");
+    assert_eq!(s.main(), s.base);
+
+    // A ref no rule marks moves as before.
+    let mut create = RefSetReq::new("release/1", head.as_str());
+    create.create = true;
+    s.ops.ref_set(&who(), create).expect("an unmarked ref");
+}
+
+#[test]
+fn ref_txn_is_closed() {
+    let s = Store::new(Some(
+        "version = 1\n[[target]]\nref = [\"main\", \"release/*\"]\nrequire = [\"tests\"]\n",
+    ));
+    let head = s.change(&s.base, "a.txt");
+    let journal = s.journal();
+
+    // A move of main beside a move of an unmarked ref: the whole transaction is refused.
+    let mut main = RefTxnMoveIn::new("main");
+    main.expect = Some(s.base.as_str().into());
+    main.to = Some(head.as_str().into());
+    let mut work = RefTxnMoveIn::new("work/x");
+    work.to = Some(head.as_str().into());
+    let txn = RefTxnReq::new(vec![work, main]);
+    assert_closed(&s, &journal, s.ops.ref_txn(&who(), txn), "main", "ref_txn");
+    assert_eq!(s.main(), s.base);
+
+    // A deletion of a marked ref, in a transaction or alone.
+    std::fs::remove_file(s.root.join("rules.toml")).unwrap();
+    let mut create = RefSetReq::new("release/1", s.base.as_str());
+    create.create = true;
+    s.ops.ref_set(&who(), create).expect("create release/1");
+    std::fs::write(
+        s.root.join("rules.toml"),
+        "version = 1\n[[target]]\nref = [\"release/*\"]\nrequire = [\"tests\"]\n",
+    )
+    .unwrap();
+    let journal = s.journal();
+    let mut delete = RefTxnMoveIn::new("release/1");
+    delete.expect = Some(s.base.as_str().into());
+    let txn = RefTxnReq::new(vec![delete]);
+    assert_closed(
+        &s,
+        &journal,
+        s.ops.ref_txn(&who(), txn),
+        "release/1",
+        "ref_txn",
+    );
+    let delete = RefDeleteReq::new("release/1", s.base.as_str());
+    assert_closed(
+        &s,
+        &journal,
+        s.ops.ref_delete(&who(), delete),
+        "release/1",
+        "ref_delete",
+    );
+}
+
+#[test]
+fn commit_advance_is_closed() {
+    let s = Store::new(Some(MARK_MAIN));
+    let journal = s.journal();
+    let mut req = CommitReq::new(vec![put("a.txt", "a\n")], "a".to_owned());
+    req.advance = Some("main".to_owned());
+    assert_closed(
+        &s,
+        &journal,
+        s.ops.commit(&who(), req),
+        "main",
+        "commit_advance",
+    );
+    assert_eq!(s.main(), s.base);
+}
+
+#[test]
+fn git_import_onto_a_marked_ref_is_closed() {
+    let s = Store::new(Some(MARK_MAIN));
+    let journal = s.journal();
+    // Refused before the path is looked at.
+    let import = GitImportReq::new("/nonexistent/repository");
+    assert_closed(
+        &s,
+        &journal,
+        s.ops.git_import(&who(), import),
+        "main",
+        "git_import",
+    );
+}
+
+#[test]
+fn undo_of_a_move_is_closed() {
+    // A move of release/1 made before the rules marked it.
+    let s = Store::new(None);
+    let mut create = RefSetReq::new("release/1", s.base.as_str());
+    create.create = true;
+    s.ops.ref_set(&who(), create).expect("create release/1");
+    let head = s.change(&s.base, "a.txt");
+    let mut set = RefSetReq::new("release/1", head.as_str());
+    set.expected_old = Some(s.base.as_str().into());
+    s.ops.ref_set(&who(), set).expect("move release/1");
+    let moved = s.ops.op_log(OpLogReq::default()).expect("op log").ops[0]
+        .id
+        .clone();
+
+    // Marked now: its undo would move it unjudged.
+    std::fs::write(
+        s.root.join("rules.toml"),
+        "version = 1\n[[target]]\nref = [\"release/*\"]\nrequire = [\"tests\"]\n",
+    )
+    .unwrap();
+    let journal = s.journal();
+    assert_closed(
+        &s,
+        &journal,
+        s.ops.undo(&who(), UndoReq::new(moved.as_str())),
+        "release/1",
+        "op_undo",
+    );
+    let release = s.ops.show(ShowReq::new("release/1")).expect("show").id;
+    assert_eq!(release, head);
+}
+
+#[test]
+fn an_invalid_rules_file_refuses_every_writer() {
+    let s = Store::new(Some("version = 2\n"));
+    let head = s.change(&s.base, "a.txt");
+    let journal = s.journal();
+    let invalid = |e: OpError| assert_refusal(&e, ErrorCode::PolicyDenied, "rules_file_invalid");
+    invalid(s.land(&head).unwrap_err());
+    let mut create = RefSetReq::new("release/9", head.as_str());
+    create.create = true;
+    invalid(s.ops.ref_set(&who(), create).unwrap_err());
+    assert_eq!(s.journal(), journal);
 }

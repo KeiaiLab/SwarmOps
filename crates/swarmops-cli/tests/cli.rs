@@ -5418,8 +5418,8 @@ fn land_golden() {
 /// The landing gate (M7-C2) through the binary: onto a `main` that `rules.toml` marks, a land
 /// whose tree has no result is `E_CHECK_PENDING` (exit 4, retryable) and moves nothing; once a
 /// pass of the required check is recorded for that tree, the same land lands and names the record
-/// (`admitted_by`). Every invocation has the same `SWARMOPS_TEST_NOW`, and the record states the
-/// time it completed.
+/// (`admitted_by`); a ref move onto `main` is refused (`checks_required`). Every invocation has
+/// the same `SWARMOPS_TEST_NOW`, and the record states the time it completed.
 #[test]
 fn land_gate_envelope() {
     use swarmops_ops::NOW_ENV;
@@ -5495,7 +5495,15 @@ fn land_gate_envelope() {
         landed["result"]["admitted_by"][0]["record"],
         record_id.as_str()
     );
-    s.name_at(&landed, "/result/landed", "landed");
+    let l1 = s.name_at(&landed, "/result/landed", "landed");
+
+    // 4. Any other move of main is refused, before anything is read.
+    let set = [
+        "--repo", &store, "--as", AGENT, "ref", "set", "main", &head, "--expect", &l1,
+    ];
+    let refused = s.run_env(&env, &set);
+    assert_eq!((refused.exit, refused.code()), (5, "E_POLICY_DENIED"));
+    assert_eq!(refused["error"]["details"]["reason"], "checks_required");
 
     insta::assert_json_snapshot!(s.transcript());
 }

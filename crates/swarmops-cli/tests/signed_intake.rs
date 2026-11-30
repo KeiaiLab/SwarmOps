@@ -1390,3 +1390,87 @@ fn a_native_sync_onto_unsigned_remote_commits_is_refused_and_main_stays() {
     assert_eq!(host.show("main")["id"], before);
     assert!(signer.calls().is_empty(), "no tool ran");
 }
+
+/// The rules that mark `main`, requiring `tests` (M7-C2).
+const RULES_MAIN: &str = "version = 1\n[[target]]\nref = [\"main\"]\nrequire = [\"tests\"]\n";
+
+/// M7-C2: a push through `serve` onto a `main` that `rules.toml` marks is refused in
+/// `pre-receive` (`checks_required`), whatever it brings: `serve.git` holds none of its objects
+/// and the store's `main` stays. Only a push to `refs/land/main` is judged.
+#[test]
+fn serve_push_onto_a_main_the_rules_mark_is_closed() {
+    let p = Pushed::new();
+    let store = p.served.store(SERVED);
+    fs::remove_file(store.join("signing.toml")).expect("remove signing.toml");
+    fs::write(store.join("rules.toml"), RULES_MAIN).expect("write rules.toml");
+    let work = p.clone("work");
+    let before = p.main_oid();
+    let (oid, _) = p.commit(&work, "pushed", Sign::Not);
+    let pushed = p.git_as(ADA, &work, &["push", "origin", "main"]);
+    let stderr = String::from_utf8_lossy(&pushed.stderr);
+    assert!(!pushed.status.success(), "{stderr}");
+    assert!(stderr.contains("pre-receive hook declined"), "{stderr}");
+    assert!(stderr.contains("checks_required"), "{stderr}");
+    assert!(
+        !p.serves_object(&oid),
+        "the commit never left the quarantine"
+    );
+    assert_eq!(p.main_oid(), before);
+}
+
+/// M7-C2: a git sync whose move of `main` `rules.toml` marks is refused (`checks_required`, op
+/// `sync`): `main` stays.
+#[test]
+fn a_git_sync_move_of_a_main_the_rules_mark_is_closed() {
+    let s = GitSync::new();
+    fs::write(Path::new(s.store.path()).join("rules.toml"), RULES_MAIN).expect("write");
+    let main = s.main();
+    s.remote_commit("theirs", Sign::Not);
+    let refused = s.sync();
+    let envelope = refused.err("E_POLICY_DENIED");
+    assert_eq!(
+        envelope["details"]["reason"], "checks_required",
+        "{refused}"
+    );
+    assert_eq!(envelope["details"]["op"], "sync", "{refused}");
+    assert_eq!(envelope["details"]["ref"], "main", "{refused}");
+    assert_eq!(s.main(), main);
+}
+
+/// M7-C2: a native sync whose move of `main` `rules.toml` marks is refused (`checks_required`,
+/// op `sync`): the host's `main` stays.
+#[test]
+fn a_native_sync_move_of_a_main_the_rules_mark_is_closed() {
+    let served = ServeSite::new::<Swarmops>();
+    served.init(UPSTREAM);
+    let upstream = path_text(&served.store(UPSTREAM));
+    fs::write(served.store(UPSTREAM).join("access.toml"), WRITE_ACCESS).expect("write access");
+    advance(&upstream, &agent(2), "README.md", &[]);
+
+    let git = GitServer::new();
+    let home = tempfile::tempdir().expect("a temp HOME");
+    let env = vec![
+        ("SWARMOPS_GIT".to_owned(), path_text(&real_git(&git))),
+        ("HOME".to_owned(), path_text(home.path())),
+        ("GIT_CONFIG_NOSYSTEM".to_owned(), "1".to_owned()),
+        ("GIT_CONFIG_GLOBAL".to_owned(), "/dev/null".to_owned()),
+        ("GIT_SSH_COMMAND".to_owned(), served.ssh_command(ADA)),
+    ];
+    let env = vars(&env);
+    let host = Store::empty();
+    let url = format!("so://ada@hub.example/{UPSTREAM}");
+    run(&["--as", AGENT, "clone", &url, "--into", host.path()], &env).ok();
+    fs::write(Path::new(host.path()).join("rules.toml"), RULES_MAIN).expect("write the file");
+    let before = host.show("main")["id"].clone();
+    advance(&upstream, &agent(2), "theirs.txt", &[]);
+
+    let line = ["--repo", host.path(), "--as", AGENT, "sync", "origin"];
+    let refused = run(&line, &env);
+    let envelope = refused.err("E_POLICY_DENIED");
+    assert_eq!(
+        envelope["details"]["reason"], "checks_required",
+        "{refused}"
+    );
+    assert_eq!(envelope["details"]["op"], "sync", "{refused}");
+    assert_eq!(host.show("main")["id"], before);
+}

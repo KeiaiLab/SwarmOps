@@ -108,6 +108,11 @@ impl<'a> LandGate<'a> {
             .and_then(|rules| rules.rule(target).cloned()))
     }
 
+    /// Whether the rules mark any ref at all. A file that does not read is its refusal.
+    pub(crate) fn marks_any(&self) -> Result<bool, OpError> {
+        Ok(self.reading()?.is_some_and(Rules::marks_any))
+    }
+
     /// The judgement of `tree` landed onto `target` at `now` (Unix seconds): with no rule,
     /// `Passed` with nothing admitted; with one, the roll-up of `check status --tree <tree>
     /// --target <target> --stage <the rule's stage>`, the target's check file read from `onto`
@@ -158,10 +163,6 @@ impl<'a> LandGate<'a> {
     /// Refuses `op`, a writer the gate does not judge, onto the ref `target` when the rules mark
     /// it: `E_POLICY_DENIED` `checks_required` (`details.ref`, `details.op`). A file that does not
     /// read refuses it whatever the ref.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the writers it closes call it in the next change")
-    )]
     pub(crate) fn closed(&self, target: &str, op: &'static str) -> Result<(), OpError> {
         match self.rule(target)? {
             Some(_) => Err(checks_required(target, op)),
@@ -405,10 +406,6 @@ fn no_required_result(target: &str, resp: &CheckStatusResp) -> OpError {
 
 /// `E_POLICY_DENIED` `checks_required`: `op`, a writer the landing gate does not judge, onto the
 /// ref `target`, which the store's rules mark.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the writers it closes call it in the next change")
-)]
 pub(crate) fn checks_required(target: &str, op: &'static str) -> OpError {
     let message = format!(
         "{op} onto {target}: rules.toml requires recorded checks for it, and only a land, a \

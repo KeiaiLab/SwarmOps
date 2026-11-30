@@ -199,5 +199,35 @@ expression: s.transcript()
         "auth": "trust"
       }
     }
+  },
+  {
+    "args": "--repo [tmp]/store --as agent/worker-17 ref set main [head] --expect [landed]",
+    "env": {
+      "SWARMOPS_TEST_NOW": "1760000000"
+    },
+    "exit": 5,
+    "stdout": {
+      "ok": false,
+      "op": "ref_set",
+      "api": 1,
+      "error": {
+        "code": "E_POLICY_DENIED",
+        "message": "ref_set onto main: rules.toml requires recorded checks for it, and only a land, a revert or the queue is judged",
+        "retryable": false,
+        "exit": 5,
+        "details": {
+          "op": "ref_set",
+          "reason": "checks_required",
+          "ref": "main"
+        },
+        "hint": "land the change with swarmops land, which is judged on the results recorded for its tree"
+      },
+      "meta": {
+        "repo": "[tmp]/store",
+        "elapsed_ms": "[elapsed_ms]",
+        "resolved": {},
+        "auth": "trust"
+      }
+    }
   }
 ]

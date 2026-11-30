@@ -50,6 +50,7 @@ use swarmops_git::{ExportOid, GitOid};
 use swarmops_repo::{CasResult, RepoError};
 use swarmops_store::SYSTEM_GIT;
 
+use crate::check::gate::LandGate;
 use crate::error;
 use crate::local::{LocalOps, Recording, Resolved};
 use crate::native;
@@ -648,7 +649,10 @@ impl Syncing<'_, '_> {
         old: Option<ChangesetId>,
         new: ChangesetId,
     ) -> Result<bool, OpError> {
-        // A move of a main the signing file marks, judged before the move, under git/lock only.
+        // A move of a main the store's rules mark is refused: only a land is judged on recorded
+        // results. A move of a main the signing file marks, judged before the move, under
+        // git/lock only.
+        LandGate::new(self.rec.ops).closed(MAIN, "sync")?;
         gate.admit(MAIN, old, new)?;
         let span = Span::start(Phase::SyncMove);
         let outcome = self

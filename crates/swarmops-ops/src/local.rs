@@ -499,7 +499,12 @@ const MAX_LAND_KEY: usize = 64;
 ///   required check's definition, or one the target's check file does not define yet, is
 ///   `definition_changed` `{ref, tree, checks, note}` unless the rule allows it. A judged land
 ///   publishes exactly the changeset judged, or makes another attempt, judged again; it is never
-///   relocated.
+///   relocated. Every other writer onto such a target is `E_POLICY_DENIED` `checks_required`
+///   `{ref, op}`, before it writes anything: `land_group`, `ref_set`, `ref_txn` (any move or
+///   deletion), `ref_delete`, `commit` with `advance` (`commit_advance`), `git_import`, `undo` of
+///   an operation that moved such a ref (`op_undo`), a push through `serve` that moves or deletes
+///   it (`push`), either sync's move of `main` (`sync`) and a clone into a store that marks
+///   `main` (`clone`). Nothing bypasses it.
 ///
 /// `git_import`'s failures map as follows, the source repository named by the path the request
 /// gave and its objects by their git ids:
@@ -1844,6 +1849,10 @@ impl Recording<'_> {
             ..
         } = req;
 
+        // 0. A group land is not judged on recorded results: onto a target the store's rules
+        //    mark it is refused, before anything is read.
+        LandGate::new(self.ops).closed(&target, "land_group")?;
+
         // 1. The request's own rules, then every head and base resolved in one snapshot. A group
         //    land onto a target the signing file marks signs each link as a land is, by `who`.
         attempts_in_range(max_attempts)?;
@@ -1954,6 +1963,11 @@ impl Recording<'_> {
             if !names.insert(spec.name.as_str()) {
                 return Err(txn_refused(&spec.name, "is moved twice"));
             }
+        }
+        // No move or deletion of a ref the store's rules mark: only a land is judged.
+        let checks = LandGate::new(self.ops);
+        for spec in &moves {
+            checks.closed(&spec.name, "ref_txn")?;
         }
 
         // 2. Every revision resolved in one snapshot; a move must change the ref.
@@ -2214,6 +2228,8 @@ impl Recording<'_> {
             ..
         } = req;
         check_ref_use(&name, RefUse::Move)?;
+        // A ref the store's rules mark moves by a judged land only.
+        LandGate::new(self.ops).closed(&name, "ref_set")?;
         if create == expected_old.is_some() {
             return Err(error::error(
                 ErrorCode::InvalidArg,
@@ -2316,6 +2332,8 @@ impl StoreOps for Recording<'_> {
             // A commit that advances a ref the signing file marks makes no signed changeset:
             // `land` with changes does.
             Gate::new(self.ops, who).closed(name, "commit_advance")?;
+            // Nor is it judged on recorded results: onto a target the rules mark, `land` is.
+            LandGate::new(self.ops).closed(name, "commit_advance")?;
         }
         let key = idempotency_key
             .as_deref()
@@ -2817,6 +2835,7 @@ impl StoreOps for Recording<'_> {
             name, expected_old, ..
         } = req;
         check_ref_use(&name, RefUse::Move)?;
+        LandGate::new(self.ops).closed(&name, "ref_delete")?;
         let expected = self.resolve(&self.snapshot()?, &expected_old)?;
         let outcome = self
             .ops
@@ -3808,11 +3827,15 @@ fn title(message: &[u8]) -> String {
 /// undo writes back a value no judge saw for that move; `ref set` moves the ref judged. An
 /// operation the journal does not hold as `id` is left to the undo, which refuses it; one whose
 /// moves end where they began moves nothing. An invalid file refuses as it refuses every writer.
-/// The journal is read only where the file judges some ref, so that in a store without such a
+/// Likewise when the operation moved a ref the store's `rules.toml` marks: `checks_required`
+/// (`details.op` `op_undo`), as only a land onto it is judged on recorded results.
+/// The journal is read only where either file marks some ref, so that in a store without such a
 /// file the undo's own write is the first to read it, and reports what it repaired, as before.
 fn undo_judged(ops: &LocalOps, who: &Identity, id: OpId) -> Result<(), OpError> {
     let gate = Gate::new(ops, who);
-    if !gate.judges_any()? {
+    let checks = LandGate::new(ops);
+    let judges = gate.judges_any()?;
+    if !judges && !checks.marks_any()? {
         return Ok(());
     }
     let (listed, _) = (ops.repo.op_log(id.seq.checked_add(1), 1)).map_err(error::op)?;
@@ -3838,9 +3861,14 @@ fn undo_judged(ops: &LocalOps, who: &Identity, id: OpId) -> Result<(), OpError> 
         }
     }
     for (name, old, new) in moves {
-        if old != new && gate.rule(name)?.is_some_and(|rule| rule.intake()) {
+        if old == new {
+            continue;
+        }
+        if judges && gate.rule(name)?.is_some_and(|rule| rule.intake()) {
             return Err(gate::signing_required(name, "op_undo"));
         }
+        // A ref the store's rules mark moves by a judged land only.
+        checks.closed(name, "op_undo")?;
     }
     Ok(())
 }

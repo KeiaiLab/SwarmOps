@@ -182,6 +182,9 @@ fn judged(ctx: &HookCtx<'_>, command: &Command, objects: Objects<'_>) -> Result<
     };
     let now = ctx.ops.repo.get_ref(&store).map_err(error::op)?;
     let now = now.map(|state| state.target);
+    // A ref the store's rules mark moves by a judged land only (a push of `refs/land/`): a push
+    // that moves or deletes it is refused, before anything of it is read.
+    ctx.checks.closed(&store, "push")?;
     let Some(new) = command.new else {
         // 1, 2. A ref no grant may delete (main) is refused as protected, before any grant.
         let protected = check_move(format, &store, now, None);

@@ -107,6 +107,11 @@ impl Rules {
             .collect()
     }
 
+    /// Whether the file marks any ref: it has a `[[target]]`.
+    pub(crate) fn marks_any(&self) -> bool {
+        !self.targets.is_empty()
+    }
+
     /// The first `[[target]]` that names the ref `name`, which decides.
     pub(crate) fn rule(&self, name: &str) -> Option<&TargetRule> {
         self.targets.iter().find(|target| target.names(name))
