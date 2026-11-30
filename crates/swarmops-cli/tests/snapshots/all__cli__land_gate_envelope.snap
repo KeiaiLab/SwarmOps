@@ -113,7 +113,7 @@ expression: s.transcript()
             }
           ]
         },
-        "hint": "record the results for that tree, then land again; swarmops check status --tree [id2] --target main lists what is missing"
+        "hint": "record the results for the tree of your change merged onto main's head, which swarmops rebase <head> --onto main makes as a changeset, then land again; swarmops check status --tree [id2] --target main lists what is missing"
       },
       "meta": {
         "repo": "[tmp]/store",
@@ -212,7 +212,7 @@ expression: s.transcript()
       "api": 1,
       "error": {
         "code": "E_POLICY_DENIED",
-        "message": "ref_set onto main: rules.toml requires recorded checks for it, and only a land, a revert or the queue is judged",
+        "message": "ref_set onto main: rules.toml requires recorded checks for it, and only a land or a revert is judged",
         "retryable": false,
         "exit": 5,
         "details": {

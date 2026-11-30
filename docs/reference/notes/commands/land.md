@@ -57,7 +57,8 @@ them, before anything of the land is recorded:
 
 - a required result missing, pending or expired is `E_CHECK_PENDING` (exit 4, retryable),
   `details.reason` `checks_pending`, `details.waiting` naming each check and its state: record
-  the results for that tree, then land again;
+  the results for the tree of your change merged onto the target's head (`swarmops rebase <head>
+  --onto <target>` records that changeset), then land again;
 - a required result that failed, or a required check the change removed, is `E_CHECK_FAILED`
   (exit 1), `checks_failed`, `details.failed` (each check, its state and record) and
   `details.removed`;

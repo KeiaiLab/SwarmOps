@@ -322,8 +322,11 @@ Every other writer onto a marked target is refused, whoever asks:
 `E_POLICY_DENIED` `checks_required`, with `details.ref` and `details.op` (`land_group`, `ref_set`,
 `ref_txn`, `ref_delete`, `commit_advance`, `git_import`, `op_undo`, `push`, `sync`, `clone`). A
 push to `refs/heads/main` of a marked `main` is refused in `pre-receive`; push to
-`refs/land/main` instead. No flag, grant or variable bypasses the gate: the operator's way out is
-editing `rules.toml`.
+`refs/land/main` instead. The hint names the way for the op: a push goes to `refs/land/<ref>`, a
+group lands its changes one by one with `swarmops land`, a ref move, a commit that advances or an
+import lands the change with `swarmops land`; a sync, a clone and an undo have no step an agent
+can take, since only the operator changes `rules.toml`. No flag, grant or variable bypasses the
+gate: the operator's way out is editing `rules.toml`.
 
 ## Add a key line
 

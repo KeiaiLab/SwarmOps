@@ -309,15 +309,16 @@ fn definition_changed(target: &str, resp: &CheckStatusResp, names: &[&str]) -> O
         names.join(", ")
     );
     let mut e = refused(ErrorCode::PolicyDenied, "definition_changed", message).with_hint(
-        "a change to a required check's definition lands only where rules.toml sets \
-         definition_change = \"allow\" for the target",
+        "land the change to the check file first, while rules.toml does not yet require the \
+         check, then add its name to require; definition_change = \"allow\" is per target, is \
+         the operator's to set and stays until it is set back to refuse",
     );
     e.details.extend(subject(target, resp));
     e.details.insert("checks".to_owned(), names.into());
     e.details.insert(
         "note".to_owned(),
         "a required check the target's check file does not define yet counts as changed: land \
-         the check file first, or allow the change"
+         the check file first, then add the name to require"
             .into(),
     );
     e
@@ -389,7 +390,10 @@ fn checks_pending(target: &str, resp: &CheckStatusResp) -> OpError {
     )
     .with_details(details)
     .with_hint(error::hint(format!(
-        "record the results for that tree, then land again; {} lists what is missing",
+        "record the results for the tree of your change merged onto {target}'s head, which \
+         swarmops rebase <head> --onto {} makes as a changeset, then land again; {} lists what \
+         is missing",
+        error::shell_word(target),
         status_line(target, resp)
     )))
 }
@@ -405,16 +409,33 @@ fn no_required_result(target: &str, resp: &CheckStatusResp) -> OpError {
 }
 
 /// `E_POLICY_DENIED` `checks_required`: `op`, a writer the landing gate does not judge, onto the
-/// ref `target`, which the store's rules mark.
+/// ref `target`, which the store's rules mark. The hint is the op's own way: a push goes to
+/// `refs/land/<target>` (a served land is judged); a group lands its changes one by one; a ref
+/// move, a commit that advances or an import lands the change; a sync, a clone and an undo have
+/// no step an agent can take, as the rules file is the operator's.
 pub(crate) fn checks_required(target: &str, op: &'static str) -> OpError {
     let message = format!(
-        "{op} onto {target}: rules.toml requires recorded checks for it, and only a land, a \
-         revert or the queue is judged"
+        "{op} onto {target}: rules.toml requires recorded checks for it, and only a land or a \
+         revert is judged"
     );
-    let mut e = refused(ErrorCode::PolicyDenied, "checks_required", message).with_hint(
-        "land the change with swarmops land, which is judged on the results recorded for its \
-         tree",
-    );
+    let hint = match op {
+        "push" => format!(
+            "push to refs/land/{target} instead: a served land is judged on the results \
+             recorded for its tree"
+        ),
+        "land_group" => "land the changes one by one with swarmops land, which is judged on the \
+                         results recorded for each tree"
+            .to_owned(),
+        "sync" | "clone" | "op_undo" => format!(
+            "{target} is marked by the store's rules.toml; only an operator can change that, \
+             by editing the file: there is no step for an agent to take"
+        ),
+        _ => "land the change with swarmops land, which is judged on the results recorded for \
+              its tree"
+            .to_owned(),
+    };
+    let mut e =
+        refused(ErrorCode::PolicyDenied, "checks_required", message).with_hint(error::hint(hint));
     e.details.insert("ref".to_owned(), target.into());
     e.details.insert("op".to_owned(), op.into());
     e

@@ -16,7 +16,7 @@ use swarmops_repo::{CasResult, LandRequest, RepoError};
 use swarmops_testkit::store::grant_checks;
 use tempfile::TempDir;
 
-use super::{Judgement, LandGate, judgement};
+use super::{Judgement, LandGate, checks_required, judgement};
 use crate::LocalOps;
 use crate::check::record::{record_at, tree_id};
 use crate::local::now_secs;
@@ -526,6 +526,51 @@ fn a_roll_up_that_requires_nothing_is_refused() {
     assert_refusal(&e, ErrorCode::PolicyDenied, "no_required_result");
     assert_eq!(e.details["ref"], "main");
     assert_eq!(e.details["tree"], tree.as_str());
+}
+
+#[test]
+fn checks_required_hint_depends_on_the_op() {
+    let hint = |target: &str, op: &'static str| {
+        let e = checks_required(target, op);
+        assert_refusal(&e, ErrorCode::PolicyDenied, "checks_required");
+        assert_eq!(e.details["op"], op);
+        e.hint.expect("a hint")
+    };
+
+    // A push is told the served land, which is judged, for the same ref.
+    let pushed = hint("release/1", "push");
+    assert!(pushed.contains("refs/land/release/1"), "{pushed}");
+
+    // A group is told to land its changes one by one.
+    let group = hint("main", "land_group");
+    assert!(group.contains("one by one"), "{group}");
+    assert!(group.contains("swarmops land"), "{group}");
+
+    // A ref move is told the land.
+    for op in [
+        "ref_set",
+        "ref_txn",
+        "ref_delete",
+        "commit_advance",
+        "git_import",
+    ] {
+        let moved = hint("main", op);
+        assert!(moved.contains("swarmops land"), "{op}: {moved}");
+        assert!(!moved.contains("one by one"), "{op}: {moved}");
+    }
+
+    // A sync, a clone and an undo have no agent-side step: only the operator's file changes it.
+    for op in ["sync", "clone", "op_undo"] {
+        let operator = hint("main", op);
+        assert!(operator.contains("rules.toml"), "{op}: {operator}");
+        assert!(operator.contains("operator"), "{op}: {operator}");
+        assert!(!operator.contains("swarmops land"), "{op}: {operator}");
+    }
+
+    // The queue cannot pass a marked target yet: no hint offers it.
+    for op in ["push", "land_group", "ref_set", "sync"] {
+        assert!(!hint("main", op).contains("queue"), "{op}");
+    }
 }
 
 #[test]
