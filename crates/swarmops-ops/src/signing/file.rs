@@ -60,7 +60,7 @@ const VERSION: i64 = 1;
 /// The first segments a target's pattern may not have: `tags` and `remote`, under which a fetch
 /// writes host tags and tracking refs with no judge, and `*` and `**`, which match those names
 /// too.
-const UNJUDGED: [&str; 4] = ["tags", "remote", "*", "**"];
+pub(crate) const UNJUDGED: [&str; 4] = ["tags", "remote", "*", "**"];
 
 /// How a key signs and is named.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

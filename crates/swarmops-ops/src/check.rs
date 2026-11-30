@@ -56,6 +56,8 @@ pub mod lint;
 pub mod log;
 pub mod plan;
 pub mod record;
+#[allow(dead_code, reason = "check status reads the rules in the next commit")]
+pub(crate) mod rules;
 pub mod run;
 pub mod runs;
 pub mod sarif;
@@ -208,6 +210,18 @@ pub const MAX_WAIT_LISTED: usize = 32;
 /// The most results under names no check file defines that `check status` lists (M32-3); the
 /// rest are counted in `outside_omitted`.
 pub const MAX_STATUS_OUTSIDE: usize = 100;
+
+/// The most bytes of `rules.toml` (M32-15): a longer one is invalid, `E_POLICY_DENIED`.
+pub const MAX_RULES_BYTES: u64 = 1 << 20;
+
+/// The most ref patterns one `[[target]]` of `rules.toml` may name.
+pub const MAX_RULE_REFS: usize = 64;
+
+/// The most check names one `[[target]]` of `rules.toml` may require.
+pub const MAX_RULE_REQUIRE: usize = 64;
+
+/// The most bytes of a required check's name in `rules.toml`.
+pub const MAX_RULE_NAME_BYTES: usize = 128;
 
 /// The most bytes of [`LEGACY_FILE`] read, as a workspace reads it.
 pub(crate) const MAX_LEGACY_BYTES: u64 = 64 * 1024;
@@ -555,6 +569,14 @@ fn host_failed(name: &str, e: &std::io::Error) -> OpError {
         .details
         .insert("vouched".to_owned(), Value::from(true));
     error
+}
+
+/// The reader of `rules.toml` for the fuzz target: for each `[[target]]` the number of its ref
+/// patterns, its stage and its required names, or the refusal.
+#[cfg(feature = "fuzzing")]
+pub fn fuzz_rules_file(bytes: &[u8]) -> Result<Vec<(usize, CheckStage, Vec<String>)>, OpError> {
+    let rules = rules::parse(bytes)?;
+    Ok(rules.summary())
 }
 
 #[cfg(test)]

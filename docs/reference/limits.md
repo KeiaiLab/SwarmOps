@@ -35,6 +35,10 @@ The limits of the SwarmOps contract: what a request may hold, with the error a r
 | [Check maximum age](#check-maximum-age) | 31,536,000 s | `swarmops_ops::check::MAX_CHECK_MAX_AGE_S` | [`E_CHECK_FILE`](errors.md#e_check_file) |
 | [Check clock skew](#check-clock-skew) | 300 s | `swarmops_ops::check::CLOCK_SKEW_S` | git's own |
 | [Check status outside results](#check-status-outside-results) | 100 names | `swarmops_ops::check::MAX_STATUS_OUTSIDE` | git's own |
+| [Required list file](#required-list-file) | 1,048,576 bytes (1 MiB) | `swarmops_ops::check::MAX_RULES_BYTES` | [`E_POLICY_DENIED`](errors.md#e_policy_denied) |
+| [Required list refs](#required-list-refs) | 64 patterns | `swarmops_ops::check::MAX_RULE_REFS` | [`E_POLICY_DENIED`](errors.md#e_policy_denied) |
+| [Required list names](#required-list-names) | 64 names | `swarmops_ops::check::MAX_RULE_REQUIRE` | [`E_POLICY_DENIED`](errors.md#e_policy_denied) |
+| [Required name](#required-name) | 128 bytes | `swarmops_ops::check::MAX_RULE_NAME_BYTES` | [`E_POLICY_DENIED`](errors.md#e_policy_denied) |
 | [MCP wait timeout (default)](#mcp-wait-timeout-default) | 60 s | `swarmops_cli::mcp::MCP_WAIT_DEFAULT_S` | git's own |
 | [MCP wait timeout (most)](#mcp-wait-timeout-most) | 600 s | `swarmops_cli::mcp::MCP_WAIT_MAX_S` | [`E_INVALID_ARG`](errors.md#e_invalid_arg) |
 | [Check wait timeout (default)](#check-wait-timeout-default) | 3,600 s | `swarmops_ops::check::CHECK_WAIT_DEFAULT_S` | git's own |
@@ -301,6 +305,42 @@ The names under which `check status` lists a tree's results that no check file d
 - Value: 100 names.
 - Constant: `swarmops_ops::check::MAX_STATUS_OUTSIDE`, in `crates/swarmops-ops/src/check.rs`.
 - Commands: [`check status`](commands/check-status.md).
+
+### Required list file
+
+A store's `rules.toml`, which `check status --target` reads: a longer one is refused with `details.reason` `rules_file_invalid`.
+
+- Value: 1,048,576 bytes (1 MiB).
+- Constant: `swarmops_ops::check::MAX_RULES_BYTES`, in `crates/swarmops-ops/src/check.rs`.
+- Commands: [`check status`](commands/check-status.md).
+- Error: [`E_POLICY_DENIED`](errors.md#e_policy_denied).
+
+### Required list refs
+
+The ref patterns of one `[[target]]` of `rules.toml`.
+
+- Value: 64 patterns.
+- Constant: `swarmops_ops::check::MAX_RULE_REFS`, in `crates/swarmops-ops/src/check.rs`.
+- Commands: [`check status`](commands/check-status.md).
+- Error: [`E_POLICY_DENIED`](errors.md#e_policy_denied).
+
+### Required list names
+
+The check names one `[[target]]` of `rules.toml` may require.
+
+- Value: 64 names.
+- Constant: `swarmops_ops::check::MAX_RULE_REQUIRE`, in `crates/swarmops-ops/src/check.rs`.
+- Commands: [`check status`](commands/check-status.md).
+- Error: [`E_POLICY_DENIED`](errors.md#e_policy_denied).
+
+### Required name
+
+One name in a `require` of `rules.toml`: no control character, no space.
+
+- Value: 128 bytes.
+- Constant: `swarmops_ops::check::MAX_RULE_NAME_BYTES`, in `crates/swarmops-ops/src/check.rs`.
+- Commands: [`check status`](commands/check-status.md).
+- Error: [`E_POLICY_DENIED`](errors.md#e_policy_denied).
 
 ### MCP wait timeout (default)
 

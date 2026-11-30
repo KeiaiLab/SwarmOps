@@ -208,7 +208,7 @@ const fn internal_value(
 // ---- The tables ----
 
 /// The limits a request is refused past, with the error it gets.
-static CONTRACT: [Limit; 53] = [
+static CONTRACT: [Limit; 57] = [
     Limit {
         name: "Request text",
         constant: code(
@@ -637,6 +637,58 @@ static CONTRACT: [Limit; 53] = [
         errors: &[],
         what: "The names under which `check status` lists a tree's results that no check file \
                    defines, by name; the rest are counted in `outside_omitted`.",
+    },
+    Limit {
+        name: "Required list file",
+        constant: code(
+            "swarmops_ops::check::MAX_RULES_BYTES",
+            CHECK,
+            "pub const MAX_RULES_BYTES: u64 = 1 << 20;",
+            || swarmops_ops::check::MAX_RULES_BYTES,
+        ),
+        unit: Unit::Bytes,
+        commands: &["check status"],
+        errors: &[ErrorCode::PolicyDenied],
+        what: "A store's `rules.toml`, which `check status --target` reads: a longer one is refused with `details.reason` `rules_file_invalid`.",
+    },
+    Limit {
+        name: "Required list refs",
+        constant: code(
+            "swarmops_ops::check::MAX_RULE_REFS",
+            CHECK,
+            "pub const MAX_RULE_REFS: usize = 64;",
+            || bytes::to_u64(swarmops_ops::check::MAX_RULE_REFS),
+        ),
+        unit: Unit::Count("patterns"),
+        commands: &["check status"],
+        errors: &[ErrorCode::PolicyDenied],
+        what: "The ref patterns of one `[[target]]` of `rules.toml`.",
+    },
+    Limit {
+        name: "Required list names",
+        constant: code(
+            "swarmops_ops::check::MAX_RULE_REQUIRE",
+            CHECK,
+            "pub const MAX_RULE_REQUIRE: usize = 64;",
+            || bytes::to_u64(swarmops_ops::check::MAX_RULE_REQUIRE),
+        ),
+        unit: Unit::Count("names"),
+        commands: &["check status"],
+        errors: &[ErrorCode::PolicyDenied],
+        what: "The check names one `[[target]]` of `rules.toml` may require.",
+    },
+    Limit {
+        name: "Required name",
+        constant: code(
+            "swarmops_ops::check::MAX_RULE_NAME_BYTES",
+            CHECK,
+            "pub const MAX_RULE_NAME_BYTES: usize = 128;",
+            || bytes::to_u64(swarmops_ops::check::MAX_RULE_NAME_BYTES),
+        ),
+        unit: Unit::Bytes,
+        commands: &["check status"],
+        errors: &[ErrorCode::PolicyDenied],
+        what: "One name in a `require` of `rules.toml`: no control character, no space.",
     },
     Limit {
         name: "MCP wait timeout (default)",
