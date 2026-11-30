@@ -335,7 +335,7 @@ The check names one `[[target]]` of `rules.toml` may require.
 
 ### Required name
 
-One name in a `require` of `rules.toml`: no control character, no format or bidirectional control character, no space.
+One name in a `require` of `rules.toml`: ASCII graphic characters only (`!` to `~`), so no space, no control character and no non-ASCII character.
 
 - Value: 128 bytes.
 - Constant: `swarmops_ops::check::MAX_RULE_NAME_BYTES`, in `crates/swarmops-ops/src/check.rs`.

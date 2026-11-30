@@ -330,19 +330,21 @@ fn a_target_pattern_named_twice_is_refused() {
 }
 
 #[test]
-fn a_required_name_with_a_format_or_bidi_character_is_refused() {
+fn a_required_name_is_ascii_graphic_only() {
     for bad in [
         "\u{202E}lint",
-        "li\u{200B}nt",
-        "lint\u{FEFF}",
-        "a\u{2066}b",
-        "x\u{00AD}",
+        "li\u{00A0}nt",
+        "lint\u{3164}",
+        "a\u{FE0F}",
+        "tests-\u{00E9}",
+        "a b",
     ] {
         let text =
             format!("version = 1\n[[target]]\nref = [\"main\"]\nrequire = [\"ok\", \"{bad}\"]\n");
         assert_invalid(&parse(text.as_bytes()).unwrap_err(), 4);
     }
-    // Ordinary non-ASCII letters are names.
-    let fine = "version = 1\n[[target]]\nref = [\"main\"]\nrequire = [\"tests-\u{00E9}\"]\n";
-    assert!(parse(fine.as_bytes()).is_ok());
+    for good in ["github/lint", "CI:build.v2"] {
+        let text = format!("version = 1\n[[target]]\nref = [\"main\"]\nrequire = [\"{good}\"]\n");
+        assert!(parse(text.as_bytes()).is_ok(), "{good}");
+    }
 }

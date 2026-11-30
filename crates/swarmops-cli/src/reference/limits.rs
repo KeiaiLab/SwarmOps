@@ -688,7 +688,7 @@ static CONTRACT: [Limit; 57] = [
         unit: Unit::Bytes,
         commands: &["check status", "check wait"],
         errors: &[ErrorCode::PolicyDenied],
-        what: "One name in a `require` of `rules.toml`: no control character, no format or bidirectional control character, no space.",
+        what: "One name in a `require` of `rules.toml`: ASCII graphic characters only (`!` to `~`), so no space, no control character and no non-ASCII character.",
     },
     Limit {
         name: "MCP wait timeout (default)",

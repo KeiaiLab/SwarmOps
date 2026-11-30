@@ -28,8 +28,8 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
   file refuses `check status --target` with its line; from the landing gate on, every land. A
   path at `rules.toml` or `signing.toml` that is there and does not read (a dangling symlink, a
   directory) is refused, never read as no file. A required check a change defines itself
-  (`definition_changed`), a table repeating an earlier table's ref, and a required name with a
-  format or bidirectional control character are refused or reported as such; with a `rules.toml`,
+  (`definition_changed`), a table repeating an earlier table's ref, and a required name that is not
+  ASCII graphic (`!` to `~`, so no space or non-ASCII) are refused or reported as such; with a `rules.toml`,
   `--target` must name a ref (`target_not_a_ref`). New fields: `removed_required` (the removed
   checks that fail the verdict, which `check wait` lists) and, on a required name no check file
   defines, `note`.

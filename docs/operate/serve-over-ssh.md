@@ -243,8 +243,8 @@ version = 1
 ref = ["main", "release/*"]      # 1 to 64 patterns, the access file's grammar; a first segment
                                  # `tags`, `remote`, `*` or `**` is refused
 stage = "before-land"            # optional, default "before-land": one of the six stages
-require = ["tests", "lint"]      # 1 to 64 names; each 1 to 128 bytes, no control or format
-                                 # character (U+202E, U+200B…), no space, no name twice
+require = ["tests", "lint"]      # 1 to 64 names; each 1 to 128 bytes, ASCII graphic
+                                 # only (`!` to `~`: no space, no non-ASCII), no name twice
 definition_change = "refuse"     # optional, "refuse" (default) | "allow"
 ```
 

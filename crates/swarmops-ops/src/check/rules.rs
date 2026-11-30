@@ -274,47 +274,17 @@ fn target_of(
     })
 }
 
-/// Whether `name` may be required: 1 to [`MAX_RULE_NAME_BYTES`] bytes, no control character, no
-/// space, no Unicode format or bidirectional control character (general category Cf).
+/// Whether `name` may be required: 1 to [`MAX_RULE_NAME_BYTES`] bytes, every one an ASCII graphic
+/// character (`0x21` to `0x7E`). An allow-list: no space, control, format or look-alike character
+/// gets through, as none of them is ASCII graphic.
 ///
-/// The check file's own name grammar (`is_check_name`) is ASCII only, so it refuses these too, but
-/// a required name may also be an outside one (`github/lint`, upper case), which that grammar does
-/// not allow: this is the one validator for names the rules require.
+/// The check file's own name grammar (`is_check_name`) is narrower still (no upper case), but a
+/// required name may also be an outside one (`github/lint`, `CI:build.v2`), which that grammar
+/// does not allow: this is the one validator for names the rules require.
 fn is_rule_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= MAX_RULE_NAME_BYTES
-        && !name
-            .chars()
-            .any(|c| c.is_control() || c == ' ' || is_format_char(c))
-}
-
-/// Whether `c` is in Unicode's general category Cf (format characters: the bidirectional
-/// controls, zero-width characters, the byte order mark, the tag characters). The ranges are those
-/// of the Unicode character database, as of Unicode 16.
-fn is_format_char(c: char) -> bool {
-    matches!(u32::from(c),
-        0x00AD
-        | 0x0600..=0x0605
-        | 0x061C
-        | 0x06DD
-        | 0x070F
-        | 0x0890..=0x0891
-        | 0x08E2
-        | 0x180E
-        | 0x200B..=0x200F
-        | 0x202A..=0x202E
-        | 0x2060..=0x2064
-        | 0x2066..=0x206F
-        | 0xFEFF
-        | 0xFFF9..=0xFFFB
-        | 0x110BD
-        | 0x110CD
-        | 0x13430..=0x1343F
-        | 0x1BCA0..=0x1BCA3
-        | 0x1D173..=0x1D17A
-        | 0xE0001
-        | 0xE0020..=0xE007F
-    )
+        && name.bytes().all(|b| b.is_ascii_graphic())
 }
 
 /// `E_POLICY_DENIED` `rules_file_invalid`: `rules.toml` `what`, at `line`.
