@@ -146,6 +146,29 @@ impl Site {
         wait_for("the run's end", || lock.try_lock().is_ok());
     }
 
+    /// Whether a run in the background of this install is alive: a process of this host whose
+    /// arguments are `update --background` and name the install's directory, the shell that
+    /// starts it included. A command's [`Command::spawn`] returns once that process exists, so
+    /// after the command has ended no run it started can be missed. A run that has ended and
+    /// is not yet reaped lists no arguments (`/proc`) or none of these (`ps`).
+    ///
+    /// [`Command::spawn`]: std::process::Command::spawn
+    fn a_run_is_alive(&self) -> bool {
+        let dir = self.install.dir_text();
+        let is_run = |args: &str| args.contains("--background") && args.contains(&dir);
+        if cfg!(target_os = "linux") {
+            let procs = fs::read_dir("/proc").expect("list /proc");
+            procs.flatten().any(|entry| {
+                fs::read(entry.path().join("cmdline"))
+                    .is_ok_and(|line| is_run(&String::from_utf8_lossy(&line)))
+            })
+        } else {
+            let ps = run_bin("/bin/ps", &["-A", "-ww", "-o", "args="], &[], "");
+            assert!(ps.status.success(), "{ps}");
+            ps.stdout.lines().any(is_run)
+        }
+    }
+
     /// Queues the answer that the latest release is `version`.
     fn latest_is(&self, version: &str) {
         self.curl.print(&format!("{RELEASES}/tag/v{version}\n302"));
@@ -1466,9 +1489,15 @@ fn thirty_commands_at_once_start_one_update() {
         }
 
         // 3. One run asked, once for the latest release and once for its mark, and installed
-        //    it. A second run in the background would have asked too, and been recorded: wait
-        //    as long as one waits for the lock, and more.
-        thread::sleep(Duration::from_secs(2));
+        //    it. Every command has ended, so every run one of them started is a process by now;
+        //    once none is left, and the lock is free, a second run would have asked too, and
+        //    been recorded.
+        wait_for("every run in the background to end", || {
+            !site.a_run_is_alive()
+        });
+        let lock = File::open(site.install.file(LOCK_FILE)).expect("open the lock file");
+        assert!(lock.try_lock().is_ok(), "no run holds the lock");
+        drop(lock);
         let asked = site.curl.calls();
         assert_eq!(asked.len(), 2, "lock file made before: {made}");
         assert_eq!(site.release.downloads().len(), 2);
