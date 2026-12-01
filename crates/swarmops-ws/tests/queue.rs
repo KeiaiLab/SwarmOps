@@ -38,7 +38,7 @@ use swarmops_api::{
 };
 use swarmops_ws::probe::{self, End, Known};
 use swarmops_ws::queue::{self, CANCEL_LIMIT, RunReq, RunResp};
-use swarmops_ws::{Ctx, Judged, LaneGuard, QueueDriver};
+use swarmops_ws::{Ctx, Judged, LaneGuard, QueueDriver, RulesReading};
 
 use crate::fixture::{AGENT, Fixture, Put, tree_holds};
 
@@ -113,8 +113,14 @@ struct State {
     lane: bool,
     /// The next publish fails as a runner killed before it would.
     crash_publish: bool,
-    /// Whether the store's rules mark the target.
+    /// Whether the store's rules mark the target, as the next reading finds them.
     marked: bool,
+    /// Every reading of the rules made, in order: whether it marked the target.
+    readings: Vec<bool>,
+    /// The reading, from 1, each judgement was made with, in order.
+    judged_with: Vec<usize>,
+    /// The reading, from 1, each publish was asked with, in order.
+    published_with: Vec<usize>,
     /// The candidate each entry's latest probed round recorded.
     recorded: HashMap<String, String>,
     /// Every round asked for: the head it expected and the probes it named.
@@ -272,39 +278,15 @@ impl QueueDriver for Queue<'_> {
         Ok(!self.state().lane)
     }
 
-    fn marked(&self, _target: &str) -> Result<bool, OpError> {
-        Ok(self.state().marked)
-    }
-
-    fn judge(
-        &self,
-        _target: &str,
-        onto: &str,
-        trees: &[String],
-    ) -> Result<Option<Vec<Judged>>, OpError> {
-        // 1. The answers, or the refusal, as the state holds them now; none once unmarked.
-        let answers = {
-            let mut state = self.state();
-            if let Some(e) = state.refuse_judge.take() {
-                return Err(e);
-            }
-            if !state.marked {
-                return Ok(None);
-            }
-            state.judged.push((onto.to_owned(), trees.to_vec()));
-            (trees.iter())
-                .map(|tree| {
-                    let found = state.judgements.get(tree);
-                    found.cloned().unwrap_or(Judged::Pending)
-                })
-                .collect()
-        };
-
-        // 2. The test's race: a result recorded once the judgement was made.
-        if let Some(hook) = self.after_judge.lock().unwrap().as_mut() {
-            hook(self.f, &mut self.state());
-        }
-        Ok(Some(answers))
+    fn read_rules(&self, _target: &str) -> Result<Box<dyn RulesReading + '_>, OpError> {
+        let mut state = self.state();
+        let marked = state.marked;
+        state.readings.push(marked);
+        Ok(Box::new(Reading {
+            q: self,
+            at: state.readings.len(),
+            marked,
+        }))
     }
 
     fn plan_round(&self, req: QueueRoundReq) -> Result<QueueRoundResp, OpError> {
@@ -398,34 +380,72 @@ impl QueueDriver for Queue<'_> {
         }
         Ok(())
     }
+}
 
-    fn publish(&self, req: QueuePublishReq, marked: bool) -> Result<QueuePublishResp, OpError> {
-        // 1. The test's race, then a runner killed here.
-        if let Some(hook) = self.before_publish.lock().unwrap().as_mut() {
-            hook(self.f, &mut self.state());
+/// A reading of the double's rules: the `at`-th, from 1, and whether it marked the target.
+struct Reading<'q, 'f> {
+    q: &'q Queue<'f>,
+    at: usize,
+    marked: bool,
+}
+
+impl RulesReading for Reading<'_, '_> {
+    fn marked(&self) -> bool {
+        self.marked
+    }
+
+    fn judge(&self, onto: &str, trees: &[String]) -> Result<Vec<Judged>, OpError> {
+        // 1. The answers, or the refusal, as the state holds them now; a reading that does not
+        //    mark the target judges nothing.
+        assert!(self.marked, "a judgement on an unmarked reading");
+        let answers = {
+            let mut state = self.q.state();
+            if let Some(e) = state.refuse_judge.take() {
+                return Err(e);
+            }
+            state.judged.push((onto.to_owned(), trees.to_vec()));
+            state.judged_with.push(self.at);
+            (trees.iter())
+                .map(|tree| {
+                    let found = state.judgements.get(tree);
+                    found.cloned().unwrap_or(Judged::Pending)
+                })
+                .collect()
+        };
+
+        // 2. The test's race: a result recorded once the judgement was made.
+        if let Some(hook) = self.q.after_judge.lock().unwrap().as_mut() {
+            hook(self.q.f, &mut self.q.state());
         }
-        let mut state = self.state();
+        Ok(answers)
+    }
+
+    fn publish(&self, req: QueuePublishReq) -> Result<QueuePublishResp, OpError> {
+        // 1. The test's race, then a runner killed here.
+        if let Some(hook) = self.q.before_publish.lock().unwrap().as_mut() {
+            hook(self.q.f, &mut self.q.state());
+        }
+        let mut state = self.q.state();
+        state.published_with.push(self.at);
         if std::mem::take(&mut state.crash_publish) {
             return Err(OpError::new(ErrorCode::Io, "killed before the publish"));
         }
 
-        // 2. All or nothing: the head and every entry as the round saw them; a round the gate
-        //    judged, onto a target no longer marked, has no admission to land on.
-        let head = self.head();
+        // 2. All or nothing: the head and every entry as the round saw them.
+        let head = self.q.head();
         let named = (req.landed.iter()).chain(req.removed.iter().map(|removal| &removal.entry));
         let changed = named.clone().any(|id| state.entry(id).fate != Fate::Open);
-        let unmarked = marked && !state.marked;
-        if head.as_deref() != Some(req.head.as_str()) || changed || unmarked {
+        if head.as_deref() != Some(req.head.as_str()) || changed {
             let mut out = QueuePublishResp::new(QueuePublishStatus::Moved);
             out.head = head;
             return Ok(out);
         }
 
-        // 3. Onto a marked target, the tip only to a tree the gate admits, judged again here;
-        //    else only to one with a passed verdict, as the store asks.
+        // 3. On a reading that marks the target, the tip only to a tree the gate admits, judged
+        //    again here; else only to one with a passed verdict, as the store asks.
         if let Some(tip) = &req.tip {
             let tree = state.trees[tip].clone();
-            if state.marked {
+            if self.marked {
                 if let Some(e) = state.refuse_publish.take() {
                     return Err(e);
                 }
@@ -443,7 +463,7 @@ impl QueueDriver for Queue<'_> {
             }
             let mut set = RefSetReq::new(TARGET, tip.as_str());
             set.expected_old = Some(req.head.as_str().into());
-            self.f.ops.ref_set(&who(), set)?;
+            self.q.f.ops.ref_set(&who(), set)?;
             state.published.push(tip.clone());
         }
         for id in &req.landed {
@@ -455,7 +475,7 @@ impl QueueDriver for Queue<'_> {
             state.removals.push(removal.clone());
         }
         let mut out = QueuePublishResp::new(QueuePublishStatus::Published);
-        out.head = self.head();
+        out.head = self.q.head();
         Ok(out)
     }
 }
@@ -1643,10 +1663,11 @@ fn marked_publish_refused_then_unmarked_runs_the_check_first() {
 }
 
 /// Path B (M22-C3): the rules stop marking the target between the runner's judgement and its
-/// publish. The publish admits nothing and lands nothing; the run goes on as the queue's own,
-/// whose check runs before the entry lands.
+/// publish. The round keeps the reading it began with: its publish lands the entry on the gate's
+/// admission, and no check runs. The next round reads the rules again and finds the target
+/// unmarked: a rules change takes effect at the next round.
 #[test]
-fn marked_target_unmarked_before_the_publish_lands_only_after_its_check() {
+fn marked_target_unmarked_before_the_publish_lands_on_the_rounds_reading() {
     let s = Setup::new(QUICK);
     let q = Queue::new(&s.f);
     q.state().marked = true;
@@ -1660,12 +1681,45 @@ fn marked_target_unmarked_before_the_publish_lands_only_after_its_check() {
             state.marked = false;
         }
     }));
+    let before = q.state().readings.len();
 
     let out = drain(&s, &q, 4);
 
-    assert_eq!(out.checks, 1, "landed only after its check: {out:?}");
+    assert_eq!(out.checks, 0, "no check ran: {out:?}");
+    assert_eq!(out.publishes, 1, "{out:?}");
     assert_eq!(q.fate(&id), Fate::Landed);
-    assert_eq!(s.started().len(), 1, "one check started");
+    assert!(s.started().is_empty(), "no check started");
+    assert_eq!(q.state().readings[before..], [true, false]);
+}
+
+/// One reading of the rules per round, carried through it: `e1` passes and `e2` fails, so the
+/// first round lands `e1` and removes `e2`, its judgement and its publish both made with its one
+/// reading; the second round prepares `e3` on the new head and finds it pending, and the run,
+/// once it lets the lane go, judges its tree again with that round's reading, not a new one.
+#[test]
+fn a_marked_round_reads_the_rules_once() {
+    let s = marked_setup();
+    let (q, ids, trees) = marked_prepared(&s, &["e1", "e2", "e3"]);
+    q.state()
+        .judgements
+        .insert(trees[0].clone(), Judged::Passed);
+    (q.state().judgements).insert(trees[1].clone(), failed(VerdictState::Failed));
+    let (read, judged, published) = {
+        let state = q.state();
+        let counts = (state.readings.len(), state.judged_with.len());
+        (counts.0, counts.1, state.published_with.len())
+    };
+
+    drain(&s, &q, 4);
+
+    assert_eq!(q.fate(&ids[0]), Fate::Landed);
+    assert_eq!(q.fate(&ids[1]), Fate::Removed(RemovalReason::CheckFailed));
+    assert_eq!(q.fate(&ids[2]), Fate::Open);
+    let state = q.state();
+    let (first, second) = (read + 1, read + 2);
+    assert_eq!(state.readings.len(), second, "two rounds, one reading each");
+    assert_eq!(state.judged_with[judged..], [first, second, second]);
+    assert_eq!(state.published_with[published..], [first]);
 }
 
 /// M22-C3: an attempt prepared on a head the target has left is stale: its passed tree does not

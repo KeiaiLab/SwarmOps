@@ -16,7 +16,7 @@ use swarmops_api::{
 };
 use swarmops_ops::LocalOps;
 use swarmops_store::{Guard, supported_for_tests};
-use swarmops_ws::{Judged, LaneGuard, QueueDriver};
+use swarmops_ws::{Judged, LaneGuard, QueueDriver, RulesReading};
 use tempfile::TempDir;
 
 /// The target every test queues on.
@@ -95,7 +95,8 @@ fn land(ops: &LocalOps, base: &str, id: &str) -> String {
     let mut publish = QueuePublishReq::new(MAIN, base);
     publish.tip = Some(link.candidate.clone());
     publish.landed = vec![id.to_owned()];
-    let published = ops.publish(publish, false).expect("publish");
+    let reading = ops.read_rules(MAIN).expect("a reading");
+    let published = reading.publish(publish).expect("publish");
     assert_eq!(
         published.status,
         QueuePublishStatus::Published,
@@ -231,7 +232,9 @@ fn queue_publish_is_judged() {
     let mut publish = QueuePublishReq::new(MAIN, &base);
     publish.tip = Some(link.candidate.clone());
     publish.landed = vec![id.clone()];
-    let err = ops.publish(publish, false).unwrap_err();
+    let reading = ops.read_rules(MAIN).expect("a reading");
+    assert!(reading.marked());
+    let err = reading.publish(publish).unwrap_err();
     assert_eq!(
         refusal(&err),
         (ErrorCode::CheckPending.as_str(), Some("checks_pending")),
@@ -262,9 +265,10 @@ fn commit_text(ops: &LocalOps, parent: &str, path: &str, text: &str, advance: bo
 
 /// M22-C3: the runner's judgement of a tree is the landing gate's, each answer mapped: a pass,
 /// a missing result, a failure and a time-out of the required check `tests`, a change to its
-/// definition (which cannot land), a refusal no result can lift (the run's error), and a target
-/// the rules no longer mark (no judgement: the round is the queue's own). Results are recorded
-/// and judged at the same clock.
+/// definition (which cannot land), a refusal no result can lift (the run's error), a file that
+/// does not read (the reading's error), and a target the rules no longer mark (a reading that
+/// judges nothing: the round is the queue's own). Results are recorded and judged at the same
+/// clock.
 #[test]
 fn queue_driver_judge_maps_the_gate() {
     use swarmops_api::{CheckRecordReq, CheckRecordState, ShowReq};
@@ -302,10 +306,13 @@ fn queue_driver_judge_maps_the_gate() {
     let change = commit_text(&ops, &head, ".swarmops/checks.toml", redefined, false);
     trees.push(tree(&change));
 
-    // 3. Each answer, in order.
-    let judged = (ops.judge(MAIN, &head, &trees))
-        .expect("judged")
-        .expect("main is marked");
+    // 3. Each answer, in order, from one reading of the rules.
+    let judge = |trees: &[String]| {
+        let reading = ops.read_rules(MAIN)?;
+        assert!(reading.marked(), "main is marked");
+        reading.judge(&head, trees)
+    };
+    let judged = judge(&trees).expect("judged");
     let failing = |judged: &Judged| match judged {
         Judged::Failed {
             check,
@@ -332,28 +339,32 @@ fn queue_driver_judge_maps_the_gate() {
 
     // 4. No grant: no result can count, and the call fails with the gate's refusal.
     std::fs::remove_file(root.join("access.toml")).expect("remove access.toml");
-    let err = ops.judge(MAIN, &head, &trees[..1]).unwrap_err();
+    let err = judge(&trees[..1]).unwrap_err();
     assert_eq!(
         refusal(&err),
         (ErrorCode::PolicyDenied.as_str(), Some("results_uncounted")),
         "{err:?}"
     );
 
-    // 5. A file that does not read refuses; no rule is no judgement, never a pass.
+    // 5. A file that does not read refuses the reading; no rule is an unmarked reading, which
+    //    judges nothing, never a pass.
     std::fs::write(root.join("rules.toml"), "version = 2\n").expect("write rules.toml");
-    let err = ops.judge(MAIN, &head, &trees[..1]).unwrap_err();
+    let err = ops.read_rules(MAIN).err().expect("refused");
     assert_eq!(
         refusal(&err),
         (ErrorCode::PolicyDenied.as_str(), Some("rules_file_invalid")),
         "{err:?}"
     );
     std::fs::remove_file(root.join("rules.toml")).expect("remove rules.toml");
-    let judged = ops.judge(MAIN, &head, &trees[..1]).expect("judged");
-    assert_eq!(judged, None);
+    let unmarked = ops.read_rules(MAIN).expect("a reading");
+    assert!(!unmarked.marked());
+    let err = unmarked.judge(&head, &trees[..1]).unwrap_err();
+    assert_eq!(err.code, ErrorCode::Internal.as_str(), "{err:?}");
 }
 
-/// M7-C2: a `rules.toml` this build does not read refuses the publish with a tip, whatever the
-/// target: never read as no rules. Nothing is written; `main` stays.
+/// M7-C2: a `rules.toml` this build does not read refuses the round's reading of the rules,
+/// whatever the target: never read as no rules, so no publish is asked. Nothing is written;
+/// `main` stays, its entry with a passed verdict of the queue's own still open.
 #[test]
 fn queue_publish_with_invalid_rules_is_refused() {
     let _queue: Guard = supported_for_tests(&["queue"]);
@@ -371,16 +382,18 @@ fn queue_publish_with_invalid_rules_is_refused() {
     let root = dir.path().join("store");
     std::fs::write(root.join("rules.toml"), "version = 2\n").expect("write rules.toml");
 
+    // The round's reading of the rules is refused: no publish can be asked without one.
     let before = newest_op(&ops);
-    let mut publish = QueuePublishReq::new(MAIN, &base);
-    publish.tip = Some(link.candidate.clone());
-    publish.landed = vec![id];
-    let err = ops.publish(publish, false).unwrap_err();
+    let err = ops.read_rules(MAIN).err().expect("refused");
     assert_eq!(
         refusal(&err),
         (ErrorCode::PolicyDenied.as_str(), Some("rules_file_invalid")),
         "{err:?}"
     );
+    let mut by_id = QueueStatusReq::new();
+    by_id.entry = Some(id);
+    let entry = ops.queue_status(by_id).expect("status").entries;
+    assert_ne!(entry[0].state, QueueEntryState::Landed, "{entry:?}");
     assert_eq!(newest_op(&ops), before, "nothing written");
     let main = ops
         .show(swarmops_api::ShowReq::new(MAIN))
@@ -389,11 +402,13 @@ fn queue_publish_with_invalid_rules_is_refused() {
 }
 
 /// The runner's driver over a store's `LocalOps`, with hooks run as a publish starts and as it
-/// ends: the races of a marked queue (M22-C3).
+/// ends, and a count of its readings of the rules: the races of a marked queue (M22-C3).
 struct Racing<'a> {
     ops: &'a LocalOps,
     before_publish: RefCell<Option<Box<dyn FnOnce() + 'a>>>,
     after_publish: RefCell<Option<Box<dyn FnOnce() + 'a>>>,
+    /// Whether each reading of the rules marked the target, in order.
+    readings: RefCell<Vec<bool>>,
 }
 
 impl<'a> Racing<'a> {
@@ -402,8 +417,15 @@ impl<'a> Racing<'a> {
             ops,
             before_publish: RefCell::new(None),
             after_publish: RefCell::new(None),
+            readings: RefCell::new(Vec::new()),
         }
     }
+}
+
+/// A reading of the rules made through [`Racing`]: its publish runs the hooks.
+struct RacingReading<'r, 'a> {
+    racing: &'r Racing<'a>,
+    inner: Box<dyn RulesReading + 'r>,
 }
 
 impl QueueDriver for Racing<'_> {
@@ -415,17 +437,13 @@ impl QueueDriver for Racing<'_> {
         self.ops.lane_free(target)
     }
 
-    fn marked(&self, target: &str) -> Result<bool, OpError> {
-        self.ops.marked(target)
-    }
-
-    fn judge(
-        &self,
-        target: &str,
-        onto: &str,
-        trees: &[String],
-    ) -> Result<Option<Vec<Judged>>, OpError> {
-        self.ops.judge(target, onto, trees)
+    fn read_rules(&self, target: &str) -> Result<Box<dyn RulesReading + '_>, OpError> {
+        let inner = self.ops.read_rules(target)?;
+        self.readings.borrow_mut().push(inner.marked());
+        Ok(Box::new(RacingReading {
+            racing: self,
+            inner,
+        }))
     }
 
     fn plan_round(&self, req: QueueRoundReq) -> Result<QueueRoundResp, OpError> {
@@ -435,13 +453,23 @@ impl QueueDriver for Racing<'_> {
     fn record_verdict(&self, req: QueueVerdictReq) -> Result<(), OpError> {
         self.ops.record_verdict(req)
     }
+}
 
-    fn publish(&self, req: QueuePublishReq, marked: bool) -> Result<QueuePublishResp, OpError> {
-        if let Some(hook) = self.before_publish.borrow_mut().take() {
+impl RulesReading for RacingReading<'_, '_> {
+    fn marked(&self) -> bool {
+        self.inner.marked()
+    }
+
+    fn judge(&self, onto: &str, trees: &[String]) -> Result<Vec<Judged>, OpError> {
+        self.inner.judge(onto, trees)
+    }
+
+    fn publish(&self, req: QueuePublishReq) -> Result<QueuePublishResp, OpError> {
+        if let Some(hook) = self.racing.before_publish.borrow_mut().take() {
             hook();
         }
-        let done = QueueDriver::publish(self.ops, req, marked);
-        if let Some(hook) = self.after_publish.borrow_mut().take() {
+        let done = self.inner.publish(req);
+        if let Some(hook) = self.racing.after_publish.borrow_mut().take() {
             hook();
         }
         done
@@ -584,11 +612,12 @@ fn marked_refused_publish_then_unmarked_never_lands_on_the_old_judgement() {
     assert_eq!(entry.removal, Some(RemovalReason::CheckFailed), "{entry:?}");
 }
 
-/// Path B (M22-C3): `rules.toml` is removed between the runner's judgement and its publish. The
-/// publish admits nothing and lands nothing; the run goes on as the queue's own, whose check
-/// (`false`) removes the entry.
+/// Path B (M22-C3): `rules.toml` is removed between the runner's judgement and its publish. A
+/// round reads the rules once and keeps that reading: its publish admits the passed attempt with
+/// the round's reading, which marks `main`, and lands it. The change takes effect at the next
+/// round, which reads the file again and finds `main` unmarked: two readings, one per round.
 #[test]
-fn marked_target_unmarked_before_the_publish_lands_nothing() {
+fn rules_changed_before_the_publish_take_effect_at_the_next_round() {
     use swarmops_api::CheckRecordState::Passed;
     let _queue: Guard = supported_for_tests(&["queue"]);
     let lab = MarkedLab::new();
@@ -599,9 +628,15 @@ fn marked_target_unmarked_before_the_publish_lands_nothing() {
         std::fs::remove_file(rules).expect("unmark main");
     }));
 
-    lab.run(&racing);
+    let out = lab.run(&racing);
 
-    assert_eq!(lab.main(), lab.head, "nothing landed");
+    assert_eq!(out.publishes, 1, "{out:?}");
+    assert_eq!(lab.main(), lab.candidate, "landed on the round's reading");
     let entry = lab.listed();
-    assert_ne!(entry.state, QueueEntryState::Landed, "{entry:?}");
+    assert_eq!(entry.state, QueueEntryState::Landed, "{entry:?}");
+    assert_eq!(
+        *racing.readings.borrow(),
+        [true, false],
+        "one reading per round"
+    );
 }

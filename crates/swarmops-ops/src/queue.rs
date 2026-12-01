@@ -6,14 +6,14 @@
 //!   enqueue / status / withdraw ──▶ Repo::queue_enqueue / queue_fold / queue_withdraw
 //!   runner (swarmops-ws) ──▶ QueueDriver for LocalOps
 //!       try_lane, lane_free ──▶ LaneLock (meta/lanes/)
-//!       marked, judge       ──▶ the landing gate: its rule, and each tree's judgement onto
-//!                               the head, with one reading of rules.toml
+//!       read_rules          ──▶ the round's landing gate, which reads rules.toml once
+//!         marked, judge     ──▶   its rule, and each tree's judgement onto the head
+//!         publish           ──▶   the tip's tree admitted by that gate, with that reading, onto
+//!                                 a target it marks (a round the gate judged lands on nothing
+//!                                 else), Repo::publish_exact with that tree, then
+//!                                 Repo::queue_remove
 //!       plan_round          ──▶ Repo::queue_round, signed at the head's time
 //!       record_verdict      ──▶ Repo::queue_verdict
-//!       publish             ──▶ the tip's tree admitted by the landing gate onto a target
-//!                               rules.toml marks (a round the gate judged lands on nothing
-//!                               else), Repo::publish_exact with that tree, then
-//!                               Repo::queue_remove
 //! ```
 //!
 //! The missing-check refusal of an enqueue is the workspace layer's (`ws::queue::enqueue`): the
@@ -35,7 +35,7 @@ use swarmops_repo::queue::{
 };
 use swarmops_store::meta::lanes::LaneGroup;
 use swarmops_store::{LaneLock, Layout};
-use swarmops_ws::{Judged, LaneGuard, QueueDriver};
+use swarmops_ws::{Judged, LaneGuard, QueueDriver, RulesReading};
 
 use crate::check::gate::{Judgement, LandGate};
 use crate::error;
@@ -174,33 +174,17 @@ impl QueueDriver for LocalOps {
         Ok(self.try_lane(target)?.is_some())
     }
 
-    fn marked(&self, target: &str) -> Result<bool, OpError> {
-        Ok(LandGate::new(self).rule(target)?.is_some())
-    }
-
-    fn judge(
-        &self,
-        target: &str,
-        onto: &str,
-        trees: &[String],
-    ) -> Result<Option<Vec<Judged>>, OpError> {
-        // 1. One gate, so one reading of the rules for every tree: the round's. A target it no
-        //    longer marks is judged by no one here: the round is the queue's own.
+    fn read_rules(&self, target: &str) -> Result<Box<dyn RulesReading + '_>, OpError> {
+        // One gate, which reads the file now, once, and keeps that reading for its life: every
+        // judgement and the admission of the round are made with it.
         let gate = LandGate::new(self);
-        if gate.rule(target)?.is_none() {
-            return Ok(None);
-        }
-
-        // 2. Each tree, judged onto `onto` at one time, as the publish's own judgement does.
-        let onto = changeset_id(onto)?;
-        let now = now_secs();
-        let judged = (trees.iter())
-            .map(|tree| {
-                let tree = TreeId::new(object_id(tree)?);
-                judged(gate.judge_at(target, tree, Some(onto), now)?)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(Some(judged))
+        let marked = gate.rule(target)?.is_some();
+        Ok(Box::new(Reading {
+            ops: self,
+            target: target.to_owned(),
+            gate,
+            marked,
+        }))
     }
 
     fn plan_round(&self, req: QueueRoundReq) -> Result<QueueRoundResp, OpError> {
@@ -260,16 +244,68 @@ impl QueueDriver for LocalOps {
         self.repo.queue_verdict(&verdict).map_err(error::op)?;
         Ok(())
     }
+}
 
-    fn publish(&self, req: QueuePublishReq, marked: bool) -> Result<QueuePublishResp, OpError> {
-        // 0. The landing gate, one reading of the rules for this publish. A round judged by the
-        //    gate (`marked`) lands only on its admission: a target the rules no longer mark has
-        //    none to give, so nothing is published, and the next round is the queue's own.
-        let checks = LandGate::new(self);
-        if marked && checks.rule(&req.target)?.is_none() {
-            return self.moved(&req.target);
+/// One reading of the store's rules for a queue's target, made by [`QueueDriver::read_rules`]:
+/// its landing gate, which read the file once and judges and admits with that reading only.
+struct Reading<'a> {
+    ops: &'a LocalOps,
+    target: String,
+    gate: LandGate<'a>,
+    /// Whether the reading marks the target.
+    marked: bool,
+}
+
+impl RulesReading for Reading<'_> {
+    fn marked(&self) -> bool {
+        self.marked
+    }
+
+    fn judge(&self, onto: &str, trees: &[String]) -> Result<Vec<Judged>, OpError> {
+        // 1. Only a round the reading marks is judged here; any other is the queue's own.
+        if !self.marked {
+            return Err(error::error(
+                ErrorCode::Internal,
+                format!(
+                    "a queue round onto {}, which no rule marks, was judged",
+                    self.target
+                ),
+            ));
         }
 
+        // 2. Each tree, judged onto `onto` at one time, as the publish's own judgement does.
+        let onto = changeset_id(onto)?;
+        let now = now_secs();
+        (trees.iter())
+            .map(|tree| {
+                let tree = TreeId::new(object_id(tree)?);
+                judged(self.gate.judge_at(&self.target, tree, Some(onto), now)?)
+            })
+            .collect()
+    }
+
+    fn publish(&self, req: QueuePublishReq) -> Result<QueuePublishResp, OpError> {
+        if req.target != self.target {
+            return Err(bad_arg(format!(
+                "a publish onto {} with a reading of the rules for {}",
+                req.target, self.target
+            )));
+        }
+        self.ops.publish(&req, &self.gate, self.marked)
+    }
+}
+
+impl LocalOps {
+    /// The runner's publish of `req`, on the round's reading of the rules: `gate`, which made it,
+    /// and whether it marks the target (`marked`). On a marked reading the tip lands only on the
+    /// gate's admission of its tree onto the head, made now with that reading; on another, on
+    /// its passed verdict.
+    fn publish(
+        &self,
+        req: &QueuePublishReq,
+        gate: &LandGate<'_>,
+        marked: bool,
+    ) -> Result<QueuePublishResp, OpError> {
         // 1. The queue now: the head and every entry named as the round saw them, or nothing.
         let head = changeset_id(&req.head)?;
         let fold = self.repo.queue_fold(&req.target).map_err(error::op)?;
@@ -296,13 +332,13 @@ impl QueueDriver for LocalOps {
         let mut warnings = Vec::new();
         if let Some(tip) = &req.tip {
             let mut tip = changeset_id(tip)?;
-            // Onto a target the store's rules mark, the tip's tree, which the exact publish makes
-            // the target's, is judged on the results recorded for it, against the head it
-            // publishes onto; a refusal is the call's error, and nothing is written. The tree
-            // admitted goes to the exact publish, which lands it on that admission only when the
-            // tip's root is that tree.
+            // Onto a target the round's reading marks, the tip's tree, which the exact publish
+            // makes the target's, is judged with that reading on the results recorded for it,
+            // against the head it publishes onto; a refusal is the call's error, and nothing is
+            // written. The tree admitted goes to the exact publish, which lands it on that
+            // admission only when the tip's root is that tree.
             let mut admitted = None;
-            if checks.rule(&req.target)?.is_some() {
+            if marked {
                 let read = self.repo.snapshot().map_err(error::op)?;
                 let stored = read.changeset(tip).map_err(error::op)?;
                 let root = stored
@@ -310,7 +346,7 @@ impl QueueDriver for LocalOps {
                     .changeset
                     .root;
                 drop(read);
-                checks.admit(&req.target, root, Some(head))?;
+                gate.admit(&req.target, root, Some(head))?;
                 admitted = Some(root);
             }
             if let Some(mut seal) = signing.seal_fn(&req.target)? {

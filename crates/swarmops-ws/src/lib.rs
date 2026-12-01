@@ -62,7 +62,7 @@ pub mod workspace;
 
 pub use commit::commit;
 pub use create::create;
-pub use ctx::{Ctx, Judged, LaneGuard, QueueDriver};
+pub use ctx::{Ctx, Judged, LaneGuard, QueueDriver, RulesReading};
 pub use delete::delete;
 pub use diff::diff;
 pub use discard::discard;

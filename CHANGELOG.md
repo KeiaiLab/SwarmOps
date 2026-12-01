@@ -24,7 +24,9 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
 
 - The queue lands on a target `rules.toml` marks (M22-C3): an entry lands by itself once its
   attempt's required results pass, and is removed with the failing check's name when one fails; a
-  `check record` starts the queue's runner, so nobody has to wait.
+  `check record` starts the queue's runner, so nobody has to wait. Each round reads `rules.toml`
+  once and decides everything with that reading, its publish included; a change to the file takes
+  effect at the next round.
 - On a target `rules.toml` marks, the landing queue runs no check (M22-C1): it prepares each
   entry's attempt, the changeset the land would produce, which no ref names, so its tree can be
   checked and its results recorded first; the landing follows.

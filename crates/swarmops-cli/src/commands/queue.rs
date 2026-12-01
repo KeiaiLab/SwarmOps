@@ -278,7 +278,7 @@ pub(crate) fn nudge_marked(ops: &dyn StoreOps, root: &Utf8Path) {
         return;
     };
     for target in targets {
-        if matches!(local.marked(target), Ok(true)) {
+        if local.read_rules(target).is_ok_and(|rules| rules.marked()) {
             start(&local, root, target);
         }
     }

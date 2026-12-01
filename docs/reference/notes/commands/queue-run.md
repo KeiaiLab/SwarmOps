@@ -25,10 +25,13 @@ results recorded for it, as `check status --tree <tree> --target <ref>` reads th
 An entry is removed only when the entries ahead of it passed. A pending or passed judgement writes
 nothing: the publish judges the tip's tree again onto the head it moves from, and lands it on that
 admission alone, never on a `passed` verdict of the queue's. A run of the queue's own, after the
-operator unmarks the target, so finds no verdict to land on and runs its check first. The rules
-are read once per round; a round that finds the target no longer marked, at its judgement or at
-its publish, lands nothing, and the next round is the queue's own. A target that moved makes
-another chain on the new head, judged before anything lands.
-The run returns once a round lands and removes nothing, after looking once more at the trees it
-judged when it let the lane go, for a result recorded meanwhile. `check record` starts a run by
-itself.
+operator unmarks the target, so finds no verdict to land on and runs its check first. Each round
+reads `rules.toml` once, at its start, and keeps that reading for the whole round: its attempts,
+its judgements, the removal of an entry and the publish, whose admission the gate makes with the
+same reading. A change to the file takes effect at the next round: a round that began with the
+target marked lands on its judgement even if the file changed since, and the next round, which
+reads the file again, is the queue's own once the target is no longer marked. A target that moved
+makes another chain on the new head, judged before anything lands.
+The run returns once a round lands and removes nothing, after looking once more, with that round's
+reading, at the trees it judged when it let the lane go, for a result recorded meanwhile. `check
+record` starts a run by itself.
