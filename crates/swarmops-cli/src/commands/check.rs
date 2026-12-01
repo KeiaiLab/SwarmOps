@@ -755,10 +755,31 @@ mod tests {
         let req = CheckRecordReq::new(head.as_str(), "tests", CheckRecordState::Passed, "ok");
 
         let mut done = None;
-        let nudged = started::recording(|| done = Some(record(&ops, &root, &who, req)));
+        let (nudged, reads) =
+            started::recording_reads(|| done = Some(record(&ops, &root, &who, req)));
 
         let done = done.expect("recorded").expect("the record");
         assert!(!done.record.is_empty(), "{done:?}");
         assert_eq!(nudged, ["main"]);
+        assert_eq!(reads, 1, "every queue read once");
+    }
+
+    /// A store whose rules mark nothing (no `rules.toml`) starts no runner on a `check record`,
+    /// and reads no queue to look for one.
+    #[test]
+    fn a_check_record_without_rules_reads_no_queue() {
+        let (_dir, root, head, recorder) = started::store();
+        std::fs::remove_file(root.join("rules.toml")).expect("remove rules.toml");
+        let ops = LocalOps::open(&root).expect("open");
+        let who = Identity::parse(&recorder).expect("an identity");
+        let req = CheckRecordReq::new(head.as_str(), "tests", CheckRecordState::Passed, "ok");
+
+        let mut done = None;
+        let (nudged, reads) =
+            started::recording_reads(|| done = Some(record(&ops, &root, &who, req)));
+
+        done.expect("recorded").expect("the record");
+        assert_eq!(nudged, Vec::<String>::new());
+        assert_eq!(reads, 0, "no queue read");
     }
 }

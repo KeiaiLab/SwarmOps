@@ -23,8 +23,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
 use swarmops_api::{
-    CheckStatusReq, CheckStatusResp, CheckStatusState, CheckVerdict, CheckWaitReq, ErrorCode,
-    OpError, StoreOps,
+    CheckStatusCheckOut, CheckStatusReq, CheckStatusResp, CheckStatusState, CheckVerdict,
+    CheckWaitReq, ErrorCode, OpError, StoreOps,
 };
 use swarmops_core::bytes;
 
@@ -214,29 +214,10 @@ struct Errors {
 impl Errors {
     /// `E_CHECK_FAILED` for the failed roll-up `resp`.
     fn failed(&self, resp: &CheckStatusResp) -> OpError {
-        let failing: Vec<Value> = resp
-            .checks
-            .iter()
-            .filter(|check| check.required)
-            .filter(|check| is_final(check.state) && check.state != CheckStatusState::Passed)
-            .map(|check| {
-                let mut one = Map::new();
-                one.insert("name".to_owned(), check.name.clone().into());
-                one.insert("state".to_owned(), word(&check.state));
-                if let Some(record) = &check.record {
-                    one.insert("record".to_owned(), record.id.clone().into());
-                }
-                Value::Object(one)
-            })
-            .collect();
         let mut details = Self::subject(resp);
         details.insert("reason".to_owned(), "checks_failed".into());
         details.insert("verdict".to_owned(), "failed".into());
-        let (listed, omitted) = capped(failing);
-        details.insert("failed".to_owned(), listed.into());
-        if omitted > 0 {
-            details.insert("failed_omitted".to_owned(), omitted.into());
-        }
+        list_failed(&mut details, resp);
         // Only the removals the roll-up itself marks required: no second decision here.
         details.insert("removed".to_owned(), resp.removed_required.clone().into());
         error::error(
@@ -252,23 +233,7 @@ impl Errors {
 
     /// `E_CHECK_PENDING` for the roll-up `resp` that is still not final, for `reason`.
     fn pending(&self, reason: &str, resp: &CheckStatusResp) -> OpError {
-        let waiting: Vec<Value> = resp
-            .checks
-            .iter()
-            .filter(|check| check.required)
-            .filter(|check| !is_final(check.state))
-            .map(|check| {
-                let mut one = Map::new();
-                one.insert("name".to_owned(), check.name.clone().into());
-                one.insert("state".to_owned(), word(&check.state));
-                if let Some(note) = &check.note {
-                    one.insert("note".to_owned(), note.clone().into());
-                }
-                Value::Object(one)
-            })
-            .collect();
-        let notes: Vec<&str> = (resp.checks.iter())
-            .filter(|check| check.required && !is_final(check.state))
+        let notes: Vec<&str> = waiting(resp)
             .filter_map(|check| check.note.as_deref())
             .collect();
         let why = if reason == "timeout" {
@@ -278,11 +243,7 @@ impl Errors {
         };
         let mut details = Self::subject(resp);
         details.insert("reason".to_owned(), reason.into());
-        let (listed, omitted) = capped(waiting);
-        details.insert("waiting".to_owned(), listed.into());
-        if omitted > 0 {
-            details.insert("waiting_omitted".to_owned(), omitted.into());
-        }
+        list_waiting(&mut details, resp);
         details.insert("timeout_s".to_owned(), self.timeout_s.into());
         details.insert("stall_s".to_owned(), self.stall_s.into());
         let mut hint = format!("swarmops check wait{}", self.line(resp, true));
@@ -344,11 +305,59 @@ impl Errors {
     }
 }
 
-/// The first [`MAX_WAIT_LISTED`] of `all`, and how many more there were.
-pub(super) fn capped(mut all: Vec<Value>) -> (Vec<Value>, u64) {
+/// The required checks of the roll-up `resp` whose result is final and not a pass, in its order.
+pub(super) fn failing(resp: &CheckStatusResp) -> impl Iterator<Item = &CheckStatusCheckOut> {
+    (resp.checks.iter())
+        .filter(|check| check.required)
+        .filter(|check| is_final(check.state) && check.state != CheckStatusState::Passed)
+}
+
+/// The required checks of the roll-up `resp` whose result is not final, in its order.
+pub(super) fn waiting(resp: &CheckStatusResp) -> impl Iterator<Item = &CheckStatusCheckOut> {
+    (resp.checks.iter()).filter(|check| check.required && !is_final(check.state))
+}
+
+/// `details.failed` of an `E_CHECK_FAILED` for the roll-up `resp`, `check wait`'s and the
+/// landing gate's alike: each [`failing`] check's name, state and record (when shown), at most
+/// [`MAX_WAIT_LISTED`], and `failed_omitted`, how many more, when there are more.
+pub(super) fn list_failed(details: &mut Map<String, Value>, resp: &CheckStatusResp) {
+    let all = failing(resp).map(|check| {
+        let mut one = Map::new();
+        one.insert("name".to_owned(), check.name.clone().into());
+        one.insert("state".to_owned(), word(&check.state));
+        if let Some(record) = &check.record {
+            one.insert("record".to_owned(), record.id.clone().into());
+        }
+        Value::Object(one)
+    });
+    list(details, "failed", all.collect());
+}
+
+/// `details.waiting` of an `E_CHECK_PENDING` for the roll-up `resp`, `check wait`'s and the
+/// landing gate's alike: each [`waiting`] check's name, state and note (when shown), at most
+/// [`MAX_WAIT_LISTED`], and `waiting_omitted`, how many more, when there are more.
+pub(super) fn list_waiting(details: &mut Map<String, Value>, resp: &CheckStatusResp) {
+    let all = waiting(resp).map(|check| {
+        let mut one = Map::new();
+        one.insert("name".to_owned(), check.name.clone().into());
+        one.insert("state".to_owned(), word(&check.state));
+        if let Some(note) = &check.note {
+            one.insert("note".to_owned(), note.clone().into());
+        }
+        Value::Object(one)
+    });
+    list(details, "waiting", all.collect());
+}
+
+/// `all` as `details[key]`, its first [`MAX_WAIT_LISTED`], and `details[key_omitted]`, how many
+/// more there were, when there were more.
+fn list(details: &mut Map<String, Value>, key: &str, mut all: Vec<Value>) {
     let omitted = all.len().saturating_sub(MAX_WAIT_LISTED);
     all.truncate(MAX_WAIT_LISTED);
-    (all, bytes::to_u64(omitted))
+    details.insert(key.to_owned(), all.into());
+    if omitted > 0 {
+        details.insert(format!("{key}_omitted"), bytes::to_u64(omitted).into());
+    }
 }
 
 /// `value`'s word on the wire.

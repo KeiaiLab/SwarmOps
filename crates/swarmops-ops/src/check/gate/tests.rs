@@ -4,7 +4,7 @@
 use std::cell::Cell;
 
 use camino::Utf8PathBuf;
-use serde_json::json;
+use serde_json::{Value, json};
 use swarmops_api::{
     ChangeInput, ChangeOp, CheckRecordReq, CheckRecordResp, CheckRecordState, CheckStage,
     CheckStatusResp, CheckVerdict, CommitReq, ContentInput, ErrorCode, Identity, ModeInput,
@@ -129,13 +129,34 @@ fn store(rules: Option<&str>) -> Store {
     store
 }
 
-/// The error `judgement` holds, which must be of `kind` (`pending`, `failed`, `refused`).
+/// The error `judgement` holds, which must be of `kind` (`pending`, `failed`, `refused`); the data
+/// a failure or a refusal carries beside it must be what the error's details say.
 #[track_caller]
 fn error_of(judgement: Judgement, kind: &str) -> OpError {
     match (kind, judgement) {
-        ("pending", Judgement::Pending(e))
-        | ("failed", Judgement::Failed(e))
-        | ("refused", Judgement::Refused(e)) => e,
+        ("pending", Judgement::Pending(e)) => e,
+        ("failed", Judgement::Failed(failure)) => {
+            let e = failure.error;
+            let listed: Vec<Value> = (e.details["failed"].as_array().expect("a list").iter())
+                .map(|one| json!([one["name"], one["state"]]))
+                .collect();
+            let carried: Vec<Value> = (failure.failed.iter())
+                .map(|(name, state)| json!([name, state]))
+                .collect();
+            assert_eq!(carried[..listed.len()], listed[..], "{e:?}");
+            assert_eq!(e.details["removed"], json!(failure.removed), "{e:?}");
+            e
+        }
+        ("refused", Judgement::Refused(refusal)) => {
+            let e = refusal.error;
+            assert_eq!(e.details["reason"], refusal.reason, "{e:?}");
+            if refusal.reason == "definition_changed" {
+                assert_eq!(e.details["checks"], json!(refusal.changed), "{e:?}");
+            } else {
+                assert!(refusal.changed.is_empty(), "{e:?}");
+            }
+            e
+        }
         (_, other) => panic!("not {kind}: {other:?}"),
     }
 }
@@ -263,8 +284,25 @@ fn failed_is_check_failed() {
     assert_eq!(e.details["removed"], json!([]));
     assert_eq!(
         e.hint.as_deref(),
-        Some(format!("swarmops check status --tree {tree} --target main").as_str())
+        Some(
+            format!("swarmops check status --tree {tree} --target main --stage before-land")
+                .as_str()
+        )
     );
+}
+
+/// The hint's line names the rule's stage, so that it shows the roll-up the land was judged by.
+#[test]
+fn the_hint_names_the_rules_stage() {
+    let rules = "version = 1\n[[target]]\nref = [\"main\"]\nstage = \"after-land\"\n\
+                 require = [\"tests\"]\n";
+    let s = store(Some(rules));
+    let tree = s.tree("main");
+    let e = error_of(s.judge(tree), "pending");
+    assert_eq!(e.details["stage"], "after-land");
+    let hint = e.hint.expect("a hint");
+    let line = format!("swarmops check status --tree {tree} --target main --stage after-land");
+    assert!(hint.contains(&line), "{hint}");
 }
 
 #[test]

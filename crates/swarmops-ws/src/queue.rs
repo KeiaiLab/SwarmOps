@@ -306,8 +306,8 @@ enum Ended<'a> {
     Empty,
     /// A marked round that landed and removed nothing, with its judgement.
     Judged(Judging<'a>),
-    /// The head or the chain moved under each of [`PREPARE_TRIES`] marked rounds: the run
-    /// returns quietly, and the next nudge tries again.
+    /// The head or the chain moved under [`PREPARE_TRIES`] marked rounds, at their preparation
+    /// or at their publish: the run returns quietly, and the next nudge tries again.
     Unsettled,
 }
 
@@ -315,7 +315,8 @@ enum Ended<'a> {
 enum Round<'a> {
     /// It did something, or found the head moved before it wrote anything: another round.
     Again,
-    /// A marked round whose head or chain moved under it: another round, counted.
+    /// A marked round whose head or chain moved under it, as it recorded its attempts or as it
+    /// published: another round, counted toward [`PREPARE_TRIES`].
     Moved,
     /// The last round of this lane hold.
     Ended(Ended<'a>),
@@ -325,12 +326,14 @@ enum Round<'a> {
 enum Published {
     /// Nothing to publish, or a publish the gate refused as pending or failed.
     Nothing,
-    /// The publish was asked, and answered.
+    /// The publish was recorded.
     Asked,
+    /// The publish found the head or an entry moved since the round, and recorded nothing.
+    Moved,
 }
 
-/// How many marked rounds a lane hold makes while the head or the chain moves under them,
-/// before the run returns.
+/// How many marked rounds a lane hold makes while the head or the chain moves under them, as
+/// their attempts are recorded or as their publish is asked, before the run returns.
 const PREPARE_TRIES: u32 = 8;
 
 impl<'a> Runner<'_, 'a> {
@@ -467,6 +470,7 @@ impl<'a> Runner<'_, 'a> {
         };
         match published {
             Published::Asked => Ok(Round::Again),
+            Published::Moved => Ok(Round::Moved),
             Published::Nothing => {
                 let known = judged.iter().map(known_of_judged).collect();
                 let entries = items.into_iter().map(|item| item.entry).collect();
@@ -596,10 +600,11 @@ impl<'a> Runner<'_, 'a> {
             }
             Err(e) => return Err(e),
         };
-        if done.status == QueuePublishStatus::Published {
-            self.out.publishes += 1;
-        }
         self.out.warnings.extend(done.warnings);
+        if done.status != QueuePublishStatus::Published {
+            return Ok(Published::Moved);
+        }
+        self.out.publishes += 1;
         Ok(Published::Asked)
     }
 

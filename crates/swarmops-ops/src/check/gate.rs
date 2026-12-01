@@ -35,7 +35,7 @@ use swarmops_repo::land::{Seal, SealFn, SealRefused};
 
 use super::rules::{DefinitionChange, Rules, TargetRule};
 use super::status::{Given, status_given};
-use super::wait::{capped, is_final, word};
+use super::wait::{failing, list_failed, list_waiting, word};
 use crate::local::{Resolved, now_secs};
 use crate::serve::refused;
 use crate::{LocalOps, error};
@@ -49,11 +49,48 @@ pub(crate) enum Judgement {
     /// A required result is missing, pending or expired: `E_CHECK_PENDING` `checks_pending`.
     Pending(OpError),
     /// A required result failed, or a required check was removed: `E_CHECK_FAILED`
-    /// `checks_failed`.
-    Failed(OpError),
+    /// `checks_failed`, with what failed.
+    Failed(Failure),
     /// The land is refused whatever its results say: `E_POLICY_DENIED` (`results_uncounted`,
-    /// `definition_changed`, `no_required_result`).
-    Refused(OpError),
+    /// `definition_changed`, `no_required_result`), with its reason.
+    Refused(Refusal),
+}
+
+/// A failed judgement ([`Judgement::Failed`]): its error, and what the error's details were made
+/// of, for a caller that acts on it without reading the error back.
+#[derive(Debug)]
+pub(crate) struct Failure {
+    /// `E_CHECK_FAILED` `checks_failed`.
+    pub(crate) error: OpError,
+    /// Each required check whose result is final and not a pass, with its state, in the
+    /// roll-up's order: all of them, where `details.failed` lists a capped number.
+    pub(crate) failed: Vec<(String, CheckStatusState)>,
+    /// The required checks the tree no longer defines (`details.removed`).
+    pub(crate) removed: Vec<String>,
+}
+
+/// A refused judgement ([`Judgement::Refused`]): its error, its reason, and the checks it names.
+#[derive(Debug)]
+pub(crate) struct Refusal {
+    /// The refusal: `E_POLICY_DENIED`, or `E_INTERNAL` for a pass with no record.
+    pub(crate) error: OpError,
+    /// Its `details.reason`: `results_uncounted`, `definition_changed`, `no_required_result`;
+    /// `internal` for `E_INTERNAL`.
+    pub(crate) reason: &'static str,
+    /// The required checks whose definition the land changes (`definition_changed`), in order;
+    /// none for another reason.
+    pub(crate) changed: Vec<String>,
+}
+
+impl Refusal {
+    /// `error`, refused for `reason`, naming no check.
+    fn new(error: OpError, reason: &'static str) -> Refusal {
+        Refusal {
+            error,
+            reason,
+            changed: Vec::new(),
+        }
+    }
 }
 
 /// The landing gate of one request: see [the module documentation](self).
@@ -157,7 +194,9 @@ impl<'a> LandGate<'a> {
         let now = self.now.unwrap_or_else(now_secs);
         match self.judge_at(target, tree, onto, now)? {
             Judgement::Passed(admitted) => Ok(admitted),
-            Judgement::Pending(e) | Judgement::Failed(e) | Judgement::Refused(e) => Err(e),
+            Judgement::Pending(e) => Err(e),
+            Judgement::Failed(failure) => Err(failure.error),
+            Judgement::Refused(refusal) => Err(refusal.error),
         }
     }
 
@@ -222,7 +261,8 @@ fn identity(unsigned: &Changeset) -> Seal {
 fn judgement(target: &str, rule: &TargetRule, resp: &CheckStatusResp) -> Judgement {
     // 1. No result can count: nothing would ever admit the land.
     if let Some(off) = &resp.uncounted_because {
-        return Judgement::Refused(results_uncounted(target, resp, &off.reason, &off.message));
+        let e = results_uncounted(target, resp, &off.reason, &off.message);
+        return Judgement::Refused(Refusal::new(e, "results_uncounted"));
     }
 
     // 2. A required check whose definition the land changes, where the rule refuses changes.
@@ -231,20 +271,33 @@ fn judgement(target: &str, rule: &TargetRule, resp: &CheckStatusResp) -> Judgeme
         .map(|check| check.name.as_str())
         .collect();
     if !changed.is_empty() && rule.definition_change == DefinitionChange::Refuse {
-        return Judgement::Refused(definition_changed(target, resp, &changed));
+        return Judgement::Refused(Refusal {
+            error: definition_changed(target, resp, &changed),
+            reason: "definition_changed",
+            changed: changed.iter().map(|&name| name.to_owned()).collect(),
+        });
     }
 
     // 3. The verdict, as the roll-up gave it.
     match resp.verdict {
-        CheckVerdict::Failed => Judgement::Failed(checks_failed(target, resp)),
+        CheckVerdict::Failed => Judgement::Failed(Failure {
+            error: checks_failed(target, resp),
+            failed: failing(resp)
+                .map(|check| (check.name.clone(), check.state))
+                .collect(),
+            removed: resp.removed_required.clone(),
+        }),
         CheckVerdict::Pending => Judgement::Pending(checks_pending(target, resp)),
         CheckVerdict::Passed => match admitted_by(resp) {
             Ok(admitted) => Judgement::Passed(admitted),
-            Err(e) => Judgement::Refused(e),
+            Err(e) => Judgement::Refused(Refusal::new(e, "internal")),
         },
         // `none` (nothing required, which a valid file cannot give), or a verdict this build does
         // not know: fail closed.
-        _ => Judgement::Refused(no_required_result(target, resp)),
+        _ => Judgement::Refused(Refusal::new(
+            no_required_result(target, resp),
+            "no_required_result",
+        )),
     }
 }
 
@@ -282,12 +335,15 @@ fn subject(target: &str, resp: &CheckStatusResp) -> Map<String, Value> {
     details
 }
 
-/// The line that shows the roll-up a land onto `target` was judged by.
+/// The line that shows the roll-up a land onto `target` was judged by: its tree, the target and
+/// the rule's stage.
 fn status_line(target: &str, resp: &CheckStatusResp) -> String {
+    let stage = word(&resp.stage);
     format!(
-        "swarmops check status --tree {} --target {}",
+        "swarmops check status --tree {} --target {} --stage {}",
         resp.tree,
-        error::shell_word(target)
+        error::shell_word(target),
+        stage.as_str().unwrap_or_default()
     )
 }
 
@@ -328,27 +384,10 @@ fn definition_changed(target: &str, resp: &CheckStatusResp, names: &[&str]) -> O
 /// `E_CHECK_FAILED` `checks_failed`: a required result is final and not a pass, or a required
 /// check was removed, as the roll-up `resp` says.
 fn checks_failed(target: &str, resp: &CheckStatusResp) -> OpError {
-    let failed: Vec<Value> = (resp.checks.iter())
-        .filter(|check| check.required)
-        .filter(|check| is_final(check.state) && check.state != CheckStatusState::Passed)
-        .map(|check| {
-            let mut one = Map::new();
-            one.insert("name".to_owned(), check.name.clone().into());
-            one.insert("state".to_owned(), word(&check.state));
-            if let Some(record) = &check.record {
-                one.insert("record".to_owned(), record.id.clone().into());
-            }
-            Value::Object(one)
-        })
-        .collect();
     let mut details = subject(target, resp);
     details.insert("reason".to_owned(), "checks_failed".into());
     details.insert("stage".to_owned(), word(&resp.stage));
-    let (listed, omitted) = capped(failed);
-    details.insert("failed".to_owned(), listed.into());
-    if omitted > 0 {
-        details.insert("failed_omitted".to_owned(), omitted.into());
-    }
+    list_failed(&mut details, resp);
     // Only the removals the roll-up itself marks required.
     details.insert("removed".to_owned(), resp.removed_required.clone().into());
     error::error(
@@ -362,26 +401,10 @@ fn checks_failed(target: &str, resp: &CheckStatusResp) -> OpError {
 /// `E_CHECK_PENDING` `checks_pending`: a required result is missing, pending or expired, as the
 /// roll-up `resp` says.
 fn checks_pending(target: &str, resp: &CheckStatusResp) -> OpError {
-    let waiting: Vec<Value> = (resp.checks.iter())
-        .filter(|check| check.required && !is_final(check.state))
-        .map(|check| {
-            let mut one = Map::new();
-            one.insert("name".to_owned(), check.name.clone().into());
-            one.insert("state".to_owned(), word(&check.state));
-            if let Some(note) = &check.note {
-                one.insert("note".to_owned(), note.clone().into());
-            }
-            Value::Object(one)
-        })
-        .collect();
     let mut details = subject(target, resp);
     details.insert("reason".to_owned(), "checks_pending".into());
     details.insert("stage".to_owned(), word(&resp.stage));
-    let (listed, omitted) = capped(waiting);
-    details.insert("waiting".to_owned(), listed.into());
-    if omitted > 0 {
-        details.insert("waiting_omitted".to_owned(), omitted.into());
-    }
+    list_waiting(&mut details, resp);
     error::error(
         ErrorCode::CheckPending,
         format!(

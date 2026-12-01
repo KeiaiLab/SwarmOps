@@ -21,10 +21,10 @@
 
 use swarmops_api::ErrorCode;
 use swarmops_api::{
-    Identity, OpError, QueueEnqueueReq, QueueEnqueueResp, QueueEntryOut, QueueEntryState,
-    QueuePublishReq, QueuePublishResp, QueuePublishStatus, QueueRemovalIn, QueueRoundItem,
-    QueueRoundReq, QueueRoundResp, QueueStatusReq, QueueStatusResp, QueueVerdictReq,
-    QueueWithdrawReq, RemovalReason, VerdictState,
+    CheckStatusState, Identity, OpError, QueueEnqueueReq, QueueEnqueueResp, QueueEntryOut,
+    QueueEntryState, QueuePublishReq, QueuePublishResp, QueuePublishStatus, QueueRemovalIn,
+    QueueRoundItem, QueueRoundReq, QueueRoundResp, QueueStatusReq, QueueStatusResp,
+    QueueVerdictReq, QueueWithdrawReq, RemovalReason, VerdictState,
 };
 use swarmops_core::{ChangesetId, ObjectId, TreeId};
 use swarmops_repo::RepoError;
@@ -296,6 +296,12 @@ impl RulesReading for Reading<'_> {
 }
 
 impl LocalOps {
+    /// Whether the store's rules mark any ref at all, from one reading of `rules.toml`: `false`
+    /// with no file. A file that does not read is its refusal.
+    pub fn rules_mark_any(&self) -> Result<bool, OpError> {
+        LandGate::new(self).marks_any()
+    }
+
     /// The runner's publish of `req`, on the round's reading of the rules: `gate`, which made it,
     /// and whether it marks the target (`marked`). On a marked reading the tip lands only on the
     /// gate's admission of its tree onto the head, made now with that reading; on another, on
@@ -482,27 +488,22 @@ fn entry_out(fold: &QueueFold, entry: &Entry) -> Result<QueueEntryOut, OpError> 
     Ok(out)
 }
 
-/// The runner's answer for the gate's `judgement` of a tree: a pass and a pending result as
-/// they are; a failure as the first failed required check (else the first removed one, else the
-/// verdict's `details.reason`, else its code, so that a removal never names an empty check), timed
-/// out when its result is; a refusal for a changed definition of a required check as a failure
-/// of the first such check, since the tree can never land; every other refusal as the error.
+/// The runner's answer for the gate's `judgement` of a tree, from the data the judgement carries
+/// (never read back out of its error): a pass and a pending result as they are; a failure as the
+/// first failed required check (else the first removed one, else the failure's reason,
+/// `checks_failed`, so that a removal never names an empty check), timed out when its result is;
+/// a refusal for a changed definition of a required check as a failure of the first such check,
+/// since the tree can never land; every other refusal as the error.
 fn judged(judgement: Judgement) -> Result<Judged, OpError> {
-    let word = |value: &serde_json::Value| value.as_str().map(str::to_owned);
     match judgement {
         Judgement::Passed(_) => Ok(Judged::Passed),
         Judgement::Pending(_) => Ok(Judged::Pending),
-        Judgement::Failed(e) => {
-            let first = e.details.get("failed").and_then(|failed| failed.get(0));
-            let removed = e.details.get("removed").and_then(|removed| removed.get(0));
-            let reason = e.details.get("reason").and_then(word);
-            let check = (first.and_then(|one| one.get("name")).and_then(word))
-                .or_else(|| removed.and_then(word))
-                .or(reason)
-                .unwrap_or_else(|| e.code.clone());
-            let timed_out = first
-                .and_then(|one| one.get("state"))
-                .is_some_and(|state| state == "timed_out");
+        Judgement::Failed(failure) => {
+            let first = failure.failed.first();
+            let check = (first.map(|(name, _)| name.clone()))
+                .or_else(|| failure.removed.first().cloned())
+                .unwrap_or_else(|| "checks_failed".to_owned());
+            let timed_out = first.is_some_and(|(_, state)| *state == CheckStatusState::TimedOut);
             let state = if timed_out {
                 VerdictState::TimedOut
             } else {
@@ -511,21 +512,17 @@ fn judged(judgement: Judgement) -> Result<Judged, OpError> {
             Ok(Judged::Failed {
                 check,
                 state,
-                message: e.message,
+                message: failure.error.message,
             })
         }
-        Judgement::Refused(e)
-            if e.details.get("reason").and_then(|reason| reason.as_str())
-                == Some("definition_changed") =>
-        {
-            let first = e.details.get("checks").and_then(|checks| checks.get(0));
+        Judgement::Refused(refusal) if refusal.reason == "definition_changed" => {
             Ok(Judged::Failed {
-                check: first.and_then(word).unwrap_or_default(),
+                check: refusal.changed.first().cloned().unwrap_or_default(),
                 state: VerdictState::Failed,
-                message: e.message,
+                message: refusal.error.message,
             })
         }
-        Judgement::Refused(e) => Err(e),
+        Judgement::Refused(refusal) => Err(refusal.error),
     }
 }
 
@@ -609,28 +606,72 @@ fn store_error(e: swarmops_store::StoreError) -> OpError {
 mod tests {
     use super::*;
 
-    /// A failure that lists no failed check and no removed one still names what failed on the
-    /// removal: the verdict's reason, never an empty check.
-    #[test]
-    fn a_failure_naming_no_check_names_its_reason() {
-        let failure = error::error(ErrorCode::CheckFailed, "the required checks failed")
+    use crate::check::gate::{Failure, Refusal};
+
+    /// A failure of `failed` and `removed`, whose error's details name another check: the
+    /// runner must read the judgement's data, never the details.
+    fn failure(failed: &[(&str, CheckStatusState)], removed: &[&str]) -> Judgement {
+        let error = error::error(ErrorCode::CheckFailed, "the required checks failed")
             .with_details(error::details([
                 ("reason", "checks_failed".into()),
-                ("failed", serde_json::Value::Array(Vec::new())),
-                ("removed", serde_json::Value::Array(Vec::new())),
+                ("failed", serde_json::json!([{"name": "elsewhere"}])),
+                ("removed", serde_json::json!(["elsewhere"])),
             ]));
-        let Judged::Failed { check, state, .. } = judged(Judgement::Failed(failure)).unwrap()
-        else {
-            panic!("not a failure");
-        };
-        assert_eq!(check, "checks_failed");
-        assert_eq!(state, VerdictState::Failed);
+        Judgement::Failed(Failure {
+            error,
+            failed: (failed.iter())
+                .map(|&(name, state)| (name.to_owned(), state))
+                .collect(),
+            removed: removed.iter().map(|&name| name.to_owned()).collect(),
+        })
+    }
 
-        // Not even a reason: the code.
-        let bare = error::error(ErrorCode::CheckFailed, "failed");
-        let Judged::Failed { check, .. } = judged(Judgement::Failed(bare)).unwrap() else {
-            panic!("not a failure");
-        };
-        assert_eq!(check, ErrorCode::CheckFailed.as_str());
+    /// The check and state a judgement fails with.
+    fn failing(judgement: Judgement) -> (String, VerdictState) {
+        match judged(judgement).expect("an answer") {
+            Judged::Failed { check, state, .. } => (check, state),
+            other => panic!("not a failure: {other:?}"),
+        }
+    }
+
+    /// A failure names its first failed check, timed out when its result is; else its first
+    /// removed one; else, naming none, its reason, never an empty check. The judgement's data
+    /// decides, not its error's details.
+    #[test]
+    fn a_failure_names_the_check_its_judgement_carries() {
+        let timed_out = failure(&[("tests", CheckStatusState::TimedOut)], &[]);
+        assert_eq!(
+            failing(timed_out),
+            ("tests".to_owned(), VerdictState::TimedOut)
+        );
+        let failed = failure(&[("lint", CheckStatusState::Failed)], &["tests"]);
+        assert_eq!(failing(failed), ("lint".to_owned(), VerdictState::Failed));
+        let removed = failure(&[], &["tests"]);
+        assert_eq!(failing(removed), ("tests".to_owned(), VerdictState::Failed));
+        let none = failure(&[], &[]);
+        assert_eq!(
+            failing(none),
+            ("checks_failed".to_owned(), VerdictState::Failed)
+        );
+    }
+
+    /// A refusal for a changed definition fails its first changed check; any other refusal is
+    /// the error.
+    #[test]
+    fn a_definition_change_fails_its_first_check() {
+        let error = error::error(ErrorCode::PolicyDenied, "changed");
+        let changed = Judgement::Refused(Refusal {
+            error: error.clone(),
+            reason: "definition_changed",
+            changed: vec!["lint".to_owned(), "tests".to_owned()],
+        });
+        assert_eq!(failing(changed), ("lint".to_owned(), VerdictState::Failed));
+        let uncounted = Judgement::Refused(Refusal {
+            error,
+            reason: "results_uncounted",
+            changed: Vec::new(),
+        });
+        let err = judged(uncounted).unwrap_err();
+        assert_eq!(err.code, ErrorCode::PolicyDenied.as_str());
     }
 }

@@ -121,6 +121,9 @@ struct State {
     judged_with: Vec<usize>,
     /// The reading, from 1, each publish was asked with, in order.
     published_with: Vec<usize>,
+    /// What every publish answers instead, recording nothing: `moved`, as when the target moves
+    /// under each one.
+    publish_answers: Option<QueuePublishStatus>,
     /// The candidate each entry's latest probed round recorded.
     recorded: HashMap<String, String>,
     /// Every round asked for: the head it expected and the probes it named.
@@ -435,6 +438,11 @@ impl RulesReading for Reading<'_, '_> {
         let head = self.q.head();
         let named = (req.landed.iter()).chain(req.removed.iter().map(|removal| &removal.entry));
         let changed = named.clone().any(|id| state.entry(id).fate != Fate::Open);
+        if let Some(status) = state.publish_answers {
+            let mut out = QueuePublishResp::new(status);
+            out.head = head;
+            return Ok(out);
+        }
         if head.as_deref() != Some(req.head.as_str()) || changed {
             let mut out = QueuePublishResp::new(QueuePublishStatus::Moved);
             out.head = head;
@@ -1817,6 +1825,27 @@ fn marked_prepare_on_a_head_that_always_moves_returns_quietly() {
     assert_eq!(out.publishes, 0, "{out:?}");
     assert_eq!(q.fate(&id), Fate::Open);
     assert_eq!(probed(&q).len(), 8, "eight tries");
+}
+
+/// M22-C3: a publish that answers `moved` every time is bounded as a preparation that moves is:
+/// the run returns quietly after eight marked rounds (`PREPARE_TRIES`), each asking one publish,
+/// and the entry stays open for the next nudge.
+#[test]
+fn marked_publish_that_always_moves_returns_quietly() {
+    let s = marked_setup();
+    let (q, ids, trees) = marked_prepared(&s, &["e1"]);
+    q.state()
+        .judgements
+        .insert(trees[0].clone(), Judged::Passed);
+    q.state().publish_answers = Some(QueuePublishStatus::Moved);
+    let asked = q.state().published_with.len();
+
+    let out = queue::run(&ctx_of(&s, &q), &s.run_req(4)).expect("a quiet return");
+
+    assert_eq!(out.publishes, 0, "{out:?}");
+    assert_eq!(q.fate(&ids[0]), Fate::Open);
+    assert_eq!(q.state().published_with.len() - asked, 8, "eight tries");
+    assert!(q.state().published.is_empty(), "nothing landed");
 }
 
 /// M22-C3: an entry enqueued while a marked runner holds the lane found it taken and started no

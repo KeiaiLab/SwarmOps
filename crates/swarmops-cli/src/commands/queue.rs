@@ -257,9 +257,20 @@ fn nudge(ops: &dyn StoreOps, root: &Utf8Path, target: &str) {
 /// After a `check record` on the store at `root`: a runner started, as [`nudge`] starts one,
 /// for each target that the store's rules mark and whose queue has an open entry, the queue
 /// read once. A target no rule marks gets none: its runner runs the queue's own checks, which a
-/// recorded result does not ask for. Best effort, as [`nudge`] is.
+/// recorded result does not ask for. A store whose rules mark nothing (no `rules.toml`) reads no
+/// queue at all. Best effort, as [`nudge`] is.
 pub(crate) fn nudge_marked(ops: &dyn StoreOps, root: &Utf8Path) {
-    // 1. The targets with work, from one reading of every queue.
+    // 1. Rules that mark something, else nothing to start and no queue to read.
+    let Ok(local) = LocalOps::open(root) else {
+        return;
+    };
+    if !matches!(local.rules_mark_any(), Ok(true)) {
+        return;
+    }
+
+    // 2. The targets with work, from one reading of every queue.
+    #[cfg(test)]
+    started::read_queues();
     let Ok(listed) = ops.queue_status(QueueStatusReq::new()) else {
         return;
     };
@@ -273,10 +284,7 @@ pub(crate) fn nudge_marked(ops: &dyn StoreOps, root: &Utf8Path) {
         return;
     }
 
-    // 2. Of those, the ones the rules mark.
-    let Ok(local) = LocalOps::open(root) else {
-        return;
-    };
+    // 3. Of those, the ones the rules mark.
     for target in targets {
         if local.read_rules(target).is_ok_and(|rules| rules.marked()) {
             start(&local, root, target);
@@ -402,14 +410,28 @@ pub(crate) mod started {
 
     thread_local! {
         static TARGETS: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+        static READS: RefCell<u32> = const { RefCell::new(0) };
     }
 
     /// Runs `f`, recording instead of starting each runner it would start: their targets, in
     /// order.
     pub(crate) fn recording(f: impl FnOnce()) -> Vec<String> {
+        recording_reads(f).0
+    }
+
+    /// [`recording`], and how many times `f` read every queue to look for a target to nudge
+    /// ([`super::nudge_marked`]).
+    pub(crate) fn recording_reads(f: impl FnOnce()) -> (Vec<String>, u32) {
         TARGETS.with(|targets| *targets.borrow_mut() = Some(Vec::new()));
+        READS.with(|reads| *reads.borrow_mut() = 0);
         f();
-        TARGETS.with(|targets| targets.borrow_mut().take().unwrap_or_default())
+        let started = TARGETS.with(|targets| targets.borrow_mut().take().unwrap_or_default());
+        (started, READS.with(|reads| *reads.borrow()))
+    }
+
+    /// Counts a reading of every queue by [`super::nudge_marked`].
+    pub(super) fn read_queues() {
+        READS.with(|reads| *reads.borrow_mut() += 1);
     }
 
     /// Records a runner for `target` instead of starting it, while [`recording`] runs: whether
