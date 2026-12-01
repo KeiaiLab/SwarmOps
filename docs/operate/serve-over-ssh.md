@@ -353,9 +353,9 @@ where the rule refuses that, leaves the same way. Nothing lands while a required
 missing or pending: the entry waits, and `queue status` shows the `tree` to check. When the
 target moves, each attempt is prepared again on the new head, and its new tree needs its own
 results (a result counts for every tree with the same check key). Every `check record` starts
-the queue's runner for each target with open entries, so nobody has to wait or run `queue run`.
-A refusal no result can lift (no `access.toml`, a `rules.toml` that does not read) ends the run
-with that error, and the entries stay.
+the queue's runner for each target the rules mark that has open entries, so nobody has to wait
+or run `queue run`. A refusal no result can lift (no `access.toml`, a `rules.toml` that does not
+read) ends the run with that error, and the entries stay.
 
 ## Add a key line
 

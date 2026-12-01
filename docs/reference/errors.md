@@ -78,7 +78,7 @@ A failed command prints an envelope whose `error` names a stable `E_*` code, the
 | [`E_STORE_TOO_NEW`](#e_store_too_new) | 1 | no | The store is of a later format than this build reads, or lists a feature it lacks (`details.format`, and `details.features`, the features it lacks, none for a later format). |
 | [`E_QUEUE_WAIT_TIMEOUT`](#e_queue_wait_timeout) | 4 | yes | `queue wait` reached its timeout with the entry still open (`details.entry`, and `details.state`, `waiting` or `checking`). |
 | [`E_CHECK_FILE`](#e_check_file) | 1 | no | A check file does not read, or cannot work: `.swarmops/checks.toml` (or, in a tree without one, `.swarmops/workspaces.json`) is too large, not text, not a file, not TOML (JSON), not version 1, holds a key, a name or a value version 1 does not take, has checks that need one another in a circle (`details.cycle`), or is one whose need a run cannot satisfy (`details.check`, `details.need`, `details.stage`): `details.file`, `details.reason`, `details.vouched`, and `details.line` and `details.key` when known. |
-| [`E_CHECK_PENDING`](#e_check_pending) | 4 | yes | Required check results are not final yet: a wait reached its timeout or stalled, or a land onto a target whose required results are missing, pending or expired was refused (`details.reason`). |
+| [`E_CHECK_PENDING`](#e_check_pending) | 4 | yes | Required check results are not final yet: a wait reached its timeout (`details.reason` `timeout`) or stalled (`stalled`), or a land onto a target whose required results are missing, pending or expired was refused (`checks_pending`). |
 
 ## E_EXISTS
 
@@ -174,7 +174,7 @@ Stored data failed verification. A metadata file that does not parse also names 
 
 Exit 2. Retryable: no.
 
-A malformed argument or request, including a command-line usage error. A ref write in a FORMAT 1 store gives it with `details.reason` `ref_name_case_collision` for a name that differs only in case from another ref's (`details.name` is the name asked for, `details.other` the ref it collides with); the hint is to use another name, or to `swarmops upgrade` the store to a format that names its files by a hash.
+A malformed argument or request, including a command-line usage error. A ref write in a FORMAT 1 store gives it with `details.reason` `ref_name_case_collision` for a name that differs only in case from another ref's (`details.name` is the name asked for, `details.other` the ref it collides with); the hint is to use another name, or to `swarmops upgrade` the store to a format that names its files by a hash. With a `rules.toml` in the store, `check status --target` and `check wait --target` give it with `details.reason` `target_not_a_ref` for a target that is no ref name; `check wait` gives it with `details.reason` `timeout_s` or `stall_s` (and `details.max`) for a bound past the most it takes.
 
 ## E_UNSUPPORTED_FS
 
@@ -432,4 +432,4 @@ A check file does not read, or cannot work: `.swarmops/checks.toml` (or, in a tr
 
 Exit 4. Retryable: yes.
 
-Required check results are not final yet: a wait reached its timeout or stalled, or a land onto a target whose required results are missing, pending or expired was refused (`details.reason`). The results may still come: wait again, or see what each check waits on with `check status`.
+Required check results are not final yet: a wait reached its timeout (`details.reason` `timeout`) or stalled (`stalled`), or a land onto a target whose required results are missing, pending or expired was refused (`checks_pending`). The results may still come: wait again, or see what each check waits on with `check status`.

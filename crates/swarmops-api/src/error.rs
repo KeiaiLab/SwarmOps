@@ -107,7 +107,11 @@ error_codes! {
     /// FORMAT 1 store gives it with `details.reason` `ref_name_case_collision` for a name that
     /// differs only in case from another ref's (`details.name` is the name asked for,
     /// `details.other` the ref it collides with); the hint is to use another name, or to
-    /// `swarmops upgrade` the store to a format that names its files by a hash.
+    /// `swarmops upgrade` the store to a format that names its files by a hash. With a
+    /// `rules.toml` in the store, `check status --target` and `check wait --target` give it with
+    /// `details.reason` `target_not_a_ref` for a target that is no ref name; `check wait` gives it
+    /// with `details.reason` `timeout_s` or `stall_s` (and `details.max`) for a bound past the
+    /// most it takes.
     InvalidArg => "E_INVALID_ARG", EXIT_USAGE, false;
     /// The store path is not on a native Linux filesystem (for example WSL's `/mnt/*`).
     UnsupportedFs => "E_UNSUPPORTED_FS", EXIT_ERROR, false;
@@ -361,10 +365,10 @@ error_codes! {
     /// run; the hint says what the file takes.
     CheckFile => "E_CHECK_FILE", EXIT_ERROR, false;
     // Waiting for checks (M32).
-    /// Required check results are not final yet: a wait reached its timeout or stalled, or a land
-    /// onto a target whose required results are missing, pending or expired was refused
-    /// (`details.reason`). The results may still come: wait again, or see what each check waits
-    /// on with `check status`.
+    /// Required check results are not final yet: a wait reached its timeout (`details.reason`
+    /// `timeout`) or stalled (`stalled`), or a land onto a target whose required results are
+    /// missing, pending or expired was refused (`checks_pending`). The results may still come:
+    /// wait again, or see what each check waits on with `check status`.
     CheckPending => "E_CHECK_PENDING", EXIT_RETRYABLE, true;
 }
 

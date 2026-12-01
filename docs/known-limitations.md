@@ -1563,6 +1563,10 @@ check file with its stages, `check list` and `check run` are built
   entry's candidate fails with it, and that entry is removed (`check_failed`); the next round
   blames the next one. No lane repairs the target first. *Unscheduled (the prototype's
   trunk-repair lane, the M22 core design §8). Found: the M22 core design.*
+- **Prepared attempts accumulate.** On a target `rules.toml` marks, each attempt the queue
+  prepares is a changeset that no ref names, and one is made again each time the target moves;
+  `gc` never removes a changeset, so the attempts stay in the store for good. *Unscheduled.
+  Found: the M22-C1 review.*
 - **Undoing a publish keeps its Landed records.** `op undo` of a queue's publish moves the target
   back, but the entries it landed stay landed: they are not queued again. *Unscheduled (undo of
   queue records, the M22 core design §8). Found: the M22 core design.*

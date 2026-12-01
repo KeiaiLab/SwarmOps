@@ -10970,7 +10970,7 @@ expression: s.redact(&all)
         },
         {
           "const": "E_INVALID_ARG",
-          "description": "A malformed argument or request, including a command-line usage error. A ref write in a\nFORMAT 1 store gives it with `details.reason` `ref_name_case_collision` for a name that\ndiffers only in case from another ref's (`details.name` is the name asked for,\n`details.other` the ref it collides with); the hint is to use another name, or to\n`swarmops upgrade` the store to a format that names its files by a hash.",
+          "description": "A malformed argument or request, including a command-line usage error. A ref write in a\nFORMAT 1 store gives it with `details.reason` `ref_name_case_collision` for a name that\ndiffers only in case from another ref's (`details.name` is the name asked for,\n`details.other` the ref it collides with); the hint is to use another name, or to\n`swarmops upgrade` the store to a format that names its files by a hash. With a\n`rules.toml` in the store, `check status --target` and `check wait --target` give it with\n`details.reason` `target_not_a_ref` for a target that is no ref name; `check wait` gives it\nwith `details.reason` `timeout_s` or `stall_s` (and `details.max`) for a bound past the\nmost it takes.",
           "type": "string"
         },
         {
@@ -11185,7 +11185,7 @@ expression: s.redact(&all)
         },
         {
           "const": "E_CHECK_PENDING",
-          "description": "Required check results are not final yet: a wait reached its timeout or stalled, or a land\nonto a target whose required results are missing, pending or expired was refused\n(`details.reason`). The results may still come: wait again, or see what each check waits\non with `check status`.",
+          "description": "Required check results are not final yet: a wait reached its timeout (`details.reason`\n`timeout`) or stalled (`stalled`), or a land onto a target whose required results are\nmissing, pending or expired was refused (`checks_pending`). The results may still come:\nwait again, or see what each check waits on with `check status`.",
           "type": "string"
         }
       ],
@@ -20680,7 +20680,7 @@ expression: s.redact(&all)
             },
             {
               "const": "E_INVALID_ARG",
-              "description": "A malformed argument or request, including a command-line usage error. A ref write in a\nFORMAT 1 store gives it with `details.reason` `ref_name_case_collision` for a name that\ndiffers only in case from another ref's (`details.name` is the name asked for,\n`details.other` the ref it collides with); the hint is to use another name, or to\n`swarmops upgrade` the store to a format that names its files by a hash.",
+              "description": "A malformed argument or request, including a command-line usage error. A ref write in a\nFORMAT 1 store gives it with `details.reason` `ref_name_case_collision` for a name that\ndiffers only in case from another ref's (`details.name` is the name asked for,\n`details.other` the ref it collides with); the hint is to use another name, or to\n`swarmops upgrade` the store to a format that names its files by a hash. With a\n`rules.toml` in the store, `check status --target` and `check wait --target` give it with\n`details.reason` `target_not_a_ref` for a target that is no ref name; `check wait` gives it\nwith `details.reason` `timeout_s` or `stall_s` (and `details.max`) for a bound past the\nmost it takes.",
               "type": "string"
             },
             {
@@ -20895,7 +20895,7 @@ expression: s.redact(&all)
             },
             {
               "const": "E_CHECK_PENDING",
-              "description": "Required check results are not final yet: a wait reached its timeout or stalled, or a land\nonto a target whose required results are missing, pending or expired was refused\n(`details.reason`). The results may still come: wait again, or see what each check waits\non with `check status`.",
+              "description": "Required check results are not final yet: a wait reached its timeout (`details.reason`\n`timeout`) or stalled (`stalled`), or a land onto a target whose required results are\nmissing, pending or expired was refused (`checks_pending`). The results may still come:\nwait again, or see what each check waits on with `check status`.",
               "type": "string"
             }
           ]

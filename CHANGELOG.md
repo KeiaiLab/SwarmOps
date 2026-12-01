@@ -29,14 +29,14 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
   effect at the next round.
 - On a target `rules.toml` marks, the landing queue runs no check (M22-C1): it prepares each
   entry's attempt, the changeset the land would produce, which no ref names, so its tree can be
-  checked and its results recorded first; the landing follows.
+  checked and its results recorded first.
 - `queue status` names each entry's `enqueued_by` and `enqueued_at` (M22-A1): who enqueued it, and
   when, in Unix seconds by the enqueuing host's clock, read from the entry's own record.
 - The landing gate (M7-C2): on a target `rules.toml` marks, `land`, `revert` and the queue's
   publish land only a tree whose required results passed, as `check status --target` reads them;
   otherwise `E_CHECK_PENDING` (missing, pending or expired) or `E_CHECK_FAILED`. The answer's
   `admitted_by` names the records. `land-group`, ref moves, `commit --advance`, imports, undo,
-  pushes and syncs onto such a target are refused (`checks_required`).
+  pushes, syncs and clones onto such a target are refused (`checks_required`).
 - `rules.toml` (M32-15): beside `access.toml`, the checks a land onto each target needs, per target
   pattern and stage; `check status --target` rolls up that list, lists the stage's other checks as
   not required, and judges a required name no check file defines as an outside result. An invalid
@@ -53,7 +53,8 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
   `E_CHECK_PENDING` (exit 4, retryable) when the timeout passes or no result changed for `--stall`
   seconds. The tree is resolved once, at the first look; `--check` narrows only the checks a pass
   lists, never the verdict, the failures, the waits or the stall; `E_CHECK_PENDING` carries
-  `uncounted_because` when no result can count. Golden envelopes now pin 58 of the 59 error codes.
+  `uncounted_because` when no result can count. Over MCP, `timeout_s` defaults to 60 and is at
+  most 600. Golden envelopes now pin 58 of the 59 error codes.
 - `so check status` (M32-3, M32-9, M32-13): the roll-up of a tree's checks for a stage, by revision,
   tree or git commit, each check's latest counting result with who recorded it and its age; a tree
   with no required check is `none`, never `passed`, and with `--target` a check the target defines
