@@ -1268,6 +1268,14 @@ check file with its stages, `check list` and `check run` are built
   facts, so the access file's `check` grant ("counts only if granted") defends only the records
   that arrive through `serve` with the recorder's own key. The record's `origin` (`local` today)
   lets a later gate count only `serve` records. *Target: M34-3, M37-6. Found: the M32-8 plan.*
+- **A recorder granted a required check can admit its own change.** The landing gate counts every
+  record its recorder is granted: one granted a required check can record `passed` for its own
+  change's tree and land it, and, since the latest final result wins, can overturn another
+  recorder's `failed` by recording a pass after it. On the store's host identities are
+  self-asserted, so there the gate guides agents and does not defend against them. Grant required
+  checks only to CI jobs, or to `serve` identities you trust
+  ([The landing gate](operate/serve-over-ssh.md#the-landing-gate)). *Documented (the M7-C2
+  review).*
 - **A check record's id need not be unique.** The id of a record is a hash of its content, its
   time in whole seconds included, and the same content can be recorded again after another
   result (passed, failed, passed again). Two such records written in the same second have the

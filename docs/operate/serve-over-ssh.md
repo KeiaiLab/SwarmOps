@@ -318,6 +318,13 @@ the contents of its declared inputs and its needs: a result recorded for another
 land (`admitted_by.tree` is the record's own tree, not the land's). Narrowing `inputs` is a
 changed definition, and is refused by default.
 
+The gate is only as strong as the recorders it counts. A recorder granted a required check can
+admit its own change: it records `passed` for the change's tree and lands it. Since the latest
+final result wins, it can also overturn another recorder's `failed` by recording a pass after it.
+On the store's host identities are self-asserted (`--as`, `SWARMOPS_AGENT`), so there the gate
+guides agents and does not defend against them. Grant required checks only to CI jobs, or to
+`serve` identities you trust ([Known limitations](../known-limitations.md#checks-and-delivery)).
+
 Every other writer onto a marked target is refused, whoever asks:
 `E_POLICY_DENIED` `checks_required`, with `details.ref` and `details.op` (`land_group`, `ref_set`,
 `ref_txn`, `ref_delete`, `commit_advance`, `git_import`, `op_undo`, `push`, `sync`, `clone`). A
@@ -336,8 +343,8 @@ records it: `queue status` lists its `candidate` and its `tree`, `ws create NAME
 <candidate>` writes it out, and `check record --tree <tree>` and `check status --tree <tree>
 --target <ref>` write and read its results.
 
-Whoever checks the attempt records its results: an agent, a CI job or a person granted the check
-in `access.toml`, as for any land. The queue lands an entry by itself once every required result
+Whoever checks the attempt records its results: a CI job, or a `serve` identity you trust, granted
+the check in `access.toml`, as for any land (see the trust of recorders above). The queue lands an entry by itself once every required result
 for its attempt's tree passes, judged as a land is, onto the head it moves from; the entries
 ahead of it in the same chain land with it, since its tree holds their changes. An entry whose
 required result failed, or ran out of time, leaves the queue (`check_failed` or `timed_out`),
