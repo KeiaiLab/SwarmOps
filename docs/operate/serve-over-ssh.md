@@ -155,6 +155,13 @@ land = ["main", "release/*"]           # targets a push to refs/land/<target> ma
 [[grant]]
 who = ["person/bob"]
 read = true
+
+[[grant]]
+who = ["ci/*"]
+check = ["*"]                          # check names whose results these callers may record
+
+[checks]
+retention_days = 90                    # optional, 1 to 3650: how long results stay in the roll-ups
 ```
 
 - **Names** are store ref names: `main`, `release/1.4`, `feature/x`, `tags/v1.4.0`. A pattern is
@@ -166,7 +173,53 @@ read = true
 - `main` never moves backwards and is never deleted: a `force` that covers `main` makes the file
   invalid. The example lets people change `main` only by a land; a grant with `push = ["main"]`
   lets a push move it forward along first parents as well.
+- `check` lists the check names whose results the callers may record with
+  [`check record`](../reference/commands/check-record.md): the same patterns, matched against a
+  check's name by whole segments (`*` is every name of a check file, which holds no `/`;
+  `github/*` is the names under `github/`). It implies `read`, and nothing more: not `push`, not
+  `land`. A caller a grant covers for one name may not record another.
+- `[checks]` is optional, and holds one key, `retention_days`, from 1 to 3,650 (default 90): how
+  many days results stay in the roll-ups. A result older than that, counted from when its check
+  completed (else from when it was recorded), leaves [`check status`](../reference/commands/check-status.md),
+  `uncounted` included; the record stays in the journal. A value outside the range, or another
+  key, makes the file invalid, at its line.
 - The file holds at most 1 MiB ([Access file](../reference/limits.md#access-file)).
+
+### Who may record a check's result
+
+`check record` reads this file, as it is at that moment, before it reads the tree or writes
+anything:
+
+- no `access.toml`: [`E_AUTH`](../reference/errors.md#e_auth), `details.reason` `no_access_file`,
+  the answer `serve` gives; a store with no grants takes no record;
+- no grant names the caller: `E_AUTH`, `unknown_identity`;
+- grants name the caller, none lists the check: [`E_POLICY_DENIED`](../reference/errors.md#e_policy_denied),
+  `not_granted`, with `details.identity`, `details.action` `check` and `details.check`.
+
+Nothing is written for a refusal: no record, no report blob, and a store that has no record yet
+does not turn on its `check` feature. The refusal does not say whether the store has a check of
+that name.
+
+A record already in the journal is never rewritten, and it counts only while the file, as it is
+when it is read, grants its recorder that check name. Revoke a grant and that identity's records
+stop counting; add one and its earlier records start counting; with no file nothing counts. A
+record that does not count is still listed, as not counting. On the store's host an identity is
+self-asserted, so this defends only the records that arrive through `serve`: see
+[Known limitations](../known-limitations.md#checks-and-delivery).
+
+### Who a roll-up counts
+
+[`check status`](../reference/commands/check-status.md) is a read, and reads this file the same
+way: a record counts only while the file grants its recorder the check, and it is one of the
+records `retention_days` keeps. A reader is not refused for the file, since a broken file would
+then take down every reader: with no file, or one that cannot be read, nothing counts, every check
+reads `missing`, and the answer says why in `uncounted_because`: `reason` `no_access_file`, or
+`access_file_invalid` with the file's error line as `message`. A record of a check the file does
+not grant is counted, never shown, in that check's `uncounted`.
+
+A build before this one refuses a file that holds `check` or `[checks]` as any file with a key it
+does not know: [`E_POLICY_DENIED`](../reference/errors.md#e_policy_denied) `access_file_invalid`,
+with the line, for every caller. Update every build that serves the store before adding them.
 
 | The file | Every caller gets |
 | --- | --- |
@@ -176,6 +229,133 @@ read = true
 ```text
 fatal: remote error: E_POLICY_DENIED: access.toml has force "**", which covers main (line 22)
 ```
+
+### The required list: `rules.toml`
+
+Which checks a land onto a target needs is the operator's to say, in `rules.toml` in the store's
+root, beside `access.toml`. Write it as the serving account; no command writes it. It is read
+whenever it is needed, so a change applies to the next read.
+
+```toml
+version = 1
+
+[[target]]                       # zero or more; the first table whose ref matches decides
+ref = ["main", "release/*"]      # 1 to 64 patterns, the access file's grammar; a first segment
+                                 # `tags`, `remote`, `*` or `**` is refused
+stage = "before-land"            # optional, default "before-land": one of the six stages
+require = ["tests", "lint"]      # 1 to 64 names; each 1 to 128 bytes, ASCII graphic
+                                 # only (`!` to `~`: no space, no non-ASCII), no name twice
+definition_change = "refuse"     # optional, "refuse" (default) | "allow"
+```
+
+- `ref` names the targets the table is for, as the access file's patterns do; the first table in
+  the file that matches a ref decides, and a ref no table matches has no rule. The first match
+  decides even when its `stage` is not the one asked: with `ref = ["release/*"]` in a first table
+  and `ref = ["release/1", "main"]` with `stage = "after-land"` in a second, `release/1` is
+  decided by the first table alone, so an `after-land` status of `release/1` finds no rule
+  rather than the second table's. A table whose `ref` pattern is written identically to one of an
+  earlier table's is refused (`rules_file_invalid`, with the line), because it could never apply
+  to it; a pattern that only overlaps an earlier one is allowed.
+- With a `rules.toml` in the store, `check status --target` and `check wait --target` take a ref
+  name (`main`, `release/1`); a changeset id, a prefix or a `~N` revision is
+  [`E_INVALID_ARG`](../reference/errors.md#e_invalid_arg) `details.reason` `target_not_a_ref`.
+  Without a `rules.toml` any revision is accepted, as before.
+- `stage` is the stage whose results are required. A [`check status --target`](../reference/commands/check-status.md)
+  of another stage ignores the table.
+- `require` names the checks a land onto the target needs. A name a check file defines is held to
+  its result for the tree; a name no check file defines is an outside result, read under a key
+  made of the name and the tree, with no definition: `check record` cannot write a result for it
+  yet, so the entry in the answer carries a `note` ("NAME is defined in no check file; results
+  for it cannot be recorded yet"), and so does the `E_CHECK_PENDING` of a wait that is on it. The
+  stage's other checks are listed and are not required.
+- `definition_change` says whether a land that alters a required check's definition is refused
+  (the default) or allowed. A required check that a change introduces counts as a changed
+  definition: with `--target`, a name the table requires that the target's check file does not
+  define and the change's tree does is reported with `definition_changed` true, so a change cannot
+  satisfy a required name by defining it itself. The landing gate (below) reads
+  `definition_change`: with the default `refuse`, a land that changes a required check's
+  definition, or that introduces a required check the target's check file does not define yet, is
+  refused (`definition_changed`). `definition_change` is per target and stays as it is set: while
+  it is `allow`, any change may redefine a required check (to `true`, or narrow its `inputs`) and
+  land on results it recorded itself, so set it back to `refuse` after the land that needed it.
+  The safer way to introduce or change a required check is to land the check file change first,
+  while the rule does not yet require it, and then add the name to `require`.
+- A key not listed here, such as a longest timeout for a check, makes the file invalid.
+- The file holds at most 1 MiB ([Required list file](../reference/limits.md#required-list-file)).
+
+[`check status --target`](../reference/commands/check-status.md) (and so
+[`check wait --target`](../reference/commands/check-wait.md)) and the landing gate read this file.
+A file they cannot read refuses every `check status --target` and every writer the gate is asked
+about, whatever its ref:
+[`E_POLICY_DENIED`](../reference/errors.md#e_policy_denied) `details.reason` `rules_file_invalid`,
+with the line (`details.line`), or with `details.bytes` and `details.limit` for a file over 1 MiB.
+A store with no `rules.toml` requires every check of the stage, as before. "No `rules.toml`" means
+nothing at all at that path: a path that is there and cannot be read as a regular file (a dangling
+symlink, a symlink loop, a directory, a read error) is refused with the store's I/O error, never
+read as no rules. `signing.toml` is read the same way.
+
+### The landing gate
+
+On a target `rules.toml` marks, [`land`](../reference/commands/land.md) (on the store's host,
+through `serve`'s `refs/land/<target>`, or the native wire), `revert` and the queue's publish
+publish only a tree whose required results passed, as
+`check status --tree <tree> --target <ref>` reads them at that moment. The file is read once per
+request, and the roll-up is made with that reading. Each attempt's tree is judged outside the
+store's lock, before `signing.toml` signs it; the land then publishes exactly the changeset that
+was judged, or, when the target moved meanwhile, merges onto the new head and is judged again. A
+judged land is never relocated.
+
+| What the roll-up says | The land |
+| --- | --- |
+| No result can count (no `access.toml`, or one that does not read) | [`E_POLICY_DENIED`](../reference/errors.md#e_policy_denied) `results_uncounted`, `details.because` |
+| A required check whose definition the change alters, or which only the change defines, with `definition_change = "refuse"` | `E_POLICY_DENIED` `definition_changed`, `details.checks` |
+| A required result failed, or a required check was removed | [`E_CHECK_FAILED`](../reference/errors.md#e_check_failed) `checks_failed`, `details.failed`, `details.removed` |
+| A required result missing, pending or expired | [`E_CHECK_PENDING`](../reference/errors.md#e_check_pending) `checks_pending` (exit 4, retryable), `details.waiting` |
+| Every required result passed | Lands; `admitted_by` names each record that admitted it |
+
+A result counts for every tree with the same check key, which covers the check's definition, its
+the contents of its declared inputs and its needs: a result recorded for another tree under an equal key admits the
+land (`admitted_by.tree` is the record's own tree, not the land's). Narrowing `inputs` is a
+changed definition, and is refused by default.
+
+The gate is only as strong as the recorders it counts. A recorder granted a required check can
+admit its own change: it records `passed` for the change's tree and lands it. Since the latest
+final result wins, it can also overturn another recorder's `failed` by recording a pass after it.
+On the store's host identities are self-asserted (`--as`, `SWARMOPS_AGENT`), so there the gate
+guides agents and does not defend against them. Grant required checks only to CI jobs, or to
+`serve` identities you trust ([Known limitations](../known-limitations.md#checks-and-delivery)).
+
+Every other writer onto a marked target is refused, whoever asks:
+`E_POLICY_DENIED` `checks_required`, with `details.ref` and `details.op` (`land_group`, `ref_set`,
+`ref_txn`, `ref_delete`, `commit_advance`, `git_import`, `op_undo`, `push`, `sync`, `clone`). A
+push to `refs/heads/main` of a marked `main` is refused in `pre-receive`; push to
+`refs/land/main` instead. The hint names the way for the op: a push goes to `refs/land/<ref>`, a
+group lands its changes one by one with `swarmops land`, a ref move, a commit that advances or an
+import lands the change with `swarmops land`, and each of these may queue the change with
+`swarmops queue enqueue <ref> --head <change>` instead; a sync, a clone and an undo have no step
+an agent can take, since only the operator changes `rules.toml`. No flag, grant or variable bypasses the
+gate: the operator's way out is editing `rules.toml`.
+
+On a marked target the landing queue runs no check. `queue enqueue` needs no check in the
+repository's `.swarmops/workspaces.json`, and `queue run` prepares each open entry's attempt, the
+changeset the land would produce, stacked on the entries ahead of it, which no ref names, and
+records it: `queue status` lists its `candidate` and its `tree`, `ws create NAME --base
+<candidate>` writes it out, and `check record --tree <tree>` and `check status --tree <tree>
+--target <ref>` write and read its results.
+
+Whoever checks the attempt records its results: a CI job, or a `serve` identity you trust, granted
+the check in `access.toml`, as for any land (see the trust of recorders above). The queue lands an entry by itself once every required result
+for its attempt's tree passes, judged as a land is, onto the head it moves from; the entries
+ahead of it in the same chain land with it, since its tree holds their changes. An entry whose
+required result failed, or ran out of time, leaves the queue (`check_failed` or `timed_out`),
+naming the failing check in its `check`; a change that alters a required check's definition,
+where the rule refuses that, leaves the same way. Nothing lands while a required result is
+missing or pending: the entry waits, and `queue status` shows the `tree` to check. When the
+target moves, each attempt is prepared again on the new head, and its new tree needs its own
+results (a result counts for every tree with the same check key). Every `check record` starts
+the queue's runner for each target the rules mark that has open entries, so nobody has to wait
+or run `queue run`. A refusal no result can lift (no `access.toml`, a `rules.toml` that does not
+read) ends the run with that error, and the entries stay.
 
 ## Add a key line
 
@@ -265,7 +445,7 @@ envelope after it, which ssh passes on from `serve`'s stderr:
 
 ```text
 fatal: remote error: E_AUTH: the store has no access.toml: serve grants nothing without one
-{"ok":false,"op":"serve","api":1,"error":{"code":"E_AUTH","message":"the store has no access.toml: serve grants nothing without one","retryable":false,"exit":5,"details":{"reason":"no_access_file"},"hint":"the operator writes access.toml in the store's root: version = 1, then one [[grant]] per set of callers (who, read, push, force, land)"},"meta":{"elapsed_ms":1,"resolved":{},"auth":"trust"}}
+{"ok":false,"op":"serve","api":1,"error":{"code":"E_AUTH","message":"the store has no access.toml: serve grants nothing without one","retryable":false,"exit":5,"details":{"reason":"no_access_file"},"hint":"the operator writes access.toml in the store's root: version = 1, then one [[grant]] per set of callers (who, read, push, force, land, check)"},"meta":{"elapsed_ms":1,"resolved":{},"auth":"trust"}}
 ```
 
 A push with one refused ref is refused whole, before any of its objects enters `serve.git`: every

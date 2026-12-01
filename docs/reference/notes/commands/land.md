@@ -48,6 +48,33 @@ retryable), `details.attempts` and `details.actual` set, and nothing recorded: r
 again. [Two agents landing at once](../../../guides/commit-and-land.md#two-agents-landing-at-once)
 shows the race.
 
+### On a target the store's rules mark
+
+When the store's `rules.toml` marks the target
+([the landing gate](../../../operate/serve-over-ssh.md#the-landing-gate)), each attempt's tree is
+judged on the results recorded for it, as `check status --tree <tree> --target <target>` reads
+them, before anything of the land is recorded:
+
+- a required result missing, pending or expired is `E_CHECK_PENDING` (exit 4, retryable),
+  `details.reason` `checks_pending`, `details.waiting` naming each check and its state: record
+  the results for the tree of your change merged onto the target's head (`swarmops rebase <head>
+  --onto <target>` records that changeset), then land again;
+- a required result that failed, or a required check the change removed, is `E_CHECK_FAILED`
+  (exit 1), `checks_failed`, `details.failed` (each check, its state and record) and
+  `details.removed`;
+- results that cannot count are `E_POLICY_DENIED` (exit 5) `results_uncounted`; a change to a
+  required check's definition, or a required check only the change defines, is
+  `definition_changed` unless the rule sets `definition_change = "allow"`; a `rules.toml` that
+  does not read is `rules_file_invalid`.
+
+When every required result passed, the land lands, and `admitted_by` lists each record that
+admitted it: the check's `name`, the `stage`, the `record`, who recorded it (`recorded_by`), the
+`tree` it is about and its `origin`. A judged land publishes exactly the changeset judged, or,
+when the target moved meanwhile, merges onto the new head and is judged again: `relocated` is
+always false. A replay (`--key`) moves nothing and is not judged. Onto a target no rule marks
+nothing is judged and `admitted_by` is left out. `revert` is judged the same way, its answer's
+`land.admitted_by` naming the records.
+
 ### Conflicts
 
 A change that does not merge is `E_CONFLICT` (exit 3), and nothing is recorded. The target is

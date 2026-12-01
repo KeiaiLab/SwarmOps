@@ -1987,6 +1987,87 @@ fn recorded_group(store: &Store, pid: u32) {
     }
 }
 
+/// The kills [`check_record_sigkilled_records_once`] makes.
+const CHECK_RECORD_KILLS: usize = 3;
+
+/// The seed of the check record test's delays, apart from the other tests'.
+const CHECK_RECORD_SEED: u64 = 0xc4ec_7e0d;
+
+/// `check record` SIGKILLed at a seeded moment, then run again (M32-2): each round records
+/// another result (`--summary run-<n>`); whatever the moment, the store verifies clean, the key
+/// holds that round's record once, and the record a killed run reported is the one kept.
+#[test]
+fn check_record_sigkilled_records_once() {
+    use crate::support::check::{REPORT, checked, records};
+
+    // 1. A store whose main names `unit`, the report beside it, and a first record: the window.
+    let store = Store::init();
+    checked(&store);
+    let report = store.tmp().join("report.json");
+    fs::write(&report, REPORT).unwrap();
+    let report = report.to_str().unwrap().to_owned();
+    let line = |n: usize| {
+        let summary = format!("run-{n}");
+        let args = [
+            "check",
+            "record",
+            "main",
+            "unit",
+            "--state",
+            "passed",
+            "--summary",
+            &summary,
+            "--report",
+            &report,
+        ];
+        store.args(&agent(4), &args)
+    };
+    let start = Instant::now();
+    let first = result_of(&swarmops(&line(0), &[]).output().unwrap().stdout).expect("a record");
+    let mut window = u64::try_from(start.elapsed().as_micros()).expect("a short record");
+    let key = first["key"].as_str().unwrap().to_owned();
+    let mut rng = Rng::new(CHECK_RECORD_SEED);
+
+    // 2. Each round: a record killed, then the same record again.
+    let (mut killed, mut n) = (0, 0);
+    while killed < CHECK_RECORD_KILLS {
+        n += 1;
+        assert!(
+            n <= CHECK_RECORD_KILLS * LAND_RUNS_PER_KILL,
+            "{killed} kills in {n} records"
+        );
+        let delay = Duration::from_micros(rng.next_u64() % window.max(1));
+        let what = format!("seed {CHECK_RECORD_SEED:#x} record {n} delay {delay:?}");
+        let reported = match kill_run(&line(n), delay) {
+            Cut::Killed(reported) => {
+                killed += 1;
+                reported
+            }
+            Cut::Exited => {
+                window -= window / WINDOW_SHRINK;
+                None
+            }
+        };
+        let again = swarmops(&line(n), &[]).output().unwrap();
+        let again = result_of(&again.stdout).unwrap_or_else(|| panic!("{what}: {again:?}"));
+        if let Some(reported) = reported {
+            assert_eq!(
+                reported["record"], again["record"],
+                "{what}: the reported is kept"
+            );
+            assert_eq!(again["replayed"], true, "{what}");
+        }
+
+        // 3. Clean, and the round's record once under the key, after the rounds before it.
+        store.assert_clean(&what);
+        let held = records(store.path(), &key);
+        let summaries: Vec<&str> = held.iter().map(|r| r.summary.as_str()).collect();
+        let want: Vec<String> = (0..=n).map(|i| format!("run-{i}")).collect();
+        assert_eq!(summaries, want, "{what}");
+    }
+    println!("check record: {killed} kills in {n} records, window {window} us");
+}
+
 /// The pids the check recorded in `runs`, once it holds at least `at_least` of them.
 fn check_pids(runs: &Path, at_least: usize) -> Vec<u32> {
     let deadline = Instant::now() + CHECK_WITHIN;
@@ -2038,6 +2119,131 @@ fn tool_started(signer: &swarmops_testkit::signer::FakeSigner) {
         assert!(Instant::now() < deadline, "the tool never ran");
         thread::sleep(Duration::from_millis(10));
     }
+}
+
+/// A marked queue's runner (M22-C3) SIGKILLed between its judgement and its publish: two
+/// entries prepared, the first's attempt recorded passed and the second's failed, and `main`
+/// signed too, so that the publish's signing tool, held, is the kill point. By then the runner has
+/// judged both trees and recorded the failed entry's verdict and the tip's, and published
+/// nothing: `main` is where it was, both entries are open and the store verifies clean. The next
+/// run lands the first once and removes the second once. Every command runs at one
+/// `SWARMOPS_TEST_NOW`.
+#[test]
+fn a_marked_queue_runner_killed_before_its_publish_lands_and_removes_once() {
+    use crate::support::queue::{TARGET, enqueued, landed_and_removed, listed, marked, recorded};
+
+    const RUNNER: &str = "swarmops/queue-runner";
+    const NOW: &str = "1760000000";
+    let signer = swarmops_testkit::signer::FakeSigner::new();
+    let (tool, key) = (signer.path(), signer.key("runner"));
+    let env = [
+        (swarmops_ops::NOW_ENV, NOW),
+        ("SWARMOPS_SSH_KEYGEN", tool.to_str().unwrap()),
+        ("SWARMOPS_SIGNING_KEY", key.to_str().unwrap()),
+    ];
+    let store = Store::init().with_env(&env);
+    let base = marked(&store);
+    mark_signed(&store, "runner", RUNNER);
+    let entries = enqueued(&store, &base, 2);
+    let trees = recorded(&store, &["passed", "failed"], NOW);
+
+    // 1. The runner, killed once its publish's tool has recorded its run.
+    signer.hold();
+    let run = store.args(&agent(2), &["queue", "run", TARGET]);
+    let mut child = Child::spawn(&mut swarmops(&run, &env));
+    tool_started(&signer);
+    let (output, killed) = child.finish(Instant::now());
+    assert!(killed, "the runner ended before its kill: {output:?}");
+    assert_eq!(output.status.signal(), Some(SIGKILL), "{output:?}");
+    signer.release();
+    assert_eq!(main_head(&store), base, "nothing landed");
+    // The lane held while the entries are read, so that `queue status` starts no runner.
+    let lane = swarmops_store::LaneLock::try_acquire(&store.layout(), TARGET).unwrap();
+    assert!(lane.is_some(), "the killed runner's lane is free");
+    let open = listed(&store);
+    assert!(
+        open.iter()
+            .all(|entry| entry["state"] != "landed" && entry["state"] != "removed"),
+        "{open:?}"
+    );
+    drop(lane);
+    store.assert_clean("after the kill");
+
+    // 2. The next run converges: the first landed once, the second removed once.
+    store.run_as(&agent(2), &["queue", "run", TARGET], &[]).ok();
+    landed_and_removed(&store, &base, &entries, &trees[1], "after the kill");
+    store.assert_clean("after the next run");
+}
+
+/// A marked queue's runner (M22-C3) SIGKILLed after it judged its tip passed and before its
+/// publish (the publish's signing tool, held, is the kill point); then a `failed` result is
+/// recorded for the tip's tree. The kill left no `passed` verdict standing for that tree, and the
+/// next run does not land the entry: it removes it, `check_failed`. Every command runs at one
+/// `SWARMOPS_TEST_NOW`.
+#[test]
+fn a_marked_queue_runner_killed_after_its_judgement_lands_nothing_failed_since() {
+    use crate::support::queue::{TARGET, enqueued, listed, marked, recorded, recorder};
+
+    const RUNNER: &str = "swarmops/queue-runner";
+    const NOW: &str = "1760000000";
+    let signer = swarmops_testkit::signer::FakeSigner::new();
+    let (tool, key) = (signer.path(), signer.key("runner"));
+    let env = [
+        (swarmops_ops::NOW_ENV, NOW),
+        ("SWARMOPS_SSH_KEYGEN", tool.to_str().unwrap()),
+        ("SWARMOPS_SIGNING_KEY", key.to_str().unwrap()),
+    ];
+    let store = Store::init().with_env(&env);
+    let base = marked(&store);
+    mark_signed(&store, "runner", RUNNER);
+    let entries = enqueued(&store, &base, 1);
+    let trees = recorded(&store, &["passed"], NOW);
+
+    // 1. The runner, killed once its publish's tool has recorded its run: it judged the tip.
+    signer.hold();
+    let run = store.args(&agent(2), &["queue", "run", TARGET]);
+    let mut child = Child::spawn(&mut swarmops(&run, &env));
+    tool_started(&signer);
+    let (output, killed) = child.finish(Instant::now());
+    assert!(killed, "the runner ended before its kill: {output:?}");
+    assert_eq!(output.status.signal(), Some(SIGKILL), "{output:?}");
+    signer.release();
+    assert_eq!(main_head(&store), base, "nothing landed");
+
+    // 2. A failed result for the tip's tree, the lane held so that the record starts no runner;
+    //    no passed verdict stands for that tree.
+    let lane = swarmops_store::LaneLock::try_acquire(&store.layout(), TARGET).unwrap();
+    assert!(lane.is_some(), "the killed runner's lane is free");
+    let args = [
+        "check",
+        "record",
+        "--tree",
+        trees[0].as_str(),
+        "tests",
+        "--state",
+        "failed",
+        "--summary",
+        "failed since",
+        "--completed-at",
+        NOW,
+    ];
+    store.run_as(&recorder(), &args, &[]).ok();
+    let open = listed(&store);
+    let state = &open[0]["state"];
+    assert!(state != "landed" && state != "removed", "{open:?}");
+    assert_ne!(open[0]["verdict"], "passed", "{open:?}");
+    drop(lane);
+    store.assert_clean("after the kill");
+
+    // 3. The next run: not landed, removed on the failure.
+    store.run_as(&agent(2), &["queue", "run", TARGET], &[]).ok();
+    let after = listed(&store);
+    let entry = after.iter().find(|e| e["id"] == entries[0].as_str());
+    let entry = entry.unwrap_or_else(|| panic!("not queued: {after:?}"));
+    assert_eq!(entry["state"], "removed", "{entry}");
+    assert_eq!(entry["removal"], "check_failed", "{entry}");
+    assert_eq!(main_head(&store), base, "nothing landed");
+    store.assert_clean("after the next run");
 }
 
 /// A land killed while its tool runs (M42-3) has moved nothing: `main` is where it was and the

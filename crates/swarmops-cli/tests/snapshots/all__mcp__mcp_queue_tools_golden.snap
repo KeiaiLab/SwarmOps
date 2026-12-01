@@ -68,7 +68,7 @@ expression: golden.transcript()
         "result": {
           "content": [
             {
-              "text": "{\"api\":1,\"meta\":{\"auth\":\"trust\",\"elapsed_ms\":\"[elapsed_ms]\",\"repo\":\"[tmp]/store\",\"resolved\":{\"[first]\":\"[first]\",\"main\":\"[main]\"}},\"ok\":true,\"op\":\"queue_enqueue\",\"result\":{\"entry\":{\"base\":\"[main]\",\"head\":\"[first]\",\"id\":\"[entry1]\",\"key\":\"k-1\",\"position\":1,\"state\":\"waiting\",\"target\":\"main\"},\"replayed\":false}}",
+              "text": "{\"api\":1,\"meta\":{\"auth\":\"trust\",\"elapsed_ms\":\"[elapsed_ms]\",\"repo\":\"[tmp]/store\",\"resolved\":{\"[first]\":\"[first]\",\"main\":\"[main]\"}},\"ok\":true,\"op\":\"queue_enqueue\",\"result\":{\"entry\":{\"base\":\"[main]\",\"enqueued_at\":\"[enqueued_at]\",\"enqueued_by\":\"agent/worker-17\",\"head\":\"[first]\",\"id\":\"[entry1]\",\"key\":\"k-1\",\"position\":1,\"state\":\"waiting\",\"target\":\"main\"},\"replayed\":false}}",
               "type": "text"
             }
           ],
@@ -89,6 +89,8 @@ expression: golden.transcript()
             "result": {
               "entry": {
                 "base": "[main]",
+                "enqueued_at": "[enqueued_at]",
+                "enqueued_by": "agent/worker-17",
                 "head": "[first]",
                 "id": "[entry1]",
                 "key": "k-1",
@@ -121,7 +123,7 @@ expression: golden.transcript()
         "result": {
           "content": [
             {
-              "text": "{\"api\":1,\"meta\":{\"auth\":\"trust\",\"elapsed_ms\":\"[elapsed_ms]\",\"repo\":\"[tmp]/store\",\"resolved\":{\"[second]\":\"[second]\",\"main\":\"[main]\"}},\"ok\":true,\"op\":\"queue_enqueue\",\"result\":{\"entry\":{\"base\":\"[main]\",\"head\":\"[second]\",\"id\":\"[entry2]\",\"position\":2,\"state\":\"waiting\",\"target\":\"main\"},\"replayed\":false}}",
+              "text": "{\"api\":1,\"meta\":{\"auth\":\"trust\",\"elapsed_ms\":\"[elapsed_ms]\",\"repo\":\"[tmp]/store\",\"resolved\":{\"[second]\":\"[second]\",\"main\":\"[main]\"}},\"ok\":true,\"op\":\"queue_enqueue\",\"result\":{\"entry\":{\"base\":\"[main]\",\"enqueued_at\":\"[enqueued_at]\",\"enqueued_by\":\"agent/worker-17\",\"head\":\"[second]\",\"id\":\"[entry2]\",\"position\":2,\"state\":\"waiting\",\"target\":\"main\"},\"replayed\":false}}",
               "type": "text"
             }
           ],
@@ -142,6 +144,8 @@ expression: golden.transcript()
             "result": {
               "entry": {
                 "base": "[main]",
+                "enqueued_at": "[enqueued_at]",
+                "enqueued_by": "agent/worker-17",
                 "head": "[second]",
                 "id": "[entry2]",
                 "position": 2,
@@ -172,7 +176,7 @@ expression: golden.transcript()
         "result": {
           "content": [
             {
-              "text": "{\"api\":1,\"meta\":{\"auth\":\"trust\",\"elapsed_ms\":\"[elapsed_ms]\",\"repo\":\"[tmp]/store\",\"resolved\":{}},\"ok\":true,\"op\":\"queue_withdraw\",\"result\":{\"base\":\"[main]\",\"head\":\"[second]\",\"id\":\"[entry2]\",\"removal\":\"withdrawn\",\"state\":\"removed\",\"target\":\"main\"}}",
+              "text": "{\"api\":1,\"meta\":{\"auth\":\"trust\",\"elapsed_ms\":\"[elapsed_ms]\",\"repo\":\"[tmp]/store\",\"resolved\":{}},\"ok\":true,\"op\":\"queue_withdraw\",\"result\":{\"base\":\"[main]\",\"enqueued_at\":\"[enqueued_at]\",\"enqueued_by\":\"agent/worker-17\",\"head\":\"[second]\",\"id\":\"[entry2]\",\"removal\":\"withdrawn\",\"state\":\"removed\",\"target\":\"main\"}}",
               "type": "text"
             }
           ],
@@ -189,6 +193,8 @@ expression: golden.transcript()
             "op": "queue_withdraw",
             "result": {
               "base": "[main]",
+              "enqueued_at": "[enqueued_at]",
+              "enqueued_by": "agent/worker-17",
               "head": "[second]",
               "id": "[entry2]",
               "removal": "withdrawn",
@@ -218,7 +224,7 @@ expression: golden.transcript()
         "result": {
           "content": [
             {
-              "text": "{\"api\":1,\"meta\":{\"auth\":\"trust\",\"elapsed_ms\":\"[elapsed_ms]\",\"repo\":\"[tmp]/store\",\"resolved\":{}},\"ok\":true,\"op\":\"queue_wait\",\"result\":{\"base\":\"[main]\",\"candidate\":\"[landed]\",\"check\":\"sh -c if [ -e slow ]; then sleep 3; fi; if [ -e bad ]; then exit 1; fi; exit 0\",\"head\":\"[first]\",\"id\":\"[entry1]\",\"key\":\"k-1\",\"landed\":\"[landed]\",\"state\":\"landed\",\"target\":\"main\",\"tree\":\"[id1]\",\"verdict\":\"passed\"}}",
+              "text": "{\"api\":1,\"meta\":{\"auth\":\"trust\",\"elapsed_ms\":\"[elapsed_ms]\",\"repo\":\"[tmp]/store\",\"resolved\":{}},\"ok\":true,\"op\":\"queue_wait\",\"result\":{\"base\":\"[main]\",\"candidate\":\"[landed]\",\"check\":\"sh -c if [ -e slow ]; then sleep 3; fi; if [ -e bad ]; then exit 1; fi; exit 0\",\"enqueued_at\":\"[enqueued_at]\",\"enqueued_by\":\"agent/worker-17\",\"head\":\"[first]\",\"id\":\"[entry1]\",\"key\":\"k-1\",\"landed\":\"[landed]\",\"state\":\"landed\",\"target\":\"main\",\"tree\":\"[id1]\",\"verdict\":\"passed\"}}",
               "type": "text"
             }
           ],
@@ -237,6 +243,8 @@ expression: golden.transcript()
               "base": "[main]",
               "candidate": "[landed]",
               "check": "sh -c if [ -e slow ]; then sleep 3; fi; if [ -e bad ]; then exit 1; fi; exit 0",
+              "enqueued_at": "[enqueued_at]",
+              "enqueued_by": "agent/worker-17",
               "head": "[first]",
               "id": "[entry1]",
               "key": "k-1",
@@ -268,7 +276,7 @@ expression: golden.transcript()
         "result": {
           "content": [
             {
-              "text": "{\"api\":1,\"meta\":{\"auth\":\"trust\",\"elapsed_ms\":\"[elapsed_ms]\",\"repo\":\"[tmp]/store\",\"resolved\":{}},\"ok\":true,\"op\":\"queue_status\",\"result\":{\"entries\":[{\"base\":\"[main]\",\"candidate\":\"[landed]\",\"check\":\"sh -c if [ -e slow ]; then sleep 3; fi; if [ -e bad ]; then exit 1; fi; exit 0\",\"head\":\"[first]\",\"id\":\"[entry1]\",\"key\":\"k-1\",\"landed\":\"[landed]\",\"state\":\"landed\",\"target\":\"main\",\"tree\":\"[id1]\",\"verdict\":\"passed\"},{\"base\":\"[main]\",\"head\":\"[second]\",\"id\":\"[entry2]\",\"removal\":\"withdrawn\",\"state\":\"removed\",\"target\":\"main\"}]}}",
+              "text": "{\"api\":1,\"meta\":{\"auth\":\"trust\",\"elapsed_ms\":\"[elapsed_ms]\",\"repo\":\"[tmp]/store\",\"resolved\":{}},\"ok\":true,\"op\":\"queue_status\",\"result\":{\"entries\":[{\"base\":\"[main]\",\"candidate\":\"[landed]\",\"check\":\"sh -c if [ -e slow ]; then sleep 3; fi; if [ -e bad ]; then exit 1; fi; exit 0\",\"enqueued_at\":\"[enqueued_at]\",\"enqueued_by\":\"agent/worker-17\",\"head\":\"[first]\",\"id\":\"[entry1]\",\"key\":\"k-1\",\"landed\":\"[landed]\",\"state\":\"landed\",\"target\":\"main\",\"tree\":\"[id1]\",\"verdict\":\"passed\"},{\"base\":\"[main]\",\"enqueued_at\":\"[enqueued_at]\",\"enqueued_by\":\"agent/worker-17\",\"head\":\"[second]\",\"id\":\"[entry2]\",\"removal\":\"withdrawn\",\"state\":\"removed\",\"target\":\"main\"}]}}",
               "type": "text"
             }
           ],
@@ -289,6 +297,8 @@ expression: golden.transcript()
                   "base": "[main]",
                   "candidate": "[landed]",
                   "check": "sh -c if [ -e slow ]; then sleep 3; fi; if [ -e bad ]; then exit 1; fi; exit 0",
+                  "enqueued_at": "[enqueued_at]",
+                  "enqueued_by": "agent/worker-17",
                   "head": "[first]",
                   "id": "[entry1]",
                   "key": "k-1",
@@ -300,6 +310,8 @@ expression: golden.transcript()
                 },
                 {
                   "base": "[main]",
+                  "enqueued_at": "[enqueued_at]",
+                  "enqueued_by": "agent/worker-17",
                   "head": "[second]",
                   "id": "[entry2]",
                   "removal": "withdrawn",

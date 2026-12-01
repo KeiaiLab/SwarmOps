@@ -31,6 +31,7 @@ use swarmops_git::{
 use swarmops_repo::RepoError;
 use swarmops_store::{Recovered, TailRepair};
 
+use crate::check::gate::LandGate;
 use crate::error;
 use crate::local::{LocalOps, Recording, RefUse, Resolved, check_ref_use};
 use crate::signing::gate::Gate;
@@ -76,6 +77,8 @@ impl Recording<'_> {
         // The import moves the target inside its own frame, unsigned and unjudged: onto a ref
         // the signing file marks it is refused.
         Gate::new(self.ops, who).closed(&target_ref, "git_import")?;
+        // Nor is it judged on recorded results: onto a ref the store's rules mark it is refused.
+        LandGate::new(self.ops).closed(&target_ref, "git_import")?;
         refuse_empty(&git_path)?;
         refuse_mirror(&git_path)?;
         let source = GixSource::open(Path::new(&git_path)).map_err(|e| failed(e.into()))?;

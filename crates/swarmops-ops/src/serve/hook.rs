@@ -44,6 +44,7 @@ use super::records::{self, Split};
 use super::refresh::serve_error;
 use super::{ServeInvocation, Served, land, packcache, push, refused};
 use crate::LocalOps;
+use crate::check::gate::LandGate;
 use crate::error;
 use crate::signing::gate::{Admitted, Gate};
 
@@ -167,6 +168,9 @@ pub struct HookCtx<'a> {
     /// The signing gate of this hook's run, shared by the push's commands: a commit judged good
     /// for one is not checked again for another.
     pub(crate) gate: Gate<'a>,
+    /// The landing gate of this hook's run: a push onto a ref the store's rules mark is refused,
+    /// whatever it brings, the rules read once for the push's commands.
+    pub(crate) checks: LandGate<'a>,
 }
 
 impl<'a> HookCtx<'a> {
@@ -183,6 +187,7 @@ impl<'a> HookCtx<'a> {
             who,
             access,
             gate: Gate::new(ops, who),
+            checks: LandGate::new(ops),
         }
     }
 }

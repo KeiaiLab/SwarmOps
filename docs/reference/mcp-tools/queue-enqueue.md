@@ -2,7 +2,7 @@
 
 # queue_enqueue
 
-Puts a change (head, with its first-parent chain since base) in target's landing queue and starts its runner: the entry lands once a check of it on the target's head passes (the repository's check, .swarmops/workspaces.json), with no other call. Pass a key to make a retry safe; wait for it with queue\_wait.
+Puts a change (head, with its first-parent chain since base) in target's landing queue and starts its runner: the entry lands once a check of it on the target's head passes (the repository's check, .swarmops/workspaces.json), with no other call. Pass a key to make a retry safe; wait for it with queue\_wait. On a target the store's rules mark, the queue runs no check: it prepares each entry's attempt (candidate and tree in queue\_status) for its results to be recorded with check\_record. The entry lands by itself once they pass; check\_record starts the queue.
 
 ```yaml
 title: "queue_enqueue"
@@ -118,7 +118,7 @@ Its entry in `tools/list` carries no `_meta`.
   "result": {
     "content": [
       {
-        "text": "{\"api\":1,\"meta\":{\"auth\":\"trust\",\"elapsed_ms\":\"[elapsed_ms]\",\"repo\":\"[tmp]/store\",\"resolved\":{\"[first]\":\"[first]\",\"main\":\"[main]\"}},\"ok\":true,\"op\":\"queue_enqueue\",\"result\":{\"entry\":{\"base\":\"[main]\",\"head\":\"[first]\",\"id\":\"[entry1]\",\"key\":\"k-1\",\"position\":1,\"state\":\"waiting\",\"target\":\"main\"},\"replayed\":false}}",
+        "text": "{\"api\":1,\"meta\":{\"auth\":\"trust\",\"elapsed_ms\":\"[elapsed_ms]\",\"repo\":\"[tmp]/store\",\"resolved\":{\"[first]\":\"[first]\",\"main\":\"[main]\"}},\"ok\":true,\"op\":\"queue_enqueue\",\"result\":{\"entry\":{\"base\":\"[main]\",\"enqueued_at\":\"[enqueued_at]\",\"enqueued_by\":\"agent/worker-17\",\"head\":\"[first]\",\"id\":\"[entry1]\",\"key\":\"k-1\",\"position\":1,\"state\":\"waiting\",\"target\":\"main\"},\"replayed\":false}}",
         "type": "text"
       }
     ],
@@ -139,6 +139,8 @@ Its entry in `tools/list` carries no `_meta`.
       "result": {
         "entry": {
           "base": "[main]",
+          "enqueued_at": "[enqueued_at]",
+          "enqueued_by": "agent/worker-17",
           "head": "[first]",
           "id": "[entry1]",
           "key": "k-1",

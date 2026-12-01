@@ -22,6 +22,69 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
 
 ### Added
 
+- The queue lands on a target `rules.toml` marks (M22-C3): an entry lands by itself once its
+  attempt's required results pass, and is removed with the failing check's name when one fails; a
+  `check record` starts the queue's runner, so nobody has to wait. Each round reads `rules.toml`
+  once and decides everything with that reading, its publish included; a change to the file takes
+  effect at the next round.
+- On a target `rules.toml` marks, the landing queue runs no check (M22-C1): it prepares each
+  entry's attempt, the changeset the land would produce, which no ref names, so its tree can be
+  checked and its results recorded first.
+- `queue status` names each entry's `enqueued_by` and `enqueued_at` (M22-A1): who enqueued it, and
+  when, in Unix seconds by the enqueuing host's clock, read from the entry's own record.
+- The landing gate (M7-C2): on a target `rules.toml` marks, `land`, `revert` and the queue's
+  publish land only a tree whose required results passed, as `check status --target` reads them;
+  otherwise `E_CHECK_PENDING` (missing, pending or expired) or `E_CHECK_FAILED`. The answer's
+  `admitted_by` names the records. `land-group`, ref moves, `commit --advance`, imports, undo,
+  pushes, syncs and clones onto such a target are refused (`checks_required`).
+- `rules.toml` (M32-15): beside `access.toml`, the checks a land onto each target needs, per target
+  pattern and stage; `check status --target` rolls up that list, lists the stage's other checks as
+  not required, and judges a required name no check file defines as an outside result. An invalid
+  file refuses `check status --target` with its line; from the landing gate on, every land. A
+  path at `rules.toml` or `signing.toml` that is there and does not read (a dangling symlink, a
+  directory) is refused, never read as no file. A required check a change defines itself
+  (`definition_changed`), a table repeating an earlier table's ref, and a required name that is not
+  ASCII graphic (`!` to `~`, so no space or non-ASCII) are refused or reported as such; with a `rules.toml`,
+  `--target` must name a ref (`target_not_a_ref`). New fields: `removed_required` (the removed
+  checks that fail the verdict, which `check wait` lists) and, on a required name no check file
+  defines, `note`.
+- `so check wait` (M32-4) and the MCP tool `check_wait`: wait until a tree's required checks are
+  final; the roll-up when they passed, `E_CHECK_FAILED` when one failed, and the new
+  `E_CHECK_PENDING` (exit 4, retryable) when the timeout passes or no result changed for `--stall`
+  seconds. The tree is resolved once, at the first look; `--check` narrows only the checks a pass
+  lists, never the verdict, the failures, the waits or the stall; `E_CHECK_PENDING` carries
+  `uncounted_because` when no result can count. Over MCP, `timeout_s` defaults to 60 and is at
+  most 600. Golden envelopes now pin 58 of the 59 error codes.
+- `so check status` (M32-3, M32-9, M32-13): the roll-up of a tree's checks for a stage, by revision,
+  tree or git commit, each check's latest counting result with who recorded it and its age; a tree
+  with no required check is `none`, never `passed`, and with `--target` a check the target defines
+  and the tree dropped fails it, and with it a check is held to the stricter `max_age_s` of the two
+  files and says `definition_changed` when its definition differs (the verdict is not changed by
+  it). Without `--target` the answer trusts the tree's own check file, so it is not a gate against a
+  change that drops, moves, renames or redefines a check or changes its `max_age_s`; until a
+  required list exists every check of the stage is required; `--check` narrows the list only, and
+  the answer says `narrowed`. A check may set `max_age_s`: an older pass, or one under a replaced
+  definition, reads `expired`. Results recorded longer ago than `retention_days` (by the record's
+  own time, never its `completed_at`) leave the roll-up; the records stay. A build before this one
+  refuses a check file that holds `max_age_s` (`unknown_key`). The MCP tool `check_status` is the
+  same read.
+- The `check` grant (M32-8). A grant of `access.toml` names, in `check`, the check names its
+  identities may record results for; `check record` is refused in a store without an access file
+  and for an identity no grant covers. A recorded result counts only while the access file grants
+  its recorder. `[checks] retention_days` sets how long results stay in the roll-ups (90 days by
+  default). A build before this one refuses an access file that holds either key.
+- Check records (M7-C1, M32-2). `so check record` writes a check's result on a tree as a Check
+  record: its state (pending, passed, failed, timed out, cancelled, error or neutral), its stage, a
+  one-line summary and a report blob, under the check key the store computes; the same record again,
+  when it is the last under its key for its stage (by anyone, for any tree), completed at the same
+  time (a result with no completion time completes when it is recorded, so only a repeat within the
+  same second) and the held record is at most a day old, is written once; after another result, a
+  re-run or a day the same content is a new record. The first record turns on the store's `check` feature, after which an older
+  build refuses the store. Who may record comes with the `check` grant (M32-8).
+- The check key, version 1 (M32-1). `swarmops-core` computes a check's key from its name, the
+  digest of its definition, the digest of the inputs it reads in a tree and the keys of the checks
+  it needs, under its own domain, with golden vectors; an outside result's key has no definition.
+  The key is part of the hash contract: a different recipe later is a new kind.
 - The forge kind of a remote (M41-1). A remote in `remotes.toml` may name the forge it lives on,
   `forge` (`github`, `forgejo` or `gitea`), and `api`, the base address of that forge's API, both
   after its `branch`; the two come together, and nothing is derived from the remote's URL. The
@@ -273,6 +336,9 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
 
 ### Changed
 
+- Over MCP, `queue_wait` waits 60 seconds when `timeout_s` is omitted and refuses more than 600
+  (M21-A4): a wait no longer holds the MCP server without bound. The command line's `queue wait`
+  is unchanged.
 - `git export`, and so `push` and `sync`, also records in the external id index a commit that
   its changeset holds as its `git.oid` and exports to, where the index has no entry for it: a
   signed land's, or that of a changeset another store sent over `so://`. Before, it recorded the
@@ -317,7 +383,7 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
   because a FORMAT 1 ref's file is named by its name, so a rule or a grant naming one spelling
   did not protect the other. Affected: the per-ref grants of `access.toml` (`push`, `force` and
   `land` globs), since 0.7.0, where the file was introduced; the signing gate's intake marks in
-  `signing.toml`, unreleased. A FORMAT 1 store now
+  `signing.toml` and the landing gate's `rules.toml`, both unreleased. A FORMAT 1 store now
   refuses such a name, for a creation, a move and a deletion alike, before anything is written:
   `E_INVALID_ARG` with `details.reason` `ref_name_case_collision`, `details.name` and
   `details.other`. A name created and deleted in one transaction still counts as held, and a read

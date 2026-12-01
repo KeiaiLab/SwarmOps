@@ -4,7 +4,10 @@
 //! here. `queue` drives the test hooks, so it is here only with the feature.
 
 mod blob_get;
+mod check_record;
+mod check_status;
 mod forge;
+mod land_gate;
 mod ops;
 #[cfg(feature = "test-hooks")]
 mod queue;

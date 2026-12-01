@@ -32,6 +32,7 @@ use std::collections::BTreeMap;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::check::{CheckRecordReq, CheckRecordResp, CheckStatusReq, CheckStatusResp};
 use crate::error::OpError;
 use crate::identity::Identity;
 use crate::queue::{
@@ -2978,6 +2979,11 @@ pub struct LandResp {
     /// itself succeeded. Omitted when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
+    /// The recorded results that admitted the land, one per required check of the target;
+    /// omitted onto a target the store's rules do not mark, and on a replay, which is not judged
+    /// again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub admitted_by: Vec<LandAdmittedOut>,
 }
 
 impl LandResp {
@@ -3007,6 +3013,48 @@ impl LandResp {
             squashed_from,
             auto_merged: Vec::new(),
             warnings: Vec::new(),
+            admitted_by: Vec::new(),
+        }
+    }
+}
+
+/// A recorded result that admitted a land onto a target rules.toml marks.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct LandAdmittedOut {
+    /// The required check, by the name the rules give it.
+    pub name: String,
+    /// The stage its result was recorded for: the stage the target's rule requires.
+    pub stage: String,
+    /// The record that passed it: 64 hex digits.
+    pub record: String,
+    /// Who recorded it.
+    pub recorded_by: String,
+    /// The tree the record is about: a full id. Another tree than the land's when the check's key
+    /// is the same there.
+    pub tree: String,
+    /// Where it was recorded: `local`, `serve` or `forge`; `unknown` for a word a later build
+    /// wrote.
+    pub origin: String,
+}
+
+impl LandAdmittedOut {
+    /// Takes every field.
+    pub fn new(
+        name: impl Into<String>,
+        stage: impl Into<String>,
+        record: impl Into<String>,
+        recorded_by: impl Into<String>,
+        tree: impl Into<String>,
+        origin: impl Into<String>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            stage: stage.into(),
+            record: record.into(),
+            recorded_by: recorded_by.into(),
+            tree: tree.into(),
+            origin: origin.into(),
         }
     }
 }
@@ -5248,6 +5296,26 @@ pub trait StoreOps {
     ) -> Result<QueueEntryOut, OpError> {
         let _ = (who, req);
         Err(not_built("queue_withdraw"))
+    }
+
+    /// Writes a check's result on a tree as a check record, under the check key the store
+    /// computes, and writes nothing when the same record is there (CLI `check record`). A store
+    /// that does not have it answers `E_INVALID_ARG`.
+    fn check_record(
+        &self,
+        who: &Identity,
+        req: CheckRecordReq,
+    ) -> Result<CheckRecordResp, OpError> {
+        let _ = (who, req);
+        Err(not_built("check_record"))
+    }
+
+    /// The roll-up of a tree's checks for a stage: each check's latest counting result, who
+    /// recorded it and its age, and a verdict (CLI `check status`). Reads only. A store that does
+    /// not have it answers `E_INVALID_ARG`.
+    fn check_status(&self, req: CheckStatusReq) -> Result<CheckStatusResp, OpError> {
+        let _ = req;
+        Err(not_built("check_status"))
     }
 }
 

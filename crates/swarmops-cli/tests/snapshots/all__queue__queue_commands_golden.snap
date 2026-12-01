@@ -19,6 +19,8 @@ expression: steps
     "result": {
       "entry": {
         "base": "[main]",
+        "enqueued_at": "[enqueued_at]",
+        "enqueued_by": "agent/worker-17",
         "head": "[first]",
         "id": "[entry1]",
         "key": "k-1",
@@ -45,6 +47,8 @@ expression: steps
     "result": {
       "entry": {
         "base": "[main]",
+        "enqueued_at": "[enqueued_at]",
+        "enqueued_by": "agent/worker-17",
         "head": "[second]",
         "id": "[entry2]",
         "position": 2,
@@ -66,6 +70,8 @@ expression: steps
     "op": "queue_withdraw",
     "result": {
       "base": "[main]",
+      "enqueued_at": "[enqueued_at]",
+      "enqueued_by": "agent/worker-17",
       "head": "[second]",
       "id": "[entry2]",
       "removal": "withdrawn",
@@ -87,6 +93,8 @@ expression: steps
       "base": "[main]",
       "candidate": "[landed]",
       "check": "sh -c if [ -e slow ]; then sleep 3; fi; if [ -e bad ]; then exit 1; fi; exit 0",
+      "enqueued_at": "[enqueued_at]",
+      "enqueued_by": "agent/worker-17",
       "head": "[first]",
       "id": "[entry1]",
       "key": "k-1",
@@ -113,6 +121,8 @@ expression: steps
           "base": "[main]",
           "candidate": "[landed]",
           "check": "sh -c if [ -e slow ]; then sleep 3; fi; if [ -e bad ]; then exit 1; fi; exit 0",
+          "enqueued_at": "[enqueued_at]",
+          "enqueued_by": "agent/worker-17",
           "head": "[first]",
           "id": "[entry1]",
           "key": "k-1",
@@ -124,6 +134,8 @@ expression: steps
         },
         {
           "base": "[main]",
+          "enqueued_at": "[enqueued_at]",
+          "enqueued_by": "agent/worker-17",
           "head": "[second]",
           "id": "[entry2]",
           "removal": "withdrawn",

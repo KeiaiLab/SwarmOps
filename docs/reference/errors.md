@@ -12,7 +12,7 @@ A failed command prints an envelope whose `error` names a stable `E_*` code, the
 | 1 | The operation failed. | [`E_EXISTS`](#e_exists), [`E_AMBIGUOUS_ID`](#e_ambiguous_id), [`E_IS_DIR`](#e_is_dir), [`E_TOO_LARGE`](#e_too_large), [`E_EMPTY_COMMIT`](#e_empty_commit), [`E_TYPE_CONFLICT`](#e_type_conflict), [`E_REF_NAME_INVALID`](#e_ref_name_invalid), [`E_STORE_CORRUPT`](#e_store_corrupt), [`E_UNSUPPORTED_FS`](#e_unsupported_fs), [`E_IO`](#e_io), [`E_INTERNAL`](#e_internal), [`E_NOTHING_TO_LAND`](#e_nothing_to_land), [`E_NOTHING_TO_UNDO`](#e_nothing_to_undo), [`E_FORMAT_REQUIRED`](#e_format_required), [`E_TAG_IMMUTABLE`](#e_tag_immutable), [`E_REF_PROTECTED`](#e_ref_protected), [`E_GIT_IMPORT_LOSSY`](#e_git_import_lossy), [`E_GIT_UNSUPPORTED`](#e_git_unsupported), [`E_GIT_READ`](#e_git_read), [`E_GIT_WRITE`](#e_git_write), [`E_WS_EXISTS`](#e_ws_exists), [`E_WS_DIRTY`](#e_ws_dirty), [`E_PATH_NOT_EMPTY`](#e_path_not_empty), [`E_UNRESOLVED_CONFLICTS`](#e_unresolved_conflicts), [`E_MARKERS_PRESENT`](#e_markers_present), [`E_WS_UNPORTABLE`](#e_ws_unportable), [`E_WS_OUTSIDE_PREFIXES`](#e_ws_outside_prefixes), [`E_WS_STALE`](#e_ws_stale), [`E_CHECK_FAILED`](#e_check_failed), [`E_STORE_TOO_NEW`](#e_store_too_new), [`E_CHECK_FILE`](#e_check_file) |
 | 2 | The request or the command line is malformed. | [`E_INVALID_ARG`](#e_invalid_arg) |
 | 3 | The change conflicts with what it lands on: resolve it, then run the operation again. | [`E_CONFLICT`](#e_conflict), [`E_GIT_IMPORT_DIVERGED`](#e_git_import_diverged), [`E_GIT_EXPORT_DIVERGED`](#e_git_export_diverged), [`E_REMOTE_DIVERGED`](#e_remote_diverged) |
-| 4 | The operation can succeed when it is run again. | [`E_CAS_MISMATCH`](#e_cas_mismatch), [`E_IO_TRANSIENT`](#e_io_transient), [`E_BUSY`](#e_busy), [`E_CAS_RETRY_EXHAUSTED`](#e_cas_retry_exhausted), [`E_MAINTENANCE_BUSY`](#e_maintenance_busy), [`E_REMOTE_UNREACHABLE`](#e_remote_unreachable), [`E_WS_LOCKED`](#e_ws_locked), [`E_QUEUE_WAIT_TIMEOUT`](#e_queue_wait_timeout) |
+| 4 | The operation can succeed when it is run again. | [`E_CAS_MISMATCH`](#e_cas_mismatch), [`E_IO_TRANSIENT`](#e_io_transient), [`E_BUSY`](#e_busy), [`E_CAS_RETRY_EXHAUSTED`](#e_cas_retry_exhausted), [`E_MAINTENANCE_BUSY`](#e_maintenance_busy), [`E_REMOTE_UNREACHABLE`](#e_remote_unreachable), [`E_WS_LOCKED`](#e_ws_locked), [`E_QUEUE_WAIT_TIMEOUT`](#e_queue_wait_timeout), [`E_CHECK_PENDING`](#e_check_pending) |
 | 5 | An identity or policy requirement refused the operation. | [`E_IDENTITY_REQUIRED`](#e_identity_required), [`E_AUTH`](#e_auth), [`E_POLICY_DENIED`](#e_policy_denied), [`E_REMOTE_REJECTED`](#e_remote_rejected) |
 | 6 | Something the request names does not exist. | [`E_NOT_A_REPO`](#e_not_a_repo), [`E_REV_NOT_FOUND`](#e_rev_not_found), [`E_PATH_NOT_FOUND`](#e_path_not_found), [`E_UNKNOWN_PARENT`](#e_unknown_parent), [`E_REF_NOT_FOUND`](#e_ref_not_found), [`E_OP_NOT_FOUND`](#e_op_not_found), [`E_GIT_NOT_A_REPO`](#e_git_not_a_repo), [`E_GIT_REF_NOT_FOUND`](#e_git_ref_not_found), [`E_REMOTE_NOT_FOUND`](#e_remote_not_found), [`E_WS_NOT_FOUND`](#e_ws_not_found) |
 
@@ -74,10 +74,11 @@ A failed command prints an envelope whose `error` names a stable `E_*` code, the
 | [`E_WS_UNPORTABLE`](#e_ws_unportable) | 1 | no | The tree holds paths the workspace's volume cannot hold: `details.reason` says why (`case_collision`, `windows_name`, `reserved_name`: a path component named `.swarmws` at any depth, in any ASCII case) and `details.paths` names them. |
 | [`E_WS_OUTSIDE_PREFIXES`](#e_ws_outside_prefixes) | 1 | no | A sparse workspace's `ws commit` or `ws land` met edits outside its prefixes (`details.paths`, sorted, the first 20). |
 | [`E_WS_STALE`](#e_ws_stale) | 1 | no | `ws status`, `ws diff`, `ws commit`, `ws materialize`, `ws land` (onto any target) or `ws rebase --continue` found the workspace's base gone from its target's history (`details.target`, `base`, `head`; `base_op`, the operation that moved the target to the base; `moved_op`, the latest that moved it to `head`, or null when not found). |
-| [`E_CHECK_FAILED`](#e_check_failed) | 1 | no | A check failed or ran past its time: `ws land --check`'s or the bootstrap of `ws create` (`details.stage`: `check` or `bootstrap`; `exit_code`, `timed_out`, the tails of its output, `log`, `changeset`; nothing was landed), or one or more of `check run`'s (`details.run`: the run's whole result, every check's outcome and each check's findings, or `cancelled` after a signal). |
+| [`E_CHECK_FAILED`](#e_check_failed) | 1 | no | A check failed or ran past its time: `ws land --check`'s or the bootstrap of `ws create` (`details.stage`: `check` or `bootstrap`; `exit_code`, `timed_out`, the tails of its output, `log`, `changeset`; nothing was landed), or one or more of `check run`'s (`details.run`: the run's whole result, every check's outcome and each check's findings, or `cancelled` after a signal), or `check wait`'s (`details.reason` `checks_failed`, with `failed`, the required checks whose result is final and not a pass, and `removed`, the checks the target defines and the tree dropped), or a land's, a revert's or the queue's publish's onto a target `rules.toml` marks (`details.reason` `checks_failed`, with `ref`, `tree`, `stage`, `failed` and `removed`, as `check wait`'s): nothing was landed. |
 | [`E_STORE_TOO_NEW`](#e_store_too_new) | 1 | no | The store is of a later format than this build reads, or lists a feature it lacks (`details.format`, and `details.features`, the features it lacks, none for a later format). |
 | [`E_QUEUE_WAIT_TIMEOUT`](#e_queue_wait_timeout) | 4 | yes | `queue wait` reached its timeout with the entry still open (`details.entry`, and `details.state`, `waiting` or `checking`). |
 | [`E_CHECK_FILE`](#e_check_file) | 1 | no | A check file does not read, or cannot work: `.swarmops/checks.toml` (or, in a tree without one, `.swarmops/workspaces.json`) is too large, not text, not a file, not TOML (JSON), not version 1, holds a key, a name or a value version 1 does not take, has checks that need one another in a circle (`details.cycle`), or is one whose need a run cannot satisfy (`details.check`, `details.need`, `details.stage`): `details.file`, `details.reason`, `details.vouched`, and `details.line` and `details.key` when known. |
+| [`E_CHECK_PENDING`](#e_check_pending) | 4 | yes | Required check results are not final yet: a wait reached its timeout (`details.reason` `timeout`) or stalled (`stalled`), or a land onto a target whose required results are missing, pending or expired was refused (`checks_pending`). |
 
 ## E_EXISTS
 
@@ -173,7 +174,7 @@ Stored data failed verification. A metadata file that does not parse also names 
 
 Exit 2. Retryable: no.
 
-A malformed argument or request, including a command-line usage error. A ref write in a FORMAT 1 store gives it with `details.reason` `ref_name_case_collision` for a name that differs only in case from another ref's (`details.name` is the name asked for, `details.other` the ref it collides with); the hint is to use another name, or to `swarmops upgrade` the store to a format that names its files by a hash.
+A malformed argument or request, including a command-line usage error. A ref write in a FORMAT 1 store gives it with `details.reason` `ref_name_case_collision` for a name that differs only in case from another ref's (`details.name` is the name asked for, `details.other` the ref it collides with); the hint is to use another name, or to `swarmops upgrade` the store to a format that names its files by a hash. With a `rules.toml` in the store, `check status --target` and `check wait --target` give it with `details.reason` `target_not_a_ref` for a target that is no ref name; `check wait` gives it with `details.reason` `timeout_s` or `stall_s` (and `details.max`) for a bound past the most it takes.
 
 ## E_UNSUPPORTED_FS
 
@@ -245,7 +246,7 @@ The serving entry could not name the caller (`details.reason` `no_identity`, or 
 
 Exit 5. Retryable: no.
 
-The store's access file grants this identity no such action (`details.reason` `not_granted`, with `identity`, `action` and `ref`), or the file is not valid, so that it grants no one anything (`access_file_invalid`, with the `line`, or `bytes` and `limit` for a file past its size limit), or a fetch wants an object that is no commit a served ref reaches (`not_served`).
+The store's access file grants this identity no such action (`details.reason` `not_granted`, with `identity`, `action` and `ref`), or the file is not valid, so that it grants no one anything (`access_file_invalid`, with the `line`, or `bytes` and `limit` for a file past its size limit), or a fetch wants an object that is no commit a served ref reaches (`not_served`). Or the store's `rules.toml` (the landing gate): the file does not read (`rules_file_invalid`, with the `line`, or `bytes` and `limit`); a land onto a target it marks that no recorded result can admit (`results_uncounted`, with `because`), that changes a required check's definition (`definition_changed`, with `checks`), or whose roll-up requires nothing (`no_required_result`); or any other writer onto such a target (`checks_required`, with `ref` and `op`).
 
 ## E_MAINTENANCE_BUSY
 
@@ -407,7 +408,7 @@ Exit 1. Retryable: no.
 
 Exit 1. Retryable: no.
 
-A check failed or ran past its time: `ws land --check`'s or the bootstrap of `ws create` (`details.stage`: `check` or `bootstrap`; `exit_code`, `timed_out`, the tails of its output, `log`, `changeset`; nothing was landed), or one or more of `check run`'s (`details.run`: the run's whole result, every check's outcome and each check's findings, or `cancelled` after a signal).
+A check failed or ran past its time: `ws land --check`'s or the bootstrap of `ws create` (`details.stage`: `check` or `bootstrap`; `exit_code`, `timed_out`, the tails of its output, `log`, `changeset`; nothing was landed), or one or more of `check run`'s (`details.run`: the run's whole result, every check's outcome and each check's findings, or `cancelled` after a signal), or `check wait`'s (`details.reason` `checks_failed`, with `failed`, the required checks whose result is final and not a pass, and `removed`, the checks the target defines and the tree dropped), or a land's, a revert's or the queue's publish's onto a target `rules.toml` marks (`details.reason` `checks_failed`, with `ref`, `tree`, `stage`, `failed` and `removed`, as `check wait`'s): nothing was landed.
 
 ## E_STORE_TOO_NEW
 
@@ -426,3 +427,9 @@ Exit 4. Retryable: yes.
 Exit 1. Retryable: no.
 
 A check file does not read, or cannot work: `.swarmops/checks.toml` (or, in a tree without one, `.swarmops/workspaces.json`) is too large, not text, not a file, not TOML (JSON), not version 1, holds a key, a name or a value version 1 does not take, has checks that need one another in a circle (`details.cycle`), or is one whose need a run cannot satisfy (`details.check`, `details.need`, `details.stage`): `details.file`, `details.reason`, `details.vouched`, and `details.line` and `details.key` when known. Nothing was listed or run; the hint says what the file takes.
+
+## E_CHECK_PENDING
+
+Exit 4. Retryable: yes.
+
+Required check results are not final yet: a wait reached its timeout (`details.reason` `timeout`) or stalled (`stalled`), or a land onto a target whose required results are missing, pending or expired was refused (`checks_pending`). The results may still come: wait again, or see what each check waits on with `check status`.

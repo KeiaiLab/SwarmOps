@@ -1,0 +1,1 @@
+check wait blocks until a tree's required checks are final: the roll-up, E_CHECK_FAILED, or E_CHECK_PENDING on timeout or stall.

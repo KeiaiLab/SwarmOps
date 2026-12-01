@@ -1,0 +1,1 @@
+Results older than the access file's retention_days, 90 by default, leave check status; the records stay in the journal.

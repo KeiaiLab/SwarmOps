@@ -7,7 +7,7 @@
 //!                                                      reports: [{format, path}, …],
 //!                                                      inputs: [pattern, …],
 //!                                                      needs: [check name, …], always,
-//!                                                      group: {name, scope, wait_s}
+//!                                                      group: {name, scope, wait_s}, max_age_s
 //!   then the needs of every check, followed from the first name: a cycle is `cycle`
 //!   any key but those ─▶ unknown_key at its line (a later key fails closed here)
 //! ```
@@ -31,9 +31,9 @@ use toml::de::{DeTable, DeValue};
 
 use super::{
     CHECK_FILE, CHECK_FILE_VERSION, DEFAULT_GROUP_WAIT_S, LEGACY_FILE, MAX_ARGV_BYTES,
-    MAX_ARGV_ITEMS, MAX_CHECK_FILE_BYTES, MAX_CHECK_INPUTS, MAX_CHECK_NAME_BYTES, MAX_CHECK_NEEDS,
-    MAX_CHECK_REPORTS, MAX_CHECK_TIMEOUT_S, MAX_CHECKS, MAX_GROUP_WAIT_S, MAX_LEGACY_BYTES, digest,
-    inputs,
+    MAX_ARGV_ITEMS, MAX_CHECK_FILE_BYTES, MAX_CHECK_INPUTS, MAX_CHECK_MAX_AGE_S,
+    MAX_CHECK_NAME_BYTES, MAX_CHECK_NEEDS, MAX_CHECK_REPORTS, MAX_CHECK_TIMEOUT_S, MAX_CHECKS,
+    MAX_GROUP_WAIT_S, MAX_LEGACY_BYTES, digest, inputs,
 };
 use crate::error::{line_of, one_line};
 
@@ -53,12 +53,13 @@ const VERSION_KEY: &str = "version";
 const CHECK_FILE_HINT: &str = "version 1 of .swarmops/checks.toml takes version = 1, then one \
 [check.<name>] table a check, with argv (required), dir, timeout_s, stages, inputs (path \
 patterns), needs (names of checks that run first), always (true or false), group (a table of \
-name, scope host and wait_s) and reports (tables of format, junit or sarif, and path)";
+name, scope host and wait_s), max_age_s (seconds a pass counts) and reports (tables of format, \
+junit or sarif, and path)";
 
 /// What the hint of a key version 1 does not take says.
 const UNKNOWN_KEY_HINT: &str = "version 1 of .swarmops/checks.toml takes version and \
 [check.<name>] tables of argv, dir, timeout_s, stages, inputs, needs, always, group (of name, \
-scope and wait_s) and reports (of format and path); a newer swarmops may read this key";
+scope and wait_s), max_age_s and reports (of format and path); a newer swarmops may read this key";
 
 /// What the hint of a cycle in `needs`, or a need `check run` cannot satisfy, says.
 pub(super) const NEEDS_HINT: &str = "needs names checks of the same file that run first, each of \
@@ -118,6 +119,11 @@ pub struct Check {
     /// names none. It says when the check may run, as `stages` does, and is no part of the
     /// definition digest.
     pub group: Option<Group>,
+    /// The most seconds old a `passed` result may be and still count (M32-9), 1 to
+    /// [`MAX_CHECK_MAX_AGE_S`]; none when the file names none. A key of the table, outside the
+    /// definition digest: setting it makes no result stale, and `check status` reads it as it is
+    /// now.
+    pub max_age_s: Option<u64>,
     /// The line its table starts at; none for [`LEGACY_CHECK`].
     pub line: Option<u64>,
 }
@@ -201,6 +207,7 @@ impl Check {
         out.always = self.always;
         out.group = (self.group.as_ref())
             .map(|group| CheckGroupOut::new(group.name.clone(), group.scope, group.wait_s));
+        out.max_age_s = self.max_age_s;
         out.line = self.line;
         out
     }
@@ -505,6 +512,7 @@ pub fn parse_legacy(bytes: &[u8]) -> Result<Option<Check>, Refusal> {
         needs: Vec::new(),
         always: false,
         group: None,
+        max_age_s: None,
         line: None,
     }))
 }
@@ -738,6 +746,7 @@ fn check_of(lines: &Lines, name: &str, at: u64, fields: &DeTable<'_>) -> Result<
     let mut needs = None;
     let mut always = None;
     let mut group = None;
+    let mut max_age_s = None;
     for (key, value) in in_file_order(fields) {
         let field: &str = key.get_ref();
         let path = dotted(&[CHECKS_KEY, name, field]);
@@ -768,6 +777,10 @@ fn check_of(lines: &Lines, name: &str, at: u64, fields: &DeTable<'_>) -> Result<
                 always = Some(always_of(value).map_err(|what| refused(what, value.span()))?);
             }
             "group" => group = Some(group_of(lines, name, at, value)?),
+            "max_age_s" => {
+                let seconds = max_age_of(value).map_err(|what| refused(what, value.span()))?;
+                max_age_s = Some(seconds);
+            }
             _ => return Err(unknown_key(path, line(key.span()))),
         }
     }
@@ -789,6 +802,7 @@ fn check_of(lines: &Lines, name: &str, at: u64, fields: &DeTable<'_>) -> Result<
         needs: needs.unwrap_or_default(),
         always: always.unwrap_or(false),
         group,
+        max_age_s,
         line: Some(at),
     })
 }
@@ -1210,6 +1224,26 @@ fn timeout_of(value: &Spanned<DeValue<'_>>) -> Result<u64, String> {
         ));
     };
     timeout_rule(seconds).map(|()| seconds)
+}
+
+/// `max_age_s`' seconds, or what is wrong with them.
+fn max_age_of(value: &Spanned<DeValue<'_>>) -> Result<u64, String> {
+    let seconds = match value.get_ref() {
+        DeValue::Integer(integer) => u64::from_str_radix(integer.as_str(), integer.radix()).ok(),
+        _ => None,
+    };
+    let Some(seconds) = seconds else {
+        return Err(format!(
+            "{}, not a whole number of seconds from 1 to {MAX_CHECK_MAX_AGE_S}",
+            shown(value.get_ref())
+        ));
+    };
+    if (1..=MAX_CHECK_MAX_AGE_S).contains(&seconds) {
+        return Ok(seconds);
+    }
+    Err(format!(
+        "{seconds}, not a whole number of seconds from 1 to {MAX_CHECK_MAX_AGE_S}"
+    ))
 }
 
 /// Whether `seconds` is from 1 to [`MAX_CHECK_TIMEOUT_S`].

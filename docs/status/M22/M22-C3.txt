@@ -1,0 +1,1 @@
+A queued entry on a marked target lands once its attempt's required results pass and leaves with a reason when one fails; a check record starts its runner.

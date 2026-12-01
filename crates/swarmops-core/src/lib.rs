@@ -5,13 +5,18 @@
 //! contract of the whole system (see the storage-core design spec).
 
 pub mod bytes;
+pub mod check_key;
 pub mod error;
 pub mod id;
 pub mod object;
 pub mod path;
 pub mod portable;
 
-pub use error::{IdError, PathError};
+pub use check_key::{
+    CHECK_KEY_DOMAIN, CheckInputs, CheckKeyV1, INPUT_DIGEST_DOMAIN, MAX_KEY_INPUT_ENTRIES,
+    check_key_v1, input_digest_v1,
+};
+pub use error::{IdError, KeyError, PathError};
 pub use id::{
     BlobId, ChangesetId, Hashed, ObjectHasher, ObjectId, ObjectKind, TreeId, hash_object,
 };

@@ -197,6 +197,10 @@ already; otherwise `ref_moves` lists each move made, and `op` and `id` are the u
   branch ref down to the same base. An undo never takes a land off `main`; one it took off a
   `release/<name>` ref is no longer on that chain, so the same `land --key` run again does not
   replay it: it lands again, or is refused when another ref holds it.
+- **A ref the store's rules mark.** The undo of an operation that moved a ref `rules.toml` marks
+  is refused before anything is written: `E_POLICY_DENIED` `checks_required`, `details.op`
+  `op_undo`; only a judged land moves such a ref
+  ([the landing gate](../../operate/serve-over-ssh.md#the-landing-gate)).
 - **Durability and the lock** work as for [`ref set`](../commands/ref-set.md#after-the-move):
   the undo commits when its frame is durable, `warnings` reports a later step that failed, and a
   lock wait past 10 s is `E_BUSY`.

@@ -497,3 +497,75 @@ fn a_land_through_refs_land_onto_a_lander_signed_target_is_refused() {
     let keys = site.land_keys();
     assert!(keys.iter().all(Option::is_none), "no land: {keys:?}");
 }
+
+/// The time the served process and every recording of the next test are at (`SWARMOPS_TEST_NOW`).
+const GATE_NOW: &str = "1760000000";
+
+/// M7-C2: a push to `refs/land/main` onto a `main` that `rules.toml` marks is judged on the
+/// results recorded for the tree it would publish, as any land is: without one it is refused
+/// (`E_CHECK_PENDING`, nothing lands); with a pass recorded for that tree, the same push lands.
+#[test]
+fn a_land_through_refs_land_onto_a_marked_main_is_judged() {
+    // 1. The site at a time of its own, main holding the check file, the rules marking main,
+    //    and the recorder granted beside the pushers.
+    let mut site = Site::new();
+    site.served = site.served.with_env(&[(swarmops_ops::NOW_ENV, GATE_NOW)]);
+    let changes = serde_json::json!([{
+        "path": ".swarmops/checks.toml",
+        "op": "put",
+        "content": {"inline": "version = 1\n[check.tests]\nargv = [\"true\"]\n"},
+    }]);
+    let file = site.work.path().join("checks.json");
+    fs::write(&file, changes.to_string()).unwrap();
+    site.so(&[
+        "commit",
+        "-m",
+        "checks",
+        "--changes",
+        file.to_str().unwrap(),
+        "--advance",
+        "main",
+    ]);
+    let access = format!("{ACCESS}\n[[grant]]\nwho = [\"{WRITER}\"]\ncheck = [\"*\"]\n");
+    let store = site.served.store(STORE);
+    fs::write(store.join("access.toml"), access).unwrap();
+    let rules = "version = 1\n[[target]]\nref = [\"main\"]\nrequire = [\"tests\"]\n";
+    fs::write(store.join("rules.toml"), rules).unwrap();
+    let work = site.clone("work");
+    site.commit(&work, "landed.txt", "landed\n");
+    let before = site.main_head();
+
+    // 2. No result for the tree: refused as pending, nothing lands, and the refusal names the
+    //    tree the land would publish.
+    let pushed = site.git_as(AGENT, &work, &["push", "origin", LAND_MAIN]);
+    let stderr = text(&pushed.stderr);
+    assert!(!pushed.status.success(), "{stderr}");
+    assert!(stderr.contains("E_CHECK_PENDING"), "{stderr}");
+    assert_eq!(site.main_head(), before);
+    let (_, rest) = stderr.split_once("required checks of ").expect(&stderr);
+    let tree = rest.split_whitespace().next().unwrap().to_owned();
+
+    // 3. A pass recorded for that tree: the same push lands.
+    let line = [
+        "--repo",
+        &site.store(),
+        "--as",
+        WRITER,
+        "check",
+        "record",
+        "--tree",
+        &tree,
+        "tests",
+        "--state",
+        "passed",
+        "--summary",
+        "ok",
+        "--completed-at",
+        GATE_NOW,
+    ];
+    support::run(&line, &[(swarmops_ops::NOW_ENV, GATE_NOW)]).ok();
+    let stderr = site.push_land(&work);
+    assert!(stderr.contains("landed onto main"), "{stderr}");
+    assert_ne!(site.main_head(), before);
+    assert_eq!(site.so(&["show", "main"])["root"], tree.as_str());
+}

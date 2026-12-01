@@ -1,0 +1,1 @@
+rules.toml beside the access file names each target's required checks; check status --target rolls up that list, and an invalid file is refused.

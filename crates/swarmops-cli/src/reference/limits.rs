@@ -208,7 +208,7 @@ const fn internal_value(
 // ---- The tables ----
 
 /// The limits a request is refused past, with the error it gets.
-static CONTRACT: [Limit; 38] = [
+static CONTRACT: [Limit; 57] = [
     Limit {
         name: "Request text",
         constant: code(
@@ -331,6 +331,7 @@ static CONTRACT: [Limit; 38] = [
             "land-group",
             "queue enqueue",
             "queue withdraw",
+            "check record",
             "rebase",
             "revert",
             "blob put",
@@ -589,6 +590,209 @@ static CONTRACT: [Limit; 38] = [
                    `details.reason` `value`. `check run` kills a check's process group past it.",
     },
     Limit {
+        name: "Check maximum age",
+        constant: code(
+            "swarmops_ops::check::MAX_CHECK_MAX_AGE_S",
+            CHECK,
+            "pub const MAX_CHECK_MAX_AGE_S: u64 = 31_536_000;",
+            || swarmops_ops::check::MAX_CHECK_MAX_AGE_S,
+        ),
+        unit: Unit::Seconds,
+        commands: &[
+            "check list",
+            "check lint",
+            "check plan",
+            "check run",
+            "check status",
+        ],
+        errors: &[ErrorCode::CheckFile],
+        what: "A check's `max_age_s`, from 1: a longer one, or 0, is refused with \
+                   `details.reason` `value`. `check status` reads a `passed` result older than it \
+                   as `expired`.",
+    },
+    Limit {
+        name: "Check clock skew",
+        constant: code(
+            "swarmops_ops::check::CLOCK_SKEW_S",
+            CHECK,
+            "pub const CLOCK_SKEW_S: i64 = 300;",
+            || swarmops_ops::check::CLOCK_SKEW_S.unsigned_abs(),
+        ),
+        unit: Unit::Seconds,
+        commands: &["check status"],
+        errors: &[],
+        what: "How far past the clock a check record's time may be: a result recorded later than \
+                   that reads `expired` (`clock`), never `passed`.",
+    },
+    Limit {
+        name: "Check status outside results",
+        constant: code(
+            "swarmops_ops::check::MAX_STATUS_OUTSIDE",
+            CHECK,
+            "pub const MAX_STATUS_OUTSIDE: usize = 100;",
+            || bytes::to_u64(swarmops_ops::check::MAX_STATUS_OUTSIDE),
+        ),
+        unit: Unit::Count("names"),
+        commands: &["check status"],
+        errors: &[],
+        what: "The names under which `check status` lists a tree's results that no check file \
+                   defines, by name; the rest are counted in `outside_omitted`.",
+    },
+    Limit {
+        name: "Required list file",
+        constant: code(
+            "swarmops_ops::check::MAX_RULES_BYTES",
+            CHECK,
+            "pub const MAX_RULES_BYTES: u64 = 1 << 20;",
+            || swarmops_ops::check::MAX_RULES_BYTES,
+        ),
+        unit: Unit::Bytes,
+        commands: &["check status", "check wait"],
+        errors: &[ErrorCode::PolicyDenied],
+        what: "A store's `rules.toml`, which `check status --target` and `check wait --target` read: a longer one is refused with `details.reason` `rules_file_invalid`.",
+    },
+    Limit {
+        name: "Required list refs",
+        constant: code(
+            "swarmops_ops::check::MAX_RULE_REFS",
+            CHECK,
+            "pub const MAX_RULE_REFS: usize = 64;",
+            || bytes::to_u64(swarmops_ops::check::MAX_RULE_REFS),
+        ),
+        unit: Unit::Count("patterns"),
+        commands: &["check status", "check wait"],
+        errors: &[ErrorCode::PolicyDenied],
+        what: "The ref patterns of one `[[target]]` of `rules.toml`.",
+    },
+    Limit {
+        name: "Required list names",
+        constant: code(
+            "swarmops_ops::check::MAX_RULE_REQUIRE",
+            CHECK,
+            "pub const MAX_RULE_REQUIRE: usize = 64;",
+            || bytes::to_u64(swarmops_ops::check::MAX_RULE_REQUIRE),
+        ),
+        unit: Unit::Count("names"),
+        commands: &["check status", "check wait"],
+        errors: &[ErrorCode::PolicyDenied],
+        what: "The check names one `[[target]]` of `rules.toml` may require.",
+    },
+    Limit {
+        name: "Required name",
+        constant: code(
+            "swarmops_ops::check::MAX_RULE_NAME_BYTES",
+            CHECK,
+            "pub const MAX_RULE_NAME_BYTES: usize = 128;",
+            || bytes::to_u64(swarmops_ops::check::MAX_RULE_NAME_BYTES),
+        ),
+        unit: Unit::Bytes,
+        commands: &["check status", "check wait"],
+        errors: &[ErrorCode::PolicyDenied],
+        what: "One name in a `require` of `rules.toml`: ASCII graphic characters only (`!` to `~`), so no space, no control character and no non-ASCII character.",
+    },
+    Limit {
+        name: "MCP wait timeout (default)",
+        constant: declared(
+            "swarmops_cli::mcp::MCP_WAIT_DEFAULT_S",
+            "crates/swarmops-cli/src/mcp.rs",
+            "const MCP_WAIT_DEFAULT_S: u64 = 60;",
+            || 60,
+        ),
+        unit: Unit::Seconds,
+        commands: &["mcp"],
+        errors: &[],
+        what: "The `timeout_s` of the MCP tools that wait, `queue_wait` and `check_wait`, when a \
+                   call names none: the server answers nothing else while it waits.",
+    },
+    Limit {
+        name: "MCP wait timeout (most)",
+        constant: declared(
+            "swarmops_cli::mcp::MCP_WAIT_MAX_S",
+            "crates/swarmops-cli/src/mcp.rs",
+            "const MCP_WAIT_MAX_S: u64 = 600;",
+            || 600,
+        ),
+        unit: Unit::Seconds,
+        commands: &["mcp"],
+        errors: &[ErrorCode::InvalidArg],
+        what: "The most a call of `queue_wait` or `check_wait` may name as `timeout_s`: more is \
+                   refused before the store is opened, with `details.reason` `timeout_s` and \
+                   `details.max`.",
+    },
+    Limit {
+        name: "Check wait timeout (default)",
+        constant: code(
+            "swarmops_ops::check::CHECK_WAIT_DEFAULT_S",
+            CHECK,
+            "pub const CHECK_WAIT_DEFAULT_S: u64 = 3_600;",
+            || swarmops_ops::check::CHECK_WAIT_DEFAULT_S,
+        ),
+        unit: Unit::Seconds,
+        commands: &["check wait"],
+        errors: &[],
+        what: "How long `check wait` waits when `--timeout` names no time, and the request's \
+                   `timeout_s` when it is omitted. Over MCP the default is 60 seconds.",
+    },
+    Limit {
+        name: "Check wait timeout and stall (most)",
+        constant: code(
+            "swarmops_ops::check::CHECK_WAIT_MAX_S",
+            CHECK,
+            "pub const CHECK_WAIT_MAX_S: u64 = 86_400;",
+            || swarmops_ops::check::CHECK_WAIT_MAX_S,
+        ),
+        unit: Unit::Seconds,
+        commands: &["check wait"],
+        errors: &[ErrorCode::InvalidArg],
+        what: "The most a `check wait` may name for its timeout or its stall: more is refused \
+                   with `details.reason` `timeout_s` or `stall_s`, and `details.max`. 0 looks \
+                   once.",
+    },
+    Limit {
+        name: "Check wait stall (default)",
+        constant: code(
+            "swarmops_ops::check::CHECK_STALL_DEFAULT_S",
+            CHECK,
+            "pub const CHECK_STALL_DEFAULT_S: u64 = 600;",
+            || swarmops_ops::check::CHECK_STALL_DEFAULT_S,
+        ),
+        unit: Unit::Seconds,
+        commands: &["check wait"],
+        errors: &[ErrorCode::CheckPending],
+        what: "How long no required check's result may stay unchanged before `check wait` gives \
+                   up with `E_CHECK_PENDING` (`details.reason` `stalled`), when `--stall` names \
+                   no time.",
+    },
+    Limit {
+        name: "Check wait poll",
+        constant: code(
+            "swarmops_ops::check::CHECK_WAIT_POLL_MS",
+            CHECK,
+            "pub const CHECK_WAIT_POLL_MS: u64 = 2_000;",
+            || swarmops_ops::check::CHECK_WAIT_POLL_MS,
+        ),
+        unit: Unit::Millis,
+        commands: &["check wait"],
+        errors: &[],
+        what: "The time between two looks of `check wait`, each a `check status`; the last sleep \
+                   is cut to the time the timeout leaves.",
+    },
+    Limit {
+        name: "Check wait listed checks",
+        constant: code(
+            "swarmops_ops::check::MAX_WAIT_LISTED",
+            CHECK,
+            "pub const MAX_WAIT_LISTED: usize = 32;",
+            || bytes::to_u64(swarmops_ops::check::MAX_WAIT_LISTED),
+        ),
+        unit: Unit::Count("checks"),
+        commands: &["check wait"],
+        errors: &[],
+        what: "The checks `E_CHECK_FAILED` (`details.failed`) and `E_CHECK_PENDING` \
+                   (`details.waiting`) of a wait list by name; the rest are counted in \
+                   `failed_omitted` or `waiting_omitted`.",
+    },
+    Limit {
         name: "Group wait",
         constant: code(
             "swarmops_ops::check::MAX_GROUP_WAIT_S",
@@ -643,6 +847,76 @@ static CONTRACT: [Limit; 38] = [
         errors: &[ErrorCode::CheckFile],
         what: "The path patterns one check's `inputs` declares, from 1: more are refused with \
                    `details.reason` `value` at the line of the first past it.",
+    },
+    Limit {
+        name: "Check record summary",
+        constant: code(
+            "swarmops_ops::check::MAX_CHECK_SUMMARY_BYTES",
+            CHECK,
+            "pub const MAX_CHECK_SUMMARY_BYTES: usize = 255;",
+            || bytes::to_u64(swarmops_ops::check::MAX_CHECK_SUMMARY_BYTES),
+        ),
+        unit: Unit::Bytes,
+        commands: &["check record"],
+        errors: &[ErrorCode::InvalidArg],
+        what: "A check record's summary, one line from 1 byte with no control character: a \
+                   longer one is refused with `details.reason` `summary`.",
+    },
+    Limit {
+        name: "Check record report",
+        constant: code(
+            "swarmops_ops::check::MAX_CHECK_REPORT_BLOB_BYTES",
+            CHECK,
+            "pub const MAX_CHECK_REPORT_BLOB_BYTES: u64 = 1 << 20;",
+            || swarmops_ops::check::MAX_CHECK_REPORT_BLOB_BYTES,
+        ),
+        unit: Unit::Bytes,
+        commands: &["check record"],
+        errors: &[ErrorCode::InvalidArg],
+        what: "A check record's report, as its file holds it (measured before it is read) and as \
+                   its blob is encoded: a larger one is refused with `details.reason` `report`.",
+    },
+    Limit {
+        name: "Check retention",
+        constant: code(
+            "swarmops_ops::check::MAX_RETENTION_DAYS",
+            CHECK,
+            "pub const MAX_RETENTION_DAYS: u32 = 3_650;",
+            || u64::from(swarmops_ops::check::MAX_RETENTION_DAYS),
+        ),
+        unit: Unit::Count("days"),
+        commands: &["serve", "check record", "check status"],
+        errors: &[ErrorCode::PolicyDenied],
+        what: "`[checks] retention_days` of the access file, from 1: a larger value, or 0, makes \
+                   the file invalid (`access_file_invalid`, with its line).",
+    },
+    Limit {
+        name: "Check retention default",
+        constant: code(
+            "swarmops_ops::check::DEFAULT_RETENTION_DAYS",
+            CHECK,
+            "pub const DEFAULT_RETENTION_DAYS: u32 = 90;",
+            || u64::from(swarmops_ops::check::DEFAULT_RETENTION_DAYS),
+        ),
+        unit: Unit::Count("days"),
+        commands: &["serve", "check record", "check status"],
+        errors: &[],
+        what: "The days results stay in the roll-ups when the access file names no \
+                   `retention_days`.",
+    },
+    Limit {
+        name: "Check record findings",
+        constant: code(
+            "swarmops_ops::check::MAX_RECORD_FINDINGS",
+            CHECK,
+            "pub const MAX_RECORD_FINDINGS: usize = 1_000;",
+            || bytes::to_u64(swarmops_ops::check::MAX_RECORD_FINDINGS),
+        ),
+        unit: Unit::Count("findings"),
+        commands: &["check record"],
+        errors: &[ErrorCode::InvalidArg],
+        what: "The findings a check record's report lists: more are refused with \
+                   `details.reason` `report`; `findings_total` counts every one.",
     },
     Limit {
         name: "Check input pattern",

@@ -46,6 +46,7 @@ use super::link::Link;
 use super::refused;
 use super::ssh::SshLink;
 use super::url::NativeUrl;
+use crate::check::gate::LandGate;
 use crate::error;
 use crate::local::Recording;
 use crate::signing::gate::Gate;
@@ -86,6 +87,9 @@ pub(crate) struct SyncArgs<'a> {
     /// The signing gate of the request, which the relocation and each move of `main` ask; `None`
     /// for a sync over a bare repository (a test's), which has no signing file.
     pub(crate) gate: Option<&'a Gate<'a>>,
+    /// The landing gate of the request, which each move of `main` asks; `None` for a sync over a
+    /// bare repository (a test's), which has no rules file.
+    pub(crate) checks: Option<&'a LandGate<'a>>,
 }
 
 /// What a sync did.
@@ -317,6 +321,10 @@ fn move_main(
     new: ChangesetId,
     out: &mut Synced,
 ) -> Result<bool, OpError> {
+    // A main the store's rules mark moves by a judged land only.
+    if let Some(checks) = args.checks {
+        checks.closed(MAIN, "sync")?;
+    }
     if let Some(gate) = args.gate {
         gate.admit(MAIN, old, new)?;
     }
@@ -746,6 +754,7 @@ impl Recording<'_> {
 
         // 2. The sync; a server that answers in git's pkt-lines does not speak it.
         let gate = Gate::new(self.ops, who);
+        let checks = LandGate::new(self.ops);
         let args = SyncArgs {
             remote: name,
             branch: &remote.branch,
@@ -754,6 +763,7 @@ impl Recording<'_> {
             mode,
             max_attempts,
             gate: Some(&gate),
+            checks: Some(&checks),
         };
         let mut link = SshLink::connect(&url)?;
         let mut synced = match sync(repo, &mut link, &args) {
@@ -1103,6 +1113,7 @@ mod tests {
             mode: SyncMode::Publish,
             max_attempts: 3,
             gate: None,
+            checks: None,
         };
         fs.mark("sync");
         let synced = up.serve(|link| sync(&host, link, &args)).unwrap();

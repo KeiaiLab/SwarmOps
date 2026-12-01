@@ -35,7 +35,9 @@
 //!
 //! Notifications get no answer, `notifications/initialized` included; a
 //! `notifications/cancelled` finds nothing to cancel, since a request is answered before the
-//! next message is read.
+//! next message is read. A tool that waits (`queue_wait`, `check_wait`) waits at most `timeout_s`,
+//! 60 seconds when omitted and never more than 600, since the server answers nothing else
+//! meanwhile.
 //!
 //! # Errors
 //!
@@ -72,7 +74,10 @@
 //! `commit`, `land`, `revert`, `land_check`, `land_group`, `check_list` (M30: a tree's checks,
 //! through the store's own reads), `check_lint` (M30: what they name that cannot work, through
 //! the same reads), `check_plan` (M30: which of them a change needs, planned
-//! through `land_check`), `blob_put`, `blob_has`, `verify` and the maintenance's `gc`,
+//! through `land_check`), `check_record` (M32: a check's result written as a check record, as
+//! the server's identity), `check_status` (M32: a tree's checks rolled up, with their latest
+//! counting results and a verdict), `check_wait` (M32: waits for a tree's checks, bounded; the
+//! roll-up once they are final, else `E_CHECK_FAILED` or `E_CHECK_PENDING`), `blob_put`, `blob_has`, `verify` and the maintenance's `gc`,
 //! `repair` and `upgrade` (M6), in `tools/list`'s order; then the git remotes' client-side
 //! operations (M13), which no [`StoreOps`] has: `remote_list`, `fetch`, `push`, `sync` and `sync_status`, run on the
 //! store's own operations ([`operate_local`]) and taking a remote by its name only, never a URL
@@ -293,8 +298,16 @@ const READ_FILE_RESULT_CHARS: u32 = 200_000;
 /// characters of the tool's text results to keep in the conversation.
 const RESULT_CHARS_KEY: &str = "anthropic/maxResultSizeChars";
 
+/// The seconds a tool that waits (`queue_wait`, `check_wait`) waits when its call names no
+/// `timeout_s` (M21-A4).
+const MCP_WAIT_DEFAULT_S: u64 = 60;
+
+/// The most seconds a call may name as `timeout_s` for a tool that waits (M21-A4): the server
+/// answers nothing else while it waits.
+const MCP_WAIT_MAX_S: u64 = 600;
+
 /// The tools, in the order `tools/list` gives them.
-static TOOLS: [Spec; 41] = [
+static TOOLS: [Spec; 44] = [
     Spec {
         tool: Tool::RepoInfo,
         name: "repo_info",
@@ -639,6 +652,80 @@ static TOOLS: [Spec; 41] = [
         result_chars: None,
     },
     Spec {
+        tool: Tool::CheckRecord,
+        name: "check_record",
+        request: "CheckRecordReq",
+        title: "Record a check's result",
+        description: "Writes a check's result on a tree (rev's, or tree by its full id) as a \
+                      check record, under the key the store computes for that check of the \
+                      tree's .swarmops/checks.toml: its state (pending, passed, failed, \
+                      timed_out, cancelled, error or neutral), its stage (before-land by \
+                      default, one of the check's), a one-line summary of 1 to 255 bytes and \
+                      an optional version 1 report (at most 1,000 findings, 1 MiB), as this \
+                      server's identity. The same record again is written once (replayed) when it is the last under \
+                      its key for its stage, completed at the same time (no completion time \
+                      completes when recorded: only a repeat within the same second) and the \
+                      held record is at most a day old; a re-run records a new result. A \
+                      check the file does not name is E_INVALID_ARG (no_such_check); \
+                      expect_key refuses another key (key_mismatch). Needs the check grant of \
+                      the store's access.toml for that check: no file is E_AUTH \
+                      (no_access_file), no grant that names the identity E_AUTH \
+                      (unknown_identity), none that covers the check E_POLICY_DENIED \
+                      (not_granted), and nothing is written. Runs no check.",
+        effect: Effect::Adds,
+        result_chars: None,
+    },
+    Spec {
+        tool: Tool::CheckStatus,
+        name: "check_status",
+        request: "CheckStatusReq",
+        title: "Roll up a tree's checks",
+        description: "Rolls up the checks of one stage (before-land by default) of a tree, \
+                      named by rev, tree (a full id) or git_commit (a full oid the store \
+                      imported or exported), at most one of them; none is the head of target, \
+                      or of main: each required check with its latest counting result \
+                      (passed, failed, timed_out, cancelled, error, neutral, pending, missing \
+                      or expired), the record, who recorded it, its age, and a verdict that is \
+                      passed only when something is required and all of it passed (none when \
+                      nothing is; failed on a final result that is no pass, or on a required \
+                      check the target's file defines and the tree's does not). Which checks \
+                      are required: with target and a matching rule in the store's rules.toml \
+                      for the stage, only the rule's checks (required_by rules), and only \
+                      their removal fails the verdict; without a rule, every check of the \
+                      stage (required_by stage). With a rules.toml, target must name a ref \
+                      (E_INVALID_ARG, target_not_a_ref), and a rules.toml that cannot be read \
+                      refuses the call (E_POLICY_DENIED, rules_file_invalid). A record counts when its \
+                      recorder is granted the check by the store's access.toml now; with no \
+                      usable file nothing counts, and uncounted_because says why. A pass older \
+                      than the check's max_age_s, a result under a replaced definition or \
+                      dated in the future reads expired; results older than the file's \
+                      retention_days (90) leave the answer. checks lists only those named; the \
+                      verdict covers all. Reads only: nothing runs, nothing is written, and a \
+                      red verdict is still an answer. A git_commit the store does not know is \
+                      E_REV_NOT_FOUND (git_commit_unknown).",
+        effect: Effect::Reads,
+        result_chars: None,
+    },
+    Spec {
+        tool: Tool::CheckWait,
+        name: "check_wait",
+        request: "CheckWaitReq",
+        title: "Wait for a tree's checks",
+        description: "Waits until every required check of a tree's stage has a final result \
+                      and answers the roll-up, as check_status does. A failed or removed \
+                      required check is E_CHECK_FAILED with the failing checks in details; \
+                      with target and a matching rule in rules.toml only the rule's checks are \
+                      required, else every check of the stage. \
+                      Still waiting after timeout_s (default 60, at most 600) is \
+                      E_CHECK_PENDING, retryable: details.reason timeout, or stalled when no \
+                      result changed for stall_s; call again, or call check_status to see what \
+                      each check waits on. A tree with no required check answers at once with \
+                      verdict none, which is not a pass. It holds this server while it waits: \
+                      keep timeout_s small.",
+        effect: Effect::Reads,
+        result_chars: None,
+    },
+    Spec {
         tool: Tool::Rebase,
         name: "rebase",
         request: "RebaseReq",
@@ -785,7 +872,11 @@ static TOOLS: [Spec; 41] = [
                       landing queue and starts its runner: the entry lands once a check of it \
                       on the target's head passes (the repository's check, \
                       .swarmops/workspaces.json), with no other call. Pass a key to make a \
-                      retry safe; wait for it with queue_wait.",
+                      retry safe; wait for it with queue_wait. On a target the store's rules \
+                      mark, the queue runs no check: it prepares each entry's attempt \
+                      (candidate and tree in queue_status) for its results to be recorded \
+                      with check_record. The entry lands by itself once they pass; \
+                      check_record starts the queue.",
         effect: Effect::Adds,
         result_chars: None,
     },
@@ -817,8 +908,8 @@ static TOOLS: [Spec; 41] = [
         title: "Wait for a queued change",
         description: "Waits for an entry to land and answers it; a removed entry is its \
                       removal's error (details.reason), and one still open after timeout_s is \
-                      E_QUEUE_WAIT_TIMEOUT, retryable: pass a timeout_s of 600 or less and call \
-                      again.",
+                      E_QUEUE_WAIT_TIMEOUT, retryable: timeout_s defaults to 60 and may be \
+                      at most 600; call again.",
         effect: Effect::Reads,
         result_chars: None,
     },
@@ -1574,6 +1665,13 @@ trait Operate {
         call: impl FnOnce(&dyn StoreOps, &Identity, R) -> Result<T, OpError>,
     ) -> Self::Done;
 
+    /// Runs a mutation that needs the store's root too: the request `R`, then `call` on the
+    /// store, with the root it was opened at, as the server's identity.
+    fn mutate_at_root<R: Refuse, T: Serialize>(
+        self,
+        call: impl FnOnce(&dyn StoreOps, &Utf8Path, &Identity, R) -> Result<T, OpError>,
+    ) -> Self::Done;
+
     /// Runs a client-side read: the request `R`, then `call` on the store's own operations.
     fn read_local<R: Refuse, T: Serialize>(
         self,
@@ -1671,6 +1769,12 @@ fn operate<O: Operate>(tool: Tool, how: O) -> O::Done {
         Tool::CheckList => how.read(|ops, req| swarmops_ops::check::list(ops, req)),
         Tool::CheckLint => how.read(|ops, req| swarmops_ops::check::lint::lint(ops, req)),
         Tool::CheckPlan => how.read(|ops, req| swarmops_ops::check::plan::plan(ops, req)),
+        Tool::CheckRecord => how.mutate_at_root(commands::check::record),
+        Tool::CheckStatus => how.read(|ops, req| ops.check_status(req)),
+        Tool::CheckWait => how.read(|ops, mut req: swarmops_api::CheckWaitReq| {
+            mcp_wait_timeout(&mut req.timeout_s);
+            swarmops_ops::check::wait::wait(ops, req, &swarmops_ops::check::wait::RealClock::new())
+        }),
         Tool::Rebase => how.mutate(|ops, who, req| ops.rebase(who, req)),
         Tool::BlobPut => how.mutate(|ops, who, req| ops.blob_put(who, req)),
         Tool::BlobHas => how.read(|ops, req| ops.blob_has(req)),
@@ -1701,9 +1805,10 @@ fn operate_queue<O: Operate>(tool: QueueTool, how: O) -> O::Done {
         QueueTool::Withdraw => {
             how.workspace(|ops, root, who, _, req| commands::queue::withdraw(ops, root, who, req))
         }
-        QueueTool::Wait => {
-            how.workspace(|ops, root, _, _, req| commands::queue::wait(ops, root, &req))
-        }
+        QueueTool::Wait => how.workspace(|ops, root, _, _, mut req: swarmops_api::QueueWaitReq| {
+            mcp_wait_timeout(&mut req.timeout_s);
+            commands::queue::wait(ops, root, &req)
+        }),
     }
 }
 
@@ -1779,6 +1884,32 @@ impl Operate for Call<'_, '_> {
         )
     }
 
+    /// The arguments as the request, then the server's identity, then `call` on the store with
+    /// the root it was opened at, as that identity.
+    fn mutate_at_root<R: Refuse, T: Serialize>(
+        self,
+        call: impl FnOnce(&dyn StoreOps, &Utf8Path, &Identity, R) -> Result<T, OpError>,
+    ) -> String {
+        let Call {
+            server,
+            spec,
+            reply,
+            arguments,
+        } = self;
+        let (agent, env) = (server.global.agent.as_deref(), server.env);
+        run_at_root(
+            server,
+            spec,
+            reply,
+            arguments,
+            || {
+                let req = request_of(spec, arguments)?;
+                Ok((context::mutator(agent, env)?, req))
+            },
+            |ops, root, (who, req): (Identity, R)| call(&ops, root, &who, req),
+        )
+    }
+
     /// The arguments as the request, then `call` on the store's own operations.
     fn read_local<R: Refuse, T: Serialize>(
         self,
@@ -1845,41 +1976,58 @@ impl Operate for Call<'_, '_> {
             arguments,
         } = self;
         let (agent, env) = (server.global.agent.as_deref(), server.env);
-        let ctx = Ctx {
-            global: server.global,
-            env: server.env,
-            format: Format::Json {
-                layout: Layout::Compact,
+        run_at_root(
+            server,
+            spec,
+            reply,
+            arguments,
+            || {
+                let req = request_of(spec, arguments)?;
+                Ok((
+                    context::identity(agent, env)?,
+                    context::bootstrap(env)?,
+                    req,
+                ))
             },
-            started: Instant::now(),
-            used: Used::default(),
-        };
-        let op = spec.name();
+            |ops, root, (who, how, req): (Option<Identity>, Bootstrap, R)| {
+                call(&ops, root, who.as_ref(), how, req)
+            },
+        )
+    }
+}
 
-        // The store opened anew for the call, as for every tool; a panic is E_INTERNAL.
-        let prepare = || {
-            let req = request_of(spec, arguments)?;
-            Ok((
-                context::identity(agent, env)?,
-                context::bootstrap(env)?,
-                req,
-            ))
-        };
-        let run = |ops: Recording<'_>,
-                   root: &Utf8Path,
-                   (who, how, req): (Option<Identity>, Bootstrap, R)| {
-            call(&ops, root, who.as_ref(), how, req)
-        };
-        match panic::catch_unwind(AssertUnwindSafe(|| ctx.envelope_at_root(op, prepare, run))) {
-            Ok(envelope) => {
-                server.note_after(op, arguments, &ctx.used, &envelope);
-                reply.tool_result(&envelope)
-            }
-            Err(payload) => {
-                let bug = commands::panicked(&*payload);
-                let envelope = commands::failed_envelope(op, bug, &ctx.used, ctx.started);
-                reply.tool_result(&envelope)
-            }
+/// Runs tool `spec` for `server` on the store and the root it was opened at, as a command runs
+/// ([`Ctx::envelope_at_root`]): the store opened anew for the call, as for every tool, `prepare`
+/// builds its input, then `call` runs; a panic in either is `E_INTERNAL`. The tool result that
+/// holds the envelope, answered as `reply`; a call on `arguments` that moved a ref noted for the
+/// preparation after it ([`Server::note_after`]).
+fn run_at_root<P, T: Serialize>(
+    server: &Server<'_>,
+    spec: &dyn Named,
+    reply: Reply<'_>,
+    arguments: &str,
+    prepare: impl FnOnce() -> Result<P, OpError>,
+    call: impl FnOnce(Recording<'_>, &Utf8Path, P) -> Result<T, OpError>,
+) -> String {
+    let ctx = Ctx {
+        global: server.global,
+        env: server.env,
+        format: Format::Json {
+            layout: Layout::Compact,
+        },
+        started: Instant::now(),
+        used: Used::default(),
+    };
+    let op = spec.name();
+    match panic::catch_unwind(AssertUnwindSafe(|| ctx.envelope_at_root(op, prepare, call))) {
+        Ok(envelope) => {
+            server.note_after(op, arguments, &ctx.used, &envelope);
+            reply.tool_result(&envelope)
+        }
+        Err(payload) => {
+            let bug = commands::panicked(&*payload);
+            let envelope = commands::failed_envelope(op, bug, &ctx.used, ctx.started);
+            reply.tool_result(&envelope)
         }
     }
 }
@@ -2022,6 +2170,14 @@ impl Refuse for swarmops_api::LandGroupReq {}
 impl Refuse for swarmops_api::CheckListReq {}
 impl Refuse for swarmops_api::CheckLintReq {}
 impl Refuse for swarmops_api::CheckPlanReq {}
+impl Refuse for swarmops_api::CheckRecordReq {}
+impl Refuse for swarmops_api::CheckStatusReq {}
+impl Refuse for swarmops_api::CheckWaitReq {
+    fn refuse(&self) -> Result<(), OpError> {
+        refuse_long_wait(self.timeout_s)?;
+        refuse_long_stall(self.stall_s)
+    }
+}
 impl Refuse for UndoReq {}
 impl Refuse for VerifyReq {}
 impl Refuse for swarmops_api::GcReq {}
@@ -2036,7 +2192,56 @@ impl Refuse for SyncStatusReq {}
 impl Refuse for swarmops_api::QueueEnqueueReq {}
 impl Refuse for swarmops_api::QueueStatusReq {}
 impl Refuse for swarmops_api::QueueWithdrawReq {}
-impl Refuse for swarmops_api::QueueWaitReq {}
+impl Refuse for swarmops_api::QueueWaitReq {
+    fn refuse(&self) -> Result<(), OpError> {
+        refuse_long_wait(self.timeout_s)
+    }
+}
+
+/// The `timeout_s` of a wait over MCP: the one named, else [`MCP_WAIT_DEFAULT_S`]. The one place
+/// both waiting tools take their default from.
+fn mcp_wait_timeout(timeout_s: &mut Option<u64>) {
+    timeout_s.get_or_insert(MCP_WAIT_DEFAULT_S);
+}
+
+/// `E_INVALID_ARG` (`details.reason` `timeout_s`, `details.max`) for a `timeout_s` over
+/// [`MCP_WAIT_MAX_S`]: a wait holds the server, so the bound is checked before the store is
+/// opened.
+fn refuse_long_wait(timeout_s: Option<u64>) -> Result<(), OpError> {
+    let Some(seconds) = timeout_s.filter(|seconds| *seconds > MCP_WAIT_MAX_S) else {
+        return Ok(());
+    };
+    let mut details = serde_json::Map::new();
+    details.insert("reason".to_owned(), "timeout_s".into());
+    details.insert("max".to_owned(), MCP_WAIT_MAX_S.into());
+    Err(OpError::new(
+        ErrorCode::InvalidArg,
+        format!("timeout_s of {seconds}: at most {MCP_WAIT_MAX_S} over MCP"),
+    )
+    .with_details(details)
+    .with_hint(format!(
+        "pass a timeout_s of {MCP_WAIT_MAX_S} or less and call again"
+    )))
+}
+
+/// `E_INVALID_ARG` (`details.reason` `stall_s`, `details.max`) for a `stall_s` over
+/// [`swarmops_ops::check::CHECK_WAIT_MAX_S`], as the wait itself refuses it, but before the store
+/// is opened.
+fn refuse_long_stall(stall_s: Option<u64>) -> Result<(), OpError> {
+    let max = swarmops_ops::check::CHECK_WAIT_MAX_S;
+    let Some(seconds) = stall_s.filter(|seconds| *seconds > max) else {
+        return Ok(());
+    };
+    let mut details = serde_json::Map::new();
+    details.insert("reason".to_owned(), "stall_s".into());
+    details.insert("max".to_owned(), max.into());
+    Err(OpError::new(
+        ErrorCode::InvalidArg,
+        format!("stall_s of {seconds}: at most {max}"),
+    )
+    .with_details(details)
+    .with_hint(format!("pass a stall_s of {max} or less and call again")))
+}
 
 /// A commit that advances a ref names its parent by its full id ([`full_parent`]). A change's
 /// client file is read by this server, so its path must be absolute (the agent
@@ -2647,6 +2852,9 @@ enum Tool {
     CheckList,
     CheckLint,
     CheckPlan,
+    CheckRecord,
+    CheckStatus,
+    CheckWait,
     Rebase,
     BlobPut,
     BlobHas,
@@ -2940,6 +3148,9 @@ pub(crate) mod probe {
             "moves": [],
             "target": "main",
             "entry": "0".repeat(64),
+            "check": "unit",
+            "state": "passed",
+            "summary": "ok",
         })
     }
 
@@ -2961,6 +3172,17 @@ pub(crate) mod probe {
             let req = serde_json::from_value(sample()).expect("every request reads the sample");
             let who = Identity::parse("test/probe").unwrap();
             let _ = call(&Recorder(self.called), &who, req);
+        }
+
+        fn mutate_at_root<R: Refuse, T: Serialize>(
+            self,
+            call: impl FnOnce(&dyn StoreOps, &Utf8Path, &Identity, R) -> Result<T, OpError>,
+        ) {
+            let req = serde_json::from_value(sample()).expect("every request reads the sample");
+            let who = Identity::parse("test/probe").unwrap();
+            let root = tempfile::tempdir().expect("a temporary store root");
+            let root = Utf8Path::from_path(root.path()).expect("a UTF-8 temporary directory");
+            let _ = call(&Recorder(self.called), root, &who, req);
         }
 
         fn read_local<R: Refuse, T: Serialize>(
@@ -2994,7 +3216,9 @@ pub(crate) mod probe {
             // `check_log`'s: the sample gives the name to the request that does not read it bare.
             let mut named = sample();
             named["check"] = json!("probe");
-            let req = (serde_json::from_value(sample()).or_else(|_| serde_json::from_value(named)))
+            let mut bare = sample();
+            bare.as_object_mut().map(|fields| fields.remove("check"));
+            let req = (serde_json::from_value(bare).or_else(|_| serde_json::from_value(named)))
                 .expect("every request reads the sample");
             let root = tempfile::tempdir().expect("a temporary store root");
             let root = Utf8Path::from_path(root.path()).expect("a UTF-8 temporary directory");
@@ -3182,6 +3406,21 @@ pub(crate) mod probe {
             self.called("land_group", "LandGroupReq")
         }
 
+        fn check_record(
+            &self,
+            _: &Identity,
+            _: swarmops_api::CheckRecordReq,
+        ) -> Result<swarmops_api::CheckRecordResp, OpError> {
+            self.called("check_record", "CheckRecordReq")
+        }
+
+        fn check_status(
+            &self,
+            _: swarmops_api::CheckStatusReq,
+        ) -> Result<swarmops_api::CheckStatusResp, OpError> {
+            self.called("check_status", "CheckStatusReq")
+        }
+
         fn merge_base(
             &self,
             _: swarmops_api::MergeBaseReq,
@@ -3203,6 +3442,20 @@ mod tests {
 
     use super::probe::Probe;
     use super::*;
+
+    /// A wait that names no `timeout_s` is bound to the default; one that names it keeps it, 0
+    /// included.
+    #[test]
+    fn a_wait_without_timeout_gets_the_default() {
+        let mut none = None;
+        mcp_wait_timeout(&mut none);
+        assert_eq!(none, Some(60));
+        for named in [0, 5, 600] {
+            let mut some = Some(named);
+            mcp_wait_timeout(&mut some);
+            assert_eq!(some, Some(named));
+        }
+    }
 
     /// Each operation's request type has exactly one tool, and each tool runs exactly the
     /// `StoreOps` method of its name, or the client-side operation of its name ([`RemoteOps`]),
@@ -3265,6 +3518,7 @@ mod tests {
             ("check_list", ("resolve_rev", "ResolveRevReq")),
             ("check_lint", ("resolve_rev", "ResolveRevReq")),
             ("check_plan", ("land_check", "LandCheckReq")),
+            ("check_wait", ("check_status", "CheckStatusReq")),
         ];
         for spec in &TOOLS {
             let (called, outcome) = (RefCell::new(Vec::new()), RefCell::new(Vec::new()));
@@ -3774,6 +4028,49 @@ mod tests {
         assert!(message.ends_with(": boom after a read"), "{message}");
         assert_eq!(envelope["meta"]["repo"], store.as_str());
         assert_eq!(envelope["meta"]["resolved"], json!({"main": c1}));
+    }
+
+    /// M22-C3: `check_record` through the server starts the queue's runner as `check record`
+    /// does, for the marked targets with open entries, recorded by the seam rather than
+    /// started; the answer is the record's.
+    #[test]
+    fn mcp_check_record_nudges_the_queue() {
+        use crate::commands::queue::started;
+
+        let (_dir, root, head, recorder) = started::store();
+        let global = Global {
+            repo: Some(root.to_string()),
+            agent: Some(recorder),
+            ..Global::default()
+        };
+        let env = |_: &str| -> Option<OsString> { None };
+        let server = Server::new(&global, &env);
+        let id = json!(1);
+        let reply = Reply {
+            id: &id,
+            era: Era::Previous,
+        };
+        let spec = TOOLS
+            .iter()
+            .find(|spec| spec.name == "check_record")
+            .unwrap();
+        let arguments =
+            json!({"rev": head, "check": "tests", "state": "passed", "summary": "ok"}).to_string();
+        let call = Call {
+            server: &server,
+            spec,
+            reply,
+            arguments: &arguments,
+        };
+
+        let mut answer = String::new();
+        let nudged = started::recording(|| answer = operate(Tool::CheckRecord, call));
+
+        let answer: Value = serde_json::from_str(&answer).unwrap();
+        let envelope = &answer["result"]["structuredContent"];
+        assert_eq!(envelope["ok"], true, "{answer}");
+        assert!(envelope["result"]["record"].is_string(), "{answer}");
+        assert_eq!(nudged, ["main"]);
     }
 
     /// A line longer than the server's cap (`MAX_REQUEST_BYTES`, small here) is answered with

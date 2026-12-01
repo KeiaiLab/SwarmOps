@@ -50,6 +50,7 @@
 //! them, the changeset that last touched the path ([`LastModified`]; the [`path_history`] module).
 
 pub mod ancestry;
+pub mod check;
 pub mod commit;
 pub mod derive;
 pub mod diff;

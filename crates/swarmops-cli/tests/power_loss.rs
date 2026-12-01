@@ -4073,3 +4073,519 @@ mod queue_loss {
 fn a_queue_of_32_survives_power_loss() {
     queue_loss::sampled();
 }
+
+mod marked_queue_loss {
+    //! Power loss in a marked queue's round (M22-C3): main at `t0`, whose check file defines
+    //! `tests`, two changes enqueued and their attempts prepared, then what a runner on a target
+    //! `rules.toml` marks writes once the first attempt's result passed and the second's failed,
+    //! recorded call by call: the second's failed verdict naming `tests`, the tip's passed
+    //! verdict, the exact publish of the first, and the second's removal. In every image, once
+    //! the operator's files and the results are there (recorded again; the same result twice is
+    //! one record), `queue run` through the binary lands the first once and removes the second
+    //! once, wherever the power went: between the judgement and the publish, between the
+    //! verdict and the removal, or after. Every command runs at one `SWARMOPS_TEST_NOW`.
+
+    use std::collections::HashMap;
+    use std::sync::Arc;
+    use std::thread;
+
+    use camino::Utf8PathBuf;
+    use swarmops_core::{ChangesetId, LeafKind, RepoPath, Signature};
+    use swarmops_repo::land::{ExactPublish, ExactPublished};
+    use swarmops_repo::queue::{
+        EnqueueRequest, EntryId, RemovalReason, RemoveRequest, RoundRequest, VerdictRequest,
+        VerdictState,
+    };
+    use swarmops_repo::{CasResult, Change, ChangeOp, CommitRequest, LocalRepo};
+    use swarmops_store::{FsOps, LaneLock, StoreFormat};
+    use swarmops_testkit::power::{ImageRecordingFs, Seeded, Timeline};
+    use swarmops_testkit::store::layout_of;
+
+    use super::{AT_ONCE, clean, log, signature};
+    use crate::support;
+    use crate::support::queue::{TESTS_CHECK, mark, recorder};
+
+    /// The seeds each cut is checked with ([`Seeded`]).
+    const SEEDS: [u64; 4] = [0, 1, 2, 3];
+
+    /// Who writes the run's facts.
+    const ACTOR: &str = "swarmops/queue-runner";
+
+    /// The queue's target.
+    const TARGET: &str = "main";
+
+    /// The time every command runs at, and the results complete at.
+    const NOW: &str = "1760000000";
+
+    /// What the run recorded.
+    struct Run {
+        timeline: Timeline,
+        /// Main's head before the queue, in hex.
+        t0: String,
+        /// The entries, in enqueue order, in hex.
+        entries: Vec<String>,
+        /// Each entry's attempt's tree, in hex.
+        trees: Vec<String>,
+        /// The step the runner's first write starts at.
+        from: usize,
+    }
+
+    /// A one-file commit of `content` at `path` on `parent`.
+    fn one_file(path: &str, content: &str, parent: Option<ChangesetId>) -> CommitRequest {
+        let change = Change::new(
+            RepoPath::new(path).expect("a repo path"),
+            ChangeOp::Put {
+                kind: LeafKind::File,
+                content: content.as_bytes().to_vec(),
+            },
+        );
+        CommitRequest::new(
+            parent.into_iter().collect(),
+            vec![change],
+            signature(),
+            signature(),
+            path.as_bytes().to_vec(),
+            Vec::new(),
+            false,
+            None,
+        )
+    }
+
+    /// The signature a queue runner builds its chains with: the store's own runner, at `t0`'s
+    /// time ([`signature`]'s), so that the runner that resumes builds the same attempts.
+    fn runner_signature() -> Signature {
+        Signature::new(
+            b"swarmops/queue-runner".to_vec(),
+            b"queue-runner@swarmops.swarmops.local".to_vec(),
+            1_700_000_000,
+            0,
+            false,
+        )
+        .expect("a signature")
+    }
+
+    /// The version of entry `id` in `TARGET`'s queue now.
+    fn version(repo: &LocalRepo, id: EntryId) -> u32 {
+        let fold = repo.queue_fold(TARGET).expect("queue_fold");
+        fold.entry(id).expect("an entry").version
+    }
+
+    /// Records the run (the module documentation) on one thread.
+    fn record_run() -> (tempfile::TempDir, Run) {
+        let dir = tempfile::tempdir().expect("make a temp dir");
+        let base = dir.path().canonicalize().expect("the temp dir's path");
+        let root = Utf8PathBuf::from_path_buf(base.join("store")).expect("UTF-8 temp paths");
+        let fs = Arc::new(ImageRecordingFs::new());
+        let shared = Arc::clone(&fs) as Arc<dyn FsOps>;
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .expect("a one-thread pool");
+
+        let (t0, entries, trees) = pool.install(|| {
+            // 1. Main at t0, two changes enqueued, their attempts prepared as the runner
+            //    prepares them (signed as it signs, at t0's time).
+            let repo = LocalRepo::create_with_fs_as(&root, "power", StoreFormat::V3, shared)
+                .expect("init");
+            let t0 = (repo.commit(one_file(".swarmops/checks.toml", TESTS_CHECK, None)))
+                .expect("commit")
+                .id;
+            let moved = repo
+                .cas_ref(TARGET, None, Some(t0), ACTOR)
+                .expect("cas_ref");
+            assert!(
+                matches!(moved.result, CasResult::Applied { .. }),
+                "{moved:?}"
+            );
+            let mut entries = Vec::new();
+            for i in 0..2 {
+                let path = format!("change-{i}.txt");
+                let head = (repo.commit(one_file(&path, "x\n", Some(t0))))
+                    .expect("commit")
+                    .id;
+                let req = EnqueueRequest::new(TARGET, head, ACTOR);
+                entries.push(repo.queue_enqueue(&req).expect("enqueue").entry.id);
+            }
+            let mut round = RoundRequest::new(TARGET, runner_signature(), ACTOR);
+            round.expect_head = Some(t0);
+            round.probes = vec![1, 2];
+            let built = repo.queue_round(&round).expect("queue_round");
+            let (first, second) = (built.items[0].clone(), built.items[1].clone());
+            fs.mark("before");
+
+            // 2. What the runner writes: the failed entry's verdict, the tip's, the publish,
+            //    then the removal.
+            let mut failed = VerdictRequest::new(
+                TARGET,
+                second.entry,
+                second.tree,
+                VerdictState::Failed,
+                "tests",
+                ACTOR,
+            );
+            failed.output = b"the required checks failed".to_vec();
+            repo.queue_verdict(&failed).expect("the failed verdict");
+            let passed = VerdictRequest::new(
+                TARGET,
+                first.entry,
+                first.tree,
+                VerdictState::Passed,
+                "check status",
+                ACTOR,
+            );
+            repo.queue_verdict(&passed).expect("the passed verdict");
+            let mut publish = ExactPublish::new(TARGET, t0, first.candidate, ACTOR);
+            publish.landed = vec![(first.entry, version(&repo, first.entry))];
+            let published = repo.publish_exact(&publish).expect("publish_exact");
+            assert!(
+                matches!(published, ExactPublished::Published { .. }),
+                "{published:?}"
+            );
+            let mut removal = RemoveRequest::new(
+                TARGET,
+                second.entry,
+                version(&repo, second.entry),
+                RemovalReason::CheckFailed,
+                ACTOR,
+            );
+            removal.check = Some("tests".to_owned());
+            removal.tree = Some(second.tree);
+            repo.queue_remove(&removal).expect("queue_remove");
+            let trees = vec![first.tree.to_string(), second.tree.to_string()];
+            (t0, entries, trees)
+        });
+
+        let calls = fs.calls();
+        let timeline = Timeline::new(&base, &calls);
+        let run = Run {
+            from: timeline.mark("before"),
+            timeline,
+            t0: t0.to_string(),
+            entries: entries.iter().map(ToString::to_string).collect(),
+            trees,
+        };
+        (dir, run)
+    }
+
+    /// The binary with `args`, at [`NOW`]: its envelope's result, or why it failed.
+    fn at_now(args: &[&str]) -> Result<serde_json::Value, String> {
+        let run = support::run(args, &[(swarmops_ops::NOW_ENV, NOW)]);
+        let envelope: serde_json::Value = serde_json::from_str(run.stdout.trim())
+            .map_err(|e| format!("stdout is no JSON envelope ({e}): {run}"))?;
+        if run.status.code() == Some(0) {
+            Ok(envelope["result"].clone())
+        } else {
+            Err(format!("it failed: {run}"))
+        }
+    }
+
+    /// The image of `cut`, `seed`: clean after the power loss; then the operator's files, the
+    /// two results recorded (the lane held, so that no record starts a runner), and `queue
+    /// run`, which must land the first entry once and remove the second once.
+    fn converges(run: &Run, cut: usize, seed: u64) -> Result<(), String> {
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let image = run.timeline.image(cut, &mut Seeded::new(seed, cut));
+        image.materialize(dir.path()).map_err(|e| e.to_string())?;
+        let store = dir.path().join("store");
+        let store = store.to_str().expect("a UTF-8 path");
+        clean(store, "after the power loss")?;
+
+        // 1. The operator's files and the results.
+        mark(store);
+        let who = recorder();
+        let lane = LaneLock::try_acquire(&layout_of(store), TARGET).map_err(|e| e.to_string())?;
+        for (tree, state) in run.trees.iter().zip(["passed", "failed"]) {
+            at_now(&[
+                "--repo",
+                store,
+                "--as",
+                &who,
+                "check",
+                "record",
+                "--tree",
+                tree,
+                "tests",
+                "--state",
+                state,
+                "--summary",
+                "ok",
+                "--completed-at",
+                NOW,
+            ])?;
+        }
+        drop(lane);
+
+        // 2. The runner, then the first landed once and the second removed once.
+        at_now(&["--repo", store, "queue", "run", TARGET])?;
+        let listed = at_now(&["--repo", store, "queue", "status", TARGET])?;
+        let entries = listed["entries"].as_array().cloned().unwrap_or_default();
+        let find = |id: &str| entries.iter().find(|e| e["id"] == id).cloned();
+        let (Some(first), Some(second)) = (find(&run.entries[0]), find(&run.entries[1])) else {
+            return Err(format!("entries missing: {entries:?}"));
+        };
+        let removed_as = (
+            second["state"].as_str(),
+            second["removal"].as_str(),
+            second["check"].as_str(),
+            second["tree"].as_str(),
+        );
+        let want = (
+            Some("removed"),
+            Some("check_failed"),
+            Some("tests"),
+            Some(run.trees[1].as_str()),
+        );
+        if first["state"] != "landed" || removed_as != want {
+            return Err(format!("first {first}, second {second}"));
+        }
+        let on_main = log(store, TARGET)?;
+        let landed = first["landed"].as_str().unwrap_or("?");
+        if on_main != [landed, run.t0.as_str()] {
+            return Err(format!("landed {landed}, main {on_main:?}"));
+        }
+        clean(store, "after the queue ran")
+    }
+
+    /// Every cut of the runner's writes, from its first, with [`SEEDS`], each distinct image
+    /// once, [`AT_ONCE`] at a time: each image converges.
+    #[test]
+    fn a_marked_queue_round_survives_power_loss_at_every_cut() {
+        let (_dir, run) = record_run();
+        let mut distinct: HashMap<u64, (usize, u64)> = HashMap::new();
+        for cut in run.from..=run.timeline.steps() {
+            for seed in SEEDS {
+                let image = run.timeline.image(cut, &mut Seeded::new(seed, cut));
+                distinct.entry(image.digest()).or_insert((cut, seed));
+            }
+        }
+        let mut images: Vec<(usize, u64)> = distinct.into_values().collect();
+        images.sort_unstable();
+        let mut failures = Vec::new();
+        for batch in images.chunks(AT_ONCE) {
+            thread::scope(|scope| {
+                let run = &run;
+                let checks: Vec<_> = (batch.iter())
+                    .map(|&(cut, seed)| {
+                        scope.spawn(move || {
+                            converges(run, cut, seed)
+                                .map_err(|why| format!("cut {cut}, seed {seed}: {why}"))
+                        })
+                    })
+                    .collect();
+                for check in checks {
+                    let done = check
+                        .join()
+                        .unwrap_or_else(|p| std::panic::resume_unwind(p));
+                    if let Err(why) = done {
+                        failures.push(why);
+                    }
+                }
+            });
+        }
+        println!(
+            "marked queue loss: {} steps, {} distinct images",
+            run.timeline.steps() - run.from,
+            images.len()
+        );
+        assert!(
+            failures.is_empty(),
+            "{} images failed; the first ones:\n{}",
+            failures.len(),
+            failures[..failures.len().min(5)].join("\n")
+        );
+    }
+}
+
+mod check_loss {
+    //! Power loss while check records are written (M7-C1, M32-2): a FORMAT 3 store, then
+    //! [`RECORDS`] check records under one key, each with a report blob, recorded call by call.
+    //! Every image verifies clean; its records under the key are a prefix of those written, every
+    //! one whose record had returned among them, each with its report blob readable; and the
+    //! store's features list `check` whenever a Check fact survives.
+
+    use std::collections::HashMap;
+    use std::sync::Arc;
+    use std::thread;
+
+    use camino::Utf8PathBuf;
+    use swarmops_core::{ObjectId, TreeId};
+    use swarmops_repo::LocalRepo;
+    use swarmops_repo::check::{CheckState, RecordRequest};
+    use swarmops_store::{FsOps, Layout, StoreFormat};
+    use swarmops_testkit::power::{ImageRecordingFs, Seeded, Timeline};
+
+    use super::{AT_ONCE, clean};
+
+    /// The seeds each cut is checked with: 0 the least the disk can hold, 1 the most, the rest
+    /// at random ([`Seeded`]).
+    const SEEDS: [u64; 4] = [0, 1, 2, 3];
+
+    /// How many records the run writes.
+    const RECORDS: usize = 6;
+
+    /// The key every record is under.
+    const KEY: [u8; 32] = [0x4b; 32];
+
+    /// What the run recorded.
+    struct Run {
+        timeline: Timeline,
+        /// The records, in the order written: their ids.
+        records: Vec<[u8; 32]>,
+        /// The step the first record starts at.
+        from: usize,
+        /// The step at which each record had returned.
+        acked: Vec<usize>,
+    }
+
+    /// Record `i`: a result of `unit` on one tree, its summary and report its own.
+    fn request(i: usize) -> RecordRequest {
+        let tree = TreeId::new(ObjectId::new([7; 32]));
+        let state = if i.is_multiple_of(2) {
+            CheckState::Failed
+        } else {
+            CheckState::Passed
+        };
+        let mut req =
+            RecordRequest::new(tree, KEY, state, "unit", "test-power/check", 1_700_000_000);
+        req.summary = format!("run {i}");
+        req.report = Some(format!("{{\"version\":1,\"run\":{i}}}").into_bytes());
+        req
+    }
+
+    /// Records the run (the module documentation) on one thread.
+    fn record_run() -> (tempfile::TempDir, Run) {
+        let dir = tempfile::tempdir().expect("make a temp dir");
+        let base = dir.path().canonicalize().expect("the temp dir's path");
+        let root = Utf8PathBuf::from_path_buf(base.join("store")).expect("UTF-8 temp paths");
+        let fs = Arc::new(ImageRecordingFs::new());
+        let shared = Arc::clone(&fs) as Arc<dyn FsOps>;
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .expect("a one-thread pool");
+        let records = pool.install(|| {
+            let repo = LocalRepo::create_with_fs_as(&root, "power", StoreFormat::V3, shared)
+                .expect("init");
+            fs.mark("before");
+            (0..RECORDS)
+                .map(|i| {
+                    let recorded = repo.check_record(&request(i)).expect("check_record");
+                    assert!(!recorded.replayed, "record {i}");
+                    fs.mark(&format!("acked {i}"));
+                    recorded.record.record
+                })
+                .collect::<Vec<_>>()
+        });
+        let calls = fs.calls();
+        let timeline = Timeline::new(&base, &calls);
+        let run = Run {
+            from: timeline.mark("before"),
+            acked: (0..RECORDS)
+                .map(|i| timeline.mark(&format!("acked {i}")))
+                .collect(),
+            timeline,
+            records,
+        };
+        (dir, run)
+    }
+
+    /// How many records the store in the image of `cut`, `seed` held, once `verify --deep`
+    /// found it clean: a prefix of those written, every acknowledged one in it, each report
+    /// blob readable, and `check` listed among the features if any is held.
+    fn records_in(run: &Run, cut: usize, seed: u64) -> Result<usize, String> {
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let image = run.timeline.image(cut, &mut Seeded::new(seed, cut));
+        image.materialize(dir.path()).map_err(|e| e.to_string())?;
+        let root = dir.path().join("store");
+        let store = root.to_str().expect("a UTF-8 path");
+        clean(store, "after the power loss")?;
+
+        // 1. A prefix of the records, every acknowledged one in it.
+        let repo =
+            LocalRepo::open(camino::Utf8Path::new(store)).map_err(|e| format!("open: {e}"))?;
+        let read = repo.snapshot().map_err(|e| format!("snapshot: {e}"))?;
+        let held = read
+            .check_records_by_key(KEY)
+            .map_err(|e| format!("read: {e}"))?;
+        let ids: Vec<[u8; 32]> = held.iter().map(|record| record.record).collect();
+        if run.records.get(..ids.len()) != Some(ids.as_slice()) {
+            return Err(format!("not a prefix of the records: {} held", ids.len()));
+        }
+        let acked = run.acked.iter().filter(|&&at| at <= cut).count();
+        if ids.len() < acked {
+            return Err(format!("{acked} records had returned, {} held", ids.len()));
+        }
+
+        // 2. Each report blob there; the feature listed once a record is.
+        for (i, record) in held.iter().enumerate() {
+            let blob = record
+                .report
+                .ok_or_else(|| format!("record {i}: no report"))?;
+            let bytes = read
+                .blob(blob)
+                .map_err(|e| format!("record {i}'s report: {e}"))?;
+            if bytes != format!("{{\"version\":1,\"run\":{i}}}").into_bytes() {
+                return Err(format!("record {i}: another report"));
+            }
+        }
+        let utf8 = Utf8PathBuf::from_path_buf(root.clone()).map_err(|_| "a UTF-8 path")?;
+        let features = Layout::with_format(utf8, StoreFormat::V3).features_file();
+        let listed = std::fs::read_to_string(features.as_std_path()).unwrap_or_default();
+        if !ids.is_empty() && !listed.lines().any(|name| name == "check") {
+            return Err(format!("{} records held, features {listed:?}", ids.len()));
+        }
+        Ok(ids.len())
+    }
+
+    /// Every distinct image of every cut from the first record's start and [`SEEDS`] holds what
+    /// [`records_in`] asks, an empty run and a whole one among them.
+    #[test]
+    fn check_records_survive_power_loss() {
+        let (_dir, run) = record_run();
+        let mut images: HashMap<u64, (usize, u64)> = HashMap::new();
+        for cut in run.from..=run.timeline.steps() {
+            for seed in SEEDS {
+                let image = run.timeline.image(cut, &mut Seeded::new(seed, cut));
+                images.entry(image.digest()).or_insert((cut, seed));
+            }
+        }
+        let mut images: Vec<(usize, u64)> = images.into_values().collect();
+        images.sort_unstable();
+        let (mut held, mut failures) = (Vec::new(), Vec::new());
+        for batch in images.chunks(AT_ONCE) {
+            thread::scope(|scope| {
+                let checks: Vec<_> = (batch.iter())
+                    .map(|&(cut, seed)| {
+                        let run = &run;
+                        scope.spawn(move || {
+                            records_in(run, cut, seed)
+                                .map_err(|why| format!("cut {cut}, seed {seed}: {why}"))
+                        })
+                    })
+                    .collect();
+                for check in checks {
+                    match check
+                        .join()
+                        .unwrap_or_else(|p| std::panic::resume_unwind(p))
+                    {
+                        Ok(found) => held.push(found),
+                        Err(why) => failures.push(why),
+                    }
+                }
+            });
+        }
+        assert!(
+            failures.is_empty(),
+            "{} images failed; the first ones:\n{}",
+            failures.len(),
+            failures[..failures.len().min(5)].join("\n")
+        );
+        assert!(held.contains(&0), "no image without a record");
+        assert!(held.contains(&RECORDS), "no image with every record");
+        println!(
+            "check loss: {} steps from the first record, {} distinct images",
+            run.timeline.steps() - run.from,
+            images.len()
+        );
+    }
+}

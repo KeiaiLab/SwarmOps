@@ -6,9 +6,14 @@
 //!   enqueue / status / withdraw ──▶ Repo::queue_enqueue / queue_fold / queue_withdraw
 //!   runner (swarmops-ws) ──▶ QueueDriver for LocalOps
 //!       try_lane, lane_free ──▶ LaneLock (meta/lanes/)
+//!       read_rules          ──▶ the round's landing gate, which reads rules.toml once
+//!         marked, judge     ──▶   its rule, and each tree's judgement onto the head
+//!         publish           ──▶   the tip's tree admitted by that gate, with that reading, onto
+//!                                 a target it marks (a round the gate judged lands on nothing
+//!                                 else), Repo::publish_exact with that tree, then
+//!                                 Repo::queue_remove
 //!       plan_round          ──▶ Repo::queue_round, signed at the head's time
 //!       record_verdict      ──▶ Repo::queue_verdict
-//!       publish             ──▶ Repo::publish_exact, then Repo::queue_remove
 //! ```
 //!
 //! The missing-check refusal of an enqueue is the workspace layer's (`ws::queue::enqueue`): the
@@ -16,10 +21,10 @@
 
 use swarmops_api::ErrorCode;
 use swarmops_api::{
-    Identity, OpError, QueueEnqueueReq, QueueEnqueueResp, QueueEntryOut, QueueEntryState,
-    QueuePublishReq, QueuePublishResp, QueuePublishStatus, QueueRemovalIn, QueueRoundItem,
-    QueueRoundReq, QueueRoundResp, QueueStatusReq, QueueStatusResp, QueueVerdictReq,
-    QueueWithdrawReq, RemovalReason, VerdictState,
+    CheckStatusState, Identity, OpError, QueueEnqueueReq, QueueEnqueueResp, QueueEntryOut,
+    QueueEntryState, QueuePublishReq, QueuePublishResp, QueuePublishStatus, QueueRemovalIn,
+    QueueRoundItem, QueueRoundReq, QueueRoundResp, QueueStatusReq, QueueStatusResp,
+    QueueVerdictReq, QueueWithdrawReq, RemovalReason, VerdictState,
 };
 use swarmops_core::{ChangesetId, ObjectId, TreeId};
 use swarmops_repo::RepoError;
@@ -30,10 +35,11 @@ use swarmops_repo::queue::{
 };
 use swarmops_store::meta::lanes::LaneGroup;
 use swarmops_store::{LaneLock, Layout};
-use swarmops_ws::{LaneGuard, QueueDriver};
+use swarmops_ws::{Judged, LaneGuard, QueueDriver, RulesReading};
 
+use crate::check::gate::{Judgement, LandGate};
 use crate::error;
-use crate::local::{LocalOps, Recording, RefUse, check_ref_use};
+use crate::local::{LocalOps, Recording, RefUse, check_ref_use, now_secs};
 use crate::signing::gate::Gate;
 
 /// The identity a queue runner writes its facts and signs its chains as.
@@ -168,6 +174,19 @@ impl QueueDriver for LocalOps {
         Ok(self.try_lane(target)?.is_some())
     }
 
+    fn read_rules(&self, target: &str) -> Result<Box<dyn RulesReading + '_>, OpError> {
+        // One gate, which reads the file now, once, and keeps that reading for its life: every
+        // judgement and the admission of the round are made with it.
+        let gate = LandGate::new(self);
+        let marked = gate.rule(target)?.is_some();
+        Ok(Box::new(Reading {
+            ops: self,
+            target: target.to_owned(),
+            gate,
+            marked,
+        }))
+    }
+
     fn plan_round(&self, req: QueueRoundReq) -> Result<QueueRoundResp, OpError> {
         // 0. Onto a target the signing file marks, a round whose publish the runner cannot sign
         //    ends the run before any check runs: its key and its tool, checked, and no tool run.
@@ -225,8 +244,74 @@ impl QueueDriver for LocalOps {
         self.repo.queue_verdict(&verdict).map_err(error::op)?;
         Ok(())
     }
+}
+
+/// One reading of the store's rules for a queue's target, made by [`QueueDriver::read_rules`]:
+/// its landing gate, which read the file once and judges and admits with that reading only.
+struct Reading<'a> {
+    ops: &'a LocalOps,
+    target: String,
+    gate: LandGate<'a>,
+    /// Whether the reading marks the target.
+    marked: bool,
+}
+
+impl RulesReading for Reading<'_> {
+    fn marked(&self) -> bool {
+        self.marked
+    }
+
+    fn judge(&self, onto: &str, trees: &[String]) -> Result<Vec<Judged>, OpError> {
+        // 1. Only a round the reading marks is judged here; any other is the queue's own.
+        if !self.marked {
+            return Err(error::error(
+                ErrorCode::Internal,
+                format!(
+                    "a queue round onto {}, which no rule marks, was judged",
+                    self.target
+                ),
+            ));
+        }
+
+        // 2. Each tree, judged onto `onto` at one time, as the publish's own judgement does.
+        let onto = changeset_id(onto)?;
+        let now = now_secs();
+        (trees.iter())
+            .map(|tree| {
+                let tree = TreeId::new(object_id(tree)?);
+                judged(self.gate.judge_at(&self.target, tree, Some(onto), now)?)
+            })
+            .collect()
+    }
 
     fn publish(&self, req: QueuePublishReq) -> Result<QueuePublishResp, OpError> {
+        if req.target != self.target {
+            return Err(bad_arg(format!(
+                "a publish onto {} with a reading of the rules for {}",
+                req.target, self.target
+            )));
+        }
+        self.ops.publish(&req, &self.gate, self.marked)
+    }
+}
+
+impl LocalOps {
+    /// Whether the store's rules mark any ref at all, from one reading of `rules.toml`: `false`
+    /// with no file. A file that does not read is its refusal.
+    pub fn rules_mark_any(&self) -> Result<bool, OpError> {
+        LandGate::new(self).marks_any()
+    }
+
+    /// The runner's publish of `req`, on the round's reading of the rules: `gate`, which made it,
+    /// and whether it marks the target (`marked`). On a marked reading the tip lands only on the
+    /// gate's admission of its tree onto the head, made now with that reading; on another, on
+    /// its passed verdict.
+    fn publish(
+        &self,
+        req: &QueuePublishReq,
+        gate: &LandGate<'_>,
+        marked: bool,
+    ) -> Result<QueuePublishResp, OpError> {
         // 1. The queue now: the head and every entry named as the round saw them, or nothing.
         let head = changeset_id(&req.head)?;
         let fold = self.repo.queue_fold(&req.target).map_err(error::op)?;
@@ -253,12 +338,30 @@ impl QueueDriver for LocalOps {
         let mut warnings = Vec::new();
         if let Some(tip) = &req.tip {
             let mut tip = changeset_id(tip)?;
+            // Onto a target the round's reading marks, the tip's tree, which the exact publish
+            // makes the target's, is judged with that reading on the results recorded for it,
+            // against the head it publishes onto; a refusal is the call's error, and nothing is
+            // written. The tree admitted goes to the exact publish, which lands it on that
+            // admission only when the tip's root is that tree.
+            let mut admitted = None;
+            if marked {
+                let read = self.repo.snapshot().map_err(error::op)?;
+                let stored = read.changeset(tip).map_err(error::op)?;
+                let root = stored
+                    .ok_or_else(|| bad_arg(format!("the queue's tip {tip} is not in the store")))?
+                    .changeset
+                    .root;
+                drop(read);
+                gate.admit(&req.target, root, Some(head))?;
+                admitted = Some(root);
+            }
             if let Some(mut seal) = signing.seal_fn(&req.target)? {
                 let count = req.landed.len();
                 tip = (self.repo.seal_chain(head, tip, count, &mut *seal)).map_err(error::op)?;
             }
             let mut exact = ExactPublish::new(&req.target, head, tip, RUNNER);
             exact.landed = open[..req.landed.len()].to_vec();
+            exact.admitted = admitted;
             match self.repo.publish_exact(&exact).map_err(error::op)? {
                 ExactPublished::Published { op: seq, .. } => {
                     // A failure is a warning: the export records a missing entry again.
@@ -358,6 +461,8 @@ fn entry_out(fold: &QueueFold, entry: &Entry) -> Result<QueueEntryOut, OpError> 
     );
     out.key.clone_from(&entry.key);
     out.landed = entry.landed.map(|landed| landed.to_string());
+    out.enqueued_by = Some(entry.enqueued_by.clone());
+    out.enqueued_at = Some(entry.enqueued_at);
 
     // 2. Its place in line, while open.
     if entry.is_open() {
@@ -381,6 +486,44 @@ fn entry_out(fold: &QueueFold, entry: &Entry) -> Result<QueueEntryOut, OpError> 
         out.report = removal.report.or(output).map(|blob| blob.to_string());
     }
     Ok(out)
+}
+
+/// The runner's answer for the gate's `judgement` of a tree, from the data the judgement carries
+/// (never read back out of its error): a pass and a pending result as they are; a failure as the
+/// first failed required check (else the first removed one, else the failure's reason,
+/// `checks_failed`, so that a removal never names an empty check), timed out when its result is;
+/// a refusal for a changed definition of a required check as a failure of the first such check,
+/// since the tree can never land; every other refusal as the error.
+fn judged(judgement: Judgement) -> Result<Judged, OpError> {
+    match judgement {
+        Judgement::Passed(_) => Ok(Judged::Passed),
+        Judgement::Pending(_) => Ok(Judged::Pending),
+        Judgement::Failed(failure) => {
+            let first = failure.failed.first();
+            let check = (first.map(|(name, _)| name.clone()))
+                .or_else(|| failure.removed.first().cloned())
+                .unwrap_or_else(|| "checks_failed".to_owned());
+            let timed_out = first.is_some_and(|(_, state)| *state == CheckStatusState::TimedOut);
+            let state = if timed_out {
+                VerdictState::TimedOut
+            } else {
+                VerdictState::Failed
+            };
+            Ok(Judged::Failed {
+                check,
+                state,
+                message: failure.error.message,
+            })
+        }
+        Judgement::Refused(refusal) if refusal.reason == "definition_changed" => {
+            Ok(Judged::Failed {
+                check: refusal.changed.first().cloned().unwrap_or_default(),
+                state: VerdictState::Failed,
+                message: refusal.error.message,
+            })
+        }
+        Judgement::Refused(refusal) => Err(refusal.error),
+    }
 }
 
 /// The API's verdict state for the repository's `state`.
@@ -457,4 +600,78 @@ fn bad_arg(message: impl Into<String>) -> OpError {
 /// A lane's store error, mapped as the repository's.
 fn store_error(e: swarmops_store::StoreError) -> OpError {
     error::op(RepoError::Store(e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::check::gate::{Failure, Refusal};
+
+    /// A failure of `failed` and `removed`, whose error's details name another check: the
+    /// runner must read the judgement's data, never the details.
+    fn failure(failed: &[(&str, CheckStatusState)], removed: &[&str]) -> Judgement {
+        let error = error::error(ErrorCode::CheckFailed, "the required checks failed")
+            .with_details(error::details([
+                ("reason", "checks_failed".into()),
+                ("failed", serde_json::json!([{"name": "elsewhere"}])),
+                ("removed", serde_json::json!(["elsewhere"])),
+            ]));
+        Judgement::Failed(Failure {
+            error,
+            failed: (failed.iter())
+                .map(|&(name, state)| (name.to_owned(), state))
+                .collect(),
+            removed: removed.iter().map(|&name| name.to_owned()).collect(),
+        })
+    }
+
+    /// The check and state a judgement fails with.
+    fn failing(judgement: Judgement) -> (String, VerdictState) {
+        match judged(judgement).expect("an answer") {
+            Judged::Failed { check, state, .. } => (check, state),
+            other => panic!("not a failure: {other:?}"),
+        }
+    }
+
+    /// A failure names its first failed check, timed out when its result is; else its first
+    /// removed one; else, naming none, its reason, never an empty check. The judgement's data
+    /// decides, not its error's details.
+    #[test]
+    fn a_failure_names_the_check_its_judgement_carries() {
+        let timed_out = failure(&[("tests", CheckStatusState::TimedOut)], &[]);
+        assert_eq!(
+            failing(timed_out),
+            ("tests".to_owned(), VerdictState::TimedOut)
+        );
+        let failed = failure(&[("lint", CheckStatusState::Failed)], &["tests"]);
+        assert_eq!(failing(failed), ("lint".to_owned(), VerdictState::Failed));
+        let removed = failure(&[], &["tests"]);
+        assert_eq!(failing(removed), ("tests".to_owned(), VerdictState::Failed));
+        let none = failure(&[], &[]);
+        assert_eq!(
+            failing(none),
+            ("checks_failed".to_owned(), VerdictState::Failed)
+        );
+    }
+
+    /// A refusal for a changed definition fails its first changed check; any other refusal is
+    /// the error.
+    #[test]
+    fn a_definition_change_fails_its_first_check() {
+        let error = error::error(ErrorCode::PolicyDenied, "changed");
+        let changed = Judgement::Refused(Refusal {
+            error: error.clone(),
+            reason: "definition_changed",
+            changed: vec!["lint".to_owned(), "tests".to_owned()],
+        });
+        assert_eq!(failing(changed), ("lint".to_owned(), VerdictState::Failed));
+        let uncounted = Judgement::Refused(Refusal {
+            error,
+            reason: "results_uncounted",
+            changed: Vec::new(),
+        });
+        let err = judged(uncounted).unwrap_err();
+        assert_eq!(err.code, ErrorCode::PolicyDenied.as_str());
+    }
 }

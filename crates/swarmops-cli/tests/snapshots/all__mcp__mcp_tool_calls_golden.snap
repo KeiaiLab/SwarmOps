@@ -3019,8 +3019,20 @@ expression: transcript
         "jsonrpc": "2.0",
         "method": "tools/call",
         "params": {
-          "arguments": {},
-          "name": "verify"
+          "arguments": {
+            "changes": [
+              {
+                "content": {
+                  "inline": "version = 1\n[check.unit]\nargv = [\"true\"]\n"
+                },
+                "op": "put",
+                "path": ".swarmops/checks.toml"
+              }
+            ],
+            "message": "add a check",
+            "parent": "[c1]"
+          },
+          "name": "commit"
         }
       },
       "response": {
@@ -3029,7 +3041,309 @@ expression: transcript
         "result": {
           "content": [
             {
-              "text": "{\"api\":1,\"meta\":{\"auth\":\"trust\",\"elapsed_ms\":\"[elapsed_ms]\",\"repo\":\"[tmp]/store\",\"resolved\":{}},\"ok\":true,\"op\":\"verify\",\"result\":{\"changesets_checked\":16,\"findings\":[],\"found\":0,\"objects_checked\":43,\"problems\":[],\"truncated\":false}}",
+              "text": "{\"api\":1,\"meta\":{\"auth\":\"trust\",\"elapsed_ms\":\"[elapsed_ms]\",\"repo\":\"[tmp]/store\",\"resolved\":{\"[c1]\":\"[c1]\"}},\"ok\":true,\"op\":\"commit\",\"result\":{\"blobs_written\":1,\"changeset\":\"[checked]\",\"files_changed\":1,\"parent\":\"[c1]\",\"replayed\":false,\"root\":\"[checked_tree]\"}}",
+              "type": "text"
+            }
+          ],
+          "isError": false,
+          "structuredContent": {
+            "api": 1,
+            "meta": {
+              "auth": "trust",
+              "elapsed_ms": "[elapsed_ms]",
+              "repo": "[tmp]/store",
+              "resolved": {
+                "[c1]": "[c1]"
+              }
+            },
+            "ok": true,
+            "op": "commit",
+            "result": {
+              "blobs_written": 1,
+              "changeset": "[checked]",
+              "files_changed": 1,
+              "parent": "[c1]",
+              "replayed": false,
+              "root": "[checked_tree]"
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "id": 54,
+        "jsonrpc": "2.0",
+        "method": "tools/call",
+        "params": {
+          "arguments": {
+            "check": "unit",
+            "completed_at": 1700000000,
+            "rev": "[checked]",
+            "state": "passed",
+            "summary": "ok"
+          },
+          "name": "check_record"
+        }
+      },
+      "response": {
+        "id": 54,
+        "jsonrpc": "2.0",
+        "result": {
+          "content": [
+            {
+              "text": "{\"api\":1,\"meta\":{\"auth\":\"trust\",\"elapsed_ms\":\"[elapsed_ms]\",\"repo\":\"[tmp]/store\",\"resolved\":{\"[checked]\":\"[checked]\"}},\"ok\":true,\"op\":\"check_record\",\"result\":{\"check\":\"unit\",\"counted\":true,\"key\":\"[id21]\",\"record\":\"[record]\",\"replayed\":false,\"stage\":\"before-land\",\"state\":\"passed\",\"tree\":\"[checked_tree]\"}}",
+              "type": "text"
+            }
+          ],
+          "isError": false,
+          "structuredContent": {
+            "api": 1,
+            "meta": {
+              "auth": "trust",
+              "elapsed_ms": "[elapsed_ms]",
+              "repo": "[tmp]/store",
+              "resolved": {
+                "[checked]": "[checked]"
+              }
+            },
+            "ok": true,
+            "op": "check_record",
+            "result": {
+              "check": "unit",
+              "counted": true,
+              "key": "[id21]",
+              "record": "[record]",
+              "replayed": false,
+              "stage": "before-land",
+              "state": "passed",
+              "tree": "[checked_tree]"
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "id": 55,
+        "jsonrpc": "2.0",
+        "method": "tools/call",
+        "params": {
+          "arguments": {
+            "check": "unit",
+            "completed_at": 1700000000,
+            "rev": "[checked]",
+            "state": "passed",
+            "summary": "ok"
+          },
+          "name": "check_record"
+        }
+      },
+      "response": {
+        "id": 55,
+        "jsonrpc": "2.0",
+        "result": {
+          "content": [
+            {
+              "text": "{\"api\":1,\"meta\":{\"auth\":\"trust\",\"elapsed_ms\":\"[elapsed_ms]\",\"repo\":\"[tmp]/store\",\"resolved\":{\"[checked]\":\"[checked]\"}},\"ok\":true,\"op\":\"check_record\",\"result\":{\"check\":\"unit\",\"counted\":true,\"key\":\"[id21]\",\"record\":\"[record]\",\"replayed\":true,\"stage\":\"before-land\",\"state\":\"passed\",\"tree\":\"[checked_tree]\"}}",
+              "type": "text"
+            }
+          ],
+          "isError": false,
+          "structuredContent": {
+            "api": 1,
+            "meta": {
+              "auth": "trust",
+              "elapsed_ms": "[elapsed_ms]",
+              "repo": "[tmp]/store",
+              "resolved": {
+                "[checked]": "[checked]"
+              }
+            },
+            "ok": true,
+            "op": "check_record",
+            "result": {
+              "check": "unit",
+              "counted": true,
+              "key": "[id21]",
+              "record": "[record]",
+              "replayed": true,
+              "stage": "before-land",
+              "state": "passed",
+              "tree": "[checked_tree]"
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "id": 56,
+        "jsonrpc": "2.0",
+        "method": "tools/call",
+        "params": {
+          "arguments": {
+            "rev": "[checked]"
+          },
+          "name": "check_status"
+        }
+      },
+      "response": {
+        "id": 56,
+        "jsonrpc": "2.0",
+        "result": {
+          "content": [
+            {
+              "text": "{\"api\":1,\"meta\":{\"auth\":\"trust\",\"elapsed_ms\":\"[elapsed_ms]\",\"repo\":\"[tmp]/store\",\"resolved\":{\"[checked]\":\"[checked]\"}},\"ok\":true,\"op\":\"check_status\",\"result\":{\"changeset\":\"[checked]\",\"checks\":[{\"definition_digest\":\"[id22]\",\"key\":\"[id21]\",\"name\":\"unit\",\"record\":{\"age_s\":\"[age_s]\",\"at\":\"[at]\",\"completed_at\":1700000000,\"id\":\"[record]\",\"origin\":\"local\",\"recorded_by\":\"agent/worker-17\",\"stage\":\"before-land\",\"state\":\"passed\",\"summary\":\"ok\",\"tree\":\"[checked_tree]\"},\"required\":true,\"reused\":false,\"state\":\"passed\",\"uncounted\":0}],\"file\":\".swarmops/checks.toml\",\"outside\":[],\"removed\":[],\"required_by\":\"stage\",\"required_count\":1,\"retention_days\":90,\"stage\":\"before-land\",\"tree\":\"[checked_tree]\",\"verdict\":\"passed\",\"version\":1}}",
+              "type": "text"
+            }
+          ],
+          "isError": false,
+          "structuredContent": {
+            "api": 1,
+            "meta": {
+              "auth": "trust",
+              "elapsed_ms": "[elapsed_ms]",
+              "repo": "[tmp]/store",
+              "resolved": {
+                "[checked]": "[checked]"
+              }
+            },
+            "ok": true,
+            "op": "check_status",
+            "result": {
+              "changeset": "[checked]",
+              "checks": [
+                {
+                  "definition_digest": "[id22]",
+                  "key": "[id21]",
+                  "name": "unit",
+                  "record": {
+                    "age_s": "[age_s]",
+                    "at": "[at]",
+                    "completed_at": 1700000000,
+                    "id": "[record]",
+                    "origin": "local",
+                    "recorded_by": "agent/worker-17",
+                    "stage": "before-land",
+                    "state": "passed",
+                    "summary": "ok",
+                    "tree": "[checked_tree]"
+                  },
+                  "required": true,
+                  "reused": false,
+                  "state": "passed",
+                  "uncounted": 0
+                }
+              ],
+              "file": ".swarmops/checks.toml",
+              "outside": [],
+              "removed": [],
+              "required_by": "stage",
+              "required_count": 1,
+              "retention_days": 90,
+              "stage": "before-land",
+              "tree": "[checked_tree]",
+              "verdict": "passed",
+              "version": 1
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "id": 57,
+        "jsonrpc": "2.0",
+        "method": "tools/call",
+        "params": {
+          "arguments": {
+            "rev": "[checked]",
+            "timeout_s": 0
+          },
+          "name": "check_wait"
+        }
+      },
+      "response": {
+        "id": 57,
+        "jsonrpc": "2.0",
+        "result": {
+          "content": [
+            {
+              "text": "{\"api\":1,\"meta\":{\"auth\":\"trust\",\"elapsed_ms\":\"[elapsed_ms]\",\"repo\":\"[tmp]/store\",\"resolved\":{\"[checked]\":\"[checked]\"}},\"ok\":true,\"op\":\"check_wait\",\"result\":{\"changeset\":\"[checked]\",\"checks\":[{\"definition_digest\":\"[id22]\",\"key\":\"[id21]\",\"name\":\"unit\",\"record\":{\"age_s\":\"[age_s]\",\"at\":\"[at]\",\"completed_at\":1700000000,\"id\":\"[record]\",\"origin\":\"local\",\"recorded_by\":\"agent/worker-17\",\"stage\":\"before-land\",\"state\":\"passed\",\"summary\":\"ok\",\"tree\":\"[checked_tree]\"},\"required\":true,\"reused\":false,\"state\":\"passed\",\"uncounted\":0}],\"file\":\".swarmops/checks.toml\",\"outside\":[],\"removed\":[],\"required_by\":\"stage\",\"required_count\":1,\"retention_days\":90,\"stage\":\"before-land\",\"tree\":\"[checked_tree]\",\"verdict\":\"passed\",\"version\":1}}",
+              "type": "text"
+            }
+          ],
+          "isError": false,
+          "structuredContent": {
+            "api": 1,
+            "meta": {
+              "auth": "trust",
+              "elapsed_ms": "[elapsed_ms]",
+              "repo": "[tmp]/store",
+              "resolved": {
+                "[checked]": "[checked]"
+              }
+            },
+            "ok": true,
+            "op": "check_wait",
+            "result": {
+              "changeset": "[checked]",
+              "checks": [
+                {
+                  "definition_digest": "[id22]",
+                  "key": "[id21]",
+                  "name": "unit",
+                  "record": {
+                    "age_s": "[age_s]",
+                    "at": "[at]",
+                    "completed_at": 1700000000,
+                    "id": "[record]",
+                    "origin": "local",
+                    "recorded_by": "agent/worker-17",
+                    "stage": "before-land",
+                    "state": "passed",
+                    "summary": "ok",
+                    "tree": "[checked_tree]"
+                  },
+                  "required": true,
+                  "reused": false,
+                  "state": "passed",
+                  "uncounted": 0
+                }
+              ],
+              "file": ".swarmops/checks.toml",
+              "outside": [],
+              "removed": [],
+              "required_by": "stage",
+              "required_count": 1,
+              "retention_days": 90,
+              "stage": "before-land",
+              "tree": "[checked_tree]",
+              "verdict": "passed",
+              "version": 1
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "id": 58,
+        "jsonrpc": "2.0",
+        "method": "tools/call",
+        "params": {
+          "arguments": {},
+          "name": "verify"
+        }
+      },
+      "response": {
+        "id": 58,
+        "jsonrpc": "2.0",
+        "result": {
+          "content": [
+            {
+              "text": "{\"api\":1,\"meta\":{\"auth\":\"trust\",\"elapsed_ms\":\"[elapsed_ms]\",\"repo\":\"[tmp]/store\",\"resolved\":{}},\"ok\":true,\"op\":\"verify\",\"result\":{\"changesets_checked\":17,\"findings\":[],\"found\":0,\"objects_checked\":47,\"problems\":[],\"truncated\":false}}",
               "type": "text"
             }
           ],
@@ -3045,10 +3359,10 @@ expression: transcript
             "ok": true,
             "op": "verify",
             "result": {
-              "changesets_checked": 16,
+              "changesets_checked": 17,
               "findings": [],
               "found": 0,
-              "objects_checked": 43,
+              "objects_checked": 47,
               "problems": [],
               "truncated": false
             }

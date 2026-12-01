@@ -50,6 +50,7 @@ use swarmops_git::{ExportOid, GitOid};
 use swarmops_repo::{CasResult, RepoError};
 use swarmops_store::SYSTEM_GIT;
 
+use crate::check::gate::LandGate;
 use crate::error;
 use crate::local::{LocalOps, Recording, Resolved};
 use crate::native;
@@ -93,6 +94,10 @@ impl Recording<'_> {
         // 1. The request's rules, the remote and the lander's signature, before the lock.
         attempts_in_range(max_attempts)?;
         let remote = self.sync_remote(&remote)?;
+        // A sync, in either mode, can move `main`: onto one the store's rules mark it is refused
+        // now, before the lock, the fetch, any relocation or the signing tool. The move asks
+        // again (`move_main`), under the lock.
+        LandGate::new(self.ops).closed(MAIN, "sync")?;
         let lander = self.ops.native_signature(who, None)?;
 
         // 2. The mirror's lock, once, held by every attempt.
@@ -648,7 +653,10 @@ impl Syncing<'_, '_> {
         old: Option<ChangesetId>,
         new: ChangesetId,
     ) -> Result<bool, OpError> {
-        // A move of a main the signing file marks, judged before the move, under git/lock only.
+        // A move of a main the store's rules mark is refused: only a land is judged on recorded
+        // results. A move of a main the signing file marks, judged before the move, under
+        // git/lock only.
+        LandGate::new(self.rec.ops).closed(MAIN, "sync")?;
         gate.admit(MAIN, old, new)?;
         let span = Span::start(Phase::SyncMove);
         let outcome = self
