@@ -59,8 +59,7 @@ use serde_json::Value;
 use swarmops_api::{
     CheckLintReq, CheckListReq, CheckLogLineOut, CheckLogResp, CheckLogStream, CheckPlanReq,
     CheckRecordReq, CheckRecordResp, CheckRecordState, CheckReportBlob, CheckRunReq, CheckRunsReq,
-    CheckRunsResp, CheckStatusReq, CheckWaitReq, ErrorCode, Identity, OpError, QueueStatusReq, Rev,
-    StoreOps,
+    CheckRunsResp, CheckStatusReq, CheckWaitReq, ErrorCode, Identity, OpError, Rev, StoreOps,
 };
 use swarmops_ops::check::MAX_CHECK_REPORT_BLOB_BYTES;
 use swarmops_ops::check::follow::{self, Follower};
@@ -233,10 +232,11 @@ fn record_check(ctx: &Ctx<'_>, op: &'static str, command: CheckCommand) -> Print
 }
 
 /// `check_record` as `who` on the store at `root`, then the queue's runner started for each
-/// target with open entries and no runner (`queue status`'s nudge): a result recorded for an
-/// attempt's tree can land its entry with no other call. The runner is a detached process, so
-/// nothing here waits on it or holds a lock while it works, and its start is best effort: the
-/// answer is the record's, whatever the start came to.
+/// target the store's rules mark that has open entries and no runner
+/// ([`super::queue::nudge_marked`]): a result recorded for an attempt's tree can land its entry
+/// with no other call. An unmarked target's runner, which runs checks, is not started. The
+/// runner is a detached process, so nothing here waits on it or holds a lock while it works,
+/// and its start is best effort: the answer is the record's, whatever the start came to.
 pub(crate) fn record(
     ops: &dyn StoreOps,
     root: &Utf8Path,
@@ -244,7 +244,7 @@ pub(crate) fn record(
     req: CheckRecordReq,
 ) -> Result<CheckRecordResp, OpError> {
     let done = ops.check_record(who, req)?;
-    let _ = super::queue::status(ops, root, QueueStatusReq::new());
+    super::queue::nudge_marked(ops, root);
     Ok(done)
 }
 
@@ -744,8 +744,9 @@ mod tests {
     use super::*;
     use crate::commands::queue::started;
 
-    /// M22-C3: `check record` starts the queue's runner itself, for the targets the queue
-    /// command's nudge picks, recorded by the seam rather than started: no process, no clock.
+    /// M22-C3: `check record` starts the queue's runner itself, only for a target the rules mark
+    /// that has open entries (`main`, not the unmarked `other` nor the empty `idle`), recorded by
+    /// the seam rather than started: no process, no clock.
     #[test]
     fn a_check_record_nudges_the_queue() {
         let (_dir, root, head, recorder) = started::store();
@@ -758,6 +759,6 @@ mod tests {
 
         let done = done.expect("recorded").expect("the record");
         assert!(!done.record.is_empty(), "{done:?}");
-        assert_eq!(nudged, ["main", "other"]);
+        assert_eq!(nudged, ["main"]);
     }
 }

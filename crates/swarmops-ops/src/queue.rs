@@ -447,7 +447,8 @@ fn entry_out(fold: &QueueFold, entry: &Entry) -> Result<QueueEntryOut, OpError> 
 }
 
 /// The runner's answer for the gate's `judgement` of a tree: a pass and a pending result as
-/// they are; a failure as the first failed required check (else the first removed one), timed
+/// they are; a failure as the first failed required check (else the first removed one, else the
+/// verdict's `details.reason`, else its code, so that a removal never names an empty check), timed
 /// out when its result is; a refusal for a changed definition of a required check as a failure
 /// of the first such check, since the tree can never land; every other refusal as the error.
 fn judged(judgement: Judgement) -> Result<Judged, OpError> {
@@ -458,9 +459,11 @@ fn judged(judgement: Judgement) -> Result<Judged, OpError> {
         Judgement::Failed(e) => {
             let first = e.details.get("failed").and_then(|failed| failed.get(0));
             let removed = e.details.get("removed").and_then(|removed| removed.get(0));
+            let reason = e.details.get("reason").and_then(word);
             let check = (first.and_then(|one| one.get("name")).and_then(word))
                 .or_else(|| removed.and_then(word))
-                .unwrap_or_default();
+                .or(reason)
+                .unwrap_or_else(|| e.code.clone());
             let timed_out = first
                 .and_then(|one| one.get("state"))
                 .is_some_and(|state| state == "timed_out");
@@ -564,4 +567,34 @@ fn bad_arg(message: impl Into<String>) -> OpError {
 /// A lane's store error, mapped as the repository's.
 fn store_error(e: swarmops_store::StoreError) -> OpError {
     error::op(RepoError::Store(e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A failure that lists no failed check and no removed one still names what failed on the
+    /// removal: the verdict's reason, never an empty check.
+    #[test]
+    fn a_failure_naming_no_check_names_its_reason() {
+        let failure = error::error(ErrorCode::CheckFailed, "the required checks failed")
+            .with_details(error::details([
+                ("reason", "checks_failed".into()),
+                ("failed", serde_json::Value::Array(Vec::new())),
+                ("removed", serde_json::Value::Array(Vec::new())),
+            ]));
+        let Judged::Failed { check, state, .. } = judged(Judgement::Failed(failure)).unwrap()
+        else {
+            panic!("not a failure");
+        };
+        assert_eq!(check, "checks_failed");
+        assert_eq!(state, VerdictState::Failed);
+
+        // Not even a reason: the code.
+        let bare = error::error(ErrorCode::CheckFailed, "failed");
+        let Judged::Failed { check, .. } = judged(Judgement::Failed(bare)).unwrap() else {
+            panic!("not a failure");
+        };
+        assert_eq!(check, ErrorCode::CheckFailed.as_str());
+    }
 }

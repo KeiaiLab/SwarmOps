@@ -131,7 +131,13 @@ struct State {
     removals: Vec<QueueRemovalIn>,
     /// The check and output of every verdict recorded, in order.
     notes: Vec<(String, String)>,
+    /// The head every round that records candidates finds instead of the target's: it moved.
+    moved_to: Option<String>,
 }
+
+/// How many rounds that record candidates [`State::moved_to`] answers before the double
+/// calls the runner unbounded.
+const MOVES_BEFORE_UNBOUNDED: usize = 20;
 
 impl State {
     /// Enqueues the change whose head is `head`.
@@ -317,6 +323,18 @@ impl QueueDriver for Queue<'_> {
             return Ok(out);
         };
         out.head = Some(head.clone());
+        let moved_to = self.state().moved_to.clone();
+        if let Some(moved) = moved_to.filter(|_| !req.probes.is_empty()) {
+            let probed = (self.state().rounds.iter())
+                .filter(|(_, probes)| !probes.is_empty())
+                .count();
+            assert!(
+                probed <= MOVES_BEFORE_UNBOUNDED,
+                "the runner prepared {probed} times on a head that always moves"
+            );
+            out.head = Some(moved);
+            return Ok(out);
+        }
         if req
             .expect_head
             .as_ref()
@@ -1728,4 +1746,45 @@ fn marked_result_recorded_during_a_round_is_not_lost() {
     drain(&s, &q, 4);
 
     assert_eq!(q.fate(&ids[0]), Fate::Landed);
+}
+
+/// M22-C3: a round whose head moves every time it records the attempts is bounded: the run
+/// returns quietly after eight of them (`PREPARE_TRIES`), and the next nudge tries again.
+#[test]
+fn marked_prepare_on_a_head_that_always_moves_returns_quietly() {
+    let s = marked_setup();
+    let q = Queue::new(&s.f);
+    q.state().marked = true;
+    let id = s.enqueue(&ctx_of(&s, &q), &q, "e1", &[]);
+    q.state().moved_to = Some("f".repeat(64));
+
+    let out = queue::run(&ctx_of(&s, &q), &s.run_req(4)).expect("a quiet return");
+
+    assert_eq!(out.publishes, 0, "{out:?}");
+    assert_eq!(q.fate(&id), Fate::Open);
+    assert_eq!(probed(&q).len(), 8, "eight tries");
+}
+
+/// M22-C3: an entry enqueued while a marked runner holds the lane found it taken and started no
+/// runner: the runner looks again when it lets the lane go, and prepares it.
+#[test]
+fn marked_entry_enqueued_while_the_lane_is_held_is_prepared() {
+    let s = marked_setup();
+    let q = Queue::new(&s.f);
+    q.state().marked = true;
+    s.enqueue(&ctx_of(&s, &q), &q, "e1", &[]);
+    let late = s.change(&q, "e2", &[]);
+    *q.shared.on_release.lock().unwrap() = Some(Box::new(move |state| {
+        state.push(&late);
+    }));
+
+    drain(&s, &q, 4);
+
+    let state = q.state();
+    assert_eq!(state.entries.len(), 2);
+    assert!(
+        state.recorded.contains_key(&state.entries[1].id),
+        "the late entry's attempt is prepared: {:?}",
+        state.rounds
+    );
 }

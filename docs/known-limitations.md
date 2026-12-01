@@ -1312,6 +1312,19 @@ check file with its stages, `check list` and `check run` are built
   publish onto a marked target judges the tip's tree again; when that judgement is pending or
   failed (a result expired or recorded since the round judged it), the publish fails as a whole,
   so the failed entry it would also remove stays until the next round. *Found: the M7-C2 plan.*
+- **A result recorded during a marked queue's publish is not seen by it.** The queue's publish
+  admits the tip's tree on the results recorded for it, outside the store's lock, then takes the
+  lock and publishes. A `failed` result, or a grant taken away, between that admission and the
+  lock is not seen: the same window as `swarmops land`'s, between its judgement and its publish.
+  *Found: the M22-C3 review.*
+- **Only the tip of a marked queue's chain is judged at its publish.** A round judges every tree
+  of the chain, then publishes its passed prefix in one frame; the publish judges again only the
+  tip's tree, the last one the prefix lands. The entries before it land on the judgement made
+  when the round was planned: a result recorded for one of their trees between that judgement
+  and the publish is not seen. The tip's tree holds their changes too, and its own required
+  results passed at the publish. Where each change must be judged at its own publish, enqueue one
+  at a time and wait for it (`swarmops queue wait`) before the next, or land each change with
+  `swarmops land`. *Found: the M22-C3 review.*
 - **The queue removes an entry that changes a required check's definition.** On a marked target
   whose rule refuses definition changes, an attempt whose tree changes a required check's
   definition, or defines one the target's check file does not, can never land, so the queue

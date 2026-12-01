@@ -254,6 +254,36 @@ fn nudge(ops: &dyn StoreOps, root: &Utf8Path, target: &str) {
     }
 }
 
+/// After a `check record` on the store at `root`: a runner started, as [`nudge`] starts one,
+/// for each target that the store's rules mark and whose queue has an open entry, the queue
+/// read once. A target no rule marks gets none: its runner runs the queue's own checks, which a
+/// recorded result does not ask for. Best effort, as [`nudge`] is.
+pub(crate) fn nudge_marked(ops: &dyn StoreOps, root: &Utf8Path) {
+    // 1. The targets with work, from one reading of every queue.
+    let Ok(listed) = ops.queue_status(QueueStatusReq::new()) else {
+        return;
+    };
+    let mut targets: Vec<&str> = (listed.entries.iter())
+        .filter(|entry| is_open(entry))
+        .map(|entry| entry.target.as_str())
+        .collect();
+    targets.sort_unstable();
+    targets.dedup();
+    if targets.is_empty() {
+        return;
+    }
+
+    // 2. Of those, the ones the rules mark.
+    let Ok(local) = LocalOps::open(root) else {
+        return;
+    };
+    for target in targets {
+        if matches!(local.marked(target), Ok(true)) {
+            start(&local, root, target);
+        }
+    }
+}
+
 /// Starts `queue run <target>` on the store at `root`, detached, unless a runner holds its lane.
 fn start(local: &LocalOps, root: &Utf8Path, target: &str) {
     // 1. A free lane.

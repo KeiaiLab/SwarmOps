@@ -159,8 +159,10 @@ pub fn run(ctx: &Ctx<'_>, req: &RunReq) -> Result<RunResp, OpError> {
     // 2. Drain while the lane is held; after it is dropped, look again (I-6): an entry
     //    enqueued while it was held found it taken and started no runner. On a marked target,
     //    a result recorded while it was held found it taken too: the last round's trees are
-    //    judged again, and a judgement that changed is another round.
+    //    judged again, and a judgement that changed is another round, as is an open entry the
+    //    last chain did not hold; a round whose head kept moving ends the run quietly.
     let mut out = RunResp::default();
+    let mut chained: Option<Vec<String>> = None;
     loop {
         let Some(lane) = driver.try_lane(&req.target)? else {
             return Ok(out);
@@ -178,20 +180,22 @@ pub fn run(ctx: &Ctx<'_>, req: &RunReq) -> Result<RunResp, OpError> {
             let ended = runner.land_marked();
             drop(lane);
             let last = match ended? {
-                Ended::Empty => return Ok(out),
+                Ended::Empty if has_open(ctx, &req.target)? => continue,
+                Ended::Empty | Ended::Unsettled => return Ok(out),
                 Ended::Unmarked => continue,
                 Ended::Judged(last) => last,
             };
             let Some(again) = driver.judge(&req.target, &last.head, &last.trees)? else {
                 continue;
             };
-            if again
-                .iter()
-                .map(known_of_judged)
-                .eq(last.known.iter().copied())
-            {
+            // An entry the round did not chain: looked at again once per chain, so that one no
+            // chain takes does not keep the run going.
+            let same = (again.iter().map(known_of_judged)).eq(last.known.iter().copied());
+            let looked = chained.as_ref() == Some(&last.entries);
+            if same && (looked || !unprepared(ctx, &req.target, &last.entries)?) {
                 return Ok(out);
             }
+            chained = Some(last.entries);
             continue;
         }
         let drained = runner.drain();
@@ -215,6 +219,27 @@ fn has_open(ctx: &Ctx<'_>, target: &str) -> Result<bool, OpError> {
         )
     });
     Ok(open)
+}
+
+/// Whether `target`'s queue, as the store's facts say now, holds an open entry that a chain
+/// would take (one of its first [`QUEUE_INFLIGHT_MAX`] open entries) and that is none of
+/// `prepared`, the entries of the last round's chain: one enqueued while a marked runner held
+/// the lane, which started no runner.
+fn unprepared(ctx: &Ctx<'_>, target: &str, prepared: &[String]) -> Result<bool, OpError> {
+    let mut req = QueueStatusReq::new();
+    req.target = Some(target.to_owned());
+    let status = ctx.store.queue_status(req)?;
+    let chained = usize::try_from(QUEUE_INFLIGHT_MAX).unwrap_or(usize::MAX);
+    let new = (status.entries.iter())
+        .filter(|entry| {
+            matches!(
+                entry.state,
+                QueueEntryState::Waiting | QueueEntryState::Checking
+            )
+        })
+        .take(chained)
+        .any(|entry| !prepared.contains(&entry.id));
+    Ok(new)
 }
 
 /// One runner, holding its target's lane.
@@ -275,6 +300,8 @@ struct Judging {
     head: String,
     trees: Vec<String>,
     known: Vec<Known>,
+    /// The entries of its chain, in order.
+    entries: Vec<String>,
 }
 
 /// How a marked target's rounds ended ([`Runner::land_marked`]).
@@ -286,7 +313,14 @@ enum Ended {
     Unmarked,
     /// A round that landed and removed nothing, with its judgement.
     Judged(Judging),
+    /// The head or the chain moved each of [`PREPARE_TRIES`] times the attempts were recorded:
+    /// the run returns quietly, and the next nudge tries again.
+    Unsettled,
 }
+
+/// How many times a marked round records its attempts while the head or the chain moves under
+/// it, before the run returns.
+const PREPARE_TRIES: u32 = 8;
 
 impl Runner<'_, '_> {
     /// Rounds until the target's queue has no open entry, or the target is gone.
@@ -352,11 +386,19 @@ impl Runner<'_, '_> {
     /// or recorded since) ends it quietly; a reading that no longer marks the target ends it
     /// [`Ended::Unmarked`].
     fn land_marked(&mut self) -> Result<Ended, OpError> {
+        let mut moved = 0;
         loop {
-            // 1. The chain on the head, every attempt recorded.
+            // 1. The chain on the head, every attempt recorded; a head that keeps moving under
+            //    the recording is left to the next nudge.
             let (head, items) = match self.prepare()? {
                 Prepared::Empty => return Ok(Ended::Empty),
-                Prepared::Moved => continue,
+                Prepared::Moved => {
+                    moved += 1;
+                    if moved >= PREPARE_TRIES {
+                        return Ok(Ended::Unsettled);
+                    }
+                    continue;
+                }
                 Prepared::Ready { head, items } => (head, items),
             };
 
@@ -387,7 +429,13 @@ impl Runner<'_, '_> {
             let found = probe::decide(&known);
             if !self.publish_marked(&head, &items, &found, &by_tree)? {
                 let known = judged.iter().map(known_of_judged).collect();
-                return Ok(Ended::Judged(Judging { head, trees, known }));
+                let entries = items.into_iter().map(|item| item.entry).collect();
+                return Ok(Ended::Judged(Judging {
+                    head,
+                    trees,
+                    known,
+                    entries,
+                }));
             }
         }
     }

@@ -546,21 +546,16 @@ fn checks_required_hint_depends_on_the_op() {
     assert!(group.contains("one by one"), "{group}");
     assert!(group.contains("swarmops land"), "{group}");
 
-    // A ref move is told the land.
-    for op in [
-        "ref_set",
-        "ref_txn",
-        "ref_delete",
-        "commit_advance",
-        "git_import",
-    ] {
+    // A move of the ref to a change is told the land.
+    for op in ["ref_set", "commit_advance", "git_import"] {
         let moved = hint("main", op);
         assert!(moved.contains("swarmops land"), "{op}: {moved}");
         assert!(!moved.contains("one by one"), "{op}: {moved}");
     }
 
-    // A sync, a clone and an undo have no agent-side step: only the operator's file changes it.
-    for op in ["sync", "clone", "op_undo"] {
+    // A sync, a clone, an undo, a delete and a transaction have no agent-side step, and no change
+    // to land: only the operator's file changes it.
+    for op in ["sync", "clone", "op_undo", "ref_delete", "ref_txn"] {
         let operator = hint("main", op);
         assert!(operator.contains("rules.toml"), "{op}: {operator}");
         assert!(operator.contains("operator"), "{op}: {operator}");
@@ -576,9 +571,27 @@ fn checks_required_hint_depends_on_the_op() {
             "{op}: {queued}"
         );
     }
-    for op in ["push", "sync", "clone", "op_undo"] {
+    for op in ["push", "sync", "clone", "op_undo", "ref_delete", "ref_txn"] {
         assert!(!hint("main", op).contains("queue"), "{op}");
     }
+}
+
+#[test]
+fn a_refused_ref_delete_is_told_the_operator_and_the_queue_is_judged() {
+    // A delete names no change, so it is offered no land and no queue: only the operator's file.
+    let e = checks_required("main", "ref_delete");
+    let hint = e.hint.clone().expect("a hint");
+    assert!(hint.contains("rules.toml"), "{hint}");
+    assert!(hint.contains("operator"), "{hint}");
+    assert!(!hint.contains("--head <change>"), "{hint}");
+
+    // The message names every writer the gate judges, the queue's publish among them.
+    assert!(
+        !e.message.contains("only a land or a revert"),
+        "{}",
+        e.message
+    );
+    assert!(e.message.contains("queue"), "{}", e.message);
 }
 
 #[test]

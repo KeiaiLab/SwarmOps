@@ -1897,34 +1897,17 @@ impl Operate for Call<'_, '_> {
             arguments,
         } = self;
         let (agent, env) = (server.global.agent.as_deref(), server.env);
-        let ctx = Ctx {
-            global: server.global,
-            env: server.env,
-            format: Format::Json {
-                layout: Layout::Compact,
+        run_at_root(
+            server,
+            spec,
+            reply,
+            arguments,
+            || {
+                let req = request_of(spec, arguments)?;
+                Ok((context::mutator(agent, env)?, req))
             },
-            started: Instant::now(),
-            used: Used::default(),
-        };
-        let op = spec.name();
-        let prepare = || {
-            let req = request_of(spec, arguments)?;
-            Ok((context::mutator(agent, env)?, req))
-        };
-        let run = |ops: Recording<'_>, root: &Utf8Path, (who, req): (Identity, R)| {
-            call(&ops, root, &who, req)
-        };
-        match panic::catch_unwind(AssertUnwindSafe(|| ctx.envelope_at_root(op, prepare, run))) {
-            Ok(envelope) => {
-                server.note_after(op, arguments, &ctx.used, &envelope);
-                reply.tool_result(&envelope)
-            }
-            Err(payload) => {
-                let bug = commands::panicked(&*payload);
-                let envelope = commands::failed_envelope(op, bug, &ctx.used, ctx.started);
-                reply.tool_result(&envelope)
-            }
-        }
+            |ops, root, (who, req): (Identity, R)| call(&ops, root, &who, req),
+        )
     }
 
     /// The arguments as the request, then `call` on the store's own operations.
@@ -1993,41 +1976,58 @@ impl Operate for Call<'_, '_> {
             arguments,
         } = self;
         let (agent, env) = (server.global.agent.as_deref(), server.env);
-        let ctx = Ctx {
-            global: server.global,
-            env: server.env,
-            format: Format::Json {
-                layout: Layout::Compact,
+        run_at_root(
+            server,
+            spec,
+            reply,
+            arguments,
+            || {
+                let req = request_of(spec, arguments)?;
+                Ok((
+                    context::identity(agent, env)?,
+                    context::bootstrap(env)?,
+                    req,
+                ))
             },
-            started: Instant::now(),
-            used: Used::default(),
-        };
-        let op = spec.name();
+            |ops, root, (who, how, req): (Option<Identity>, Bootstrap, R)| {
+                call(&ops, root, who.as_ref(), how, req)
+            },
+        )
+    }
+}
 
-        // The store opened anew for the call, as for every tool; a panic is E_INTERNAL.
-        let prepare = || {
-            let req = request_of(spec, arguments)?;
-            Ok((
-                context::identity(agent, env)?,
-                context::bootstrap(env)?,
-                req,
-            ))
-        };
-        let run = |ops: Recording<'_>,
-                   root: &Utf8Path,
-                   (who, how, req): (Option<Identity>, Bootstrap, R)| {
-            call(&ops, root, who.as_ref(), how, req)
-        };
-        match panic::catch_unwind(AssertUnwindSafe(|| ctx.envelope_at_root(op, prepare, run))) {
-            Ok(envelope) => {
-                server.note_after(op, arguments, &ctx.used, &envelope);
-                reply.tool_result(&envelope)
-            }
-            Err(payload) => {
-                let bug = commands::panicked(&*payload);
-                let envelope = commands::failed_envelope(op, bug, &ctx.used, ctx.started);
-                reply.tool_result(&envelope)
-            }
+/// Runs tool `spec` for `server` on the store and the root it was opened at, as a command runs
+/// ([`Ctx::envelope_at_root`]): the store opened anew for the call, as for every tool, `prepare`
+/// builds its input, then `call` runs; a panic in either is `E_INTERNAL`. The tool result that
+/// holds the envelope, answered as `reply`; a call on `arguments` that moved a ref noted for the
+/// preparation after it ([`Server::note_after`]).
+fn run_at_root<P, T: Serialize>(
+    server: &Server<'_>,
+    spec: &dyn Named,
+    reply: Reply<'_>,
+    arguments: &str,
+    prepare: impl FnOnce() -> Result<P, OpError>,
+    call: impl FnOnce(Recording<'_>, &Utf8Path, P) -> Result<T, OpError>,
+) -> String {
+    let ctx = Ctx {
+        global: server.global,
+        env: server.env,
+        format: Format::Json {
+            layout: Layout::Compact,
+        },
+        started: Instant::now(),
+        used: Used::default(),
+    };
+    let op = spec.name();
+    match panic::catch_unwind(AssertUnwindSafe(|| ctx.envelope_at_root(op, prepare, call))) {
+        Ok(envelope) => {
+            server.note_after(op, arguments, &ctx.used, &envelope);
+            reply.tool_result(&envelope)
+        }
+        Err(payload) => {
+            let bug = commands::panicked(&*payload);
+            let envelope = commands::failed_envelope(op, bug, &ctx.used, ctx.started);
+            reply.tool_result(&envelope)
         }
     }
 }
@@ -4031,7 +4031,7 @@ mod tests {
     }
 
     /// M22-C3: `check_record` through the server starts the queue's runner as `check record`
-    /// does, for the targets the queue command's nudge picks, recorded by the seam rather than
+    /// does, for the marked targets with open entries, recorded by the seam rather than
     /// started; the answer is the record's.
     #[test]
     fn mcp_check_record_nudges_the_queue() {
@@ -4070,7 +4070,7 @@ mod tests {
         let envelope = &answer["result"]["structuredContent"];
         assert_eq!(envelope["ok"], true, "{answer}");
         assert!(envelope["result"]["record"].is_string(), "{answer}");
-        assert_eq!(nudged, ["main", "other"]);
+        assert_eq!(nudged, ["main"]);
     }
 
     /// A line longer than the server's cap (`MAX_REQUEST_BYTES`, small here) is answered with

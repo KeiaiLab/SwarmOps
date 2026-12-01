@@ -312,7 +312,7 @@ expression: s.transcript()
       "api": 1,
       "error": {
         "code": "E_POLICY_DENIED",
-        "message": "ref_set onto main: rules.toml requires recorded checks for it, and only a land or a revert is judged",
+        "message": "ref_set onto main: rules.toml requires recorded checks for it, and only a land, a revert or the landing queue's publish is judged",
         "retryable": false,
         "exit": 5,
         "details": {

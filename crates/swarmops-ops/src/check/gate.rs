@@ -410,14 +410,16 @@ fn no_required_result(target: &str, resp: &CheckStatusResp) -> OpError {
 }
 
 /// `E_POLICY_DENIED` `checks_required`: `op`, a writer the landing gate does not judge, onto the
-/// ref `target`, which the store's rules mark. The hint is the op's own way: a push goes to
-/// `refs/land/<target>` (a served land is judged); a group lands its changes one by one; a ref
-/// move, a commit that advances or an import lands the change; a sync, a clone and an undo have
-/// no step an agent can take, as the rules file is the operator's.
+/// ref `target`, which the store's rules mark. The gate judges a land, a revert and the landing
+/// queue's publish. The hint is the op's own way: a push goes to `refs/land/<target>` (a served
+/// land is judged); a group lands its changes one by one, or queues them; a ref set, a commit
+/// that advances or an import lands the change, or queues it; a ref delete, a ref transaction, a
+/// sync, a clone and an undo name no change to land and have no step an agent can take, as the
+/// rules file is the operator's.
 pub(crate) fn checks_required(target: &str, op: &'static str) -> OpError {
     let message = format!(
-        "{op} onto {target}: rules.toml requires recorded checks for it, and only a land or a \
-         revert is judged"
+        "{op} onto {target}: rules.toml requires recorded checks for it, and only a land, a \
+         revert or the landing queue's publish is judged"
     );
     let hint = match op {
         "push" => format!(
@@ -429,7 +431,7 @@ pub(crate) fn checks_required(target: &str, op: &'static str) -> OpError {
              recorded for each tree, or queue them with swarmops queue enqueue {target} --head \
              <change>: each lands once the results recorded for its attempt's tree pass"
         ),
-        "sync" | "clone" | "op_undo" => format!(
+        "sync" | "clone" | "op_undo" | "ref_delete" | "ref_txn" => format!(
             "{target} is marked by the store's rules.toml; only an operator can change that, \
              by editing the file: there is no step for an agent to take"
         ),

@@ -142,10 +142,11 @@ is made from the tree, the check's definition and the keys of the checks it need
 ### The queue
 
 Once the record is written, `check record` starts the landing queue's runner, detached, for each
-target with open entries and no runner, as `queue status` does: on a target
-[`rules.toml`](../../operate/serve-over-ssh.md#the-required-list-rulestoml) marks, the entry
-whose attempt's tree this result completes lands with no other call. The answer is the record's
-whatever the start comes to, and no lock is held while the runner works.
+target [`rules.toml`](../../operate/serve-over-ssh.md#the-required-list-rulestoml) marks that
+has open entries and no runner: the entry whose attempt's tree this result completes lands with no
+other call. It starts no runner for a target the rules do not mark, whose runner runs the queue's
+own checks. The answer is the record's whatever the start comes to, and no lock is held while the
+runner works.
 
 ### What a record holds
 
