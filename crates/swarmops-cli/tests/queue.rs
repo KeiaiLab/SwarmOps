@@ -215,62 +215,41 @@ fn an_enqueued_entry_lands_without_a_driver() {
     lab.store.assert_clean("after the land");
 }
 
-/// M22-C1: on a `main` that `rules.toml` marks, with no check in the repository's files, the
-/// queue prepares each entry's attempt and runs nothing: both entries are `checking` with a
-/// candidate and a tree, the second's candidate on the first's, the attempt writes out as a
-/// workspace holding both changes, and its tree's results are `pending` with `tests` missing.
-/// Every invocation has the same `SWARMOPS_TEST_NOW`.
+/// M22-C1: on a `main` that `rules.toml` marks, the queue prepares each entry's attempt and runs
+/// nothing: both entries, enqueued while the test holds `main`'s lane (so no runner starts), are
+/// `checking` after one synchronous `queue run`, each with a candidate and a tree, the second's
+/// candidate on the first's; the attempt writes out as a workspace holding both changes, and its
+/// tree's results are `pending` with `tests` missing. Nothing waits or looks again: every command
+/// has the same `SWARMOPS_TEST_NOW`, and the only runner is the test's own.
 #[test]
 fn marked_queue_prepares_attempts() {
-    // 1. A store whose `main` is marked and which holds no check; two changes on it.
-    let lab = Lab::new();
-    grant_checks(lab.path(), AGENT);
-    let rules = "version = 1\n[[target]]\nref = [\"main\"]\nrequire = [\"tests\"]\n";
-    std::fs::write(Path::new(lab.path()).join("rules.toml"), rules).unwrap();
-    let now = "1760000000";
-    let run = |args: &[&str]| {
-        let mut line = vec!["--repo", lab.path(), "--as", AGENT];
-        line.extend(args);
-        run_in(lab.store.tmp(), &[(NOW_ENV, now)], &line, None)
-    };
-    let first = change(&lab, "one.txt", "1\n");
-    let second = change(&lab, "two.txt", "2\n");
+    // 1. A marked store; two changes enqueued with no runner started.
+    let m = Marked::new();
+    let first = m.enqueue("one.txt");
+    let second = m.enqueue("two.txt");
 
-    // 2. Both enqueued with no check to run; the runner prepares them and returns.
-    for head in [&first, &second] {
-        let queued = run(&["queue", "enqueue", "main", "--head", head]);
-        assert_eq!(queued.ok()["entry"]["state"], "waiting", "{queued}");
-    }
-    let ran = run(&["queue", "run", "main"]);
-    ran.ok();
-
-    // 3. Each entry is checking, with its candidate and tree; the detached runners the enqueues
-    //    started finish what is left, so look until both are prepared.
-    let deadline = Instant::now() + LAND_WITHIN;
-    let entries = loop {
-        let status = run(&["queue", "status", "main"]).ok();
-        let entries = status["entries"].as_array().unwrap().clone();
-        if entries.len() == 2 && entries.iter().all(|e| e["candidate"].is_string()) {
-            break entries;
-        }
-        assert!(Instant::now() < deadline, "never prepared: {status}");
-        std::thread::sleep(Duration::from_millis(100));
-    };
+    // 2. One run prepares both and returns with them open.
+    let ran = m.queue_run();
+    let entries = m.entries();
+    assert_eq!(entries.len(), 2, "{ran}");
+    assert_eq!(entries[0]["id"], first.as_str(), "{ran}");
+    assert_eq!(entries[1]["id"], second.as_str(), "{ran}");
     for entry in &entries {
         assert_eq!(entry["state"], "checking", "{entry}");
+        assert!(entry["candidate"].is_string(), "{entry}");
         assert!(entry["tree"].is_string(), "{entry}");
         assert!(entry.get("verdict").is_none(), "{entry}");
         assert_eq!(entry["enqueued_by"], AGENT, "{entry}");
     }
     let (one, two) = (&entries[0], &entries[1]);
     let candidate = |entry: &Value| entry["candidate"].as_str().unwrap().to_owned();
-    let parents = |id: &str| run(&["show", id]).ok()["parents"].clone();
+    let parents = |id: &str| m.run(&["show", id]).ok()["parents"].clone();
     assert_eq!(parents(&candidate(two)), json!([candidate(one)]));
 
-    // 4. The attempt written out: both changes on `main`'s files.
-    let dir = lab.beside("probe");
+    // 3. The attempt written out: both changes on `main`'s files.
+    let dir = m.lab.beside("probe");
     let at = dir.to_str().unwrap();
-    let made = run(&[
+    let made = m.run(&[
         "ws",
         "create",
         "probe",
@@ -282,16 +261,18 @@ fn marked_queue_prepares_attempts() {
     ]);
     assert_eq!(made.ok()["created"], true, "{made}");
     for (name, text) in [
-        ("one.txt", "1\n"),
-        ("two.txt", "2\n"),
+        ("one.txt", "x\n"),
+        ("two.txt", "x\n"),
         ("README.md", "# acme\n"),
     ] {
         assert_eq!(std::fs::read_to_string(dir.join(name)).unwrap(), text);
     }
 
-    // 5. Its results: nothing recorded, so `tests` is missing and the verdict pending.
+    // 4. Its results: nothing recorded, so `tests` is missing and the verdict pending.
     let tree = two["tree"].as_str().unwrap();
-    let status = run(&["check", "status", "--tree", tree, "--target", "main"]).ok();
+    let status = m
+        .run(&["check", "status", "--tree", tree, "--target", "main"])
+        .ok();
     assert_eq!(status["verdict"], "pending", "{status}");
     assert_eq!(status["checks"][0]["name"], "tests", "{status}");
     assert_eq!(status["checks"][0]["state"], "missing", "{status}");
