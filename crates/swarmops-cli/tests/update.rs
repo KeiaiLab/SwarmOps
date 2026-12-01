@@ -137,6 +137,15 @@ impl Site {
             .expect("the lock file's time")
     }
 
+    /// Waits until the run in the background that made the `n`th request has ended: it holds
+    /// the lock from before its request until it ends, and a command claims nothing while it is
+    /// held. The request alone does not say the run is over.
+    fn asked_and_ended(&self, n: usize) {
+        wait_for("the request", || self.curl.calls().len() == n);
+        let lock = File::open(self.install.file(LOCK_FILE)).expect("open the lock file");
+        wait_for("the run's end", || lock.try_lock().is_ok());
+    }
+
     /// Queues the answer that the latest release is `version`.
     fn latest_is(&self, version: &str) {
         self.curl.print(&format!("{RELEASES}/tag/v{version}\n302"));
@@ -1371,7 +1380,8 @@ fn a_check_that_reaches_no_one_changes_nothing_a_command_prints() {
 
     // 1. A host that cannot be found, does not answer, or times out: the command's envelope and
     //    exit code are what they are with automatic update off, and the run it started asked
-    //    once and left nothing.
+    //    once and left nothing. Each run has ended before the next command: one still running
+    //    holds the lock, and the next command would rightly claim nothing.
     for (n, exit) in [6, 7, 28].into_iter().enumerate() {
         site.claimed(OVER_A_DAY);
         site.curl.fail(exit);
@@ -1380,7 +1390,7 @@ fn a_check_that_reaches_no_one_changes_nothing_a_command_prints() {
         assert_eq!(run.exit(), off.exit());
         assert_eq!(timeless(&run), timeless(&off));
         assert!(site.last_claim() >= started, "claimed before any request");
-        wait_for("the request", || site.curl.calls().len() == n + 1);
+        site.asked_and_ended(n + 1);
     }
 
     // 2. A lock file of a time in the future, as a clock set back leaves, is no claim.
@@ -1388,7 +1398,7 @@ fn a_check_that_reaches_no_one_changes_nothing_a_command_prints() {
     site.curl.fail(7);
     assert_eq!(site.run("so", &["whoami"], &AUTOMATIC).exit(), 0);
     assert!(site.last_claim() <= SystemTime::now());
-    wait_for("the request", || site.curl.calls().len() == 4);
+    site.asked_and_ended(4);
 
     // 3. The next command claims nothing: the day has just begun.
     let claim = site.last_claim();
