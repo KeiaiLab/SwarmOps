@@ -111,8 +111,9 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
   listed primary key, `bad` for a listed key whose signature does not check, or has expired or
   been revoked, `unknown_key` for a key no table lists or the keyring lacks (the fingerprint is
   named when it is known), and the tool runs for every OpenPGP signature, since its armor names no
-  key. This path is tested against a stand-in for `gpg` only; the test with the real `gpg` runs
-  only with `SWARMOPS_HOST_GPG=1`, and has not run yet.
+  key. The check gate tests this path against a stand-in for `gpg` only; the test with the real
+  `gpg` runs only with `SWARMOPS_HOST_GPG=1`. It ran once by hand on 2026-12-04, on macOS on
+  Apple silicon with GnuPG 2.5.24, and passed.
 - Signed lands (M42-3). Onto a target `signing.toml` marks, `land` (and `ws land`, and MCP's
   land) on the store's host signs its changeset with the lander's key, through the user's
   `ssh-keygen` (`SWARMOPS_SIGNING_KEY`, `SWARMOPS_SSH_KEYGEN`), outside the writer lock, and
