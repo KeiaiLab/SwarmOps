@@ -64,8 +64,9 @@ milestone delivers it. [docs/perf.md](perf.md) holds every measurement,
 ## Non-goals
 
 - **A general-purpose git replacement.** Parity with git is not a v1 goal: no user hooks,
-  submodules or LFS. Signed commits are planned, not built
-  ([docs/roadmap.md](roadmap.md#m42-signed-commits)); signed build records are not. A check is not a hook: it runs outside every store operation, on
+  submodules or LFS. A land can be signed from 0.14.0 on, with the lander's own SSH or OpenPGP key
+  ([docs/roadmap.md](roadmap.md#m42-signed-commits)); signing by the store itself is planned, and
+  signed build records are not. A check is not a hook: it runs outside every store operation, on
   the caller's host or a runner's, and reaches the store only as a recorded result that the
   landing gate reads.
 - **A store on several hosts at once.** SwarmOps is one program with no daemon and no external

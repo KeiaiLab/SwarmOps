@@ -49,7 +49,12 @@
 /docs/reference/commands/blob-has
 /docs/reference/commands/blob-put
 /docs/reference/commands/cat
+/docs/reference/commands/check-lint
 /docs/reference/commands/check-list
+/docs/reference/commands/check-log
+/docs/reference/commands/check-plan
+/docs/reference/commands/check-run
+/docs/reference/commands/check-runs
 /docs/reference/commands/clone
 /docs/reference/commands/commit
 /docs/reference/commands/derive
@@ -118,7 +123,9 @@
 /docs/reference/mcp-tools/ancestry
 /docs/reference/mcp-tools/blob-has
 /docs/reference/mcp-tools/blob-put
+/docs/reference/mcp-tools/check-lint
 /docs/reference/mcp-tools/check-list
+/docs/reference/mcp-tools/check-plan
 /docs/reference/mcp-tools/commit
 /docs/reference/mcp-tools/diff
 /docs/reference/mcp-tools/fetch

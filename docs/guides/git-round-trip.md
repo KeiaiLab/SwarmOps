@@ -321,7 +321,7 @@ other milestones (M8) for this: work landed in SwarmOps goes back to git, and to
 pipelines keep running.
 
 Before the first push, check the remote's branch rules: a commit made in the store is not signed
-(SwarmOps has no signing), and its author is an agent's name with a `swarmops.local` address.
+unless the land was signed (from 0.14.0 on, where the signing file says so), and its author is an agent's name with a `swarmops.local` address.
 
 SwarmOps has no review of its own yet: change requests, approvals and a landing gate are planned
 (M7), and so are checks described in the tree and delivery from a store

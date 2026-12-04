@@ -84,9 +84,9 @@ or a rebase on GitHub, `so sync` recognises the changes GitHub holds and drops t
 merge that `git import` met with `E_GIT_IMPORT_DIVERGED` is now a state sync resolves; commits made
 in the store can carry an address GitHub links to an account (`authors.toml`). What is missing:
 pull requests opened from SwarmOps, and three of the four performance targets
-([Topology 2](#topology-2-local-swarmops-remote-github)). Signed commits are planned and not built
-([M42](#m42-signed-commits)), so a branch that requires signed commits refuses the store's
-commits. The round trip through a bare clone, with
+([Topology 2](#topology-2-local-swarmops-remote-github)). A land can be signed from 0.14.0 on
+([M42](#m42-signed-commits)); a forge's branch that requires signed commits is not tested yet, and
+the store signing as itself is planned. The round trip through a bare clone, with
 `git import`, `git export` and a hand-run `git push`, still works
 ([Git round trip](guides/git-round-trip.md)).
 
@@ -123,7 +123,7 @@ store, a git remote still carries history between two stores, one writing host a
 | Checks: rules beyond who may land | — | Not built | M37 |
 | Delivery: deployments | — | Not built | M38 |
 | A forge other than GitHub behind the bridge | 2 | Not built: any git host works as a remote (M13), and the planned bridge names GitHub alone (M32) | M41 |
-| Signed commits | — | Not built: an imported commit's `gpgsig` header is kept verbatim, and a commit the store makes carries none | M42 |
+| Signed commits | — | First slices in 0.14.0: a land is signed with the lander's own SSH or OpenPGP key where the signing file says so, and an imported commit's `gpgsig` header is kept verbatim; the store signing as itself is not built | M42 |
 | A process that stays | 1, 3 | Not built: `serve` runs once per connection | M43 |
 | A store on a cluster | — | Built around the program: the server kit's Helm chart, one pod with one volume and `serve` per connection ([known limitations](known-limitations.md#the-server-kit-on-kubernetes)); no service, and no runner as a job | M44 |
 | A server that refuses `{"file": "<path>"}` content and never passes on a host path | 1, 3 | Built for `serve` (M14), but git's own side-band lines ([known limitations](known-limitations.md#serving-requests)); M11's server reuses its guard | M14 (done), M11 |
@@ -160,11 +160,12 @@ The releases that get there:
 | v0.11.0 | Take back, workspaces | M18's and M19's slices: `revert`, `ref log` (55 of 55 codes pinned), `land-check`, `land-group`, `ref txn`, `merge-base`; stale workspaces refused everywhere, edits snapshotted before an update; G4 at 50 processes on v0.10.0's batching met in two gated runs (p99 157.3 ms and 154.5 ms), its 32-process runs not recorded; the first sync after a clone missed (13.081 s against 1 s); G9's rows not measured again ([perf.md](perf.md#d2-8-gated-runs--2026-11-09), [perf.md](perf.md#m19-fan-in--2026-11-09-not-measured)) |
 | v0.12.0 | `FORMAT 3`, update, macOS | M20's slices: FORMAT 3 the default of `init`, `upgrade` 2 → 3, verify and repair on it, `E_STORE_TOO_NEW` (56 of 56 codes pinned); its exit criterion, G18 at 1,000,000 records, is not measured yet ([perf.md](perf.md#m20--format-3-at-1000000-records--2026-11-12-not-measured)). M21's first slices, its exit criterion open. Beside them: `so update` and automatic update, logins, git's verbs on the command line, `so://` remotes, and the first macOS archive (M12). Still to do from this row's plan: M20 and M21 to their exit criteria below; the open soft findings triaged, each one that touches data safety or the contract fixed or recorded in [known limitations](known-limitations.md) with its target (condition 5) |
 | v0.13.0 | The landing queue | M22's core, on a local store: `queue enqueue`, `status`, `withdraw`, `wait` and `run` and the four `queue_*` MCP tools; entries survive kill and power loss, candidates are checked in parallel, a red one is found by bisection and removed with a reason, the target moves only to a tree that passed; A22 met: 50 processes with a 30 s check each landed 50 of 50 once, 0 % retries, the longest hold of the lock 72.4 ms ([perf.md](perf.md#m22--the-landing-queue-under-50-processes--2026-11-18)). Beside it: `check list` and the check file. The queue's remote publish (M22-R) and M22-C1 to M22-C7 are still to do |
+| v0.14.0 | Signed commits, forge remotes, check planning | M42's first six slices: the signing file, the signed changeset, signed lands, signed rewriting, `show --signed` and `log --signed`, and intake by signature. M41-1 and M41-2: a remote names its forge and its token by reference. M30's and M31's next slices: declared inputs, `check plan`, `check lint`, `needs` and `always`, exclusive groups on a host and shadow selection. M43-4: a lock wait that gives up leaves no thread. Also a FORMAT 1 store refuses a ref name that differs only in case from a held one (GHSA-qgch-h7rh-m8mm). The rest of M41, M42 and M43, and of M30 and M31, are still to do |
 
 SwarmOps is declared usable at the first release where all seven conditions hold; condition 6
 counts from the last release that shipped a data-safety fix.
 
-**Status (2026-11-23).** v0.13.0 is released (M22's core, the landing queue), after v0.12.0 (M20's slices and M21's first ones, their exit criteria open; `so update`; the first macOS archive), v0.11.0 (M18's and M19's slices, their exit criteria open), v0.10.0 (M17), v0.9.0 (M16) and v0.8.0 (M15); v0.7.0 has M14, which serves topology 1 (condition 7), its criteria 1
+**Status (2026-12-04).** v0.14.0 is released (signed commits, M42's first six slices; a forge named by a remote, M41-1 and M41-2; check planning, M30's and M31's next slices; a FORMAT 1 case-collision fix), after v0.13.0 (M22's core, the landing queue), v0.12.0 (M20's slices and M21's first ones, their exit criteria open; `so update`; the first macOS archive), v0.11.0 (M18's and M19's slices, their exit criteria open), v0.10.0 (M17), v0.9.0 (M16) and v0.8.0 (M15); v0.7.0 has M14, which serves topology 1 (condition 7), its criteria 1
 to 5 pass in `just check` and in the Scheduled run's git matrix, and G16 is met
 ([docs/perf.md](perf.md#v070--2026-10-29): a clone 0.97× and a no-op fetch 1.82× git's own
 server on 12,000 commits). G1 and G2 are met. G4 is met but for its p99 at 50 processes: 25
@@ -188,12 +189,12 @@ v0.11.0; G9's update and commit rows wait for a quiet run, and the commit row st
 change feed exists. The benchmark gate (condition 3) runs in the weekly Scheduled run.
 [Checks and delivery](#checks-and-delivery) (M30 to M40) is planned; of it, the check file and
 `check list` (M30-1 and M30-2, step 1 of the first steps), a check's stages, `check run`, the
-environment a check gets and its log with `check log` (M30-6 and M31-1 to M31-3, step 2) are in
-0.13.0; a check's findings with its JUnit and SARIF reports (M31-4 and M31-5, step 3), and the run
-line each check of a run leaves, with `check runs` and `check log --failed` (M31-11 to M31-13,
-step 4) are on `stable` and in no release yet; nothing else is built. Step 2's CI half, the `check`
-job starting the gate with `check run` and a pinned build, waits for a build of 0.13.0, the first
-release that holds `check run`. It
+environment a check gets and its log with `check log` (M30-6 and M31-1 to M31-3, step 2), a check's
+findings with its JUnit and SARIF reports (M31-4 and M31-5, step 3), and the run line each check of
+a run leaves, with `check runs` and `check log --failed` (M31-11 to M31-13, step 4) are in 0.13.0;
+a check's declared inputs, `needs` and `always`, exclusive groups on a host, `check plan`,
+`check lint` and shadow selection are in 0.14.0; nothing else of the role is built. Step 2's CI
+half is done: the `check` job starts the gate with `check run` from a pinned 0.13.0 build. It
 is deferred past usable but for the units of M30 and M31 behind steps 1 to 8 of its
 [first steps](#first-steps), which start now: they write nothing to a store, touch no data-safety
 path and freeze nothing in the hash contract.
@@ -886,11 +887,11 @@ store and freezes nothing in the hash contract. 17 units.
 | --- | --- | --- | --- |
 | M30-1 | The check file `.swarmops/checks.toml`, `version = 1`: named checks, each one argv with no shell, a directory and a timeout; read from the store at a named changeset, or with `--dir` from a directory, in which case every answer says the caller vouched for the file | M5 | in 0.13.0 |
 | M30-2 | `check list`: the checks of a changeset's file, or of a directory's, each with the digest of its definition | M30-1 | in 0.13.0 |
-| M30-3 | Declared inputs: a check's path patterns, in the access file's `*` and `**` grammar, resolve against a tree to the entries they match; no pattern means the whole tree | M30-1 | on stable |
-| M30-4 | `check plan`: for a changeset against its target, a workspace's edits, a `land-check` item or, in the directory form, a list of changed paths, each check marked `run` or `not_applicable` with one reason from a closed set; no store lock, nothing written to a store; the workspace form reads the workspace as `ws status` does and leaves its index as it was | M30-3, M18 | on stable |
-| M30-5 | Planning fails closed: unresolvable inputs, an unreadable path, a renamed definition, or a definition or a stage that differs from the one at the target's head widen the check to `run`, with the reason `widened` or `definition_changed`; a definition the candidate deleted is named in the plan's `removed` list; a check whose definition changed is never `not_applicable` or `reused` for that land; an error never yields an empty plan | M30-4 | on stable |
-| M30-6 | Stages: a check names when its answer is needed, `before-land`, `after-land`, `scheduled`, `release`, `manual` or `deploy`; `check plan --stage` | M30-1 | in 0.13.0 (`check plan --stage` on stable) |
-| M30-7 | Order between checks: `needs` lists the checks that go first; a failed need skips its dependants unless they say `always`; a cycle is refused at parse; a check that a `run` check needs is `run`, with the reason `needed`; `check run` refuses a need that is not of the stage | M30-1 | on stable |
+| M30-3 | Declared inputs: a check's path patterns, in the access file's `*` and `**` grammar, resolve against a tree to the entries they match; no pattern means the whole tree | M30-1 | in 0.14.0 |
+| M30-4 | `check plan`: for a changeset against its target, a workspace's edits, a `land-check` item or, in the directory form, a list of changed paths, each check marked `run` or `not_applicable` with one reason from a closed set; no store lock, nothing written to a store; the workspace form reads the workspace as `ws status` does and leaves its index as it was | M30-3, M18 | in 0.14.0 |
+| M30-5 | Planning fails closed: unresolvable inputs, an unreadable path, a renamed definition, or a definition or a stage that differs from the one at the target's head widen the check to `run`, with the reason `widened` or `definition_changed`; a definition the candidate deleted is named in the plan's `removed` list; a check whose definition changed is never `not_applicable` or `reused` for that land; an error never yields an empty plan | M30-4 | in 0.14.0 |
+| M30-6 | Stages: a check names when its answer is needed, `before-land`, `after-land`, `scheduled`, `release`, `manual` or `deploy`; `check plan --stage` | M30-1 | in 0.13.0 (`check plan --stage` in 0.14.0) |
+| M30-7 | Order between checks: `needs` lists the checks that go first; a failed need skips its dependants unless they say `always`; a cycle is refused at parse; a check that a `run` check needs is `run`, with the reason `needed`; `check run` refuses a need that is not of the stage | M30-1 | in 0.14.0 |
 | M30-8 | Variants: a check expands over declared value lists into named variants, with exclusions, added combinations, a cap on the count and a stop-at-first-failure switch | M30-1 | planned |
 | M30-9 | Runner requirements: a check names the labels its runner must hold and a size hint; `check plan` reports them | M30-1 | planned |
 | M30-10 | The owner map: path patterns mapped to the checks a change there also runs, and checks that always run, for dependencies no input pattern expresses | M30-4 | planned |
@@ -899,7 +900,7 @@ store and freezes nothing in the hash contract. 17 units.
 | M30-13 | `check import`: reads the GitHub workflow files of a tree and writes a check file for what it can express (commands, order, variants, timeouts, paths), listing every key it could not; schedules are listed as untranslated until M33-7 exists | M30-3, M30-7, M30-8 | planned |
 | M30-14 | Guide "Describe a repository's checks", with this repository's file as the example | M30-4 | planned |
 | M30-15 | Includes: a check file takes definitions from other files of the same tree by path; nothing crosses an include but definitions | M30-1 | planned |
-| M30-16 | `check lint`: reports definitions that cannot work: a need that names nothing or that is not of its dependant's stages, an input pattern that matches no path, a directory the tree lacks | M30-3, M30-7 | on stable |
+| M30-16 | `check lint`: reports definitions that cannot work: a need that names nothing or that is not of its dependant's stages, an input pattern that matches no path, a directory the tree lacks | M30-3, M30-7 | in 0.14.0 |
 | M30-17 | Parameters: a check declares named, typed parameters with defaults that a start by hand may set; each reaches the check as an environment variable | M30-1 | planned |
 
 #### M31: Checks run where the caller is
@@ -916,7 +917,7 @@ land --check`. 22 units.
 | M31-5 | Intake of test and scanner reports: a check declares a JUnit or SARIF file, and its failed cases and results become findings and counts | M31-4 | in 0.13.0 |
 | M31-6 | Outputs: a check writes key and value pairs to its outputs file; a dependant reads its needs' outputs as environment variables; sizes bounded | M30-7, M31-2 | planned |
 | M31-7 | `check run --jobs N`: independent checks run at once; variants honour their cap and their stop switch | M30-8, M31-1 | planned |
-| M31-8 | Exclusive groups on a host: a check names a group with the scope `host`; one check of a group runs on the host at a time, the others wait up to a bound; the lock's directory is an operator's setting, so that it can span several accounts of one machine; the operator's steps, a shared group-locks directory on the hosts and the scheduled workflow's use of the group, are not done | M31-1 | on stable |
+| M31-8 | Exclusive groups on a host: a check names a group with the scope `host`; one check of a group runs on the host at a time, the others wait up to a bound; the lock's directory is an operator's setting, so that it can span several accounts of one machine; the operator's steps, a shared group-locks directory on the hosts and the scheduled workflow's use of the group, are not done | M31-1 | in 0.14.0 |
 | M31-9 | The stop contract: interrupt, then terminate after a grace, then kill the group; an `always` check still runs; the outcome is `cancelled`; a check that left its group is named in the outcome | M31-1 | planned |
 | M31-10 | `ws land --check` runs the `before-land` plan in place of one command; the tree landed is the tree every check ran on; `check.argv` keeps working | M31-1, M30-4, M5 | planned |
 | M31-11 | Run lines: each check run appends one line to a diagnostics file (beside the store, in the workspace's private state, or at a path the caller names): name, tree, stage, wait, duration, outcome, labels, peak memory; diagnostics, as the serve records are: nothing decides from them | M31-1 | in 0.13.0 |
@@ -928,7 +929,7 @@ land --check`. 22 units.
 | M31-17 | Companion containers: a check declares images started before it and removed after it, reachable by name | M31-16 | planned |
 | M31-18 | The summary: a check writes a bounded Markdown file that is kept with the run and read back by `check runs --summary` | M31-2 | planned |
 | M31-19 | `check run --debug`: one attempt with a debug variable set and the names of its environment recorded, no values | M31-2 | planned |
-| M31-20 | Shadow selection: `check run --shadow` runs every check, records beside each what the plan said, and counts as a miss a check the plan marked `not_applicable` that then failed or timed out, or whose program or directory was missing; `check runs --selection` lists the shadow runs' lines and counts the would-be skips and the misses, per check; a plan that cannot be made stops no check: it is recorded, and every check runs; the operator's step, the gate's shadow rollout, is not done | M30-4, M31-11 | on stable |
+| M31-20 | Shadow selection: `check run --shadow` runs every check, records beside each what the plan said, and counts as a miss a check the plan marked `not_applicable` that then failed or timed out, or whose program or directory was missing; `check runs --selection` lists the shadow runs' lines and counts the would-be skips and the misses, per check; a plan that cannot be made stops no check: it is recorded, and every check runs; the operator's step, the gate's shadow rollout, is not done | M30-4, M31-11 | in 0.14.0 |
 | M31-21 | Variables: settings that are not secret, per store and per target, in a file beside the store (or given by the caller in the directory form); a check reads the ones it declares; `check list` shows which | M31-2 | planned |
 | M31-22 | Limits per check: memory, process count and the disk its workspace may use; a container check is held to them by the runtime; a host-run check gets the limits the platform gives without `unsafe`, and its answer lists the ones not applied | M31-1, M31-16 | planned |
 
@@ -1424,7 +1425,7 @@ In this role SwarmOps will not be or have:
   dependency-update bot. A check may run such a tool and a deployment may publish to such a host;
   intake rules match an operator's own patterns and are not a scanning product.
 - **Signed build records.** None in the program, and no separate record kind for a bill of
-  materials. Signed commits are not part of this role; [M42](#m42-signed-commits) plans them.
+  materials. Signed commits are not part of this role; [M42](#m42-signed-commits) holds them (a land can be signed from 0.14.0 on).
 - **A web interface in the program.** No hosted machines, web pages, HTTPS API or managed secrets:
   those are the hosted service's. `check report` writes files; nothing serves them. No second API
   beside the JSON envelope, the schema and the MCP tools, and no action buttons on a finished
@@ -1458,7 +1459,7 @@ on a second role beside its three topologies, and like [checks and delivery](#ch
 it is not a fourth one. A store runs on a cluster as a service, lands what its queue checked onto
 a forge's protected branch, and signs what it lands. Until then a store reaches a forge as a plain
 git remote (topology 2), the queue lands on a local store and a hand-run `so push` publishes it,
-no commit that SwarmOps makes is signed, and no SwarmOps process stays between two commands.
+a commit is signed only where the signing file says so, with the lander's own tool and never by the store itself (0.14.0), and no SwarmOps process stays between two commands.
 
 **What is built.** The server kit and its Helm chart (`packaging/server`,
 `packaging/helm/swarmops-server`) install a store's server as one pod with one volume: the pod's
@@ -1500,8 +1501,8 @@ branch protection. 9 units.
 
 | Slice | Deliverable | Depends on | State |
 | --- | --- | --- | --- |
-| M41-1 | The forge kind: a remote in `remotes.toml` names its forge (`github`, `forgejo` or `gitea`) and the base address of its API; a remote that names none stays a plain git remote, and every bridge command refuses it with `E_INVALID_ARG` | M13 | on stable |
-| M41-2 | A forge credential by reference: the remote names a file or an environment variable that holds the token; the token is read at each call, sent only to the remote's own API base, and never written to a record, a log line or an envelope | M41-1 | on stable |
+| M41-1 | The forge kind: a remote in `remotes.toml` names its forge (`github`, `forgejo` or `gitea`) and the base address of its API; a remote that names none stays a plain git remote, and every bridge command refuses it with `E_INVALID_ARG` | M13 | in 0.14.0 |
+| M41-2 | A forge credential by reference: the remote names a file or an environment variable that holds the token; the token is read at each call, sent only to the remote's own API base, and never written to a record, a log line or an envelope | M41-1 | in 0.14.0 |
 | M41-3 | `check publish` to Forgejo and Gitea: a tree's roll-up as a commit status on the exported commit | M32-10, M41-2 | planned |
 | M41-4 | `check fetch` from Forgejo and Gitea: the exported commit's statuses and its Actions runs, recorded as results under a name of their own | M32-11, M41-2 | planned |
 | M41-5 | `check offer` to Forgejo and Gitea: the candidate branch, removed when the attempt ends | M32-12, M41-2 | planned |
@@ -1521,12 +1522,12 @@ changeset, kept in that changeset, and written out again. 8 units.
 
 | Slice | Deliverable | Depends on | State |
 | --- | --- | --- | --- |
-| M42-1 | The signing file, beside the access file, `version = 1`: per identity or pattern of identities, the format (`ssh` or `openpgp`) and the key's public half (an OpenPGP key by its fingerprint); per target pattern, whether a land must be signed and by whom, the lander or the store's own identity, and, optionally, the commit above which signatures are required; an invalid file refuses every land and every judged ref move in the store | M14 | on stable |
-| M42-2 | The signed changeset: a signed land writes one changeset that carries the signature as its `gpgsig` header, the commit's trailers in its message and the commit's id as `git.oid`, which `git_oid` version 1 already exports byte for byte as the commit that was signed, so the same changeset exports to the same commit id on every host and in every run; no record kind and no feature, so an older build reads and exports the store unchanged, and does not know the signing file | M8 | on stable |
-| M42-3 | A land is signed before its ref moves: on a target the signing file names, a `land` on the store's host and the queue's publish prepare the commit, have the signer's tool sign it outside the writer lock, and write the signed changeset and the ref move in one journal transaction (the queue writes its signed chain in one frame, then publishes it exactly); a signed land is never made anew under the lock; a target that moved meanwhile makes the land prepare and sign again; a tool that fails or a key the file does not name refuses the land, and nothing moves; a land that runs in the serving process (`refs/land/<target>`, the native wire's land, and so a client's native `sync` that pushes) onto a target the lander signs is refused, since the server holds no key of the lander; every other writer onto a marked target is refused from this unit on until M42-4 signs it or M42-6 judges it; OpenPGP signing is tested in the gate against a stand-in for `gpg` only; the real `gpg` (`SWARMOPS_HOST_GPG=1`) ran once by hand on 2026-12-04, on macOS on Apple silicon with GnuPG 2.5.24, and passed | M42-1, M42-2, M22 | on stable |
-| M42-4 | Signatures and rewriting: `revert`, `land group` and a sync's relocation make new changesets on a target and sign them as a land does; `sync` makes an unsigned unpublished changeset again, signed; `rebase` makes a changeset that is signed when it lands; `op undo` makes none; `commit --advance` and `git import` onto a marked target are refused; no changeset is ever given a signature after it is made | M42-3 | on stable |
-| M42-5 | Reading signatures: `show --signed` and `log --signed` give each commit's signer and one of `good`, `bad`, `unknown_key` or `none`, checked with the user's tool against the signing file's public keys; a commit imported from git, whose `gpgsig` header the store already keeps verbatim, reads the same way; OpenPGP reading is tested in the gate against a stand-in for `gpg` only; the real `gpg` (`SWARMOPS_HOST_GPG=1`) ran once by hand on 2026-12-04, on macOS on Apple silicon with GnuPG 2.5.24, and passed | M42-1, M42-2 | on stable |
-| M42-6 | Intake by signature: a ref move that is no land (`ref set`, `ref txn`, a push through `serve`, the native wire's move, a sync's move of `main` to what a fetch brought) onto a target the signing file marks is refused with `E_POLICY_DENIED` unless every new commit on its first-parent chain is `good` for a listed signer; a fetch alone writes tracking refs and host tags, which no target may name, and is not judged | M42-5, M14, M13 | on stable |
+| M42-1 | The signing file, beside the access file, `version = 1`: per identity or pattern of identities, the format (`ssh` or `openpgp`) and the key's public half (an OpenPGP key by its fingerprint); per target pattern, whether a land must be signed and by whom, the lander or the store's own identity, and, optionally, the commit above which signatures are required; an invalid file refuses every land and every judged ref move in the store | M14 | in 0.14.0 |
+| M42-2 | The signed changeset: a signed land writes one changeset that carries the signature as its `gpgsig` header, the commit's trailers in its message and the commit's id as `git.oid`, which `git_oid` version 1 already exports byte for byte as the commit that was signed, so the same changeset exports to the same commit id on every host and in every run; no record kind and no feature, so an older build reads and exports the store unchanged, and does not know the signing file | M8 | in 0.14.0 |
+| M42-3 | A land is signed before its ref moves: on a target the signing file names, a `land` on the store's host and the queue's publish prepare the commit, have the signer's tool sign it outside the writer lock, and write the signed changeset and the ref move in one journal transaction (the queue writes its signed chain in one frame, then publishes it exactly); a signed land is never made anew under the lock; a target that moved meanwhile makes the land prepare and sign again; a tool that fails or a key the file does not name refuses the land, and nothing moves; a land that runs in the serving process (`refs/land/<target>`, the native wire's land, and so a client's native `sync` that pushes) onto a target the lander signs is refused, since the server holds no key of the lander; every other writer onto a marked target is refused from this unit on until M42-4 signs it or M42-6 judges it; OpenPGP signing is tested in the gate against a stand-in for `gpg` only; the real `gpg` (`SWARMOPS_HOST_GPG=1`) ran once by hand on 2026-12-04, on macOS on Apple silicon with GnuPG 2.5.24, and passed | M42-1, M42-2, M22 | in 0.14.0 |
+| M42-4 | Signatures and rewriting: `revert`, `land group` and a sync's relocation make new changesets on a target and sign them as a land does; `sync` makes an unsigned unpublished changeset again, signed; `rebase` makes a changeset that is signed when it lands; `op undo` makes none; `commit --advance` and `git import` onto a marked target are refused; no changeset is ever given a signature after it is made | M42-3 | in 0.14.0 |
+| M42-5 | Reading signatures: `show --signed` and `log --signed` give each commit's signer and one of `good`, `bad`, `unknown_key` or `none`, checked with the user's tool against the signing file's public keys; a commit imported from git, whose `gpgsig` header the store already keeps verbatim, reads the same way; OpenPGP reading is tested in the gate against a stand-in for `gpg` only; the real `gpg` (`SWARMOPS_HOST_GPG=1`) ran once by hand on 2026-12-04, on macOS on Apple silicon with GnuPG 2.5.24, and passed | M42-1, M42-2 | in 0.14.0 |
+| M42-6 | Intake by signature: a ref move that is no land (`ref set`, `ref txn`, a push through `serve`, the native wire's move, a sync's move of `main` to what a fetch brought) onto a target the signing file marks is refused with `E_POLICY_DENIED` unless every new commit on its first-parent chain is `good` for a listed signer; a fetch alone writes tracking refs and host tags, which no target may name, and is not judged | M42-5, M14, M13 | in 0.14.0 |
 | M42-7 | The store signs as itself: where the signing file says so, the service signs a land with the store's key and names the lander in a trailer, so an agent needs no key of its own | M42-3, M43-1 | planned |
 | M42-8 | Guide "Sign what lands"; every crash, power-loss and kill sweep also runs with signed lands (the crash sweeps of a signed land and a signed queue run are M42-3's) | M42-3 | planned |
 
@@ -1544,7 +1545,7 @@ also meets a limit a short one never does: a lock wait that gave up used to park
 | M43-1 | `serve --listen <address>`: one process answers the native wire and git's smart HTTP on a socket for the stores under `--root`, with the access file, the refusals and the request records of the per-connection entry; transport security is the proxy's in front of it, and it listens on loopback only unless a flag says a proxy stands in front | M14, M17 | planned |
 | M43-2 | Callers of the listener: an identity comes from the proxy's header, taken only from the addresses a setting lists, or from a token whose digest the access file holds; a request with neither is `E_AUTH` | M43-1 | planned |
 | M43-3 | One service per store: the service holds a lease in the store while it serves; a second service on the same store refuses to start, and commands on the store's host keep working through the writer lock | M43-1 | planned |
-| M43-4 | A lock wait that gives up adds no thread: a process keeps at most one helper thread for each lock file it waits on (two a store), only while that lock is held or claimed, and its counters give the number, so a process that lives for weeks gathers none | M17 | on stable |
+| M43-4 | A lock wait that gives up adds no thread: a process keeps at most one helper thread for each lock file it waits on (two a store), only while that lock is held or claimed, and its counters give the number, so a process that lives for weeks gathers none | M17 | in 0.14.0 |
 | M43-5 | Live, ready and drain: two addresses answer whether the process runs and whether its stores open; on a signal it finishes open requests within a bound, answers new ones with a retryable code, and exits | M43-1 | planned |
 | M43-6 | The service runs the queue: it starts the runner of every target that holds an open entry, so an entry enqueued over the wire lands with no client waiting | M43-1, M22 | planned |
 | M43-7 | The service runs the trigger pass and the schedules, in place of the host's timer where it is on | M43-1, M33-3 | planned |
@@ -1631,7 +1632,7 @@ GitHub goal, M15 to M26 by the plan of 2026-11-05, M30 to M40 on 2026-11-18 for
 
 **Settled:** M0 to M4 and M8 are delivered, in v0.1.0, M13 in v0.2.0, M5 in v0.3.0, M6 in
 v0.4.0, M14 in v0.7.0, M15 in v0.8.0 and M16 in v0.9.0, ahead of M12, which is developed separately.
-**Provisional:** after M16, delivered in v0.9.0, with M17's slices in v0.10.0, M18's and M19's in v0.11.0, M20's and M21's first ones in v0.12.0, M22's core in v0.13.0, and their exit criteria open, the order follows
+**Provisional:** after M16, delivered in v0.9.0, with M17's slices in v0.10.0, M18's and M19's in v0.11.0, M20's and M21's first ones in v0.12.0, M22's core and the first slices of M30 and M31 in v0.13.0, M41's and M42's first slices and more of M30 and M31 in v0.14.0, and their exit criteria open, the order follows
 [To usable](#to-usable): M17 serves under load, M18 and M19 need no new format, one `FORMAT 3` (M20)
 then serves review, the queue, withdrawal and lineage, and topology 3 stays after the simulator.
 M22's core moves ahead of M7 (2026-11-18): it needs only `FORMAT 3`. The order below is the plan:
@@ -1817,8 +1818,10 @@ under sustained commits; derived values crafted to agree with each other are rea
 up to about 15 times its text in memory before an operation refuses it; `verify --deep` derives the
 export oids of native changesets twice.
 
-**Planned, not built:** signed commits ([M42](#m42-signed-commits)); until then a branch that
-requires signatures refuses the store's commits.
+**First slices in 0.14.0:** signed commits ([M42](#m42-signed-commits)). A signed land exports to
+the commit that was signed, and `git verify-commit` accepted it in the one run with the real `gpg`;
+whether a forge's branch that requires signatures accepts it is not tested yet, and the store
+signing as itself (M42-7) is planned.
 
 **Not planned** ([non-goals](goals.md#non-goals)): a workflow language; a forge; signed build records in the
 program ([Non-goals](#non-goals-1) of checks and delivery).

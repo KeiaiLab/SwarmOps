@@ -36,17 +36,17 @@ fuzzing = []
 name = "all"
 
 [dependencies]
-swarmops-api = { path = "../swarmops-api", version = "0.13.0" }
-swarmops-core = { path = "../swarmops-core", version = "0.13.0" }
+swarmops-api = { path = "../swarmops-api", version = "0.14.0" }
+swarmops-core = { path = "../swarmops-core", version = "0.14.0" }
 # `git import`: the import, which reads a git repository on the caller's host through gix.
-swarmops-git = { path = "../swarmops-git", version = "0.13.0" }
-swarmops-repo = { path = "../swarmops-repo", version = "0.13.0" }
-swarmops-store = { path = "../swarmops-store", version = "0.13.0" }
+swarmops-git = { path = "../swarmops-git", version = "0.14.0" }
+swarmops-repo = { path = "../swarmops-repo", version = "0.14.0" }
+swarmops-store = { path = "../swarmops-store", version = "0.14.0" }
 # `check run` (M31): each check run through the workspaces' process runner, and a workspace held
 # clean and locked for a run, and the landing queue's `QueueDriver`, which `LocalOps` implements
 # for the runner (M22). The graph stays one-way: swarmops-ws depends on no crate that
 # depends on this one (its tests take this crate's store, as a dev-dependency).
-swarmops-ws = { path = "../swarmops-ws", version = "0.13.0" }
+swarmops-ws = { path = "../swarmops-ws", version = "0.14.0" }
 base64.workspace = true
 # Native sync's land keys (`native::key`), hashed as `serve`'s are.
 blake3.workspace = true
@@ -78,4 +78,4 @@ uuid.workspace = true
 proptest.workspace = true
 # `health`'s request schema, read from the type in its tests.
 schemars.workspace = true
-swarmops-testkit = { path = "../swarmops-testkit", version = "0.13.0" }
+swarmops-testkit = { path = "../swarmops-testkit", version = "0.14.0" }

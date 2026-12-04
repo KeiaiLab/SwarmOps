@@ -12,13 +12,44 @@ and FORMAT 2 (M6), 0.5.0 the fifth, with the pilot on a real repository and the 
 against a store (M14), 0.8.0 the eighth, with data safety and the contract (M15),
 0.9.0 the ninth, with safety and load (M16), 0.10.0 the tenth, with serving under load (M17),
 0.11.0 the eleventh, with taking back and workspace safety (M18's and M19's slices), 0.12.0
-the twelfth, with FORMAT 3 (M20's slices), the program's own update and the first macOS build, and
-0.13.0 the thirteenth, with the landing queue; no crate is published (`publish = false`). The
+the twelfth, with FORMAT 3 (M20's slices), the program's own update and the first macOS build,
+0.13.0 the thirteenth, with the landing queue, and 0.14.0 the fourteenth, with signed commits,
+forge remotes and check planning; no crate is published (`publish = false`). The
 0.1.0 section holds every change up to it, grouped by milestone of the design (umbrella spec §13).
 From here, **Unreleased** collects the changes on `stable` that no release holds yet, until the
 next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
 
 ## [Unreleased]
+
+## [0.14.0] - 2026-12-04
+
+Commits can be signed: a land signs, and a marked target refuses an unsigned move. A remote may
+name its forge and a token file. `check plan` says which checks a change needs. Security
+fix: on a case-insensitive volume, a FORMAT 1 store no longer lets a ref name overwrite one that
+differs only in case.
+
+### Security
+
+- In a FORMAT 1 store on a case-insensitive volume (the macOS default), a ref name that differed
+  only in case from a held name (`release/Foo` beside `release/foo`) wrote over that ref's file,
+  because a FORMAT 1 ref's file is named by its name, so a rule or a grant naming one spelling did
+  not protect the other (GHSA-qgch-h7rh-m8mm). Affected: 0.7.0 to 0.13.0, in the per-ref grants of
+  `access.toml` (`push`, `force` and `land` globs), which 0.7.0 introduced. The signing gate's
+  intake marks in `signing.toml`, new in this release, ship with the fix. Fixed in 0.14.0:
+  a FORMAT 1 store now refuses such a name, for a creation, a move and a deletion alike, before
+  anything is written: `E_INVALID_ARG` with `details.reason` `ref_name_case_collision`,
+  `details.name` and `details.other`. A name created and deleted in one transaction still counts as
+  held, and a read of a name held only under another case answers "no such ref". FORMAT 2 and 3
+  name the files by a hash and take both names; `swarmops upgrade` moves a store there.
+
+### Changed (breaking)
+
+- A FORMAT 1 store refuses a ref name that differs only in case from a name it holds
+  (`release/Foo` beside `release/foo`) on every volume, case-sensitive ones too, where 0.13.0
+  took both names there. The refusal is `E_INVALID_ARG` with `details.reason`
+  `ref_name_case_collision`, for a creation, a move and a deletion alike; it is the fix under
+  Security above. What to do: use another name, or `swarmops upgrade` the store, which moves it
+  to a format that takes both names.
 
 ### Added
 
@@ -313,17 +344,6 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
 
 ### Fixed
 
-- In a FORMAT 1 store on a case-insensitive volume (the macOS default), a ref name that differed
-  only in case from a held name (`release/Foo` beside `release/foo`) wrote over that ref's file,
-  because a FORMAT 1 ref's file is named by its name, so a rule or a grant naming one spelling
-  did not protect the other. Affected: the per-ref grants of `access.toml` (`push`, `force` and
-  `land` globs), since 0.7.0, where the file was introduced; the signing gate's intake marks in
-  `signing.toml`, unreleased. A FORMAT 1 store now
-  refuses such a name, for a creation, a move and a deletion alike, before anything is written:
-  `E_INVALID_ARG` with `details.reason` `ref_name_case_collision`, `details.name` and
-  `details.other`. A name created and deleted in one transaction still counts as held, and a read
-  of a name held only under another case answers "no such ref". FORMAT 2 and 3 name the files by
-  a hash and take both names; `swarmops upgrade` moves a store there.
 - A wait for a store's writer lock or for the serving repository's lock that times out no longer
   leaves behind a thread of its own, blocked for as long as the lock stays held. A process now
   waits for a lock file through one helper thread, which all its waits for that file use and
@@ -3509,7 +3529,8 @@ fixes the measurements and the pilot asked for.
   ([docs/known-limitations.md](docs/known-limitations.md), "An import onto a target reads the
   head's whole tree, and onto a native head the whole history below it").
 
-[Unreleased]: https://github.com/KeiaiLab/SwarmOps/compare/v0.13.0...stable
+[Unreleased]: https://github.com/KeiaiLab/SwarmOps/compare/v0.14.0...stable
+[0.14.0]: https://github.com/KeiaiLab/SwarmOps/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/KeiaiLab/SwarmOps/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/KeiaiLab/SwarmOps/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/KeiaiLab/SwarmOps/compare/v0.10.0...v0.11.0

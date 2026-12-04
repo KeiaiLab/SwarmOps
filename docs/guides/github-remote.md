@@ -432,8 +432,9 @@ git log --format='%h %an <%ae>' -2 origin/main
 The file is read each time a changeset is signed: by `commit`, `land` and `sync`. Changes made
 before it keep their signatures, so their commits export as they did. Without `name`, the agent's
 name stays. A value holding `<`, `>`, a line break or a NUL, an empty one, two entries for one family, or
-a field the file does not know fails the signing with `E_STORE_CORRUPT`. SwarmOps signs no commit:
-a branch that requires signed commits refuses those it makes.
+a field the file does not know fails the signing with `E_STORE_CORRUPT`. A commit is cryptographically signed only
+where the signing file says so and the land is signed (0.14.0); a branch that requires signed
+commits refuses any other commit the store makes.
 
 ## When sync stops
 

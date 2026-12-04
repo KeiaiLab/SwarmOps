@@ -67,7 +67,8 @@ and a way back to git so that existing CI and deployments keep running.
 ## What it is not
 
 - **Not a general-purpose git replacement.** Parity with git is not a v1 goal: no user hooks,
-  submodules or LFS, and signed commits are planned, not built.
+  submodules or LFS. From 0.14.0 on a land can be signed with your own SSH or OpenPGP key;
+  signing by the store itself is planned.
 - **Not a store on several hosts at once.** SwarmOps is one program with no daemon and no
   external database. It does not scale horizontally: one volume, one writer.
 - **Not a hosted service.** There is no SwarmOps cloud: a store lives on a host you run, and stores
