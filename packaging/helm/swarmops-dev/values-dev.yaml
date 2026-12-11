@@ -1,6 +1,6 @@
-# The dev overlay (devspace.yaml deploys it). swarmops.devNamespaceGuard refuses any other namespace.
+# The dev overlay (devspace.yaml deploys it). swarmops.devNamespaceGuard admits only this namespace, under a release name ending in -dev.
 dev:
-  namespace: swarmops-dev
+  namespace: swarmops
   # the so-sandbox CI runner image (platform/system images/so-sandbox-runner): rustup, git, python3, build-essential,
   # the Nexus crate proxy config. Pinned by digest; move it with the system image.
   image: harbor.keiailab.com/keiailab/platform/system/so-sandbox-runner:a4dd169ac1b9@sha256:1bf443cf024d1ee5f3bebf3c52f913aae67983bc7ae96449a8d8b80724ae631c
@@ -29,7 +29,7 @@ dev:
     endpoint: http://rook-ceph-rgw-keiailab-rgw.rook-ceph.svc:80
     secretStore: cluster-internal-k8s-rook-ceph
     sourceSecret: swarmops-sccache
-    secretName: swarmops-sccache
+    secretName: swarmops-dev-sccache
     region: us-east-1
     keyPrefix: swarmops/
     cacheSize: 50G
