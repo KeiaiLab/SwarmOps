@@ -47,7 +47,7 @@ left).
   open: the images come from a model of the disk, not a real device; the runs are recorded through
   the library the binary calls, not the binary; the readers run on the writer's host, so they read
   frames the page cache holds before their fdatasync, which only a power loss can take back; no
-  image covers a check result or an approval (neither exists yet); and the recorded run is
+  image covers an approval (none exists yet); and the recorded run is
   short (its journal ends at 2,460 B on FORMAT 1, 2,732 B on FORMAT 2 and 2,885 B on FORMAT 3,
   17 frames, lengths the default sweep asserts), so a cut
   at 4 KiB is in the model but never differs from dropping there; only the slow variant's bulk frame (1,025 changeset records, about 76 KB) reaches
@@ -1263,6 +1263,25 @@ check file with its stages, `check list` and `check run` are built
 - **A check result is not recorded.** A checked land's result is in the command's envelope and
   nowhere in the store: no record says which tree passed which check, so no gate and no later
   land can read it. *Target: M7, M32. Found: requirement CD-E20.*
+- **A check result's recorder is self-asserted on the store's host.** `check record` takes the
+  recorder's identity from `--as` or `SWARMOPS_AGENT`, and anyone with the store's files can append
+  facts, so the access file's `check` grant ("counts only if granted") defends only the records
+  that arrive through `serve` with the recorder's own key. The record's `origin` (`local` today)
+  lets a later gate count only `serve` records. *Target: M34-3, M37-6. Found: the M32-8 plan.*
+- **A recorder granted a required check can admit its own change.** The landing gate counts every
+  record its recorder is granted: one granted a required check can record `passed` for its own
+  change's tree and land it, and, since the latest final result wins, can overturn another
+  recorder's `failed` by recording a pass after it. On the store's host identities are
+  self-asserted, so there the gate guides agents and does not defend against them. Grant required
+  checks only to CI jobs, or to `serve` identities you trust
+  ([The landing gate](operate/serve-over-ssh.md#the-landing-gate)). *Documented (the M7-C2
+  review).*
+- **A check record's id need not be unique.** The id of a record is a hash of its content, its
+  time in whole seconds included, and the same content can be recorded again after another
+  result (passed, failed, passed again). Two such records written in the same second have the
+  same id, so an id names a record's content and not one record; journal order, not the id, says
+  which is later, and a reader that keeps records by id keeps one of the two. *Found: the M32-2
+  review.*
 - **Every land's push starts a run on GitHub, even for an unchanged tree.** Where the checks run
   on GitHub (topology 2), a pushed commit is checked again although the same tree already passed,
   because nothing keys a result by tree (issue #43). *Target: M32. Found: requirement CD-E20.*
@@ -1278,6 +1297,49 @@ check file with its stages, `check list` and `check run` are built
   of which the newest 20 are kept, for `check run`), and the files a check makes stay there.
   Nothing is kept beside the store, by digest or for a set time, and a log is read on its own
   host only. *Target: M36. Found: requirement CD-E20.*
+- **A land's results are judged once per attempt.** The landing gate judges the tree a land
+  would publish on the results recorded for it, outside the store's lock, then the land publishes
+  exactly that changeset or makes another attempt, judged again. A grant taken away from the
+  recorder of a result, or a result recorded afterwards, between the judgement and the publish
+  is not seen: the land lands on the results as they were when it was judged. *Found: the M7-C2
+  plan.*
+- **No one bypasses the landing gate yet.** On a target `rules.toml` marks, only `land`,
+  `revert` and the queue's publish move the target, each judged; every other writer
+  (`land-group`, `ref set`, `ref txn`, `ref delete`, `commit --advance`, `git import`, `op undo`,
+  a push through `serve`, a sync into a store whose `rules.toml` marks `main`, which is refused at
+  its start, before any fetch, even when it has nothing to move, a clone) is refused
+  (`checks_required`), whoever asks. Until bypass by grant, moving a marked target any other way
+  means editing `rules.toml` on the store's host. *Target: M37-4. Found: the M7-C2 plan.*
+- **The queue asks for no check onto a marked target.** On a target `rules.toml` marks, the
+  queue runs no check and asks for none: it prepares each entry's attempt (`candidate` and `tree`
+  in `queue status`) and lands it once the results recorded by other means (`check record
+  --tree`) pass. Whoever enqueued it, or a CI job, must check the attempt and record its results;
+  an attempt prepared again after the target moved needs its own. *Target: M22-C2. Found: the
+  M22-C3 plan.*
+- **A marked queue's publish that its own judgement refuses also drops its removal.** The queue's
+  publish onto a marked target judges the tip's tree again; when that judgement is pending or
+  failed (a result expired or recorded since the round judged it), the publish fails as a whole,
+  so the failed entry it would also remove stays until the next round. *Found: the M7-C2 plan.*
+- **A result recorded during a marked queue's publish is not seen by it.** The queue's publish
+  admits the tip's tree on the results recorded for it, outside the store's lock, then takes the
+  lock and publishes. A `failed` result, or a grant taken away, between that admission and the
+  lock is not seen: the same window as `swarmops land`'s, between its judgement and its publish.
+  *Found: the M22-C3 review.*
+- **Only the tip of a marked queue's chain is judged at its publish.** A round judges every tree
+  of the chain, then publishes its passed prefix in one frame; the publish judges again only the
+  tip's tree, the last one the prefix lands. The entries before it land on the judgement made
+  when the round was planned: a result recorded for one of their trees between that judgement
+  and the publish is not seen. The tip's tree holds their changes too, and its own required
+  results passed at the publish. Where each change must be judged at its own publish, enqueue one
+  at a time and wait for it (`swarmops queue wait`) before the next, or land each change with
+  `swarmops land`. *Found: the M22-C3 review.*
+- **The queue removes an entry that changes a required check's definition.** On a marked target
+  whose rule refuses definition changes, an attempt whose tree changes a required check's
+  definition, or defines one the target's check file does not, can never land, so the queue
+  removes its entry (`check_failed`, the check named) rather than leaving it to wait. Entries
+  stacked behind it in the same chain hold its change too and are judged again once it has
+  gone. Land the check file first, while `rules.toml` does not require the check. *Found: the
+  M22-C3 plan.*
 
 ## Git's verbs on the command line
 
@@ -1501,6 +1563,10 @@ check file with its stages, `check list` and `check run` are built
   entry's candidate fails with it, and that entry is removed (`check_failed`); the next round
   blames the next one. No lane repairs the target first. *Unscheduled (the prototype's
   trunk-repair lane, the M22 core design §8). Found: the M22 core design.*
+- **Prepared attempts accumulate.** On a target `rules.toml` marks, each attempt the queue
+  prepares is a changeset that no ref names, and one is made again each time the target moves;
+  `gc` never removes a changeset, so the attempts stay in the store for good. *Unscheduled.
+  Found: the M22-C1 review.*
 - **Undoing a publish keeps its Landed records.** `op undo` of a queue's publish moves the target
   back, but the entries it landed stay landed: they are not queued again. *Unscheduled (undo of
   queue records, the M22 core design §8). Found: the M22 core design.*
@@ -1662,11 +1728,12 @@ These do not change what SwarmOps does, only how well the tests can see it.
   allocations (the decoder's context and window) can fail there, and the zstd crate reports those
   as `ErrorKind::Other`: the read comes back as `E_STORE_CORRUPT`, not as a failed read.
   *Unscheduled. Found: issue #4 item 14.*
-- **Golden envelopes cover 57 of the 58 error codes.** `error_codes_reach_the_cli` pins the
+- **Golden envelopes cover 58 of the 59 error codes.** `error_codes_reach_the_cli` pins the
   envelope of 44, the nine workspace codes (M5), `E_WS_OUTSIDE_PREFIXES` and `E_WS_STALE` (M15),
   `E_FORMAT_REQUIRED` (M6), `E_AUTH` and `E_POLICY_DENIED` (M14), `E_REF_NOT_FOUND` (`ref log`
   of a name that never moved, M18) and `E_CHECK_FILE` (`check list --dir` of a file with a key
-  version 1 does not take, M30) among them; `remote_error_codes_golden` the four `E_REMOTE_*`
+  version 1 does not take, M30) among them; `check_status::check_wait_envelope` `E_CHECK_PENDING`
+  (`check wait` of a check no result was recorded for, M32-4); `remote_error_codes_golden` the four `E_REMOTE_*`
   codes over smart HTTP and ssh (M13); the FORMAT 2 goldens `E_TAG_IMMUTABLE` and
   `E_MAINTENANCE_BUSY` (M6); `too_new_maps_to_its_code_and_hint` `E_STORE_TOO_NEW` (M20); and goldens
   of their own six the first test cannot raise (M15):

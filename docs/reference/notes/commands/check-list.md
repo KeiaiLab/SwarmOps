@@ -51,6 +51,7 @@ reports = [{ format = "junit", path = "target/nextest/ci/junit.xml" }]
 | `needs` | no | none | The checks that must pass before this one starts: 1 to 32 names of checks of the same file, each of the grammar of a check's name, none twice, none the check itself. [`check run`](../../commands/check-run.md) runs a check after the checks it needs, and skips it when one of them did not pass, unless it says `always`. Not an array, an empty one (leave the key out), an item that is not a string or not a check's name, the check itself, a name given twice or a 33rd is refused as `value` with `details.key` `check.<name>.needs`, at the line of the item (or the array) at fault. Whether a need names a check of the file is not judged by `check list`, nor by the reader: `check run` refuses a run that selects a check whose need is no check of the stage it runs, and [`check lint`](../../commands/check-lint.md) names each such fault. Checks that need one another in a circle are refused as `cycle` (below). |
 | `always` | no | `false` | `true` to run the check even when a check it needs did not pass, or was skipped. Not a boolean is refused as `value` with `details.key` `check.<name>.always`. |
 | `group` | no | none | A table `{ name, scope, wait_s }` naming an exclusive group: `check run` lets only one check of a group run on a host at a time, the others wait. `name` is required, of the grammar of a check's name, and names the lock file `<name>.lock`; `scope` is required and is `host` (another word is refused as `value`); `wait_s` is a whole number of seconds from 0 to 86,400, 900 when left out: how long `check run` waits for the group, 0 trying once. A table that is none, lacks `name` or `scope`, or holds another key is refused as `value` (`unknown_key` for another key), with `details.key` `check.<name>.group` or `check.<name>.group.<key>`, at the line at fault. The directory the locks are in is the operator's setting of `check run`, not a key of the file. |
+| `max_age_s` | no | none | The most seconds old a `passed` result of the check may be and still count: [`check status`](../../commands/check-status.md) reads an older pass as `expired`, never `passed`, when it is read (nothing is written). A whole number from 1 to 31,536,000 (365 days); any other value, a string or a boolean among them, is refused as `value` with `details.key` `check.<name>.max_age_s`, at its line. It is no part of the definition: setting, changing or removing it changes no `definition_digest` and no check key, so no result goes stale for it. A check with none does not age. |
 
 The file holds at most 1 MiB and 1,000 checks, and a check at most 16 reports, 256 input
 patterns and 32 needs. Any TOML table syntax reads alike: a header, dotted keys (`check.unit.argv = [...]`) or
@@ -60,7 +61,8 @@ an inline table. The
 **Any other key is refused**, at its line, as `unknown_key`. Later releases add keys to version 1
 (what a check is run with, say); a build that does not know a key refuses the file instead of
 listing, or running, a check without it: a build up to 0.13.0 refuses a file that names `inputs`,
-`needs`, `always` or `group` (as `unknown_key`, at the key's line). A change to what an
+`needs`, `always` or `group`, and a build before `max_age_s` (M32-9) refuses a file that names that
+key (as `unknown_key`, at the key's line). A change to what an
 existing key means is a new version.
 
 ### The answer
@@ -68,7 +70,7 @@ existing key means is a new version.
 The checks come sorted by name, so moving a table in the file changes nothing but their `line`. Each
 has its `argv`, its `dir`, its `timeout_s` and its `stages` with the defaults filled in, the `line`
 its table starts on, its `reports` in declared order, its `inputs` and its `needs` sorted
-bytewise when it declares any, `always` when it is `true`, its `group` when it names one, and
+bytewise when it declares any, `always` when it is `true`, its `group` when it names one, its `max_age_s` when it sets one (outside the digest), and
 `definition_digest`, a digest of `argv`, `dir`, `timeout_s`, `reports`, `inputs`, `needs` and
 `always` (not of the name, nor of the stages, which say when an answer is wanted, nor of the group,
 which says when the command may run: not what it computes): two checks that differ only in name,

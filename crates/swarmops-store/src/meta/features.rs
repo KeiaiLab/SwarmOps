@@ -14,7 +14,8 @@
 //! build's features ([`known_kinds`]).
 //!
 //! The build's seams for the tests, behind `test-hooks` only: `supported_for_tests` widens the
-//! supported set, and `seed_nonces` makes the nonces a sequence from a seed. A release build has
+//! supported set, `unsupported_for_tests` narrows it (an older build, which lacks a feature),
+//! and `seed_nonces` makes the nonces a sequence from a seed. A release build has
 //! neither: code that names one does not compile there.
 
 use std::io::{self, Read};
@@ -27,11 +28,12 @@ use crate::format::StoreFormat;
 use crate::fs_ops::{self, FsMethod, StoreFs};
 use crate::layout::Layout;
 
-/// The features this build supports: the fact kinds whose meaning it implements. `queue`, the
-/// landing queue's entries (the M22 core design §3), and `tag_object`: the repository holds git's
-/// tag objects (the annotated tags design, slice T-3); a store that lists any other feature is
-/// refused as too new.
-pub const SUPPORTED_FEATURES: &[&str] = &["queue", "tag_object"];
+/// The features this build supports: the fact kinds whose meaning it implements. `check`, a
+/// check's recorded results on a tree (M7-C1, `check record`); `queue`, the landing queue's
+/// entries (the M22 core design §3); and `tag_object`: the repository holds git's tag objects
+/// (the annotated tags design, slice T-3). A store that lists any other feature is refused as
+/// too new. None of them can be turned off: a build without one refuses a store that lists it.
+pub const SUPPORTED_FEATURES: &[&str] = &["check", "queue", "tag_object"];
 
 /// The most names `meta/features` holds.
 pub const MAX_FEATURES: usize = 32;
@@ -273,8 +275,12 @@ pub(crate) fn known_kinds() -> Vec<FactKind> {
 }
 
 /// Whether this build supports feature `name`: [`SUPPORTED_FEATURES`], and in a build with the
-/// test hooks the names `supported_for_tests` adds.
+/// test hooks the names `supported_for_tests` adds, less those `unsupported_for_tests` hides.
 fn supported(name: &str) -> bool {
+    #[cfg(feature = "test-hooks")]
+    if lock(&HIDDEN_FOR_TESTS).iter().any(|hidden| hidden == name) {
+        return false;
+    }
     #[cfg(feature = "test-hooks")]
     if lock(&FOR_TESTS).iter().any(|added| added == name) {
         return true;
@@ -308,6 +314,10 @@ pub(crate) fn draw_nonce() -> Result<u64, StoreError> {
 /// The features `supported_for_tests` adds, while its guards hold.
 #[cfg(feature = "test-hooks")]
 static FOR_TESTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// The features `unsupported_for_tests` hides, while its guards hold.
+#[cfg(feature = "test-hooks")]
+static HIDDEN_FOR_TESTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// The state of the nonce sequence `seed_nonces` sets, while its guard holds.
 #[cfg(feature = "test-hooks")]
@@ -348,6 +358,8 @@ pub struct Guard {
 enum Undo {
     /// The features supported for tests before.
     Features(Vec<String>),
+    /// The features hidden for tests before.
+    Hidden(Vec<String>),
     /// The nonce sequence before.
     Seed(Option<u64>),
 }
@@ -357,6 +369,7 @@ impl Drop for Guard {
     fn drop(&mut self) {
         match &mut self.undo {
             Undo::Features(before) => *lock(&FOR_TESTS) = std::mem::take(before),
+            Undo::Hidden(before) => *lock(&HIDDEN_FOR_TESTS) = std::mem::take(before),
             Undo::Seed(before) => *lock(&SEED) = *before,
         }
     }
@@ -372,6 +385,18 @@ pub fn supported_for_tests(names: &[&str]) -> Guard {
     added.extend(names.iter().map(|&name| name.to_owned()));
     Guard {
         undo: Undo::Features(before),
+    }
+}
+
+/// Makes this build lack the features `names`, until the guard is dropped: a test's way to be
+/// an older build, which refuses a store listing one as too new. The test hooks alone have it.
+#[cfg(feature = "test-hooks")]
+pub fn unsupported_for_tests(names: &[&str]) -> Guard {
+    let mut hidden = lock(&HIDDEN_FOR_TESTS);
+    let before = hidden.clone();
+    hidden.extend(names.iter().map(|&name| name.to_owned()));
+    Guard {
+        undo: Undo::Hidden(before),
     }
 }
 
@@ -494,8 +519,8 @@ mod tests {
         assert_eq!(offenders, Vec::<String>::new());
         assert_eq!(
             provisional_files().len(),
-            30,
-            "the design §2.8's 37 cells, less tag_object's two and queue's five"
+            23,
+            "the design §2.8's 37 cells, less tag_object's two, queue's five and check's seven"
         );
     }
 

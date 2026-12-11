@@ -107,7 +107,11 @@ error_codes! {
     /// FORMAT 1 store gives it with `details.reason` `ref_name_case_collision` for a name that
     /// differs only in case from another ref's (`details.name` is the name asked for,
     /// `details.other` the ref it collides with); the hint is to use another name, or to
-    /// `swarmops upgrade` the store to a format that names its files by a hash.
+    /// `swarmops upgrade` the store to a format that names its files by a hash. With a
+    /// `rules.toml` in the store, `check status --target` and `check wait --target` give it with
+    /// `details.reason` `target_not_a_ref` for a target that is no ref name; `check wait` gives it
+    /// with `details.reason` `timeout_s` or `stall_s` (and `details.max`) for a bound past the
+    /// most it takes.
     InvalidArg => "E_INVALID_ARG", EXIT_USAGE, false;
     /// The store path is not on a native Linux filesystem (for example WSL's `/mnt/*`).
     UnsupportedFs => "E_UNSUPPORTED_FS", EXIT_ERROR, false;
@@ -173,7 +177,12 @@ error_codes! {
     /// `not_granted`, with `identity`, `action` and `ref`), or the file is not valid, so that it
     /// grants no one anything (`access_file_invalid`, with the `line`, or `bytes` and `limit` for
     /// a file past its size limit), or a fetch wants an object that is no commit a served ref
-    /// reaches (`not_served`).
+    /// reaches (`not_served`). Or the store's `rules.toml` (the landing gate): the file does not
+    /// read (`rules_file_invalid`, with the `line`, or `bytes` and `limit`); a land onto a target
+    /// it marks that no recorded result can admit (`results_uncounted`, with `because`), that
+    /// changes a required check's definition (`definition_changed`, with `checks`), or whose
+    /// roll-up requires nothing (`no_required_result`); or any other writer onto such a target
+    /// (`checks_required`, with `ref` and `op`).
     PolicyDenied => "E_POLICY_DENIED", EXIT_AUTH, false;
     /// Another gc, repair or upgrade holds the store's maintenance lease; nothing was done, and
     /// running the operation again once it is done can succeed.
@@ -330,7 +339,11 @@ error_codes! {
     /// (`details.stage`: `check` or `bootstrap`; `exit_code`, `timed_out`, the tails of its
     /// output, `log`, `changeset`; nothing was landed), or one or more of `check run`'s
     /// (`details.run`: the run's whole result, every check's outcome and each check's findings,
-    /// or `cancelled` after a signal).
+    /// or `cancelled` after a signal), or `check wait`'s (`details.reason` `checks_failed`,
+    /// with `failed`, the required checks whose result is final and not a pass, and `removed`, the
+    /// checks the target defines and the tree dropped), or a land's, a revert's or the queue's
+    /// publish's onto a target `rules.toml` marks (`details.reason` `checks_failed`, with `ref`,
+    /// `tree`, `stage`, `failed` and `removed`, as `check wait`'s): nothing was landed.
     CheckFailed => "E_CHECK_FAILED", EXIT_ERROR, false;
     // FORMAT 3 (M20): a store this build cannot read.
     /// The store is of a later format than this build reads, or lists a feature it lacks
@@ -351,6 +364,12 @@ error_codes! {
     /// `details.vouched`, and `details.line` and `details.key` when known. Nothing was listed or
     /// run; the hint says what the file takes.
     CheckFile => "E_CHECK_FILE", EXIT_ERROR, false;
+    // Waiting for checks (M32).
+    /// Required check results are not final yet: a wait reached its timeout (`details.reason`
+    /// `timeout`) or stalled (`stalled`), or a land onto a target whose required results are
+    /// missing, pending or expired was refused (`checks_pending`). The results may still come:
+    /// wait again, or see what each check waits on with `check status`.
+    CheckPending => "E_CHECK_PENDING", EXIT_RETRYABLE, true;
 }
 
 impl ErrorCode {

@@ -32,10 +32,29 @@ The limits of the SwarmOps contract: what a request may hold, with the error a r
 | [Check argv strings](#check-argv-strings) | 1,024 strings | `swarmops_ops::check::MAX_ARGV_ITEMS` | [`E_CHECK_FILE`](errors.md#e_check_file) |
 | [Check argv size](#check-argv-size) | 65,536 bytes (64 KiB) | `swarmops_ops::check::MAX_ARGV_BYTES` | [`E_CHECK_FILE`](errors.md#e_check_file) |
 | [Check timeout](#check-timeout) | 86,400 s | `swarmops_ops::check::MAX_CHECK_TIMEOUT_S` | [`E_CHECK_FILE`](errors.md#e_check_file) |
+| [Check maximum age](#check-maximum-age) | 31,536,000 s | `swarmops_ops::check::MAX_CHECK_MAX_AGE_S` | [`E_CHECK_FILE`](errors.md#e_check_file) |
+| [Check clock skew](#check-clock-skew) | 300 s | `swarmops_ops::check::CLOCK_SKEW_S` | git's own |
+| [Check status outside results](#check-status-outside-results) | 100 names | `swarmops_ops::check::MAX_STATUS_OUTSIDE` | git's own |
+| [Required list file](#required-list-file) | 1,048,576 bytes (1 MiB) | `swarmops_ops::check::MAX_RULES_BYTES` | [`E_POLICY_DENIED`](errors.md#e_policy_denied) |
+| [Required list refs](#required-list-refs) | 64 patterns | `swarmops_ops::check::MAX_RULE_REFS` | [`E_POLICY_DENIED`](errors.md#e_policy_denied) |
+| [Required list names](#required-list-names) | 64 names | `swarmops_ops::check::MAX_RULE_REQUIRE` | [`E_POLICY_DENIED`](errors.md#e_policy_denied) |
+| [Required name](#required-name) | 128 bytes | `swarmops_ops::check::MAX_RULE_NAME_BYTES` | [`E_POLICY_DENIED`](errors.md#e_policy_denied) |
+| [MCP wait timeout (default)](#mcp-wait-timeout-default) | 60 s | `swarmops_cli::mcp::MCP_WAIT_DEFAULT_S` | git's own |
+| [MCP wait timeout (most)](#mcp-wait-timeout-most) | 600 s | `swarmops_cli::mcp::MCP_WAIT_MAX_S` | [`E_INVALID_ARG`](errors.md#e_invalid_arg) |
+| [Check wait timeout (default)](#check-wait-timeout-default) | 3,600 s | `swarmops_ops::check::CHECK_WAIT_DEFAULT_S` | git's own |
+| [Check wait timeout and stall (most)](#check-wait-timeout-and-stall-most) | 86,400 s | `swarmops_ops::check::CHECK_WAIT_MAX_S` | [`E_INVALID_ARG`](errors.md#e_invalid_arg) |
+| [Check wait stall (default)](#check-wait-stall-default) | 600 s | `swarmops_ops::check::CHECK_STALL_DEFAULT_S` | [`E_CHECK_PENDING`](errors.md#e_check_pending) |
+| [Check wait poll](#check-wait-poll) | 2,000 ms | `swarmops_ops::check::CHECK_WAIT_POLL_MS` | git's own |
+| [Check wait listed checks](#check-wait-listed-checks) | 32 checks | `swarmops_ops::check::MAX_WAIT_LISTED` | git's own |
 | [Group wait](#group-wait) | 86,400 s | `swarmops_ops::check::MAX_GROUP_WAIT_S` | [`E_CHECK_FILE`](errors.md#e_check_file) |
 | [Group wait default](#group-wait-default) | 900 s | `swarmops_ops::check::DEFAULT_GROUP_WAIT_S` | git's own |
 | [Check reports](#check-reports) | 16 reports | `swarmops_ops::check::MAX_CHECK_REPORTS` | [`E_CHECK_FILE`](errors.md#e_check_file) |
 | [Check inputs](#check-inputs) | 256 patterns | `swarmops_ops::check::MAX_CHECK_INPUTS` | [`E_CHECK_FILE`](errors.md#e_check_file) |
+| [Check record summary](#check-record-summary) | 255 bytes | `swarmops_ops::check::MAX_CHECK_SUMMARY_BYTES` | [`E_INVALID_ARG`](errors.md#e_invalid_arg) |
+| [Check record report](#check-record-report) | 1,048,576 bytes (1 MiB) | `swarmops_ops::check::MAX_CHECK_REPORT_BLOB_BYTES` | [`E_INVALID_ARG`](errors.md#e_invalid_arg) |
+| [Check retention](#check-retention) | 3,650 days | `swarmops_ops::check::MAX_RETENTION_DAYS` | [`E_POLICY_DENIED`](errors.md#e_policy_denied) |
+| [Check retention default](#check-retention-default) | 90 days | `swarmops_ops::check::DEFAULT_RETENTION_DAYS` | git's own |
+| [Check record findings](#check-record-findings) | 1,000 findings | `swarmops_ops::check::MAX_RECORD_FINDINGS` | [`E_INVALID_ARG`](errors.md#e_invalid_arg) |
 | [Check input pattern](#check-input-pattern) | 4,096 bytes (4 KiB) | `swarmops_ops::check::MAX_INPUT_PATTERN_BYTES` | [`E_CHECK_FILE`](errors.md#e_check_file) |
 | [Check needs](#check-needs) | 32 checks | `swarmops_ops::check::MAX_CHECK_NEEDS` | [`E_CHECK_FILE`](errors.md#e_check_file) |
 | [Lint faults](#lint-faults) | 1,000 faults | `swarmops_ops::check::lint::MAX_LINT_FAULTS` | [`E_CHECK_FILE`](errors.md#e_check_file) |
@@ -116,7 +135,7 @@ The agent name of `--as` or `SWARMOPS_AGENT`, `<family>/<instance>`, which a ref
 
 - Value: 255 bytes.
 - Constant: `swarmops_api::identity::MAX_AGENT_LEN`, in `crates/swarmops-api/src/identity.rs`.
-- Commands: [`whoami`](commands/whoami.md), [`commit`](commands/commit.md), [`land`](commands/land.md), [`land-group`](commands/land-group.md), [`queue enqueue`](commands/queue-enqueue.md), [`queue withdraw`](commands/queue-withdraw.md), [`rebase`](commands/rebase.md), [`revert`](commands/revert.md), [`blob put`](commands/blob-put.md), [`ref set`](commands/ref-set.md), [`ref delete`](commands/ref-delete.md), [`ref txn`](commands/ref-txn.md), [`op undo`](commands/op-undo.md), [`git import`](commands/git-import.md), [`clone`](commands/clone.md), [`ws create`](commands/ws-create.md), [`sync`](commands/sync.md), [`mcp`](commands/mcp.md), [`serve`](commands/serve.md).
+- Commands: [`whoami`](commands/whoami.md), [`commit`](commands/commit.md), [`land`](commands/land.md), [`land-group`](commands/land-group.md), [`queue enqueue`](commands/queue-enqueue.md), [`queue withdraw`](commands/queue-withdraw.md), [`check record`](commands/check-record.md), [`rebase`](commands/rebase.md), [`revert`](commands/revert.md), [`blob put`](commands/blob-put.md), [`ref set`](commands/ref-set.md), [`ref delete`](commands/ref-delete.md), [`ref txn`](commands/ref-txn.md), [`op undo`](commands/op-undo.md), [`git import`](commands/git-import.md), [`clone`](commands/clone.md), [`ws create`](commands/ws-create.md), [`sync`](commands/sync.md), [`mcp`](commands/mcp.md), [`serve`](commands/serve.md).
 - Error: [`E_INVALID_ARG`](errors.md#e_invalid_arg).
 
 ### Ref name
@@ -262,6 +281,126 @@ A check's `timeout_s`, from 1: a longer one, or 0, is refused with `details.reas
 - Commands: [`check list`](commands/check-list.md), [`check lint`](commands/check-lint.md), [`check plan`](commands/check-plan.md), [`check run`](commands/check-run.md).
 - Error: [`E_CHECK_FILE`](errors.md#e_check_file).
 
+### Check maximum age
+
+A check's `max_age_s`, from 1: a longer one, or 0, is refused with `details.reason` `value`. `check status` reads a `passed` result older than it as `expired`.
+
+- Value: 31,536,000 s.
+- Constant: `swarmops_ops::check::MAX_CHECK_MAX_AGE_S`, in `crates/swarmops-ops/src/check.rs`.
+- Commands: [`check list`](commands/check-list.md), [`check lint`](commands/check-lint.md), [`check plan`](commands/check-plan.md), [`check run`](commands/check-run.md), [`check status`](commands/check-status.md).
+- Error: [`E_CHECK_FILE`](errors.md#e_check_file).
+
+### Check clock skew
+
+How far past the clock a check record's time may be: a result recorded later than that reads `expired` (`clock`), never `passed`.
+
+- Value: 300 s.
+- Constant: `swarmops_ops::check::CLOCK_SKEW_S`, in `crates/swarmops-ops/src/check.rs`.
+- Commands: [`check status`](commands/check-status.md).
+
+### Check status outside results
+
+The names under which `check status` lists a tree's results that no check file defines, by name; the rest are counted in `outside_omitted`.
+
+- Value: 100 names.
+- Constant: `swarmops_ops::check::MAX_STATUS_OUTSIDE`, in `crates/swarmops-ops/src/check.rs`.
+- Commands: [`check status`](commands/check-status.md).
+
+### Required list file
+
+A store's `rules.toml`, which `check status --target` and `check wait --target` read: a longer one is refused with `details.reason` `rules_file_invalid`.
+
+- Value: 1,048,576 bytes (1 MiB).
+- Constant: `swarmops_ops::check::MAX_RULES_BYTES`, in `crates/swarmops-ops/src/check.rs`.
+- Commands: [`check status`](commands/check-status.md), [`check wait`](commands/check-wait.md).
+- Error: [`E_POLICY_DENIED`](errors.md#e_policy_denied).
+
+### Required list refs
+
+The ref patterns of one `[[target]]` of `rules.toml`.
+
+- Value: 64 patterns.
+- Constant: `swarmops_ops::check::MAX_RULE_REFS`, in `crates/swarmops-ops/src/check.rs`.
+- Commands: [`check status`](commands/check-status.md), [`check wait`](commands/check-wait.md).
+- Error: [`E_POLICY_DENIED`](errors.md#e_policy_denied).
+
+### Required list names
+
+The check names one `[[target]]` of `rules.toml` may require.
+
+- Value: 64 names.
+- Constant: `swarmops_ops::check::MAX_RULE_REQUIRE`, in `crates/swarmops-ops/src/check.rs`.
+- Commands: [`check status`](commands/check-status.md), [`check wait`](commands/check-wait.md).
+- Error: [`E_POLICY_DENIED`](errors.md#e_policy_denied).
+
+### Required name
+
+One name in a `require` of `rules.toml`: ASCII graphic characters only (`!` to `~`), so no space, no control character and no non-ASCII character.
+
+- Value: 128 bytes.
+- Constant: `swarmops_ops::check::MAX_RULE_NAME_BYTES`, in `crates/swarmops-ops/src/check.rs`.
+- Commands: [`check status`](commands/check-status.md), [`check wait`](commands/check-wait.md).
+- Error: [`E_POLICY_DENIED`](errors.md#e_policy_denied).
+
+### MCP wait timeout (default)
+
+The `timeout_s` of the MCP tools that wait, `queue_wait` and `check_wait`, when a call names none: the server answers nothing else while it waits.
+
+- Value: 60 s.
+- Constant: `swarmops_cli::mcp::MCP_WAIT_DEFAULT_S`, in `crates/swarmops-cli/src/mcp.rs`.
+- Commands: [`mcp`](commands/mcp.md).
+
+### MCP wait timeout (most)
+
+The most a call of `queue_wait` or `check_wait` may name as `timeout_s`: more is refused before the store is opened, with `details.reason` `timeout_s` and `details.max`.
+
+- Value: 600 s.
+- Constant: `swarmops_cli::mcp::MCP_WAIT_MAX_S`, in `crates/swarmops-cli/src/mcp.rs`.
+- Commands: [`mcp`](commands/mcp.md).
+- Error: [`E_INVALID_ARG`](errors.md#e_invalid_arg).
+
+### Check wait timeout (default)
+
+How long `check wait` waits when `--timeout` names no time, and the request's `timeout_s` when it is omitted. Over MCP the default is 60 seconds.
+
+- Value: 3,600 s.
+- Constant: `swarmops_ops::check::CHECK_WAIT_DEFAULT_S`, in `crates/swarmops-ops/src/check.rs`.
+- Commands: [`check wait`](commands/check-wait.md).
+
+### Check wait timeout and stall (most)
+
+The most a `check wait` may name for its timeout or its stall: more is refused with `details.reason` `timeout_s` or `stall_s`, and `details.max`. 0 looks once.
+
+- Value: 86,400 s.
+- Constant: `swarmops_ops::check::CHECK_WAIT_MAX_S`, in `crates/swarmops-ops/src/check.rs`.
+- Commands: [`check wait`](commands/check-wait.md).
+- Error: [`E_INVALID_ARG`](errors.md#e_invalid_arg).
+
+### Check wait stall (default)
+
+How long no required check's result may stay unchanged before `check wait` gives up with `E_CHECK_PENDING` (`details.reason` `stalled`), when `--stall` names no time.
+
+- Value: 600 s.
+- Constant: `swarmops_ops::check::CHECK_STALL_DEFAULT_S`, in `crates/swarmops-ops/src/check.rs`.
+- Commands: [`check wait`](commands/check-wait.md).
+- Error: [`E_CHECK_PENDING`](errors.md#e_check_pending).
+
+### Check wait poll
+
+The time between two looks of `check wait`, each a `check status`; the last sleep is cut to the time the timeout leaves.
+
+- Value: 2,000 ms.
+- Constant: `swarmops_ops::check::CHECK_WAIT_POLL_MS`, in `crates/swarmops-ops/src/check.rs`.
+- Commands: [`check wait`](commands/check-wait.md).
+
+### Check wait listed checks
+
+The checks `E_CHECK_FAILED` (`details.failed`) and `E_CHECK_PENDING` (`details.waiting`) of a wait list by name; the rest are counted in `failed_omitted` or `waiting_omitted`.
+
+- Value: 32 checks.
+- Constant: `swarmops_ops::check::MAX_WAIT_LISTED`, in `crates/swarmops-ops/src/check.rs`.
+- Commands: [`check wait`](commands/check-wait.md).
+
 ### Group wait
 
 A group's `wait_s`, from 0: a longer one is refused with `details.reason` `value`, at its line. `check run` waits for the group's lock on the host up to it; 0 tries once and does not wait.
@@ -296,6 +435,50 @@ The path patterns one check's `inputs` declares, from 1: more are refused with `
 - Constant: `swarmops_ops::check::MAX_CHECK_INPUTS`, in `crates/swarmops-ops/src/check.rs`.
 - Commands: [`check list`](commands/check-list.md), [`check lint`](commands/check-lint.md), [`check plan`](commands/check-plan.md), [`check run`](commands/check-run.md).
 - Error: [`E_CHECK_FILE`](errors.md#e_check_file).
+
+### Check record summary
+
+A check record's summary, one line from 1 byte with no control character: a longer one is refused with `details.reason` `summary`.
+
+- Value: 255 bytes.
+- Constant: `swarmops_ops::check::MAX_CHECK_SUMMARY_BYTES`, in `crates/swarmops-ops/src/check.rs`.
+- Commands: [`check record`](commands/check-record.md).
+- Error: [`E_INVALID_ARG`](errors.md#e_invalid_arg).
+
+### Check record report
+
+A check record's report, as its file holds it (measured before it is read) and as its blob is encoded: a larger one is refused with `details.reason` `report`.
+
+- Value: 1,048,576 bytes (1 MiB).
+- Constant: `swarmops_ops::check::MAX_CHECK_REPORT_BLOB_BYTES`, in `crates/swarmops-ops/src/check.rs`.
+- Commands: [`check record`](commands/check-record.md).
+- Error: [`E_INVALID_ARG`](errors.md#e_invalid_arg).
+
+### Check retention
+
+`[checks] retention_days` of the access file, from 1: a larger value, or 0, makes the file invalid (`access_file_invalid`, with its line).
+
+- Value: 3,650 days.
+- Constant: `swarmops_ops::check::MAX_RETENTION_DAYS`, in `crates/swarmops-ops/src/check.rs`.
+- Commands: [`serve`](commands/serve.md), [`check record`](commands/check-record.md), [`check status`](commands/check-status.md).
+- Error: [`E_POLICY_DENIED`](errors.md#e_policy_denied).
+
+### Check retention default
+
+The days results stay in the roll-ups when the access file names no `retention_days`.
+
+- Value: 90 days.
+- Constant: `swarmops_ops::check::DEFAULT_RETENTION_DAYS`, in `crates/swarmops-ops/src/check.rs`.
+- Commands: [`serve`](commands/serve.md), [`check record`](commands/check-record.md), [`check status`](commands/check-status.md).
+
+### Check record findings
+
+The findings a check record's report lists: more are refused with `details.reason` `report`; `findings_total` counts every one.
+
+- Value: 1,000 findings.
+- Constant: `swarmops_ops::check::MAX_RECORD_FINDINGS`, in `crates/swarmops-ops/src/check.rs`.
+- Commands: [`check record`](commands/check-record.md).
+- Error: [`E_INVALID_ARG`](errors.md#e_invalid_arg).
 
 ### Check input pattern
 

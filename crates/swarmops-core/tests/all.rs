@@ -4,6 +4,7 @@
 //! here. `arbitrary.rs` needs the `arbitrary` feature, and is empty without it.
 
 mod arbitrary;
+mod check_key;
 mod codec;
 mod id;
 mod lints;

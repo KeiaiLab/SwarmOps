@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use swarmops_store::MetaLock;
-use swarmops_testkit::store::layout_of;
+use swarmops_testkit::store::{grant_checks, layout_of};
 
 use crate::ws::{AGENT, Lab, Out, inside, main_of, run_in, write};
 
@@ -780,4 +780,207 @@ fn a_changed_from_file_that_is_missing_is_refused() {
         let refused = run_in(lab.store.tmp(), &[], &line, None).err("E_INVALID_ARG", 2);
         assert_eq!(refused["details"]["reason"], "changed_from", "{refused}");
     }
+}
+
+/// `check record` (M32-2) through the binary: its envelope, `op` `check_record`, the record
+/// and key as 64 hex digits; the same record again replayed; a report file read and stored; the
+/// caller's mistakes `E_INVALID_ARG` with their reasons; no identity refused before anything.
+#[test]
+fn check_record_envelope() {
+    let lab = Lab::new();
+    lab.publish(
+        ".swarmops/checks.toml",
+        "version = 1\n[check.unit]\nargv = [\"true\"]\ninputs = [\"src/**\"]\n",
+    );
+    grant_checks(lab.path(), AGENT);
+    let line = |extra: &[&str]| {
+        let mut line = vec![
+            "check",
+            "record",
+            "main",
+            "unit",
+            "--summary",
+            "12 tests passed",
+        ];
+        // A stated completion time: without one a repeat is a replay only within the second.
+        if !extra.contains(&"--completed-at") {
+            line.extend(["--completed-at", "1700000000"]);
+        }
+        if !extra.contains(&"--state") {
+            line.extend(["--state", "passed"]);
+        }
+        line.extend(extra);
+        lab.so(&line)
+    };
+
+    // 1. The envelope of a new record, then the same record replayed.
+    let out = line(&[]);
+    assert_eq!(out.envelope()["op"], "check_record", "{out}");
+    let result = out.ok();
+    assert_eq!(result["check"], "unit");
+    assert_eq!(result["state"], "passed");
+    assert_eq!(result["stage"], "before-land");
+    assert_eq!(result["replayed"], false);
+    assert_eq!(result["counted"], true);
+    for field in ["record", "key", "tree"] {
+        assert_eq!(result[field].as_str().map(str::len), Some(64), "{field}");
+    }
+    let again = line(&[]).ok();
+    assert_eq!(again["replayed"], true);
+    assert_eq!(again["record"], result["record"]);
+
+    // 2. A report file, and the tree named by its id.
+    let report = lab.beside("report.json");
+    let body = json!({"version": 1, "findings": [], "findings_total": 0,
+                      "counts": {"error": 0, "warning": 0, "note": 0}});
+    fs::write(&report, body.to_string()).unwrap();
+    let tree = result["tree"].as_str().unwrap().to_owned();
+    let path = report.to_str().unwrap();
+    let reported = lab.so(&[
+        "check",
+        "record",
+        "--tree",
+        &tree,
+        "unit",
+        "--state",
+        "failed",
+        "--summary",
+        "1 failed",
+        "--report",
+        path,
+    ]);
+    let reported = reported.ok();
+    assert_eq!(reported["key"], result["key"]);
+    assert_eq!(reported["replayed"], false);
+
+    // 3. The caller's mistakes.
+    let refused = |extra: &[&str], reason: &str| {
+        let err = line(extra).err("E_INVALID_ARG", 2);
+        assert_eq!(err["details"]["reason"], reason, "{err}");
+        err
+    };
+    refused(&["--state", "green"], "state");
+    refused(&["--stage", "manual"], "stage");
+    refused(&["--completed-at", "99999999999"], "completed_at");
+    let zero = "0".repeat(64);
+    let mismatch = refused(&["--expect-key", &zero], "key_mismatch");
+    assert_eq!(mismatch["details"]["key"], result["key"]);
+    fs::write(&report, r#"{"version":1,"later":true}"#).unwrap();
+    refused(&["--report", path], "report");
+    let ghost = [
+        "check",
+        "record",
+        "main",
+        "ghost",
+        "--state",
+        "passed",
+        "--summary",
+        "s",
+    ];
+    let ghost = lab.so(&ghost).err("E_INVALID_ARG", 2);
+    assert_eq!(ghost["details"]["reason"], "no_such_check");
+
+    // 4. No identity: refused before the store is read.
+    let anonymous = [
+        "--repo",
+        lab.path(),
+        "check",
+        "record",
+        "main",
+        "unit",
+        "--state",
+        "passed",
+        "--summary",
+        "s",
+    ];
+    run_in(lab.store.tmp(), &[], &anonymous, None).err("E_IDENTITY_REQUIRED", 5);
+}
+
+/// `check record` in a store with no access file, or by an identity its grants do not cover for
+/// that check, is refused before anything is written: `E_AUTH` `no_access_file`, then
+/// `E_POLICY_DENIED` `not_granted`, each with exit 5; the journal is as it was and the store's
+/// features do not list `check`.
+#[test]
+fn check_record_is_refused_without_a_grant_writing_nothing() {
+    let lab = Lab::new();
+    lab.publish(
+        ".swarmops/checks.toml",
+        "version = 1\n[check.unit]\nargv = [\"true\"]\n[check.docs]\nargv = [\"true\"]\n",
+    );
+    let layout = layout_of(camino::Utf8PathBuf::from(lab.path()));
+    let journal = || fs::read(layout.journal_log()).unwrap();
+    let before = journal();
+    let nothing_written = || {
+        assert!(journal() == before, "the journal is unchanged");
+        let features = fs::read_to_string(layout.features_file()).unwrap_or_default();
+        assert!(
+            !features.lines().any(|line| line == "check"),
+            "{features:?}"
+        );
+    };
+    let line = |check: &str| {
+        lab.so(&[
+            "check",
+            "record",
+            "main",
+            check,
+            "--state",
+            "passed",
+            "--summary",
+            "ok",
+        ])
+    };
+
+    // 1. No access file.
+    let refused = line("unit").err("E_AUTH", 5);
+    assert_eq!(refused["details"]["reason"], "no_access_file", "{refused}");
+    nothing_written();
+
+    // 2. A file that grants the lab's agent `unit` only.
+    fs::write(
+        Path::new(lab.path()).join("access.toml"),
+        format!("version = 1\n[[grant]]\nwho = [{AGENT:?}]\ncheck = [\"unit\"]\n"),
+    )
+    .unwrap();
+    let refused = line("docs").err("E_POLICY_DENIED", 5);
+    assert_eq!(refused["details"]["reason"], "not_granted", "{refused}");
+    assert_eq!(refused["details"]["check"], "docs", "{refused}");
+    assert_eq!(refused["details"]["action"], "check", "{refused}");
+    nothing_written();
+
+    // 3. The granted check is recorded, and counts.
+    assert_eq!(line("unit").ok()["counted"], true);
+}
+
+/// No identity: `check record` is refused before the store is touched. In a store with no record
+/// yet, the journal is as it was and the store's features do not list `check`.
+#[test]
+fn check_record_without_identity_writes_nothing() {
+    let lab = Lab::new();
+    lab.publish(
+        ".swarmops/checks.toml",
+        "version = 1\n[check.unit]\nargv = [\"true\"]\ninputs = [\"src/**\"]\n",
+    );
+    let layout = layout_of(camino::Utf8PathBuf::from(lab.path()));
+    let journal = || fs::read(layout.journal_log()).unwrap();
+    let before = journal();
+    let anonymous = [
+        "--repo",
+        lab.path(),
+        "check",
+        "record",
+        "main",
+        "unit",
+        "--state",
+        "passed",
+        "--summary",
+        "s",
+    ];
+    run_in(lab.store.tmp(), &[], &anonymous, None).err("E_IDENTITY_REQUIRED", 5);
+    assert!(journal() == before, "the journal is unchanged");
+    let features = fs::read_to_string(layout.features_file()).unwrap_or_default();
+    assert!(
+        !features.lines().any(|line| line == "check"),
+        "{features:?}"
+    );
 }

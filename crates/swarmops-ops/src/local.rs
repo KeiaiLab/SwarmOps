@@ -24,6 +24,7 @@ use swarmops_api::{
 };
 use swarmops_api::{BlobGetReq, BlobGetResp, RebaseReq, RebaseResp};
 use swarmops_api::{BlobHasReq, BlobHasResp, BlobPutReq, BlobPutResp};
+use swarmops_api::{CheckRecordReq, CheckRecordResp, CheckStatusReq, CheckStatusResp};
 use swarmops_api::{ContentInput, ModeInput, ResolutionInput, ResolutionsInput};
 use swarmops_api::{DEFAULT_DIFF_CONTEXT, MergeBaseReq, MergeBaseResp};
 use swarmops_api::{GcReq, GcResp, RepairReq, RepairResp, UpgradeReq, UpgradeResp};
@@ -64,6 +65,7 @@ use swarmops_store::external_ids;
 use swarmops_store::{FsObjectStore, LogCut, Recovered, RefKind, StoreError, StoreFormat};
 
 use crate::authors;
+use crate::check::gate::LandGate;
 use crate::content;
 use crate::error::{self, During};
 use crate::signing::file::LandBy;
@@ -484,6 +486,25 @@ const MAX_LAND_KEY: usize = 64;
 ///   `git_import` with a marked target, a clone into a store whose file marks `main`, a sync's
 ///   relocation, and `ref_set`, `ref_txn` and a sync's move of `main` onto a target whose
 ///   `intake` is on, are `signing_required` `{ref, op}`: this build neither signs nor judges them.
+/// - The rules file's (`rules.toml`, M7-C2), read once per request: a file that does not read
+///   refuses every writer the landing gate is asked about, whatever its ref (`E_POLICY_DENIED`
+///   `rules_file_invalid`, or the store's I/O refusal). Onto a target the file marks, `land` (on
+///   the store's host or in the serving process), `revert` and the queue's publish are judged on
+///   the results recorded for the tree each attempt would publish, outside every lock, as
+///   `check status --tree <tree> --target <ref>` rolls them up, before any signing: a required
+///   result missing, pending or expired is `E_CHECK_PENDING` `checks_pending`
+///   `{ref, tree, stage, waiting}`; one that failed, or a required check removed, is
+///   `E_CHECK_FAILED` `checks_failed` `{ref, tree, stage, failed, removed}`; results that cannot
+///   count are `E_POLICY_DENIED` `results_uncounted` `{ref, tree, because}`; a change to a
+///   required check's definition, or one the target's check file does not define yet, is
+///   `definition_changed` `{ref, tree, checks, note}` unless the rule allows it. A judged land
+///   publishes exactly the changeset judged, or makes another attempt, judged again; it is never
+///   relocated. Every other writer onto such a target is `E_POLICY_DENIED` `checks_required`
+///   `{ref, op}`, before it writes anything: `land_group`, `ref_set`, `ref_txn` (any move or
+///   deletion), `ref_delete`, `commit` with `advance` (`commit_advance`), `git_import`, `undo` of
+///   an operation that moved such a ref (`op_undo`), a push through `serve` that moves or deletes
+///   it (`push`), either sync (`sync`: refused first, before the fetch, and again at its move of
+///   `main`) and a clone into a store that marks `main` (`clone`). Nothing bypasses it.
 ///
 /// `git_import`'s failures map as follows, the source repository named by the path the request
 /// gave and its objects by their git ids:
@@ -1624,7 +1645,7 @@ impl<'a> Recording<'a> {
         // 0. The target's signing rule: a land onto a marked target is signed, or refused here
         //    when it runs in the serving process.
         let signing = Gate::new(self.ops, who);
-        let mut seal = match (signing.rule(&target)?, served) {
+        let signed = match (signing.rule(&target)?, served) {
             (None, _) => None,
             (Some(rule), Served::Yes) => {
                 return Err(match rule.land() {
@@ -1634,6 +1655,11 @@ impl<'a> Recording<'a> {
             }
             (Some(_), Served::No) => signing.seal_fn(&target)?,
         };
+        //    Then its rules: onto a target they mark, each attempt's tree is judged on the
+        //    results recorded for it before it is signed, and the land publishes exactly what was
+        //    judged, or makes another attempt, judged again.
+        let checks = LandGate::new(self.ops);
+        let mut seal = checks.seal_fn(&target, signed)?;
 
         // 1. The change and the head it expects the target to name, resolved in one snapshot.
         let ResolvedChange {
@@ -1685,8 +1711,13 @@ impl<'a> Recording<'a> {
             Err(_) => return Err(error::unknown_variant("Gated")),
         };
         let mut warnings = signing.landed(outcome.landed);
+        let landed = matches!(outcome.status, swarmops_repo::LandStatus::Landed);
         let mut out = land_resp(outcome, target)?;
         out.warnings.append(&mut warnings);
+        // A replay moved nothing and was not judged: what an earlier attempt admitted is not its.
+        if landed {
+            out.admitted_by = checks.admitted();
+        }
         Ok(out)
     }
 
@@ -1723,7 +1754,10 @@ impl<'a> Recording<'a> {
         }
         // A revert onto a target the signing file marks is signed as a land is, by `who`.
         let signing = Gate::new(self.ops, who);
-        let mut seal = signing.seal_fn(&target)?;
+        let signed = signing.seal_fn(&target)?;
+        // Onto a target the store's rules mark, it is judged as a land is, before it is signed.
+        let checks = LandGate::new(self.ops);
+        let mut seal = checks.seal_fn(&target, signed)?;
 
         // 2. The range's ends and the expected target, resolved in one snapshot.
         let ResolvedChange {
@@ -1766,8 +1800,13 @@ impl<'a> Recording<'a> {
         let reverted = metadata_text(&landed.changeset.metadata, REVERTS)
             .map_or_default(|ids| ids.split_whitespace().map(str::to_owned).collect());
         drop(read);
+        let judged = matches!(outcome.status, swarmops_repo::LandStatus::Landed);
         let mut land = land_resp(outcome, target)?;
         land.warnings.append(&mut warnings);
+        // A replay moved nothing and was not judged.
+        if judged {
+            land.admitted_by = checks.admitted();
+        }
         Ok(RevertResp::new(reverted, land))
     }
 }
@@ -1809,6 +1848,10 @@ impl Recording<'_> {
             max_conflict_bytes,
             ..
         } = req;
+
+        // 0. A group land is not judged on recorded results: onto a target the store's rules
+        //    mark it is refused, before anything is read.
+        LandGate::new(self.ops).closed(&target, "land_group")?;
 
         // 1. The request's own rules, then every head and base resolved in one snapshot. A group
         //    land onto a target the signing file marks signs each link as a land is, by `who`.
@@ -1920,6 +1963,11 @@ impl Recording<'_> {
             if !names.insert(spec.name.as_str()) {
                 return Err(txn_refused(&spec.name, "is moved twice"));
             }
+        }
+        // No move or deletion of a ref the store's rules mark: only a land is judged.
+        let checks = LandGate::new(self.ops);
+        for spec in &moves {
+            checks.closed(&spec.name, "ref_txn")?;
         }
 
         // 2. Every revision resolved in one snapshot; a move must change the ref.
@@ -2180,6 +2228,8 @@ impl Recording<'_> {
             ..
         } = req;
         check_ref_use(&name, RefUse::Move)?;
+        // A ref the store's rules mark moves by a judged land only.
+        LandGate::new(self.ops).closed(&name, "ref_set")?;
         if create == expected_old.is_some() {
             return Err(error::error(
                 ErrorCode::InvalidArg,
@@ -2282,6 +2332,8 @@ impl StoreOps for Recording<'_> {
             // A commit that advances a ref the signing file marks makes no signed changeset:
             // `land` with changes does.
             Gate::new(self.ops, who).closed(name, "commit_advance")?;
+            // Nor is it judged on recorded results: onto a target the rules mark, `land` is.
+            LandGate::new(self.ops).closed(name, "commit_advance")?;
         }
         let key = idempotency_key
             .as_deref()
@@ -2744,6 +2796,18 @@ impl StoreOps for Recording<'_> {
         crate::queue::withdraw(self, who, &req)
     }
 
+    fn check_record(
+        &self,
+        who: &Identity,
+        req: CheckRecordReq,
+    ) -> Result<CheckRecordResp, OpError> {
+        crate::check::record::record(self, who, req)
+    }
+
+    fn check_status(&self, req: CheckStatusReq) -> Result<CheckStatusResp, OpError> {
+        crate::check::status::status(self, req)
+    }
+
     fn ref_list(&self, req: RefListReq) -> Result<RefListResp, OpError> {
         let prefix = req.prefix.unwrap_or_default();
         let refs = self.ops.repo.list_refs().map_err(error::op)?;
@@ -2771,6 +2835,7 @@ impl StoreOps for Recording<'_> {
             name, expected_old, ..
         } = req;
         check_ref_use(&name, RefUse::Move)?;
+        LandGate::new(self.ops).closed(&name, "ref_delete")?;
         let expected = self.resolve(&self.snapshot()?, &expected_old)?;
         let outcome = self
             .ops
@@ -3143,6 +3208,18 @@ impl StoreOps for LocalOps {
         self.recording(&Resolved::default())
             .queue_withdraw(who, req)
     }
+
+    fn check_record(
+        &self,
+        who: &Identity,
+        req: CheckRecordReq,
+    ) -> Result<CheckRecordResp, OpError> {
+        self.recording(&Resolved::default()).check_record(who, req)
+    }
+
+    fn check_status(&self, req: CheckStatusReq) -> Result<CheckStatusResp, OpError> {
+        self.recording(&Resolved::default()).check_status(req)
+    }
 }
 
 /// What an operation does with the ref it names, which [`check_ref_use`] checks.
@@ -3368,9 +3445,14 @@ fn at_least_one_byte(max_bytes: u64) -> Result<(), OpError> {
 /// integer, or in a build without the feature (a release build among them): the clock's time.
 pub const NOW_ENV: &str = "SWARMOPS_TEST_NOW";
 
-/// Now, in Unix seconds: [`NOW_ENV`]'s seconds if the test hook gives them ([`test_now`]),
-/// else the clock's.
+/// The time a changeset is signed at: [`now_secs`].
 fn signing_time() -> i64 {
+    now_secs()
+}
+
+/// Now, in Unix seconds: [`NOW_ENV`]'s seconds if the test hook gives them ([`test_now`]),
+/// else the clock's. A check record is made at it too.
+pub(crate) fn now_secs() -> i64 {
     if let Some(secs) = test_now() {
         return secs;
     }
@@ -3745,11 +3827,15 @@ fn title(message: &[u8]) -> String {
 /// undo writes back a value no judge saw for that move; `ref set` moves the ref judged. An
 /// operation the journal does not hold as `id` is left to the undo, which refuses it; one whose
 /// moves end where they began moves nothing. An invalid file refuses as it refuses every writer.
-/// The journal is read only where the file judges some ref, so that in a store without such a
+/// Likewise when the operation moved a ref the store's `rules.toml` marks: `checks_required`
+/// (`details.op` `op_undo`), as only a land onto it is judged on recorded results.
+/// The journal is read only where either file marks some ref, so that in a store without such a
 /// file the undo's own write is the first to read it, and reports what it repaired, as before.
 fn undo_judged(ops: &LocalOps, who: &Identity, id: OpId) -> Result<(), OpError> {
     let gate = Gate::new(ops, who);
-    if !gate.judges_any()? {
+    let checks = LandGate::new(ops);
+    let judges = gate.judges_any()?;
+    if !judges && !checks.marks_any()? {
         return Ok(());
     }
     let (listed, _) = (ops.repo.op_log(id.seq.checked_add(1), 1)).map_err(error::op)?;
@@ -3775,9 +3861,14 @@ fn undo_judged(ops: &LocalOps, who: &Identity, id: OpId) -> Result<(), OpError> 
         }
     }
     for (name, old, new) in moves {
-        if old != new && gate.rule(name)?.is_some_and(|rule| rule.intake()) {
+        if old == new {
+            continue;
+        }
+        if judges && gate.rule(name)?.is_some_and(|rule| rule.intake()) {
             return Err(gate::signing_required(name, "op_undo"));
         }
+        // A ref the store's rules mark moves by a judged land only.
+        checks.closed(name, "op_undo")?;
     }
     Ok(())
 }

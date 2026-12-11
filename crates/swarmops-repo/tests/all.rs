@@ -4,6 +4,7 @@
 //! here.
 
 mod ancestry;
+mod check;
 mod commit;
 mod commit_batch;
 mod damaged_index;

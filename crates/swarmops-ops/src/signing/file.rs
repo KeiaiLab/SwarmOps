@@ -34,15 +34,13 @@
 
 use serde::Deserialize;
 use swarmops_api::{ErrorCode, Identity, OpError};
-use swarmops_repo::RepoError;
-use swarmops_store::{IoFailure, StoreError};
 use toml::Spanned;
 
 use super::sshsig::PublicKey;
 use crate::LocalOps;
 use crate::error::{self, line_of};
 use crate::pattern::Pattern;
-use crate::serve::access::{Capped, read_capped};
+use crate::serve::access::{Capped, read_present};
 use crate::serve::refused;
 
 /// The file's name in the store's root.
@@ -60,7 +58,7 @@ const VERSION: i64 = 1;
 /// The first segments a target's pattern may not have: `tags` and `remote`, under which a fetch
 /// writes host tags and tracking refs with no judge, and `*` and `**`, which match those names
 /// too.
-const UNJUDGED: [&str; 4] = ["tags", "remote", "*", "**"];
+pub(crate) const UNJUDGED: [&str; 4] = ["tags", "remote", "*", "**"];
 
 /// How a key signs and is named.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,21 +171,18 @@ pub struct Signing {
 
 impl Signing {
     /// The rules of the store `ops` serves, read now: measured through the store's filesystem
-    /// seam, its bytes read on a handle of its own, at most one past the limit. No file is
-    /// `Ok(None)`; a file this build does not read is `E_POLICY_DENIED` `signing_file_invalid`,
-    /// with its line and no path.
+    /// seam, its bytes read on a handle of its own, at most one past the limit. Nothing at the
+    /// path is `Ok(None)`; anything there that does not read as a regular file (a dangling
+    /// symlink, a directory, a read error) is the store's I/O refusal (`E_IO`, or
+    /// `E_STORE_CORRUPT` for a path that is no regular file); a
+    /// file this build does not read is `E_POLICY_DENIED` `signing_file_invalid`, with its line
+    /// and no path.
     pub fn load(ops: &LocalOps) -> Result<Option<Signing>, OpError> {
-        // 1. The bytes, bounded before and while they are read; no file is no rule.
+        // 1. The bytes, bounded before and while they are read. Only nothing at the path is no
+        // rule: whatever is there and does not read is refused.
         let fs = ops.repo.store_fs();
         let path = fs.root().join(SIGNING_TOML);
-        if !fs.exists(&path).map_err(io)? {
-            return Ok(None);
-        }
-        let len = fs.file_len(&path).map_err(io)?;
-        if len > MAX_SIGNING_BYTES {
-            return Err(too_large(len));
-        }
-        let Some(bytes) = read_capped(&fs, &path, &CAPPED)? else {
+        let Some(bytes) = read_present(&fs, &path, &CAPPED)? else {
             return Ok(None);
         };
 
@@ -490,12 +485,6 @@ fn too_large(len: u64) -> OpError {
         .details
         .insert("limit".to_owned(), MAX_SIGNING_BYTES.into());
     error
-}
-
-/// The operations-spec error for a filesystem failure on `signing.toml`: its path relative to
-/// the store's root.
-fn io(e: IoFailure) -> OpError {
-    error::op(RepoError::from(StoreError::from(e)))
 }
 
 #[cfg(test)]
@@ -894,6 +883,25 @@ intake = false
         assert_eq!(empty.rule("main"), None);
         assert_eq!(empty.keys_of(&who("claude/ci")).len(), 0);
         assert_eq!(empty.store(), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_symlink_is_not_no_rule() {
+        let (_dir, root, ops) = store();
+        std::os::unix::fs::symlink("nowhere", root.join("signing.toml")).unwrap();
+        let error = Signing::load(&ops).unwrap_err();
+        assert_eq!(error.code, ErrorCode::Io.as_str(), "{error:?}");
+        assert_eq!(error.details["store_file"], "signing.toml", "{error:?}");
+    }
+
+    #[test]
+    fn a_directory_named_signing_toml_is_not_no_rule() {
+        let (_dir, root, ops) = store();
+        std::fs::create_dir(root.join("signing.toml")).unwrap();
+        let error = Signing::load(&ops).unwrap_err();
+        assert_eq!(error.code, ErrorCode::StoreCorrupt.as_str(), "{error:?}");
+        assert_eq!(error.details["store_file"], "signing.toml", "{error:?}");
     }
 
     #[test]

@@ -40,6 +40,10 @@ use swarmops_api::{
     CheckRunOut, CheckRunReq, CheckRunResp, CheckRunsReq, CheckRunsResp, CheckSectionOut,
     CheckSelectionCheckOut, CheckSelectionOut, CheckStage,
 };
+use swarmops_api::{
+    CheckOutsideOut, CheckRecordState, CheckStatusCheckOut, CheckStatusRecordOut, CheckStatusReq,
+    CheckStatusResp, CheckStatusState, CheckUncountedOut, CheckVerdict, CheckWaitReq,
+};
 use swarmops_api::{SnapshotWrite, WsSnapshotReq, WsSnapshotResp};
 use swarmops_api::{UpdateOut, UpdatePending, UpdatePendingKind};
 
@@ -445,11 +449,45 @@ fn the_signed_fields_read_back() {
     assert_eq!(whole::<LogReq>(&written), log);
 }
 
+/// `check_status`'s answer and the types inside it (M32-3).
+#[test]
+fn every_check_status_new_fills_the_serde_defaults() {
+    reads_back(&CheckStatusResp::new(
+        "x",
+        CheckStage::Manual,
+        CheckVerdict::None,
+        0,
+        Vec::new(),
+    ));
+    reads_back(&CheckStatusCheckOut::new(
+        "x",
+        CheckStatusState::Missing,
+        "x",
+        "x",
+    ));
+    reads_back(&CheckStatusRecordOut::new(
+        "x",
+        "x",
+        CheckRecordState::Passed,
+        "x",
+        "x",
+        7,
+        8,
+    ));
+    reads_back(&CheckOutsideOut::new(
+        "x",
+        CheckStatusRecordOut::new("x", "x", CheckRecordState::Failed, "x", "x", 7, 8),
+    ));
+    reads_back(&CheckUncountedOut::new("x", "x"));
+}
+
 /// The requests with no required field.
 #[test]
 fn every_default_is_the_empty_request() {
     reads_empty::<CheckListReq>();
     reads_empty::<CheckLintReq>();
+    reads_empty::<CheckStatusReq>();
+    reads_empty::<CheckWaitReq>();
     reads_empty::<DeriveReq>();
     reads_empty::<InfoReq>();
     reads_empty::<LogReq>();

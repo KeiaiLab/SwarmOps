@@ -17,7 +17,7 @@ use swarmops_repo::queue::{
     RoundRequest, VerdictRequest, VerdictState, Written,
 };
 use swarmops_repo::{LocalRepo, RepoError, StoreFormat};
-use swarmops_store::{FactKind, Guard, seed_nonces, supported_for_tests};
+use swarmops_store::{Expect, Fact, FactKind, Guard, MetaStore, seed_nonces, supported_for_tests};
 use swarmops_testkit::repo::{commit, path, put};
 use tempfile::TempDir;
 
@@ -452,4 +452,65 @@ fn the_chain_passes_over_a_conflict() {
     assert_eq!(folded.entries[3].landed, Some(d));
     let open: Vec<EntryId> = folded.open().map(|e| e.id).collect();
     assert_eq!(open, [ids[0], ids[2]]);
+}
+
+/// M22-A1: an entry names who enqueued it and when, read from its Enqueue fact's own envelope,
+/// in the answer of the enqueue and in a fold of a store opened again, after a second fact about
+/// the entry by another actor, an hour later: the enqueuer and time stay the first fact's.
+#[test]
+fn entry_names_its_enqueuer_and_time() {
+    let (store, base) = v3_store();
+    let repo = &store.repo;
+    let a = change(repo, base, "a.txt", b"a\n");
+
+    // 1. The entry, and its Enqueue fact.
+    let queued = repo.queue_enqueue(&enqueue_req(a, None)).expect("enqueue");
+    let id = queued.entry.id;
+    let read = repo.snapshot().expect("snapshot");
+    let facts = read.queue_facts(id).expect("facts");
+    drop(read);
+    let enqueue = facts.first().expect("the Enqueue").clone();
+    assert_eq!(enqueue.actor(), ACTOR);
+    assert!(enqueue.ts() > 0, "a real time");
+    assert_eq!(queued.entry.enqueued_by, ACTOR);
+    assert_eq!(queued.entry.enqueued_at, enqueue.ts());
+
+    // 2. A withdraw's body, made by another actor in a store of its own, written about this
+    //    entry by that actor an hour after the Enqueue.
+    let other = "test/other";
+    let withdraw = {
+        let (scratch, scratch_base) = v3_store();
+        let b = change(&scratch.repo, scratch_base, "b.txt", b"b\n");
+        let queued = (scratch.repo.queue_enqueue(&enqueue_req(b, None))).expect("enqueue");
+        scratch
+            .repo
+            .queue_withdraw(queued.entry.id, other)
+            .expect("withdraw");
+        let read = scratch.repo.snapshot().expect("snapshot");
+        let facts = read.queue_facts(queued.entry.id).expect("facts");
+        facts[1].clone()
+    };
+    let later = Fact::new(
+        FactKind::Queue,
+        withdraw.ty(),
+        enqueue.subject(),
+        enqueue.other(),
+        enqueue.ts() + 3_600,
+        other.to_owned(),
+        withdraw.body().to_vec(),
+    )
+    .expect("a fact");
+    let meta = MetaStore::open(&store.root).expect("the metadata");
+    let mut write = meta.write().expect("a write");
+    write.put_fact(later, Expect::Any).expect("the second fact");
+    write.commit().expect("committed");
+    drop(meta);
+
+    // 3. A store opened again folds both facts: the entry is withdrawn, and still names the
+    //    first fact's actor and time.
+    let reopened = LocalRepo::open(&store.root).expect("open");
+    let folded = entry(&reopened, id);
+    assert_eq!(folded.state, EntryState::Removed, "{folded:?}");
+    assert_eq!(folded.enqueued_by, ACTOR);
+    assert_eq!(folded.enqueued_at, enqueue.ts());
 }

@@ -1650,6 +1650,7 @@ dependencies = [
  "swarmops-core",
  "swarmops-git",
  "swarmops-ops",
+ "swarmops-repo",
  "swarmops-store",
  "swarmops-testkit",
  "tempfile",

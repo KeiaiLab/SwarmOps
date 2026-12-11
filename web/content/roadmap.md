@@ -89,7 +89,7 @@ server kit's Helm chart serves a store from one pod, per connection.
 - [Where we are](/docs/roadmap#where-we-are): what each topology does today.
 - [To usable](/docs/roadmap#to-usable): what SwarmOps needs before a swarm can rely on it.
 - [Milestones](/docs/roadmap#milestones): each step, its deliverables and its target.
-- [Checks and delivery](/docs/roadmap#checks-and-delivery): the role, its 169 units in one table
+- [Checks and delivery](/docs/roadmap#checks-and-delivery): the role, its 170 units in one table
   per milestone, and the first steps in full.
 - [Running on a cluster](/docs/roadmap#running-on-a-cluster): the role and its 36 units.
 - [Goals](/docs/goals): each goal's metric, target and what has been measured so far.

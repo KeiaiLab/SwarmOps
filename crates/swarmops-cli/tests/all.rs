@@ -12,6 +12,7 @@ mod auth;
 mod check;
 mod check_run;
 mod check_runs;
+mod check_status;
 mod cli;
 mod coming_from_git;
 mod contention;

@@ -15,8 +15,8 @@ mutates: true
 identity_required: true
 mcp_tool: "land"
 envelope_op: "land"
-exit_codes: [0, 1, 2, 3, 5]
-errors: [E_INVALID_ARG, E_CONFLICT, E_NOTHING_TO_LAND, E_POLICY_DENIED]
+exit_codes: [0, 1, 2, 3, 4, 5]
+errors: [E_INVALID_ARG, E_CONFLICT, E_NOTHING_TO_LAND, E_POLICY_DENIED, E_CHECK_FAILED, E_CHECK_PENDING]
 syntax: "swarmops land [OPTIONS] <HEAD>"
 ```
 
@@ -203,6 +203,33 @@ retryable), `details.attempts` and `details.actual` set, and nothing recorded: r
 again. [Two agents landing at once](../../guides/commit-and-land.md#two-agents-landing-at-once)
 shows the race.
 
+### On a target the store's rules mark
+
+When the store's `rules.toml` marks the target
+([the landing gate](../../operate/serve-over-ssh.md#the-landing-gate)), each attempt's tree is
+judged on the results recorded for it, as `check status --tree <tree> --target <target>` reads
+them, before anything of the land is recorded:
+
+- a required result missing, pending or expired is `E_CHECK_PENDING` (exit 4, retryable),
+  `details.reason` `checks_pending`, `details.waiting` naming each check and its state: record
+  the results for the tree of your change merged onto the target's head (`swarmops rebase <head>
+  --onto <target>` records that changeset), then land again;
+- a required result that failed, or a required check the change removed, is `E_CHECK_FAILED`
+  (exit 1), `checks_failed`, `details.failed` (each check, its state and record) and
+  `details.removed`;
+- results that cannot count are `E_POLICY_DENIED` (exit 5) `results_uncounted`; a change to a
+  required check's definition, or a required check only the change defines, is
+  `definition_changed` unless the rule sets `definition_change = "allow"`; a `rules.toml` that
+  does not read is `rules_file_invalid`.
+
+When every required result passed, the land lands, and `admitted_by` lists each record that
+admitted it: the check's `name`, the `stage`, the `record`, who recorded it (`recorded_by`), the
+`tree` it is about and its `origin`. A judged land publishes exactly the changeset judged, or,
+when the target moved meanwhile, merges onto the new head and is judged again: `relocated` is
+always false. A replay (`--key`) moves nothing and is not judged. Onto a target no rule marks
+nothing is judged and `admitted_by` is left out. `revert` is judged the same way, its answer's
+`land.admitted_by` naming the records.
+
 ### Conflicts
 
 A change that does not merge is `E_CONFLICT` (exit 3), and nothing is recorded. The target is
@@ -304,6 +331,7 @@ re-merge](../../perf.md#m4--a-lands-incremental-re-merge-not-measured-yet)).
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
+| `admitted_by` | `array of LandAdmittedOut` | no | The recorded results that admitted the land, one per required check of the target; omitted onto a target the store's rules do not mark, and on a replay, which is not judged again. |
 | `attempts` | `integer` | yes | How many times the land tried to publish. |
 | `auto_merged` | `array of string` | no | The paths both sides changed whose contents merged cleanly into a content neither side had. Omitted when empty. |
 | `base` | `string` | yes | The changeset the change was taken from: what `head`'s first-parent chain added after it is what landed. |
@@ -324,6 +352,7 @@ Exit codes:
 - `1`: The operation failed.
 - `2`: The request or the command line is malformed.
 - `3`: The change conflicts with what it lands on: resolve it, then run the operation again.
+- `4`: The operation can succeed when it is run again.
 - `5`: An identity or policy requirement refused the operation.
 
 ## Errors
@@ -332,6 +361,8 @@ Exit codes:
 - [`E_CONFLICT`](../errors.md#e_conflict) (exit 3): The change conflicts with the target: `details.report` lists each conflicting file with its kind, its hunks and who changed it on the target.
 - [`E_NOTHING_TO_LAND`](../errors.md#e_nothing_to_land) (exit 1): The land has nothing to add to the target: its head is on the target already, or its change is (`details.reason` says which).
 - [`E_POLICY_DENIED`](../errors.md#e_policy_denied) (exit 5): The store's access file grants this identity no such action (`details.reason` `not_granted`, with `identity`, `action` and `ref`), or the file is not valid, so that it grants no one anything (`access_file_invalid`, with the `line`, or `bytes` and `limit` for a file past its size limit), or a fetch wants an object that is no commit a served ref reaches (`not_served`).
+- [`E_CHECK_FAILED`](../errors.md#e_check_failed) (exit 1): A check failed or ran past its time: `ws land --check`'s or the bootstrap of `ws create` (`details.stage`: `check` or `bootstrap`; `exit_code`, `timed_out`, the tails of its output, `log`, `changeset`; nothing was landed), or one or more of `check run`'s (`details.run`: the run's whole result, every check's outcome and each check's findings, or `cancelled` after a signal), or `check wait`'s (`details.reason` `checks_failed`, with `failed`, the required checks whose result is final and not a pass, and `removed`, the checks the target defines and the tree dropped), or a land's, a revert's or the queue's publish's onto a target `rules.toml` marks (`details.reason` `checks_failed`, with `ref`, `tree`, `stage`, `failed` and `removed`, as `check wait`'s): nothing was landed.
+- [`E_CHECK_PENDING`](../errors.md#e_check_pending) (exit 4): Required check results are not final yet: a wait reached its timeout (`details.reason` `timeout`) or stalled (`stalled`), or a land onto a target whose required results are missing, pending or expired was refused (`checks_pending`).
 
 Any command that opens a store may also fail with a store error, such as [`E_NOT_A_REPO`](../errors.md#e_not_a_repo), [`E_IO`](../errors.md#e_io) or [`E_STORE_CORRUPT`](../errors.md#e_store_corrupt); a command line the grammar refuses is [`E_INVALID_ARG`](../errors.md#e_invalid_arg) (exit 2).
 

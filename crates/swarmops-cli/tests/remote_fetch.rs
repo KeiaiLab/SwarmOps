@@ -937,6 +937,31 @@ fn clone_resumes_into_its_own_store() {
     refused.err("E_EXISTS");
 }
 
+/// M7-C2: a clone resumed into a store whose `rules.toml` marks `main` is refused
+/// (`E_POLICY_DENIED` `checks_required`, op `clone`) before anything is fetched: no ref is made.
+#[test]
+fn clone_into_a_store_that_marks_main_is_closed() {
+    let remote = Remote::new();
+    let url = remote.url();
+    let store = remote.store();
+    add(&store, ORIGIN, &url, &[]).ok();
+    let into = store.path().to_owned();
+    let rules = "version = 1\n[[target]]\nref = [\"main\"]\nrequire = [\"tests\"]\n";
+    fs::write(Path::new(&into).join("rules.toml"), rules).expect("write rules.toml");
+
+    let args = ["--as", AGENT, "clone", url.as_str(), "--into", &into];
+    let refused = remote.run(&args, &[]);
+    let envelope = refused.err("E_POLICY_DENIED");
+    assert_eq!(
+        envelope["details"]["reason"], "checks_required",
+        "{refused}"
+    );
+    assert_eq!(envelope["details"]["op"], "clone", "{refused}");
+    assert_eq!(envelope["details"]["ref"], "main", "{refused}");
+    let listed = run(&["--repo", &into, "ref", "list"], &[]).ok();
+    assert_eq!(listed["refs"], json!([]), "{listed}");
+}
+
 /// A clone into a directory that holds something other than its own store is `E_EXISTS`, and
 /// makes nothing there.
 #[test]

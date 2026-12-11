@@ -33,11 +33,15 @@ swarmops-git = { path = "../crates/swarmops-git", version = "0.13.0" }
 # of findings (`check_findings`); the JUnit and SARIF reports a check declares (`check_junit`,
 # `check_sarif`); the run lines' reader, its page and its cursor (`check_runs`); the patterns of
 # a check's inputs and their matcher (`check_inputs`); the changed paths `check plan` is given
-# (`check_changed`, `check_plan`); the signing file's reader and an ssh
+# (`check_changed`, `check_plan`); the access file's reader (`access_file`); the rules file's
+# reader (`rules_file`); the signing file's
+# reader and an ssh
 # signature's armor (`signing_file`, `sshsig_armor`); the status lines of `gpg --verify`
 # (`gpg_status`); what a curl printed for a forge's request and the forge seam's address rules
-# (`forge_answer`, `forge_address`).
+# (`forge_answer`, `forge_address`); a check record's report file (`check_report_blob`).
 swarmops-ops = { path = "../crates/swarmops-ops", version = "0.13.0", features = ["fuzzing"] }
+# A Check fact's body, decoded as a check record and encoded again (`check_record_body`).
+swarmops-repo = { path = "../crates/swarmops-repo", version = "0.13.0" }
 swarmops-store = { path = "../crates/swarmops-store", version = "0.13.0" }
 # The filesystem doubles only (`NoSyncFs`): without its default features, which hold the CLI
 # and repository helpers, it adds no dependency the store does not have.
@@ -218,10 +222,27 @@ test = false
 doc = false
 bench = false
 
+# The access file and its `check` grant (M32-8): text a store's operator writes and another
+# account may change.
+[[bin]]
+name = "access_file"
+path = "fuzz_targets/access_file.rs"
+test = false
+doc = false
+bench = false
+
 # The signing file (M42-1): text a store's operator writes and another account may change.
 [[bin]]
 name = "signing_file"
 path = "fuzz_targets/signing_file.rs"
+test = false
+doc = false
+bench = false
+
+# The required list (M32-15): text a store's operator writes and another account may change.
+[[bin]]
+name = "rules_file"
+path = "fuzz_targets/rules_file.rs"
 test = false
 doc = false
 bench = false
@@ -254,6 +275,20 @@ bench = false
 [[bin]]
 name = "forge_address"
 path = "fuzz_targets/forge_address.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "check_report_blob"
+path = "fuzz_targets/check_report_blob.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "check_record_body"
+path = "fuzz_targets/check_record_body.rs"
 test = false
 doc = false
 bench = false

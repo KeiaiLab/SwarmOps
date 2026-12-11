@@ -324,5 +324,8 @@ Any command that opens a store may also fail with a store error, such as [`E_NOT
 - [`swarmops check plan`](check-plan.md)
 - [`swarmops check run`](check-run.md)
 - [`swarmops check log`](check-log.md)
+- [`swarmops check record`](check-record.md)
+- [`swarmops check status`](check-status.md)
+- [`swarmops check wait`](check-wait.md)
 - [CLI reference](../cli.md)
 - [Error codes](../errors.md)

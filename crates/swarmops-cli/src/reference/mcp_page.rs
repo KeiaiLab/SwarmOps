@@ -104,6 +104,18 @@ const QUEUE_TOOLS: [&str; 4] = [
 ];
 const QUEUE_SINCE: &str = "0.13.0";
 
+/// The tool that records a check's result (M32-2), and the release it first ships in.
+const CHECK_RECORD_TOOL: &str = "check_record";
+const CHECK_RECORD_SINCE: &str = "0.14.0";
+
+/// The tool that rolls up a tree's checks (M32-3), and the release it first ships in.
+const CHECK_STATUS_TOOL: &str = "check_status";
+const CHECK_STATUS_SINCE: &str = "0.14.0";
+
+/// The tool that waits for a tree's checks (M32-4), and the release it first ships in.
+const CHECK_WAIT_TOOL: &str = "check_wait";
+const CHECK_WAIT_SINCE: &str = "0.14.0";
+
 /// The tools with no recorded call yet: the git remotes' (M13), whose operations answer
 /// `E_INTERNAL` until their tasks land, the M13 plan's task C10 recording their calls; and the
 /// maintenance's (M6), which answer `E_INVALID_ARG` until the M6 plan's tasks build them.
@@ -230,6 +242,15 @@ fn since(name: &str) -> &'static str {
     }
     if QUEUE_TOOLS.contains(&name) {
         return QUEUE_SINCE;
+    }
+    if name == CHECK_RECORD_TOOL {
+        return CHECK_RECORD_SINCE;
+    }
+    if name == CHECK_STATUS_TOOL {
+        return CHECK_STATUS_SINCE;
+    }
+    if name == CHECK_WAIT_TOOL {
+        return CHECK_WAIT_SINCE;
     }
     SINCE
 }
@@ -1406,7 +1427,11 @@ fn identity_follows_operate() {
                 format!("Tool::{tool:?} => how.read("),
             ),
         };
-        let found = (source.contains(&mutates), source.contains(&reads));
+        // A mutation that needs the store's root too (`check_record`, which starts the queue's
+        // runner) runs as one all the same.
+        let at_root = mutates.replace("how.mutate(", "how.mutate_at_root(");
+        let mutates = source.contains(&mutates) || source.contains(&at_root);
+        let found = (mutates, source.contains(&reads));
         assert_eq!(
             found,
             (needs_identity(spec.effect), !needs_identity(spec.effect)),

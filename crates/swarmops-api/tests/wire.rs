@@ -142,7 +142,11 @@ fn goldens() -> Vec<Golden> {
 /// golden file is left without a message.
 #[test]
 fn every_wire_message_matches_its_golden() {
-    let goldens: Vec<Golden> = goldens().into_iter().chain(queue_goldens()).collect();
+    let goldens: Vec<Golden> = goldens()
+        .into_iter()
+        .chain(queue_goldens())
+        .chain(check_goldens())
+        .collect();
     for golden in &goldens {
         let path = golden_dir().join(format!("{}.json", golden.name));
         let file = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", golden.name));
@@ -191,7 +195,11 @@ fn renamed(value: &Value, path: &[String]) -> Value {
 /// the line refused or decode to another value, so a golden can pin no field by accident.
 #[test]
 fn a_flipped_field_in_any_golden_is_refused_or_differs() {
-    for golden in goldens().into_iter().chain(queue_goldens()) {
+    for golden in goldens()
+        .into_iter()
+        .chain(queue_goldens())
+        .chain(check_goldens())
+    {
         let value: Value = serde_json::from_str(&golden.encoded).unwrap();
         let mut paths = Vec::new();
         key_paths(&value, &[], &mut paths);
@@ -287,7 +295,11 @@ fn regenerate_wire_golden() {
         return;
     }
     fs::create_dir_all(golden_dir()).unwrap();
-    for golden in goldens().into_iter().chain(queue_goldens()) {
+    for golden in goldens()
+        .into_iter()
+        .chain(queue_goldens())
+        .chain(check_goldens())
+    {
         let path = golden_dir().join(format!("{}.json", golden.name));
         fs::write(path, format!("{}\n", golden.encoded)).unwrap();
     }
@@ -314,6 +326,8 @@ fn queue_goldens() -> Vec<Golden> {
     checking.candidate = Some(id('c'));
     checking.tree = Some(id('d'));
     checking.verdict = Some(VerdictState::Passed);
+    checking.enqueued_by = Some("agent/1".into());
+    checking.enqueued_at = Some(1_760_000_000);
     let mut removed =
         QueueEntryOut::new(id('f'), "main", id('a'), id('b'), QueueEntryState::Removed);
     removed.key = Some("lq-8".into());
@@ -340,6 +354,145 @@ fn queue_goldens() -> Vec<Golden> {
         golden("queue_withdraw", withdrawn),
         golden("queue_wait_req", wait),
     ]
+}
+
+/// `check_record`'s request and answer (M32-2), each field set to a value other than its
+/// default: a request with a report of one finding, a log digest, a duration and a start.
+fn check_goldens() -> Vec<Golden> {
+    let mut finding = CheckFindingOut::new(CheckFindingLevel::Warning, "slow test");
+    finding.path = Some("src/lib.rs".into());
+    finding.line = Some(3);
+    let mut report = CheckReportBlob::new(vec![finding]);
+    report.findings_total = 4;
+    report.counts = CheckReportCounts::new(1, 2, 1);
+    report.log_digest = Some(id('7'));
+    report.duration_ms = Some(1_200);
+    report.started_at = Some(1_760_000_000);
+    let mut req = CheckRecordReq::new(
+        Rev::from(id('a')),
+        "unit",
+        CheckRecordState::Failed,
+        "1 failed",
+    );
+    req.tree = Some(id('d'));
+    req.stage = Some("after-land".into());
+    req.report = Some(report);
+    req.expect_key = Some(id('5'));
+    req.completed_at = 1_760_000_100;
+    let mut resp = CheckRecordResp::new(
+        id('6'),
+        id('d'),
+        "unit",
+        id('5'),
+        CheckRecordState::TimedOut,
+        "after-land",
+    );
+    resp.replayed = true;
+    vec![
+        golden("check_record_req", req),
+        golden("check_record", resp),
+        golden("check_status_req", status_req()),
+        golden("check_wait_req", wait_req()),
+        golden("check_status", status_resp()),
+    ]
+}
+
+/// `check_status`'s request (M32-3), each field set to a value other than its default.
+fn status_req() -> CheckStatusReq {
+    let mut req = CheckStatusReq::new();
+    req.rev = Some(Rev::from(id('a')));
+    req.tree = Some(id('d'));
+    req.git_commit = Some("c".repeat(40));
+    req.stage = Some(CheckStage::AfterLand);
+    req.target = Some("release/1.0".into());
+    req.checks = vec!["unit".into(), "lint".into()];
+    req
+}
+
+/// `check_wait`'s request (M32-4), each field set to a value other than its default.
+fn wait_req() -> CheckWaitReq {
+    let mut req = CheckWaitReq::new();
+    req.rev = Some(Rev::from(id('a')));
+    req.tree = Some(id('d'));
+    req.git_commit = Some("c".repeat(40));
+    req.stage = Some(CheckStage::AfterLand);
+    req.target = Some("release/1.0".into());
+    req.checks = vec!["unit".into(), "lint".into()];
+    req.timeout_s = Some(90);
+    req.stall_s = Some(30);
+    req
+}
+
+/// `check_status`'s answer by rules: one expired check holding a record, one listed and not
+/// required, one required name no file defines, one outside result, two removed checks of which
+/// one is required, and the reason no record counts.
+fn status_resp() -> CheckStatusResp {
+    let mut record = CheckStatusRecordOut::new(
+        id('6'),
+        id('d'),
+        CheckRecordState::Passed,
+        "after-land",
+        "ci/bot",
+        1_760_000_000,
+        120,
+    );
+    record.origin = "serve".into();
+    record.completed_at = 1_759_999_880;
+    record.summary = "12 tests passed".into();
+    record.report = Some(id('7'));
+    let mut check = CheckStatusCheckOut::new("unit", CheckStatusState::Expired, id('5'), id('4'));
+    check.max_age_s = Some(60);
+    check.record = Some(record);
+    check.reused = true;
+    check.expired_by = Some(CheckExpiredBy::MaxAge);
+    check.waits_on = Some(CheckWaitsOn::Record);
+    check.waiting_s = Some(30);
+    check.uncounted = 2;
+    // A check the rules list and do not require, whose definition differs from the target's.
+    let mut listed = CheckStatusCheckOut::new("lint", CheckStatusState::Missing, id('1'), id('2'));
+    listed.required = false;
+    listed.definition_changed = true;
+    listed.waits_on = Some(CheckWaitsOn::Record);
+    // A required name no check file defines: judged under its outside key, and said so.
+    let mut ext = CheckStatusCheckOut::new("ext", CheckStatusState::Missing, id('3'), "");
+    ext.outside = true;
+    ext.waits_on = Some(CheckWaitsOn::Record);
+    ext.note =
+        Some("ext is defined in no check file; results for it cannot be recorded yet".into());
+    let outside = CheckOutsideOut::new(
+        "extra",
+        CheckStatusRecordOut::new(
+            id('8'),
+            id('d'),
+            CheckRecordState::Failed,
+            "after-land",
+            "ci/bot",
+            1_760_000_000,
+            5,
+        ),
+    );
+    let mut resp = CheckStatusResp::new(
+        id('d'),
+        CheckStage::AfterLand,
+        CheckVerdict::Failed,
+        2,
+        vec![check, listed, ext],
+    );
+    resp.changeset = Some(id('a'));
+    resp.target = Some("main".into());
+    resp.file = Some(".swarmops/checks.toml".into());
+    resp.version = Some(1);
+    resp.required_by = CheckRequiredBy::Rules;
+    resp.removed = vec!["old".into(), "gone".into()];
+    resp.removed_required = vec!["old".into()];
+    resp.outside = vec![outside];
+    resp.outside_omitted = 3;
+    resp.retention_days = 30;
+    resp.uncounted_because = Some(CheckUncountedOut::new(
+        "access_file_invalid",
+        "access.toml is not UTF-8 (line 1)",
+    ));
+    resp
 }
 
 /// A store written before the queue: every required operation, none of the queue's; no test

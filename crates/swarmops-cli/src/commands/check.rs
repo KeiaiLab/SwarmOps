@@ -33,6 +33,13 @@
 //!                                            checks that did not pass, in one envelope
 //! so check log … --run R --run-lines DIR  ─▶ check::follow::run_through_lines: the runs found
 //!                                            by the run's line, in place of --dir or --ws
+//! so check record REV|--tree T CHECK …    ─▶ the identity, --state's word, the --report file
+//!                                            (measured, then check::record::parse_report)
+//!                                            ─▶ StoreOps::check_record ─▶ queue status's nudge:
+//!                                            a detached runner for each target with work
+//! so check status [REV] [--tree --git-commit --stage --target --check] ─▶ StoreOps::check_status
+//! so check wait [REV] [… as status] [--timeout --stall] ─▶ check::wait::wait(RealClock), a look
+//!                          at StoreOps::check_status every 2 s until the roll-up is final
 //! ```
 //!
 //! `check log --follow` prints more than one envelope: the first with the last `--tail` lines,
@@ -51,13 +58,17 @@ use camino::{Utf8Path, Utf8PathBuf};
 use serde_json::Value;
 use swarmops_api::{
     CheckLintReq, CheckListReq, CheckLogLineOut, CheckLogResp, CheckLogStream, CheckPlanReq,
-    CheckRunReq, CheckRunsReq, CheckRunsResp, ErrorCode, OpError, Rev,
+    CheckRecordReq, CheckRecordResp, CheckRecordState, CheckReportBlob, CheckRunReq, CheckRunsReq,
+    CheckRunsResp, CheckStatusReq, CheckWaitReq, ErrorCode, Identity, OpError, Rev, StoreOps,
 };
+use swarmops_ops::check::MAX_CHECK_REPORT_BLOB_BYTES;
 use swarmops_ops::check::follow::{self, Follower};
 use swarmops_ops::check::lines as check_lines;
 use swarmops_ops::check::plan::{self, Changed, ChangedFile};
+use swarmops_ops::check::record::parse_report;
 use swarmops_ops::check::run::{self as check_run, RunOpts, WS_RUNS_DIR};
 use swarmops_ops::check::runs;
+use swarmops_ops::check::wait::{self as check_wait, RealClock};
 use swarmops_ws::RealFs;
 use swarmops_ws::registry::Registry;
 use swarmops_ws::workspace::{self, Locate};
@@ -113,7 +124,155 @@ pub(super) fn run(ctx: &Ctx<'_>, op: &'static str, command: CheckCommand) -> Pri
         run @ CheckCommand::Run { .. } => run_checks(ctx, op, run),
         runs @ CheckCommand::Runs(_) => list_runs(ctx, op, runs),
         log @ CheckCommand::Log { .. } => read_log(ctx, op, log),
+        record @ CheckCommand::Record { .. } => record_check(ctx, op, record),
+        CheckCommand::Status {
+            rev,
+            tree,
+            git_commit,
+            stage,
+            target,
+            checks,
+        } => ctx.on_store(
+            op,
+            || {
+                let mut req = CheckStatusReq::new();
+                req.rev = rev.map(Rev::from);
+                req.tree = tree;
+                req.git_commit = git_commit;
+                req.stage = stage.map(StageArg::stage);
+                req.target = target;
+                req.checks = checks;
+                Ok(req)
+            },
+            |ops, req| ops.check_status(req),
+        ),
+        CheckCommand::Wait {
+            rev,
+            tree,
+            git_commit,
+            stage,
+            target,
+            checks,
+            timeout,
+            stall,
+        } => ctx.on_store(
+            op,
+            || {
+                let mut req = CheckWaitReq::new();
+                req.rev = rev.map(Rev::from);
+                req.tree = tree;
+                req.git_commit = git_commit;
+                req.stage = stage.map(StageArg::stage);
+                req.target = target;
+                req.checks = checks;
+                req.timeout_s = timeout;
+                req.stall_s = stall;
+                Ok(req)
+            },
+            |ops, req| check_wait::wait(ops, req, &RealClock::new()),
+        ),
     }
+}
+
+/// `check record`, which names operation `op`: the identity, the arguments and the report file
+/// read here, then `check_record` on the store.
+fn record_check(ctx: &Ctx<'_>, op: &'static str, command: CheckCommand) -> Printed {
+    let CheckCommand::Record {
+        targets,
+        tree,
+        state: word,
+        summary,
+        stage,
+        report,
+        expect_key,
+        completed_at,
+    } = command
+    else {
+        unreachable!("record_check runs check record only");
+    };
+    let agent = ctx.global.agent.as_deref();
+    let envelope = ctx.envelope_at_root(
+        op,
+        || {
+            // 1. Who records, then REV and CHECK, or CHECK alone with --tree.
+            let who = context::mutator(agent, ctx.env)?;
+            let (rev, check) = match (tree.is_some(), targets.as_slice()) {
+                (false, [rev, check]) => (Some(Rev::from(rev.clone())), check.clone()),
+                (true, [check]) => (None, check.clone()),
+                _ => {
+                    return Err(invalid_arg(
+                        "target",
+                        "give REV CHECK, or --tree TREE CHECK".to_owned(),
+                    ));
+                }
+            };
+
+            // 2. The state's word, then the request; the report file read last.
+            let parsed = CheckRecordState::parse(&word).ok_or_else(|| {
+                invalid_arg(
+                    "state",
+                    format!(
+                        "--state {word:?} is none of pending, passed, failed, timed_out, \
+                         cancelled, error, neutral"
+                    ),
+                )
+            })?;
+            let mut req = CheckRecordReq::new(Rev::from(String::new()), check, parsed, summary);
+            req.rev = rev;
+            req.tree = tree;
+            req.stage = stage;
+            req.expect_key = expect_key;
+            req.completed_at = completed_at.unwrap_or(0);
+            req.report = report.as_deref().map(read_report).transpose()?;
+            Ok((who, req))
+        },
+        |ops, root, (who, req)| record(&ops, root, &who, req),
+    );
+    output::render(&envelope, ctx.format)
+}
+
+/// `check_record` as `who` on the store at `root`, then the queue's runner started for each
+/// target the store's rules mark that has open entries and no runner
+/// ([`super::queue::nudge_marked`]): a result recorded for an attempt's tree can land its entry
+/// with no other call. An unmarked target's runner, which runs checks, is not started. The
+/// runner is a detached process, so nothing here waits on it or holds a lock while it works,
+/// and its start is best effort: the answer is the record's, whatever the start came to.
+pub(crate) fn record(
+    ops: &dyn StoreOps,
+    root: &Utf8Path,
+    who: &Identity,
+    req: CheckRecordReq,
+) -> Result<CheckRecordResp, OpError> {
+    let done = ops.check_record(who, req)?;
+    super::queue::nudge_marked(ops, root);
+    Ok(done)
+}
+
+/// The report file at `path`, as `check record --report` takes it: measured before it is read
+/// (at most [`MAX_CHECK_REPORT_BLOB_BYTES`]), then read as a version 1 report.
+/// `E_INVALID_ARG`, `report`, for a file that is none.
+fn read_report(path: &Utf8Path) -> Result<CheckReportBlob, OpError> {
+    let failed = |e: &io::Error| invalid_arg("report", format!("--report {path:?}: {e}"));
+    let len = std::fs::metadata(path).map_err(|e| failed(&e))?.len();
+    if len > MAX_CHECK_REPORT_BLOB_BYTES {
+        return Err(invalid_arg(
+            "report",
+            format!("--report {path:?} holds {len} bytes: at most {MAX_CHECK_REPORT_BLOB_BYTES}"),
+        ));
+    }
+    let mut bytes = Vec::new();
+    let file = std::fs::File::open(path).map_err(|e| failed(&e))?;
+    file.take(MAX_CHECK_REPORT_BLOB_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| failed(&e))?;
+    parse_report(&bytes)
+}
+
+/// `E_INVALID_ARG` with `details.reason` `reason`.
+fn invalid_arg(reason: &str, message: String) -> OpError {
+    let mut err = OpError::new(ErrorCode::InvalidArg, message);
+    err.details.insert("reason".to_owned(), reason.into());
+    err
 }
 
 /// `check plan`, which names operation `op`: the plan of a change in the store, of a workspace
@@ -576,4 +735,51 @@ fn stop_on_signals() -> Result<Arc<AtomicBool>, OpError> {
         })?;
     }
     Ok(stop)
+}
+
+#[cfg(test)]
+mod tests {
+    use swarmops_ops::LocalOps;
+
+    use super::*;
+    use crate::commands::queue::started;
+
+    /// M22-C3: `check record` starts the queue's runner itself, only for a target the rules mark
+    /// that has open entries (`main`, not the unmarked `other` nor the empty `idle`), recorded by
+    /// the seam rather than started: no process, no clock.
+    #[test]
+    fn a_check_record_nudges_the_queue() {
+        let (_dir, root, head, recorder) = started::store();
+        let ops = LocalOps::open(&root).expect("open");
+        let who = Identity::parse(&recorder).expect("an identity");
+        let req = CheckRecordReq::new(head.as_str(), "tests", CheckRecordState::Passed, "ok");
+
+        let mut done = None;
+        let (nudged, reads) =
+            started::recording_reads(|| done = Some(record(&ops, &root, &who, req)));
+
+        let done = done.expect("recorded").expect("the record");
+        assert!(!done.record.is_empty(), "{done:?}");
+        assert_eq!(nudged, ["main"]);
+        assert_eq!(reads, 1, "every queue read once");
+    }
+
+    /// A store whose rules mark nothing (no `rules.toml`) starts no runner on a `check record`,
+    /// and reads no queue to look for one.
+    #[test]
+    fn a_check_record_without_rules_reads_no_queue() {
+        let (_dir, root, head, recorder) = started::store();
+        std::fs::remove_file(root.join("rules.toml")).expect("remove rules.toml");
+        let ops = LocalOps::open(&root).expect("open");
+        let who = Identity::parse(&recorder).expect("an identity");
+        let req = CheckRecordReq::new(head.as_str(), "tests", CheckRecordState::Passed, "ok");
+
+        let mut done = None;
+        let (nudged, reads) =
+            started::recording_reads(|| done = Some(record(&ops, &root, &who, req)));
+
+        done.expect("recorded").expect("the record");
+        assert_eq!(nudged, Vec::<String>::new());
+        assert_eq!(reads, 0, "no queue read");
+    }
 }

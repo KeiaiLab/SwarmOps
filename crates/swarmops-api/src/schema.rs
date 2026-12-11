@@ -186,9 +186,10 @@ fn ref_log_schemas() -> serde_json::Value {
     schemas![RefLogReq, RefLogPage, RefLogEntryOut]
 }
 
-/// The schemas of revert's types (the M18 design §4).
+/// The schemas of revert's types (the M18 design §4), and of the records that admitted a land or
+/// a revert onto a target the store's rules mark (M7-C2).
 fn revert_schemas() -> serde_json::Value {
-    schemas![RevertReq, RevertResp]
+    schemas![RevertReq, RevertResp, LandAdmittedOut]
 }
 
 /// The schemas of the conflict report's touches (the M18 design §5).
@@ -398,6 +399,24 @@ fn check_schemas() -> serde_json::Value {
         CheckLintReq,
         CheckLintResp,
         CheckLintFaultOut,
+        CheckRecordState,
+        CheckReportCounts,
+        CheckReportBlob,
+        CheckRecordReq,
+        CheckRecordResp,
+        CheckRecordOut,
+        CheckStatusReq,
+        CheckWaitReq,
+        CheckStatusResp,
+        CheckStatusCheckOut,
+        CheckStatusRecordOut,
+        CheckOutsideOut,
+        CheckUncountedOut,
+        CheckStatusState,
+        CheckExpiredBy,
+        CheckWaitsOn,
+        CheckRequiredBy,
+        CheckVerdict,
         CheckLintKind,
         CheckPlanReq,
         CheckPlanResp,

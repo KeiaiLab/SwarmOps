@@ -97,7 +97,7 @@ Its entry in `tools/list` carries no `_meta`.
   "result": {
     "content": [
       {
-        "text": "{\"api\":1,\"meta\":{\"auth\":\"trust\",\"elapsed_ms\":\"[elapsed_ms]\",\"repo\":\"[tmp]/store\",\"resolved\":{}},\"ok\":true,\"op\":\"queue_status\",\"result\":{\"entries\":[{\"base\":\"[main]\",\"candidate\":\"[landed]\",\"check\":\"sh -c if [ -e slow ]; then sleep 3; fi; if [ -e bad ]; then exit 1; fi; exit 0\",\"head\":\"[first]\",\"id\":\"[entry1]\",\"key\":\"k-1\",\"landed\":\"[landed]\",\"state\":\"landed\",\"target\":\"main\",\"tree\":\"[id1]\",\"verdict\":\"passed\"},{\"base\":\"[main]\",\"head\":\"[second]\",\"id\":\"[entry2]\",\"removal\":\"withdrawn\",\"state\":\"removed\",\"target\":\"main\"}]}}",
+        "text": "{\"api\":1,\"meta\":{\"auth\":\"trust\",\"elapsed_ms\":\"[elapsed_ms]\",\"repo\":\"[tmp]/store\",\"resolved\":{}},\"ok\":true,\"op\":\"queue_status\",\"result\":{\"entries\":[{\"base\":\"[main]\",\"candidate\":\"[landed]\",\"check\":\"sh -c if [ -e slow ]; then sleep 3; fi; if [ -e bad ]; then exit 1; fi; exit 0\",\"enqueued_at\":\"[enqueued_at]\",\"enqueued_by\":\"agent/worker-17\",\"head\":\"[first]\",\"id\":\"[entry1]\",\"key\":\"k-1\",\"landed\":\"[landed]\",\"state\":\"landed\",\"target\":\"main\",\"tree\":\"[id1]\",\"verdict\":\"passed\"},{\"base\":\"[main]\",\"enqueued_at\":\"[enqueued_at]\",\"enqueued_by\":\"agent/worker-17\",\"head\":\"[second]\",\"id\":\"[entry2]\",\"removal\":\"withdrawn\",\"state\":\"removed\",\"target\":\"main\"}]}}",
         "type": "text"
       }
     ],
@@ -118,6 +118,8 @@ Its entry in `tools/list` carries no `_meta`.
             "base": "[main]",
             "candidate": "[landed]",
             "check": "sh -c if [ -e slow ]; then sleep 3; fi; if [ -e bad ]; then exit 1; fi; exit 0",
+            "enqueued_at": "[enqueued_at]",
+            "enqueued_by": "agent/worker-17",
             "head": "[first]",
             "id": "[entry1]",
             "key": "k-1",
@@ -129,6 +131,8 @@ Its entry in `tools/list` carries no `_meta`.
           },
           {
             "base": "[main]",
+            "enqueued_at": "[enqueued_at]",
+            "enqueued_by": "agent/worker-17",
             "head": "[second]",
             "id": "[entry2]",
             "removal": "withdrawn",

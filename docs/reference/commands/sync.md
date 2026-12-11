@@ -4,7 +4,7 @@
 
 Fetch the remote, land main's unpublished changes onto its head, move main there, and push it.
 
-Changes the remote holds already (a SwarmOps-Changeset, SwarmOps-Squashed-From or SwarmOps-Land-Key line in one of its commits, or a change that merges as none) are dropped; the rest land onto the remote's head one by one, as land merges them. A remote that moved meanwhile makes it fetch and land again, up to --max-attempts. With --no-push it stops before the push, for a branch that takes pull requests only. It needs an identity: it moves main. sync status shows where main and the remote stand, offline.
+Changes the remote holds already (a SwarmOps-Changeset, SwarmOps-Squashed-From or SwarmOps-Land-Key line in one of its commits, or a change that merges as none) are dropped; the rest land onto the remote's head one by one, as land merges them. A remote that moved meanwhile makes it fetch and land again, up to --max-attempts. With --no-push it stops before the push, for a branch that takes pull requests only. It needs an identity: it moves main. In a store whose rules.toml marks main it is refused at its start, before any fetch, even when it has nothing to move (E\_POLICY\_DENIED, checks\_required). sync status shows where main and the remote stand, offline.
 
 ```yaml
 title: "swarmops sync"

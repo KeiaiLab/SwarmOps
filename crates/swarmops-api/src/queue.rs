@@ -117,6 +117,12 @@ pub struct QueueEntryOut {
     /// The blob that holds a removal's report: the conflict report, or the check's output.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub report: Option<String>,
+    /// Who enqueued it: the identity of its enqueue.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enqueued_by: Option<String>,
+    /// When it was enqueued, in Unix seconds, by the enqueuing host's clock.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enqueued_at: Option<i64>,
 }
 
 impl QueueEntryOut {
@@ -143,6 +149,8 @@ impl QueueEntryOut {
             removal: None,
             check: None,
             report: None,
+            enqueued_by: None,
+            enqueued_at: None,
         }
     }
 }
@@ -269,7 +277,8 @@ impl QueueWithdrawReq {
 pub struct QueueWaitReq {
     /// The entry's id.
     pub entry: String,
-    /// The most seconds to wait; without limit when omitted.
+    /// The most seconds to wait. On the command line, without limit when omitted; over MCP, 60
+    /// when omitted and at most 600.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timeout_s: Option<u64>,
 }

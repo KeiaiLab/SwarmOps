@@ -2,7 +2,7 @@
 
 # queue_wait
 
-Waits for an entry to land and answers it; a removed entry is its removal's error (details.reason), and one still open after timeout\_s is E\_QUEUE\_WAIT\_TIMEOUT, retryable: pass a timeout\_s of 600 or less and call again.
+Waits for an entry to land and answers it; a removed entry is its removal's error (details.reason), and one still open after timeout\_s is E\_QUEUE\_WAIT\_TIMEOUT, retryable: timeout\_s defaults to 60 and may be at most 600; call again.
 
 ```yaml
 title: "queue_wait"
@@ -24,7 +24,7 @@ max_result_chars: null
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `entry` | string | yes |  | The entry's id. |
-| `timeout_s` | integer or null | no |  | The most seconds to wait; without limit when omitted. |
+| `timeout_s` | integer or null | no |  | The most seconds to wait. On the command line, without limit when omitted; over MCP, 60 when omitted and at most 600. |
 
 ### JSON Schema
 
@@ -40,7 +40,7 @@ As `tools/list` gives it: each `$ref` replaced by its definition, so that it sta
       "type": "string"
     },
     "timeout_s": {
-      "description": "The most seconds to wait; without limit when omitted.",
+      "description": "The most seconds to wait. On the command line, without limit when omitted; over MCP, 60\nwhen omitted and at most 600.",
       "format": "uint64",
       "minimum": 0,
       "type": [
@@ -100,7 +100,7 @@ Its entry in `tools/list` carries no `_meta`.
   "result": {
     "content": [
       {
-        "text": "{\"api\":1,\"meta\":{\"auth\":\"trust\",\"elapsed_ms\":\"[elapsed_ms]\",\"repo\":\"[tmp]/store\",\"resolved\":{}},\"ok\":true,\"op\":\"queue_wait\",\"result\":{\"base\":\"[main]\",\"candidate\":\"[landed]\",\"check\":\"sh -c if [ -e slow ]; then sleep 3; fi; if [ -e bad ]; then exit 1; fi; exit 0\",\"head\":\"[first]\",\"id\":\"[entry1]\",\"key\":\"k-1\",\"landed\":\"[landed]\",\"state\":\"landed\",\"target\":\"main\",\"tree\":\"[id1]\",\"verdict\":\"passed\"}}",
+        "text": "{\"api\":1,\"meta\":{\"auth\":\"trust\",\"elapsed_ms\":\"[elapsed_ms]\",\"repo\":\"[tmp]/store\",\"resolved\":{}},\"ok\":true,\"op\":\"queue_wait\",\"result\":{\"base\":\"[main]\",\"candidate\":\"[landed]\",\"check\":\"sh -c if [ -e slow ]; then sleep 3; fi; if [ -e bad ]; then exit 1; fi; exit 0\",\"enqueued_at\":\"[enqueued_at]\",\"enqueued_by\":\"agent/worker-17\",\"head\":\"[first]\",\"id\":\"[entry1]\",\"key\":\"k-1\",\"landed\":\"[landed]\",\"state\":\"landed\",\"target\":\"main\",\"tree\":\"[id1]\",\"verdict\":\"passed\"}}",
         "type": "text"
       }
     ],
@@ -119,6 +119,8 @@ Its entry in `tools/list` carries no `_meta`.
         "base": "[main]",
         "candidate": "[landed]",
         "check": "sh -c if [ -e slow ]; then sleep 3; fi; if [ -e bad ]; then exit 1; fi; exit 0",
+        "enqueued_at": "[enqueued_at]",
+        "enqueued_by": "agent/worker-17",
         "head": "[first]",
         "id": "[entry1]",
         "key": "k-1",

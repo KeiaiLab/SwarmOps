@@ -2690,6 +2690,11 @@ const NOT_RAISED: &[(&str, &str)] = &[
         "E_QUEUE_WAIT_TIMEOUT",
         "no command raises it yet: `queue wait` comes with the queue's commands",
     ),
+    (
+        "E_CHECK_PENDING",
+        "needs a store whose check file names a check no result was recorded for: \
+         check_status::check_wait_envelope pins it",
+    ),
 ];
 
 /// Every error code M1 can raise reaches the CLI with its exit code (operations spec §8: each
@@ -2938,8 +2943,8 @@ fn init_format_1_and_2_still_create_their_layouts() {
 
 /// How many error codes there are, and how many goldens pin: the counts the known limitations,
 /// the changelog and the goals state, which [`check_doc_counts`] reads.
-const CODE_COUNT: usize = 58;
-const PINNED_COUNT: usize = 57;
+const CODE_COUNT: usize = 59;
+const PINNED_COUNT: usize = 58;
 
 /// The documents that state [`CODE_COUNT`] and [`PINNED_COUNT`], from the repository's root.
 const KNOWN_LIMITATIONS: &str = "docs/known-limitations.md";
@@ -5406,6 +5411,126 @@ fn land_golden() {
     assert_eq!(resolved.exit, 0, "{}", resolved.json);
     assert_eq!(resolved["result"]["rebased_onto"], theirs.as_str());
     s.name_at(&resolved, "/result/landed", "resolved");
+
+    insta::assert_json_snapshot!(s.transcript());
+}
+
+/// The landing gate (M7-C2) through the binary: onto a `main` that `rules.toml` marks, a land
+/// whose tree has no result is `E_CHECK_PENDING` (exit 4, retryable) and moves nothing; once a
+/// pass of the required check is recorded for that tree, the same land lands and names the record
+/// (`admitted_by`); a ref move onto `main` is refused (`checks_required`). Every invocation has
+/// the same `SWARMOPS_TEST_NOW`, and the record states the time it completed.
+#[test]
+fn land_gate_envelope() {
+    use swarmops_ops::NOW_ENV;
+    use swarmops_testkit::store::grant_checks;
+
+    let mut s = Session::new();
+    let store = s.store();
+    let now = "1760000000";
+    let env = [(NOW_ENV, now)];
+    let init = s.run_env(&env, &["init", &store]);
+    s.name_at(&init, "/result/repo_id", "repo_id");
+    let commit = |s: &mut Session, parent: Option<&str>, path: &str, text: &str, name: &str| {
+        let changes = s.file(
+            &format!("{name}.json"),
+            &json!([{"path": path, "op": "put", "content": {"inline": text}}]).to_string(),
+        );
+        let mut args = vec![
+            "--repo",
+            &store,
+            "--as",
+            AGENT,
+            "commit",
+            "-m",
+            name,
+            "--changes",
+            &changes,
+        ];
+        match parent {
+            Some(parent) => args.extend(["--parent", parent]),
+            None => args.extend(["--advance", "main"]),
+        }
+        let reply = s.run_env(&env, &args);
+        assert_eq!(reply.exit, 0, "{}", reply.json);
+        s.name_at(&reply, "/result/changeset", name)
+    };
+
+    // 1. main holds the check file; the rules mark it, requiring `tests`; the recorder is granted.
+    let checks = "version = 1\n[check.tests]\nargv = [\"true\"]\n";
+    let base = commit(&mut s, None, ".swarmops/checks.toml", checks, "base");
+    grant_checks(&store, AGENT);
+    let rules = "version = 1\n[[target]]\nref = [\"main\"]\nrequire = [\"tests\"]\n";
+    fs::write(format!("{store}/rules.toml"), rules).unwrap();
+    let head = commit(&mut s, Some(&base), "a.txt", "a\n", "head");
+
+    // 2. No result for the tree the land publishes: pending, nothing moved.
+    let land = ["--repo", &store, "--as", AGENT, "land", &head];
+    let pending = s.run_env(&env, &land);
+    assert_eq!((pending.exit, pending.code()), (4, "E_CHECK_PENDING"));
+    assert_eq!(pending["error"]["details"]["reason"], "checks_pending");
+
+    // 3. A pass recorded for it: the land lands, and names the record.
+    let record = [
+        "--repo",
+        &store,
+        "--as",
+        AGENT,
+        "check",
+        "record",
+        &head,
+        "tests",
+        "--state",
+        "passed",
+        "--summary",
+        "ok",
+        "--completed-at",
+        now,
+    ];
+    let recorded = s.run_env(&env, &record);
+    let record_id = s.name_at(&recorded, "/result/record", "record");
+
+    // Another change, off the same base, whose result is a failure: `E_CHECK_FAILED`, nothing
+    // moved.
+    let other = commit(&mut s, Some(&base), "b.txt", "b\n", "other");
+    let failed = [
+        "--repo",
+        &store,
+        "--as",
+        AGENT,
+        "check",
+        "record",
+        &other,
+        "tests",
+        "--state",
+        "failed",
+        "--summary",
+        "no",
+        "--completed-at",
+        now,
+    ];
+    let recorded = s.run_env(&env, &failed);
+    assert_eq!(recorded.exit, 0, "{}", recorded.json);
+    let refused = s.run_env(&env, &["--repo", &store, "--as", AGENT, "land", &other]);
+    assert_eq!((refused.exit, refused.code()), (1, "E_CHECK_FAILED"));
+    assert_eq!(refused["error"]["details"]["reason"], "checks_failed");
+
+    // The passed one lands.
+    let landed = s.run_env(&env, &land);
+    assert_eq!(landed.exit, 0, "{}", landed.json);
+    assert_eq!(
+        landed["result"]["admitted_by"][0]["record"],
+        record_id.as_str()
+    );
+    let l1 = s.name_at(&landed, "/result/landed", "landed");
+
+    // 4. Any other move of main is refused, before anything is read.
+    let set = [
+        "--repo", &store, "--as", AGENT, "ref", "set", "main", &head, "--expect", &l1,
+    ];
+    let refused = s.run_env(&env, &set);
+    assert_eq!((refused.exit, refused.code()), (5, "E_POLICY_DENIED"));
+    assert_eq!(refused["error"]["details"]["reason"], "checks_required");
 
     insta::assert_json_snapshot!(s.transcript());
 }

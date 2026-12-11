@@ -55,6 +55,8 @@ No recorded example yet.
 | `base` | `string` | yes | Where the change starts, a full id. |
 | `candidate` | `string or null` | no | The candidate changeset of its latest round: the chain up to it on the target's head. |
 | `check` | `string or null` | no | The check a verdict or a removal names. |
+| `enqueued_at` | `integer or null` | no | When it was enqueued, in Unix seconds, by the enqueuing host's clock. |
+| `enqueued_by` | `string or null` | no | Who enqueued it: the identity of its enqueue. |
 | `head` | `string` | yes | The change's head, a full id. |
 | `id` | `string` | yes | The entry's id: 64 hex digits. |
 | `key` | `string or null` | no | The key it was enqueued with; omitted when none. |

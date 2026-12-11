@@ -68,6 +68,7 @@ use swarmops_repo::RepoError;
 use swarmops_store::{IoFailure, SYSTEM_GIT, StoreError};
 
 use crate::auth;
+use crate::check::gate::LandGate;
 use crate::error::{self, Phase};
 use crate::forge;
 use crate::local::{LocalOps, Recording, Resolved};
@@ -578,6 +579,7 @@ impl Recording<'_> {
         // A clone resumed into a store whose signing file marks main moves it unsigned: refused,
         // before the mirror is locked.
         Gate::new(self.ops, who).closed(MAIN, "clone")?;
+        LandGate::new(self.ops).closed(MAIN, "clone")?;
         let mirror = self.mirror()?;
         let lock = mirror.lock().map_err(error::mirror_error)?;
 

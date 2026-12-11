@@ -61,7 +61,7 @@ type Startup<'a> = (&'a [&'a str], &'a [(&'a str, &'a str)]);
 /// remotes (M13), then the landing queue's (M22), in the order `tools/list` gives them, each with the request type its arguments
 /// are and the response type its envelope's `result` is. A task that adds a tool adds its line
 /// here and in `mcp_parity.rs`' `PARITY` or `PARITY_EXEMPT`, in the same commit.
-pub(crate) const TOOLS: [(&str, &str, &str); 56] = [
+pub(crate) const TOOLS: [(&str, &str, &str); 59] = [
     ("repo_info", "InfoReq", "RepoInfo"),
     ("resolve_rev", "ResolveRevReq", "ResolvedRev"),
     ("read_file", "ReadFileReq", "FileContent"),
@@ -87,6 +87,9 @@ pub(crate) const TOOLS: [(&str, &str, &str); 56] = [
     ("check_list", "CheckListReq", "CheckListResp"),
     ("check_lint", "CheckLintReq", "CheckLintResp"),
     ("check_plan", "CheckPlanReq", "CheckPlanResp"),
+    ("check_record", "CheckRecordReq", "CheckRecordResp"),
+    ("check_status", "CheckStatusReq", "CheckStatusResp"),
+    ("check_wait", "CheckWaitReq", "CheckStatusResp"),
     ("rebase", "RebaseReq", "RebaseResp"),
     ("blob_put", "BlobPutReq", "BlobPutResp"),
     ("blob_has", "BlobHasReq", "BlobHasResp"),
@@ -374,7 +377,8 @@ fn mcp_session_golden() {
 #[test]
 fn mcp_tool_calls_golden() {
     let store = Store::init();
-    let mut golden = Golden::start(&store);
+    let now = GOLDEN_NOW.to_string();
+    let mut golden = Golden::start_with(&store, &[(swarmops_ops::NOW_ENV, &now)]);
     golden.initialize();
     call_the_store_tools(&mut golden, &store);
 
@@ -538,9 +542,135 @@ fn call_the_store_tools(golden: &mut Golden, store: &Store) {
     golden.ok("check_lint", json!({}));
     golden.ok("check_plan", json!({"head": grouped}));
 
-    // 10. Two release refs made at once, then moved together, and the store verified.
+    // 10. Two release refs made at once, then moved together.
     ref_txn_calls(golden, &c1, &grouped);
+
+    // 11. A check's result recorded and read, then the store verified.
+    check_calls(golden, store, &c1);
     golden.ok("verify", json!({}));
+}
+
+/// `check_wait` over MCP (M32-4): a check no result was recorded for is `E_CHECK_PENDING`
+/// (`isError`, retryable, exit 4, `details.reason` `timeout`) after one look, `timeout_s` of 0;
+/// a tree that requires nothing is answered at once, its verdict `none`. No call waits on the
+/// clock.
+#[test]
+fn mcp_check_wait_pending_is_a_retryable_error() {
+    let store = Store::init();
+    let checks = "version = 1\n[check.unit]\nargv = [\"true\"]\n";
+    let c1 = store.commit(AGENT, ".swarmops/checks.toml", checks, None);
+    let mut server = Server::start(&["--repo", store.path(), "--as", AGENT], &[]);
+    server.initialize();
+    server.ok(
+        "ref_set",
+        json!({"name": "main", "new": c1, "create": true}),
+    );
+
+    let pending = server.err(
+        "check_wait",
+        json!({"rev": "main", "timeout_s": 0}),
+        "E_CHECK_PENDING",
+    );
+    assert_eq!(pending["error"]["exit"], 4, "{pending}");
+    assert_eq!(pending["error"]["retryable"], true, "{pending}");
+    assert_eq!(
+        pending["error"]["details"]["reason"], "timeout",
+        "{pending}"
+    );
+    assert_eq!(
+        pending["error"]["details"]["waiting"],
+        json!([{"name": "unit", "state": "missing"}]),
+        "{pending}"
+    );
+    let call = server.call("check_wait", json!({"rev": "main", "timeout_s": 0}));
+    assert_eq!(call.result["isError"], true, "{}", call.envelope);
+
+    // A stage the file gives no check: nothing is required, the answer is the roll-up and says
+    // `none`.
+    let none = server.ok(
+        "check_wait",
+        json!({"rev": "main", "stage": "manual", "timeout_s": 0}),
+    );
+    assert_eq!(none["result"]["verdict"], "none", "{none}");
+    server.finish_clean();
+}
+
+/// A tool that waits takes a `timeout_s` of at most 600 over MCP (M21-A4): more is
+/// `E_INVALID_ARG` (`details.reason` `timeout_s`, `details.max` 600) for `queue_wait` and
+/// `check_wait`, and a `check_wait` `stall_s` over a day is refused alike (`details.reason`
+/// `stall_s`, `details.max` 86400), before the store is read: on a store that is not there it is still the refusal,
+/// not `E_NOT_A_REPO`. The bound itself is accepted, and a wait that names no `timeout_s` is bound
+/// to 60 (a look of a wait of 60 seconds that finds the result final answers at once).
+#[test]
+fn mcp_waits_are_bounded() {
+    let store = Store::init();
+    let missing = format!("{}/missing", store.tmp().to_str().unwrap());
+    let mut server = Server::start(&["--repo", &missing, "--as", AGENT], &[]);
+    server.initialize();
+    for (tool, arguments, reason, max) in [
+        (
+            "queue_wait",
+            json!({"entry": "q-1", "timeout_s": 601}),
+            "timeout_s",
+            600,
+        ),
+        ("check_wait", json!({"timeout_s": 601}), "timeout_s", 600),
+        (
+            "check_wait",
+            json!({"timeout_s": u64::MAX}),
+            "timeout_s",
+            600,
+        ),
+        ("check_wait", json!({"stall_s": 86_401}), "stall_s", 86_400),
+        (
+            "check_wait",
+            json!({"stall_s": u64::MAX}),
+            "stall_s",
+            86_400,
+        ),
+    ] {
+        let refused = server.err(tool, arguments, "E_INVALID_ARG");
+        let error = &refused["error"];
+        assert_eq!(error["details"]["reason"], reason, "{refused}");
+        assert_eq!(error["details"]["max"], max, "{refused}");
+        assert_eq!(error["exit"], 2, "{refused}");
+        let message = error["message"].as_str().unwrap();
+        assert!(message.contains(&format!("{reason} of ")), "{message}");
+        assert!(message.contains(&format!("at most {max}")), "{message}");
+        assert_eq!(refused["meta"]["resolved"], json!({}), "{refused}");
+    }
+    // At the bound the request is fine: it reaches the store, which is not there.
+    server.err("check_wait", json!({"timeout_s": 600}), "E_NOT_A_REPO");
+    server.err(
+        "queue_wait",
+        json!({"entry": "q-1", "timeout_s": 600}),
+        "E_NOT_A_REPO",
+    );
+    // No timeout_s: the default applies, and the request is as valid as one that names it.
+    server.err("check_wait", json!({}), "E_NOT_A_REPO");
+    server.finish_clean();
+}
+
+/// `check_wait` over MCP names no `timeout_s`: the call is bound to 60 seconds, and the error says
+/// so (`details.timeout_s` 60, not the command line's hour). `stall_s` of 0 ends the one look.
+#[test]
+fn mcp_check_wait_without_timeout_is_bound_to_60() {
+    let store = Store::init();
+    let checks = "version = 1\n[check.unit]\nargv = [\"true\"]\n";
+    let c1 = store.commit(AGENT, ".swarmops/checks.toml", checks, None);
+    let mut server = Server::start(&["--repo", store.path(), "--as", AGENT], &[]);
+    server.initialize();
+    server.ok(
+        "ref_set",
+        json!({"name": "main", "new": c1, "create": true}),
+    );
+    let pending = server.err(
+        "check_wait",
+        json!({"rev": "main", "stall_s": 0}),
+        "E_CHECK_PENDING",
+    );
+    assert_eq!(pending["error"]["details"]["timeout_s"], 60, "{pending}");
+    server.finish_clean();
 }
 
 /// Every tool's result goes through [`check_tool_result`], which checks it against the schema
@@ -696,6 +826,36 @@ fn history_calls(golden: &mut Golden, [c1, head, landed]: [&str; 3]) {
     golden.ok("diff", json!({"from": c1, "to": "main", "format": "stat"}));
     let base = json!({"rev": head, "onto": "main", "limit": 1});
     golden.ok("merge_base", base);
+}
+
+/// The time the server of [`mcp_tool_calls_golden`] reads (`SWARMOPS_TEST_NOW`), a hundred seconds
+/// after the result its checks record completed: the record and the wait that reads it agree on
+/// the day, whatever the wall clock says.
+const GOLDEN_NOW: i64 = 1_700_000_100;
+
+/// [`mcp_tool_calls_golden`]'s checks: a result recorded on a tree whose check file names the
+/// check (on `parent`), then the same record again, replayed; the roll-up read, and waited for
+/// with one look (`timeout_s` 0), since the result passed.
+fn check_calls(golden: &mut Golden, store: &Store, parent: &str) {
+    let checked = json!({
+        "message": "add a check",
+        "parent": parent,
+        "changes": [{"path": ".swarmops/checks.toml", "op": "put",
+                     "content": {"inline": "version = 1\n[check.unit]\nargv = [\"true\"]\n"}}],
+    });
+    let checked = golden.ok("commit", checked);
+    let checked = golden.name_at(&checked, "/result/changeset", "checked");
+    swarmops_testkit::store::grant_checks(store.path(), AGENT);
+    // A stated completion time: without one a repeat is a replay only within the second.
+    let record = json!({"rev": checked, "check": "unit", "state": "passed", "summary": "ok",
+                        "completed_at": GOLDEN_NOW - 100});
+    let recorded = golden.ok("check_record", record.clone());
+    golden.name_at(&recorded, "/result/record", "record");
+    golden.name_at(&recorded, "/result/tree", "checked_tree");
+    golden.ok("check_record", record);
+    golden.ok("check_status", json!({"rev": checked}));
+    // One look: the result passed, so the wait answers the roll-up at once.
+    golden.ok("check_wait", json!({"rev": checked, "timeout_s": 0}));
 }
 
 /// [`mcp_tool_calls_golden`]'s transactions: `release/a` and `release/b` made at `from` in
@@ -3050,9 +3210,10 @@ fn check_tool(name: &str, request: &str, tool: &Value, all: &Value) {
     assert_no_references(name, schema);
     let (read_only, destructive, idempotent, open_world) = match name {
         // A run of the checks (M31) is a run of its own each time, its logs beside the others.
-        "commit" | "rebase" | "blob_put" | "ws_commit" | "check_run" | "queue_enqueue" => {
-            (false, false, false, false)
-        }
+        // A check record (M32-2) adds a record; the same record again is a replay, but a
+        // record of its own time is another, as a commit without a key is.
+        "commit" | "rebase" | "blob_put" | "ws_commit" | "check_run" | "queue_enqueue"
+        | "check_record" => (false, false, false, false),
         // A land, a revert and a group land, and the workspaces' that find their work done when
         // run again (M5).
         "land" | "revert" | "land_group" | "ws_create" | "ws_rebase" | "ws_resolve" | "ws_land"
@@ -3132,7 +3293,14 @@ fn without_elapsed(text: &str) -> String {
 // ---------------------------------------------------------------------------------------------
 
 /// The keys whose numbers are times or durations, replaced by `[<key>]` in snapshots.
-const TIME_KEYS: [&str; 4] = ["elapsed_ms", "created_at", "secs", "at"];
+const TIME_KEYS: [&str; 6] = [
+    "elapsed_ms",
+    "created_at",
+    "enqueued_at",
+    "secs",
+    "at",
+    "age_s",
+];
 
 /// A server whose exchange a golden snapshot pins: the command line that started it, then each
 /// message the client sent (`request`) with the server's reply (`response`, none for a
@@ -3150,8 +3318,13 @@ struct Golden {
 impl Golden {
     /// `swarmops mcp --repo <store> --as AGENT`.
     fn start(store: &Store) -> Golden {
+        Golden::start_with(store, &[])
+    }
+
+    /// [`Golden::start`], the server's environment having `env` as well.
+    fn start_with(store: &Store, env: &[(&str, &str)]) -> Golden {
         let args = ["--repo", store.path(), "--as", AGENT];
-        let server = Server::start(&args, &[]);
+        let server = Server::start(&args, env);
 
         // The words have no character a shell would read, so they join as they are.
         let plain = |arg: &&str| {
