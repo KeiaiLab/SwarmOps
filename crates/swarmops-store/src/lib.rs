@@ -52,9 +52,9 @@ pub use gc::{GC_TEMP_GRACE, Leftover, LeftoverKind};
 pub use layout::{Layout, is_native_linux_fs};
 pub use maint::MaintLease;
 #[cfg(feature = "test-hooks")]
-pub use meta::features::{Guard, seed_nonces, supported_for_tests};
+pub use meta::features::{Guard, seed_nonces, supported_for_tests, unsupported_for_tests};
 pub use meta::features::{MAX_FEATURES, SUPPORTED_FEATURES};
-pub use meta::frame::{Base, Fact, FactKind, MAX_FACT_BODY, ref_name_key};
+pub use meta::frame::{Base, Fact, FactKind, MAX_FACT_BODY, check_record_id, ref_name_key};
 pub use meta::queue::{ANSWER_MAX, ANSWER_POLL, MAX_BATCH, PLAN_BUDGET, REQUEST_MAX, WARNING_MAX};
 pub use meta::refs::{
     RefKind, check_move, check_ref_name, check_ref_name_in, check_remote_segment, ref_kind,

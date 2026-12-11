@@ -67,6 +67,9 @@ const ENTITY_DOMAIN: &[u8] = b"swarmops:entity:v1\0";
 /// M6 design §2.5).
 const REF_NAME_DOMAIN: &[u8] = b"swarmops:refname:v1\0";
 
+/// The domain of a Check fact's record id ([`check_record_id`]).
+const CHECK_RECORD_DOMAIN: &[u8] = b"swarmops:check-record:v1\0";
+
 /// One change to the metadata, as the journal records it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -113,7 +116,23 @@ pub enum FactKind {
     Review,
     /// Kind 5: a note on a changeset, under a key.
     Annotation,
-    /// Kind 6: a check's state on a tree.
+    /// Kind 6: a check's result on a tree (M7-C1), released with feature `check`: its body is
+    /// frozen. `subject` is the tree, `other` the check key, `ts` the record's time, `actor`
+    /// who recorded it. Its type is the state, which cannot grow without a new kind:
+    ///
+    /// | Type | State | |
+    /// | --- | --- | --- |
+    /// | 0 | `pending` | not final |
+    /// | 1 | `passed` | the only pass |
+    /// | 2 | `failed` | |
+    /// | 3 | `timed_out` | |
+    /// | 4 | `cancelled` | |
+    /// | 5 | `error` | the infrastructure's, not a red check (a check not started among them) |
+    /// | 6 | `neutral` | final, neither pass nor fail |
+    ///
+    /// Every type's body: `str(128) name | str(32) stage | str(16) origin | id definition |
+    /// id run | blob report | i64 completed_at | str(255) summary`; an all-zero id, blob or
+    /// `completed_at` 0 is none. Its record id is [`check_record_id`].
     Check,
     /// Kind 7: a land queue entry's events.
     Queue,
@@ -367,8 +386,18 @@ enum Field {
 /// A string field of up to 255 bytes, all a `u8` length holds.
 const STR: Field = Field::Str(255);
 
-/// A Check's body, of every type (state).
-const CHECK_BODY: &[Field] = &[Field::Str(128), Field::Id, Field::Blob, STR];
+/// A Check's body, of every type (state), released with feature `check` and frozen: name,
+/// stage, origin, definition, run, report, completed_at, summary.
+const CHECK_BODY: &[Field] = &[
+    Field::Str(128),
+    Field::Str(32),
+    Field::Str(16),
+    Field::Id,
+    Field::Id,
+    Field::Blob,
+    Field::I64,
+    STR,
+];
 
 /// A Lineage's body, of every type (cause).
 const LINEAGE_BODY: &[Field] = &[Field::Id];
@@ -647,6 +676,30 @@ impl Fact {
         };
         envelope.encode(out);
     }
+}
+
+/// The record id of a Check fact (M7-C1), frozen: `blake3("swarmops:check-record:v1\0" ‖
+/// u64le(len) ‖ fact)`, `fact` the `len` bytes the fact encodes to. A fact of another kind is
+/// [`StoreError::BadCall`].
+///
+/// The id names a record's content (kind, type, subject, other, time in whole seconds, actor and
+/// body), not the record: two records with the same content written in the same second, which
+/// the same content after another result makes possible, have the same id. Journal order, not
+/// the id, says which is later.
+pub fn check_record_id(fact: &Fact) -> Result<[u8; 32], StoreError> {
+    if fact.kind != FactKind::Check {
+        return Err(StoreError::BadCall(format!(
+            "a {:?} fact has no check record id",
+            fact.kind
+        )));
+    }
+    let mut bytes = Vec::new();
+    fact.encode(&mut bytes);
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(CHECK_RECORD_DOMAIN);
+    hasher.update(&bytes::to_u64(bytes.len()).to_le_bytes());
+    hasher.update(&bytes);
+    Ok(*hasher.finalize().as_bytes())
 }
 
 /// Where in a fact its type byte is, and its body length.
@@ -1575,7 +1628,7 @@ mod tests {
         assert_eq!(blobs(FactKind::Annotation, 0, set), [27]);
         let remove = cat(&[&[1, b'k'], &[0; 32]]);
         assert_eq!(blobs(FactKind::Annotation, 1, remove), Vec::<u8>::new());
-        let check = cat(&[&[1, b'c'], &id(20), &id(28), &[0]]);
+        let check = check_body("before-land", "local", [28; 32]);
         assert_eq!(blobs(FactKind::Check, 2, check), [28]);
         let removed = cat(&[&[0; 4], &[1], &[0], &id(20), &id(29)]);
         assert_eq!(blobs(FactKind::Queue, 4, removed), [29]);
@@ -1615,6 +1668,128 @@ mod tests {
         let annotated = tag(0, [&[1][..], &[7; 32]].concat());
         assert_eq!(annotated.blob_ids(), [ObjectId::new([7; 32])]);
         assert_eq!(tag(1, vec![1]).blob_ids(), Vec::<ObjectId>::new());
+    }
+
+    /// A Check body: name, stage, origin, definition, run, report, completed_at, summary.
+    fn check_body(stage: &str, origin: &str, report: [u8; 32]) -> Vec<u8> {
+        let text = |s: &str| [&[u8::try_from(s.len()).unwrap()][..], s.as_bytes()].concat();
+        [
+            text("ci/test"),
+            text(stage),
+            text(origin),
+            vec![1; 32],
+            vec![0; 32],
+            report.to_vec(),
+            7i64.to_le_bytes().to_vec(),
+            text("ok"),
+        ]
+        .concat()
+    }
+
+    /// A Check fact of type `ty` with `body`.
+    fn check_fact(ty: u8, body: Vec<u8>) -> Result<Fact, StoreError> {
+        Fact::new(
+            FactKind::Check,
+            ty,
+            [1; 32],
+            [2; 32],
+            9,
+            "a".to_owned(),
+            body,
+        )
+    }
+
+    /// Every state, 0 (pending) to 6 (neutral), takes the one Check body.
+    #[test]
+    fn check_bodies_take_every_state() {
+        for ty in 0..=6 {
+            let fact = check_fact(ty, check_body("before-land", "local", [0; 32])).unwrap();
+            let mut bytes = Vec::new();
+            fact.encode(&mut bytes);
+            assert_eq!(Fact::decode(&bytes), Ok((fact, bytes.len())), "type {ty}");
+        }
+    }
+
+    /// There is no eighth state: type 7 is refused, built or decoded.
+    #[test]
+    fn check_type_7_is_refused() {
+        let body = check_body("before-land", "local", [0; 32]);
+        assert!(matches!(
+            check_fact(7, body.clone()),
+            Err(StoreError::BadCall(_))
+        ));
+        let mut bytes = Vec::new();
+        check_fact(6, body).unwrap().encode(&mut bytes);
+        bytes[TY_AT] = 7;
+        assert_eq!(Fact::decode(&bytes).err(), Some(bad_record(TY_AT)));
+    }
+
+    /// The stage holds at most 32 bytes, the origin at most 16.
+    #[test]
+    fn check_stage_and_origin_are_bounded_strings() {
+        let built = |stage: &str, origin: &str| check_fact(1, check_body(stage, origin, [0; 32]));
+        assert!(built(&"s".repeat(32), &"o".repeat(16)).is_ok());
+        assert!(matches!(
+            built(&"s".repeat(33), "local"),
+            Err(StoreError::BadCall(_))
+        ));
+        assert!(matches!(
+            built("before-land", &"o".repeat(17)),
+            Err(StoreError::BadCall(_))
+        ));
+    }
+
+    /// A Check's report is a blob root (verify and gc keep it): its only blob field, the
+    /// definition and the run never; an all-zero report names none.
+    #[test]
+    fn check_report_is_a_blob_root() {
+        for ty in 0..=6 {
+            let reported = check_fact(ty, check_body("before-land", "local", [28; 32])).unwrap();
+            assert_eq!(reported.blob_ids(), [ObjectId::new([28; 32])], "type {ty}");
+            let bare = check_fact(ty, check_body("before-land", "local", [0; 32])).unwrap();
+            assert_eq!(bare.blob_ids(), Vec::<ObjectId>::new(), "type {ty}");
+        }
+    }
+
+    /// The record id: `blake3("swarmops:check-record:v1\0" ‖ u64le(len) ‖ fact bytes)`.
+    #[test]
+    fn check_record_id_is_its_recipe() {
+        let fact = check_fact(2, check_body("before-land", "local", [5; 32])).unwrap();
+        let mut bytes = Vec::new();
+        fact.encode(&mut bytes);
+        let mut input = b"swarmops:check-record:v1\0".to_vec();
+        input.extend_from_slice(&u64::try_from(bytes.len()).unwrap().to_le_bytes());
+        input.extend_from_slice(&bytes);
+        assert_eq!(
+            check_record_id(&fact).unwrap(),
+            *blake3::hash(&input).as_bytes()
+        );
+
+        // Any field of the fact, the envelope's included, names another record.
+        let other = check_fact(3, check_body("before-land", "local", [5; 32])).unwrap();
+        assert_ne!(
+            check_record_id(&fact).unwrap(),
+            check_record_id(&other).unwrap()
+        );
+    }
+
+    /// Only a Check fact has a record id.
+    #[test]
+    fn check_record_id_refuses_other_kinds() {
+        let lineage = Fact::new(
+            FactKind::Lineage,
+            0,
+            [1; 32],
+            [2; 32],
+            0,
+            String::new(),
+            vec![7; 32],
+        )
+        .unwrap();
+        assert!(matches!(
+            check_record_id(&lineage),
+            Err(StoreError::BadCall(_))
+        ));
     }
 
     /// The ref name key: `blake3(b"swarmops:refname:v1\0" ‖ name)`, whose first 16 bytes name a

@@ -216,6 +216,12 @@ pub struct CheckOut {
     /// none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<CheckGroupOut>,
+    /// The most seconds old a `passed` result may be and still count (M32-9), 1 to 31,536,000:
+    /// `check status` reads an older one as `expired`. Not part of `definition_digest`, so
+    /// setting it makes no result stale. Omitted when the check sets none: its results do not
+    /// age.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_age_s: Option<u64>,
     /// The line of `.swarmops/checks.toml` that starts its table. Omitted for the check
     /// `default` read from `.swarmops/workspaces.json`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -244,6 +250,7 @@ impl CheckOut {
             needs: Vec::new(),
             always: false,
             group: None,
+            max_age_s: None,
             line: None,
         }
     }
@@ -1917,6 +1924,699 @@ fn default_rev() -> Rev {
 
 fn default_stages() -> Vec<CheckStage> {
     vec![CheckStage::BeforeLand]
+}
+
+// ---- check record (M7-C1, M32-2) ----
+
+/// A check record's state: the store's Check fact type, frozen with it.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum CheckRecordState {
+    /// Not final: the check runs, or waits to.
+    Pending,
+    /// The check passed: the only pass.
+    Passed,
+    /// The check failed.
+    Failed,
+    /// The check ran out of time.
+    TimedOut,
+    /// The check was cancelled.
+    Cancelled,
+    /// The infrastructure failed, not the check: a check that could not be started among them.
+    Error,
+    /// Final, neither a pass nor a failure.
+    Neutral,
+}
+
+impl CheckRecordState {
+    /// Every state, in the store's order.
+    pub const ALL: [CheckRecordState; 7] = [
+        Self::Pending,
+        Self::Passed,
+        Self::Failed,
+        Self::TimedOut,
+        Self::Cancelled,
+        Self::Error,
+        Self::Neutral,
+    ];
+
+    /// Its name, as the wire and the CLI write it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Passed => "passed",
+            Self::Failed => "failed",
+            Self::TimedOut => "timed_out",
+            Self::Cancelled => "cancelled",
+            Self::Error => "error",
+            Self::Neutral => "neutral",
+        }
+    }
+
+    /// The state named `name`; `None` for a name no state has.
+    pub fn parse(name: &str) -> Option<CheckRecordState> {
+        Self::ALL.into_iter().find(|state| state.as_str() == name)
+    }
+}
+
+/// How many findings of each level a check report counts, the ones it lists and the ones it
+/// does not.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CheckReportCounts {
+    /// Findings at level `error`.
+    pub error: u64,
+    /// Findings at level `warning`.
+    pub warning: u64,
+    /// Findings at level `note`.
+    pub note: u64,
+}
+
+impl CheckReportCounts {
+    /// `error`, `warning` and `note` findings.
+    pub fn new(error: u64, warning: u64, note: u64) -> Self {
+        Self {
+            error,
+            warning,
+            note,
+        }
+    }
+}
+
+/// A check record's report, version 1, stored as a blob beside the record: at most 1 MiB
+/// encoded, at most 1,000 findings listed. `check record --report` refuses a file holding a field
+/// this version does not know.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CheckReportBlob {
+    /// The report's version: 1.
+    pub version: u32,
+    /// The findings it lists, at most 1,000.
+    pub findings: Vec<CheckFindingOut>,
+    /// How many findings the check reported, those not listed among them.
+    pub findings_total: u64,
+    /// How many findings of each level the check reported.
+    pub counts: CheckReportCounts,
+    /// The digest of the check's log: 64 hex digits. Omitted when none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_digest: Option<String>,
+    /// How long the check ran, in milliseconds. Omitted when not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    /// When the check started, in Unix seconds. Omitted when not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<i64>,
+}
+
+impl CheckReportBlob {
+    /// A version 1 report of `findings`, all of them listed and counted by level.
+    pub fn new(findings: Vec<CheckFindingOut>) -> Self {
+        let mut counts = CheckReportCounts::default();
+        for finding in &findings {
+            match finding.level {
+                CheckFindingLevel::Error => counts.error += 1,
+                CheckFindingLevel::Warning => counts.warning += 1,
+                _ => counts.note += 1,
+            }
+        }
+        Self {
+            version: 1,
+            findings_total: u64::try_from(findings.len()).unwrap_or(u64::MAX),
+            findings,
+            counts,
+            log_digest: None,
+            duration_ms: None,
+            started_at: None,
+        }
+    }
+}
+
+/// `check_record`: write a check's result on a tree as a check record, under the check key the
+/// store computes for that check of the tree's check file. The same record again is written once
+/// when it is the last under its key for its stage, completed at the same time (a result with no
+/// completion time completes when it is recorded, so only a repeat within the same second) and
+/// the held record is at most a day old: the answer is that record, `replayed`. A re-run records
+/// a new result. Give `rev` or `tree`, not both.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CheckRecordReq {
+    /// The changeset whose tree the result is about. Give this or `tree`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rev: Option<Rev>,
+    /// The tree the result is about, by its full id. Give this or `rev`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tree: Option<String>,
+    /// The check, by its name in the tree's check file.
+    pub check: String,
+    /// The result.
+    pub state: CheckRecordState,
+    /// What the result was, in one line: 1 to 255 bytes, no control characters.
+    pub summary: String,
+    /// The stage the result is for, one of the check's stages; `before-land` when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage: Option<String>,
+    /// The report, stored as a blob beside the record. Omitted for none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report: Option<CheckReportBlob>,
+    /// The check key the caller expects, 64 hex digits: another key is refused
+    /// (`E_INVALID_ARG`, `details.reason` `key_mismatch`, `details.key` the store's).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expect_key: Option<String>,
+    /// When the check completed, in Unix seconds, no later than the record's time; 0 (the
+    /// default) for the record's own time.
+    #[serde(default)]
+    pub completed_at: i64,
+}
+
+impl CheckRecordReq {
+    /// A result of `check` on the tree of `rev`: `state`, `summary`, stage `before-land`, no
+    /// report, no expected key, completed at the record's time.
+    pub fn new(
+        rev: impl Into<Rev>,
+        check: impl Into<String>,
+        state: CheckRecordState,
+        summary: impl Into<String>,
+    ) -> Self {
+        Self {
+            rev: Some(rev.into()),
+            tree: None,
+            check: check.into(),
+            state,
+            summary: summary.into(),
+            stage: None,
+            report: None,
+            expect_key: None,
+            completed_at: 0,
+        }
+    }
+}
+
+/// `check_record`'s answer: the record written, or the same one found.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "two independent facts of an answer, each a key of the wire type"
+)]
+#[non_exhaustive]
+pub struct CheckRecordResp {
+    /// The record's id: 64 hex digits.
+    pub record: String,
+    /// The tree it is about: a full id.
+    pub tree: String,
+    /// The check's name.
+    pub check: String,
+    /// The check key it is under: 64 hex digits.
+    pub key: String,
+    /// The result.
+    pub state: CheckRecordState,
+    /// The stage it is for.
+    pub stage: String,
+    /// Whether the store held the same record already, and nothing was written.
+    pub replayed: bool,
+    /// Whether the result counts towards a gate.
+    pub counted: bool,
+}
+
+impl CheckRecordResp {
+    /// A new record, counted.
+    pub fn new(
+        record: impl Into<String>,
+        tree: impl Into<String>,
+        check: impl Into<String>,
+        key: impl Into<String>,
+        outcome: CheckRecordState,
+        stage: impl Into<String>,
+    ) -> Self {
+        Self {
+            record: record.into(),
+            tree: tree.into(),
+            check: check.into(),
+            key: key.into(),
+            state: outcome,
+            stage: stage.into(),
+            replayed: false,
+            counted: true,
+        }
+    }
+}
+
+/// One check record, as the store holds it.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CheckRecordOut {
+    /// The record's id: 64 hex digits.
+    pub record: String,
+    /// The tree it is about: a full id.
+    pub tree: String,
+    /// The check's name.
+    pub check: String,
+    /// The check key it is under: 64 hex digits.
+    pub key: String,
+    /// The result.
+    pub state: CheckRecordState,
+    /// The stage it is for.
+    pub stage: String,
+    /// Where it was recorded: `local`, `serve` or `forge`; `unknown` for a word a later build
+    /// wrote.
+    pub origin: String,
+    /// Who recorded it.
+    pub actor: String,
+    /// When it was recorded, in Unix seconds.
+    pub recorded_at: i64,
+    /// When the check completed, in Unix seconds.
+    pub completed_at: i64,
+    /// What the result was, in one line.
+    pub summary: String,
+    /// The blob that holds its report: 64 hex digits. Omitted when none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report: Option<String>,
+}
+
+impl CheckRecordOut {
+    /// A record of `check` on `tree` under `key`, with no report; recorded and completed at
+    /// `recorded_at`, origin `local`.
+    #[allow(clippy::too_many_arguments, reason = "the record's required fields")]
+    pub fn new(
+        record: impl Into<String>,
+        tree: impl Into<String>,
+        check: impl Into<String>,
+        key: impl Into<String>,
+        outcome: CheckRecordState,
+        stage: impl Into<String>,
+        actor: impl Into<String>,
+        recorded_at: i64,
+    ) -> Self {
+        Self {
+            record: record.into(),
+            tree: tree.into(),
+            check: check.into(),
+            key: key.into(),
+            state: outcome,
+            stage: stage.into(),
+            origin: "local".to_owned(),
+            actor: actor.into(),
+            recorded_at,
+            completed_at: recorded_at,
+            summary: String::new(),
+            report: None,
+        }
+    }
+}
+
+// ---- check status (M32-3, M32-9, M32-13) ----
+
+/// `check_status` (CLI `check status`): the roll-up of a tree's checks for a stage, from the
+/// check records the store holds. Give at most one of `rev`, `tree` and `git_commit`; with none,
+/// the head of `target`, or of `main` when that is omitted too. Reads only: no lock, no identity,
+/// nothing written.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CheckStatusReq {
+    /// The changeset whose tree to roll up. Give this, `tree` or `git_commit`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rev: Option<Rev>,
+    /// The tree to roll up, by its full id (64 hex digits). Give this, `rev` or `git_commit`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tree: Option<String>,
+    /// The git commit whose tree to roll up, by its full oid (40 hex digits), found through the
+    /// store's external id index: a commit the store neither imported nor exported is
+    /// `E_REV_NOT_FOUND` (`details.reason` `git_commit_unknown`). Give this, `rev` or `tree`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_commit: Option<String>,
+    /// The stage to roll up; `before-land` when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage: Option<CheckStage>,
+    /// A ref whose head's check file is read too: a check of the stage that file defines and the
+    /// tree's does not is `removed` and fails the verdict. With none of `rev`, `tree` and
+    /// `git_commit`, the tree is this ref's head. Omitted: the tree's file only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    /// Only these checks are listed in `checks`, each a check of the stage (or one `removed`);
+    /// empty (the default): every one. The verdict and `required_count` always cover every
+    /// required check of the stage, whatever is listed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<String>,
+}
+
+impl CheckStatusReq {
+    /// The roll-up of the head of `main` for `before-land`, every check.
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+/// What a check's roll-up reads as: a final state a counted record gave, `pending`, or what no
+/// counted record gives.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum CheckStatusState {
+    /// The latest counted final result passed, and has not expired.
+    Passed,
+    /// It failed.
+    Failed,
+    /// It ran out of time.
+    TimedOut,
+    /// It was cancelled.
+    Cancelled,
+    /// The infrastructure failed, not the check.
+    Error,
+    /// It was final, neither a pass nor a failure: not a pass.
+    Neutral,
+    /// No counted final result, and a counted `pending` one for this tree.
+    Pending,
+    /// No counted result at all.
+    Missing,
+    /// The latest counted final result is not to be trusted any more: see `expired_by`. Never a
+    /// pass.
+    Expired,
+}
+
+/// Why a result reads `expired`, computed when it is read and never written.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum CheckExpiredBy {
+    /// A `passed` result older than its check's `max_age_s`.
+    MaxAge,
+    /// A result recorded under a definition of the check that has been replaced.
+    DefinitionReplaced,
+    /// A result recorded in the future: its time is more than 300 seconds past the clock.
+    Clock,
+}
+
+/// What a check that is not decided is waiting for.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum CheckWaitsOn {
+    /// A record: a result recorded for the check on this tree or one with the same key.
+    Record,
+}
+
+/// What makes a check required.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum CheckRequiredBy {
+    /// Every check of the stage in the tree's check file is required.
+    Stage,
+}
+
+/// The roll-up's verdict. `passed` only when there is a required check and every one of them
+/// passed.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum CheckVerdict {
+    /// No check is required: never `passed`.
+    None,
+    /// A required check's latest counted result is final and not a pass, or a check the target
+    /// defines is `removed`.
+    Failed,
+    /// Every required check passed, and none has expired.
+    Passed,
+    /// Otherwise: some required check is pending, missing or expired.
+    Pending,
+}
+
+/// One check record as the roll-up shows it.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CheckStatusRecordOut {
+    /// The record's id: 64 hex digits.
+    pub id: String,
+    /// The tree it is about: a full id. Another than the rolled-up tree's when the check's key is
+    /// the same there.
+    pub tree: String,
+    /// The result it holds.
+    pub state: CheckRecordState,
+    /// The stage it is for.
+    pub stage: String,
+    /// Where it was recorded: `local`, `serve` or `forge`; `unknown` for a word a later build
+    /// wrote.
+    pub origin: String,
+    /// Who recorded it.
+    pub recorded_by: String,
+    /// When it was recorded, in Unix seconds.
+    pub at: i64,
+    /// When the check completed, in Unix seconds; 0 when it gave none (the record's own time).
+    pub completed_at: i64,
+    /// How old it is, in seconds: from `completed_at` when set, else from `at`, never from a time
+    /// later than `at`, and never negative.
+    pub age_s: u64,
+    /// What the result was, in one line.
+    pub summary: String,
+    /// The blob that holds its report: 64 hex digits. Omitted when none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report: Option<String>,
+}
+
+impl CheckStatusRecordOut {
+    /// A record `id` of `tree`, result `outcome` for `stage`, recorded by `recorded_by` at `at`,
+    /// `age_s` old; completed at its own time, local, with no summary or report.
+    #[allow(clippy::too_many_arguments, reason = "the record's required fields")]
+    pub fn new(
+        id: impl Into<String>,
+        tree: impl Into<String>,
+        outcome: CheckRecordState,
+        stage: impl Into<String>,
+        recorded_by: impl Into<String>,
+        at: i64,
+        age_s: u64,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            tree: tree.into(),
+            state: outcome,
+            stage: stage.into(),
+            origin: "local".to_owned(),
+            recorded_by: recorded_by.into(),
+            at,
+            completed_at: 0,
+            age_s,
+            summary: String::new(),
+            report: None,
+        }
+    }
+}
+
+/// One required check of a roll-up.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CheckStatusCheckOut {
+    /// The check's name.
+    pub name: String,
+    /// Whether it is required: always `true` for now (`required_by` says why).
+    pub required: bool,
+    /// What it reads as.
+    pub state: CheckStatusState,
+    /// Its check key on the tree: 64 hex digits.
+    pub key: String,
+    /// The digest of its definition in the tree's check file: 64 hex digits.
+    pub definition_digest: String,
+    /// The `max_age_s` in force, when there is one: the tree's own, or with `target`, the stricter
+    /// (the smaller) of the tree's and the target's for the same check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_age_s: Option<u64>,
+    /// With `target`: the check is in both check files and its definition digest differs between
+    /// them. Omitted when false. It does not change the verdict.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub definition_changed: bool,
+    /// The record `state` comes from: the latest counted final result, or the pending one shown,
+    /// or the expired one. Omitted for `missing`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record: Option<CheckStatusRecordOut>,
+    /// Whether `record` is about another tree, with the same key.
+    pub reused: bool,
+    /// Why `state` is `expired`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expired_by: Option<CheckExpiredBy>,
+    /// What it waits for: `record`, for `missing`, `pending` and `expired`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits_on: Option<CheckWaitsOn>,
+    /// How long the `pending` record shown has been pending, in seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting_s: Option<u64>,
+    /// How many records for this check on this tree's key and stage the store holds that do not
+    /// count (their recorder is not granted the check now), those past retention excepted.
+    /// Counted, never shown.
+    pub uncounted: u64,
+}
+
+impl CheckStatusCheckOut {
+    /// A required check in `state`, with its `key` and `definition_digest`: no record, not reused,
+    /// nothing uncounted.
+    pub fn new(
+        name: impl Into<String>,
+        state: CheckStatusState,
+        key: impl Into<String>,
+        definition_digest: impl Into<String>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            required: true,
+            state,
+            key: key.into(),
+            definition_digest: definition_digest.into(),
+            max_age_s: None,
+            definition_changed: false,
+            record: None,
+            reused: false,
+            expired_by: None,
+            waits_on: None,
+            waiting_s: None,
+            uncounted: 0,
+        }
+    }
+}
+
+/// A counted result for the tree under a name its check file does not define: shown, never
+/// required.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CheckOutsideOut {
+    /// The name the record is under.
+    pub name: String,
+    /// Its state.
+    pub state: CheckRecordState,
+    /// The record: the latest counted final one, else the latest counted pending one.
+    pub record: CheckStatusRecordOut,
+}
+
+impl CheckOutsideOut {
+    /// The result `record` under `name`.
+    pub fn new(name: impl Into<String>, record: CheckStatusRecordOut) -> Self {
+        Self {
+            name: name.into(),
+            state: record.state,
+            record,
+        }
+    }
+}
+
+/// Why no record counts: the access file cannot be used.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CheckUncountedOut {
+    /// `no_access_file` (the store has none) or `access_file_invalid` (it cannot be read).
+    pub reason: String,
+    /// The refusal's words, as the access file's own refusal gives them: for an invalid file,
+    /// its error line.
+    pub message: String,
+}
+
+impl CheckUncountedOut {
+    /// No record counts, for `reason`, in these `message` words.
+    pub fn new(reason: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            reason: reason.into(),
+            message: message.into(),
+        }
+    }
+}
+
+/// `check_status`'s answer: each required check's latest counting result, and the verdict. A
+/// roll-up that reads red is still an answer.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CheckStatusResp {
+    /// The tree rolled up: a full id.
+    pub tree: String,
+    /// The changeset `rev` or `git_commit` named, or the head `target` or `main` gave. Omitted
+    /// for a tree named by its id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changeset: Option<String>,
+    /// The ref whose check file was compared, when `target` was given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    /// The stage rolled up.
+    pub stage: CheckStage,
+    /// The check file the tree's checks came from, as `check list` names it. Omitted when the
+    /// tree holds none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    /// The check file's `version`. Omitted unless `file` is `.swarmops/checks.toml`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<u32>,
+    /// What makes a check required.
+    pub required_by: CheckRequiredBy,
+    /// How many checks are required: those of the stage in the tree's file, whatever `checks`
+    /// lists.
+    pub required_count: u64,
+    /// Whether `checks` was narrowed by the request's `checks`: the verdict and `required_count`
+    /// still cover every required check. Omitted when false.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub narrowed: bool,
+    /// The roll-up: `none`, `failed`, `passed` or `pending`.
+    pub verdict: CheckVerdict,
+    /// The checks listed, by name.
+    pub checks: Vec<CheckStatusCheckOut>,
+    /// The checks of the stage that `target`'s file defines and the tree's does not, by name.
+    /// Empty without `target`.
+    pub removed: Vec<String>,
+    /// Counted results for the tree and stage under names no check file read defines, by name, at
+    /// most 100; never required.
+    pub outside: Vec<CheckOutsideOut>,
+    /// How many more such names there were. Omitted when none.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub outside_omitted: u64,
+    /// The days results stay in the roll-up: the access file's `[checks] retention_days`, 90 when
+    /// it names none or the file cannot be used.
+    pub retention_days: u32,
+    /// Set when no record counts because the access file cannot be used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uncounted_because: Option<CheckUncountedOut>,
+}
+
+/// Whether `n` is 0, for a count that is left out then.
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if takes a reference"
+)]
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+/// Whether `flag` is false, for a flag that is left out then.
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if takes a reference"
+)]
+fn is_false(flag: &bool) -> bool {
+    !*flag
+}
+
+impl CheckStatusResp {
+    /// A roll-up of `tree` for `stage` with `verdict` over `required_count` required checks listed
+    /// in `checks`: no file, no changeset, no target, nothing removed or outside, 90 days.
+    pub fn new(
+        tree: impl Into<String>,
+        stage: CheckStage,
+        verdict: CheckVerdict,
+        required_count: u64,
+        checks: Vec<CheckStatusCheckOut>,
+    ) -> Self {
+        Self {
+            tree: tree.into(),
+            changeset: None,
+            target: None,
+            stage,
+            file: None,
+            version: None,
+            required_by: CheckRequiredBy::Stage,
+            required_count,
+            narrowed: false,
+            verdict,
+            checks,
+            removed: Vec::new(),
+            outside: Vec::new(),
+            outside_omitted: 0,
+            retention_days: 90,
+            uncounted_because: None,
+        }
+    }
 }
 
 #[cfg(test)]

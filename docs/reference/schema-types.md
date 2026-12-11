@@ -2,7 +2,7 @@
 
 # Schema types
 
-The 264 request, response and value types of the API, as `swarmops schema` prints their JSON Schemas (2020-12); `swarmops schema <TYPE>` prints one. The command line, the MCP tools and the store exchange exactly this JSON.
+The 281 request, response and value types of the API, as `swarmops schema` prints their JSON Schemas (2020-12); `swarmops schema <TYPE>` prints one. The command line, the MCP tools and the store exchange exactly this JSON.
 
 ## Index
 
@@ -30,6 +30,7 @@ The 264 request, response and value types of the API, as `swarmops schema` print
 | [`ChangeOut`](#changeout) | object | One entry of a changeset's changes. |
 | [`ChangesetDetail`](#changesetdetail) | object | `show`: a changeset's header, changes and metadata. |
 | [`ChangesetSummary`](#changesetsummary) | object | One changeset of a log. |
+| [`CheckExpiredBy`](#checkexpiredby) | enumeration | Why a result reads `expired`, computed when it is read and never written. |
 | [`CheckFindingLevel`](#checkfindinglevel) | enumeration | How much a finding matters. |
 | [`CheckFindingOut`](#checkfindingout) | object | One finding of a check: something it reports at a level, about a path and lines of the tree or about the tree as a whole. |
 | [`CheckGroupOut`](#checkgroupout) | object | The group a check names (`group` of its table): a check of a group runs only while no other check of it runs on the same host. |
@@ -49,6 +50,7 @@ The 264 request, response and value types of the API, as `swarmops schema` print
 | [`CheckNotStarted`](#checknotstarted) | enumeration | Why a check did not start. |
 | [`CheckOut`](#checkout) | object | One check: a command run with no shell, in a directory of the tree, for at most its time. |
 | [`CheckOutcome`](#checkoutcome) | enumeration | How a check of a run ended. |
+| [`CheckOutsideOut`](#checkoutsideout) | object | A counted result for the tree under a name its check file does not define: shown, never required. |
 | [`CheckPlanCheckOut`](#checkplancheckout) | object | One check of a plan: whether it is to run, and the one reason. |
 | [`CheckPlanErrorOut`](#checkplanerrorout) | object | Why a shadow run's plan could not be made. |
 | [`CheckPlanReason`](#checkplanreason) | enumeration | Why a plan makes a check `run` or `not_applicable`: the first rule that holds. |
@@ -56,11 +58,18 @@ The 264 request, response and value types of the API, as `swarmops schema` print
 | [`CheckPlanResp`](#checkplanresp) | object | `check_plan`: each check of the tree the change would land, `run` or `not_applicable`, with its one reason. |
 | [`CheckPlanState`](#checkplanstate) | enumeration | What a plan makes of one check. |
 | [`CheckPlanWidened`](#checkplanwidened) | enumeration | Why a whole plan widened every check to `run`. |
+| [`CheckRecordOut`](#checkrecordout) | object | One check record, as the store holds it. |
+| [`CheckRecordReq`](#checkrecordreq) | object | `check_record`: write a check's result on a tree as a check record, under the check key the store computes for that check of the tree's check file. |
+| [`CheckRecordResp`](#checkrecordresp) | object | `check_record`'s answer: the record written, or the same one found. |
+| [`CheckRecordState`](#checkrecordstate) | enumeration | A check record's state: the store's Check fact type, frozen with it. |
+| [`CheckReportBlob`](#checkreportblob) | object | A check record's report, version 1, stored as a blob beside the record: at most 1 MiB encoded, at most 1,000 findings listed. |
+| [`CheckReportCounts`](#checkreportcounts) | object | How many findings of each level a check report counts, the ones it lists and the ones it does not. |
 | [`CheckReportFault`](#checkreportfault) | enumeration | Why a report was not read. |
 | [`CheckReportFormat`](#checkreportformat) | enumeration | The format of a report a check's findings come from. |
 | [`CheckReportOut`](#checkreportout) | object | A report a check declares: a file in its tree, of a format `check run` reads into findings. |
 | [`CheckReportReadOut`](#checkreportreadout) | object | A report a check's findings were read from, as one run read it, after the check ended. |
 | [`CheckReportState`](#checkreportstate) | enumeration | What came of a report after its check. |
+| [`CheckRequiredBy`](#checkrequiredby) | enumeration | What makes a check required. |
 | [`CheckRunLine`](#checkrunline) | object | One run line: one check of one run of `check run`, as the host that ran it appends it to its run lines file (`run-lines.jsonl`), one JSON object a line. |
 | [`CheckRunOut`](#checkrunout) | object | One check of a run: how it ended, and where its log is. |
 | [`CheckRunReq`](#checkrunreq) | object | `check_run` (CLI `check run`): run the checks of one stage of a workspace's tree, one at a time, each after the checks it needs and otherwise in name order; a check whose need did not pass is skipped, unless it is `always`. |
@@ -73,6 +82,14 @@ The 264 request, response and value types of the API, as `swarmops schema` print
 | [`CheckSelectionCheckOut`](#checkselectioncheckout) | object | One check's counts in a selection. |
 | [`CheckSelectionOut`](#checkselectionout) | object | The counts `check runs --selection` gives: every shadow line the other filters take, by check. |
 | [`CheckStage`](#checkstage) | enumeration | When a check's answer is wanted. |
+| [`CheckStatusCheckOut`](#checkstatuscheckout) | object | One required check of a roll-up. |
+| [`CheckStatusRecordOut`](#checkstatusrecordout) | object | One check record as the roll-up shows it. |
+| [`CheckStatusReq`](#checkstatusreq) | object | `check_status` (CLI `check status`): the roll-up of a tree's checks for a stage, from the check records the store holds. |
+| [`CheckStatusResp`](#checkstatusresp) | object | `check_status`'s answer: each required check's latest counting result, and the verdict. |
+| [`CheckStatusState`](#checkstatusstate) | enumeration | What a check's roll-up reads as: a final state a counted record gave, `pending`, or what no counted record gives. |
+| [`CheckUncountedOut`](#checkuncountedout) | object | Why no record counts: the access file cannot be used. |
+| [`CheckVerdict`](#checkverdict) | enumeration | The roll-up's verdict. |
+| [`CheckWaitsOn`](#checkwaitson) | enumeration | What a check that is not decided is waiting for. |
 | [`CloneReq`](#clonereq) | object | `clone`: a new store in a directory of the caller's host, holding a git remote's history, with the remote recorded and its followed branch imported into `main`. |
 | [`CloneResp`](#cloneresp) | object | `clone`: the store made, the remote recorded, its fetch, and where `main` stands. |
 | [`CommitReq`](#commitreq) | object | `commit`: record a changeset from an explicit change list. |
@@ -562,6 +579,18 @@ Kind: object. `swarmops schema ChangesetSummary` prints its JSON Schema.
 | `signed` | [`SignatureReport`](#signaturereport) or `null` | no | The changeset's signature as checked against the signing file: given by `log` for a request with `signed` only, and then for every entry, `none` included. |
 | `title` | `string` | yes | The message's first line. |
 
+## CheckExpiredBy
+
+Why a result reads `expired`, computed when it is read and never written.
+
+Kind: enumeration. `swarmops schema CheckExpiredBy` prints its JSON Schema.
+
+| Value | Description |
+| --- | --- |
+| `"max_age"` | A `passed` result older than its check's `max_age_s`. |
+| `"definition_replaced"` | A result recorded under a definition of the check that has been replaced. |
+| `"clock"` | A result recorded in the future: its time is more than 300 seconds past the clock. |
+
 ## CheckFindingLevel
 
 How much a finding matters. Findings change no check's outcome.
@@ -814,6 +843,7 @@ Kind: object. `swarmops schema CheckOut` prints its JSON Schema.
 | `group` | [`CheckGroupOut`](#checkgroupout) or `null` | no | The group it names: only one check of a group runs on a host at a time, the others wait for it, up to the group's `wait_s`. Not part of `definition_digest`. Omitted when it names none. |
 | `inputs` | array of `string` | no | The patterns of the paths it reads, sorted bytewise whatever order the file wrote them in. A pattern is names between `/`: a name stands for itself, `*` for any one name, and a last `**` for everything below that point, never the directory itself. A pattern is read from the tree's root, whatever the check's `dir`, and meets files, executables and symbolic links, a link at its own path. Omitted when it declares none: it reads the whole tree. |
 | `line` | `integer` (uint64) or `null` | no | The line of `.swarmops/checks.toml` that starts its table. Omitted for the check `default` read from `.swarmops/workspaces.json`. |
+| `max_age_s` | `integer` (uint64) or `null` | no | The most seconds old a `passed` result may be and still count (M32-9), 1 to 31,536,000: `check status` reads an older one as `expired`. Not part of `definition_digest`, so setting it makes no result stale. Omitted when the check sets none: its results do not age. |
 | `name` | `string` | yes | Its name: 1 to 64 bytes of `a-z`, `0-9`, `-` and `_`, starting with a letter or digit. |
 | `needs` | array of `string` | no | The checks that must pass before this one starts, sorted bytewise whatever order the file wrote them in. `check run` runs a check after what it needs, and does not start it when one of them did not pass, unless it is `always`. Each is the name of a check of the same file; whether it names one, and one of every stage this check is of, is not judged by `check list` but by `check run` and `check lint`. Omitted when it needs none. |
 | `reports` | array of [`CheckReportOut`](#checkreportout) | no | The JUnit and SARIF reports it leaves in its tree, which `check run` reads into findings once it has ended, in the order the file declares them. Omitted when it declares none. |
@@ -835,6 +865,18 @@ Kind: enumeration. `swarmops schema CheckOutcome` prints its JSON Schema.
 | `"cancelled"` | It was running when a signal stopped the run, and its process group was killed. |
 | `"not_run"` | The run was stopped before it started: no process, no log. |
 | `"skipped"` | A check it needs did not pass, and it is not `always`: no process, no log, no run line. `need` of the check's result names the check. |
+
+## CheckOutsideOut
+
+A counted result for the tree under a name its check file does not define: shown, never required.
+
+Kind: object. `swarmops schema CheckOutsideOut` prints its JSON Schema.
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | `string` | yes | The name the record is under. |
+| `record` | [`CheckStatusRecordOut`](#checkstatusrecordout) | yes | The record: the latest counted final one, else the latest counted pending one. |
+| `state` | [`CheckRecordState`](#checkrecordstate) | yes | Its state. |
 
 ## CheckPlanCheckOut
 
@@ -942,6 +984,106 @@ Kind: enumeration. `swarmops schema CheckPlanWidened` prints its JSON Schema.
 | `"definitions_merged"` | The check file, or a file it is read through, was changed on both sides and merges into content no changeset holds. |
 | `"edits_outside"` | A sparse workspace holds edits off its prefixes. |
 
+## CheckRecordOut
+
+One check record, as the store holds it.
+
+Kind: object. `swarmops schema CheckRecordOut` prints its JSON Schema.
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `actor` | `string` | yes | Who recorded it. |
+| `check` | `string` | yes | The check's name. |
+| `completed_at` | `integer` (int64) | yes | When the check completed, in Unix seconds. |
+| `key` | `string` | yes | The check key it is under: 64 hex digits. |
+| `origin` | `string` | yes | Where it was recorded: `local`, `serve` or `forge`; `unknown` for a word a later build wrote. |
+| `record` | `string` | yes | The record's id: 64 hex digits. |
+| `recorded_at` | `integer` (int64) | yes | When it was recorded, in Unix seconds. |
+| `report` | `string` or `null` | no | The blob that holds its report: 64 hex digits. Omitted when none. |
+| `stage` | `string` | yes | The stage it is for. |
+| `state` | [`CheckRecordState`](#checkrecordstate) | yes | The result. |
+| `summary` | `string` | yes | What the result was, in one line. |
+| `tree` | `string` | yes | The tree it is about: a full id. |
+
+## CheckRecordReq
+
+`check_record`: write a check's result on a tree as a check record, under the check key the store computes for that check of the tree's check file. The same record again is written once when it is the last under its key for its stage, completed at the same time (a result with no completion time completes when it is recorded, so only a repeat within the same second) and the held record is at most a day old: the answer is that record, `replayed`. A re-run records a new result. Give `rev` or `tree`, not both.
+
+Kind: object. `swarmops schema CheckRecordReq` prints its JSON Schema.
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `check` | `string` | yes | The check, by its name in the tree's check file. |
+| `completed_at` | `integer` (int64) | no | When the check completed, in Unix seconds, no later than the record's time; 0 (the default) for the record's own time. Default: `0`. |
+| `expect_key` | `string` or `null` | no | The check key the caller expects, 64 hex digits: another key is refused (`E_INVALID_ARG`, `details.reason` `key_mismatch`, `details.key` the store's). |
+| `report` | [`CheckReportBlob`](#checkreportblob) or `null` | no | The report, stored as a blob beside the record. Omitted for none. |
+| `rev` | [`Rev`](#rev) or `null` | no | The changeset whose tree the result is about. Give this or `tree`. |
+| `stage` | `string` or `null` | no | The stage the result is for, one of the check's stages; `before-land` when omitted. |
+| `state` | [`CheckRecordState`](#checkrecordstate) | yes | The result. |
+| `summary` | `string` | yes | What the result was, in one line: 1 to 255 bytes, no control characters. |
+| `tree` | `string` or `null` | no | The tree the result is about, by its full id. Give this or `rev`. |
+
+## CheckRecordResp
+
+`check_record`'s answer: the record written, or the same one found.
+
+Kind: object. `swarmops schema CheckRecordResp` prints its JSON Schema.
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `check` | `string` | yes | The check's name. |
+| `counted` | `boolean` | yes | Whether the result counts towards a gate. |
+| `key` | `string` | yes | The check key it is under: 64 hex digits. |
+| `record` | `string` | yes | The record's id: 64 hex digits. |
+| `replayed` | `boolean` | yes | Whether the store held the same record already, and nothing was written. |
+| `stage` | `string` | yes | The stage it is for. |
+| `state` | [`CheckRecordState`](#checkrecordstate) | yes | The result. |
+| `tree` | `string` | yes | The tree it is about: a full id. |
+
+## CheckRecordState
+
+A check record's state: the store's Check fact type, frozen with it.
+
+Kind: enumeration. `swarmops schema CheckRecordState` prints its JSON Schema.
+
+| Value | Description |
+| --- | --- |
+| `"pending"` | Not final: the check runs, or waits to. |
+| `"passed"` | The check passed: the only pass. |
+| `"failed"` | The check failed. |
+| `"timed_out"` | The check ran out of time. |
+| `"cancelled"` | The check was cancelled. |
+| `"error"` | The infrastructure failed, not the check: a check that could not be started among them. |
+| `"neutral"` | Final, neither a pass nor a failure. |
+
+## CheckReportBlob
+
+A check record's report, version 1, stored as a blob beside the record: at most 1 MiB encoded, at most 1,000 findings listed. `check record --report` refuses a file holding a field this version does not know.
+
+Kind: object. `swarmops schema CheckReportBlob` prints its JSON Schema.
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `counts` | [`CheckReportCounts`](#checkreportcounts) | yes | How many findings of each level the check reported. |
+| `duration_ms` | `integer` (uint64) or `null` | no | How long the check ran, in milliseconds. Omitted when not known. |
+| `findings` | array of [`CheckFindingOut`](#checkfindingout) | yes | The findings it lists, at most 1,000. |
+| `findings_total` | `integer` (uint64) | yes | How many findings the check reported, those not listed among them. |
+| `log_digest` | `string` or `null` | no | The digest of the check's log: 64 hex digits. Omitted when none. |
+| `started_at` | `integer` (int64) or `null` | no | When the check started, in Unix seconds. Omitted when not known. |
+| `version` | `integer` (uint32) | yes | The report's version: 1. |
+
+## CheckReportCounts
+
+How many findings of each level a check report counts, the ones it lists and the ones it does not.
+
+Kind: object. `swarmops schema CheckReportCounts` prints its JSON Schema.
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `error` | `integer` (uint64) | yes | Findings at level `error`. |
+| `note` | `integer` (uint64) | yes | Findings at level `note`. |
+| `warning` | `integer` (uint64) | yes | Findings at level `warning`. |
+
 ## CheckReportFault
 
 Why a report was not read. A report that is not read is a state of that report, never an error of the run.
@@ -1015,6 +1157,16 @@ Kind: enumeration. `swarmops schema CheckReportState` prints its JSON Schema.
 | `"missing"` | Not there after the check. |
 | `"stale"` | There, but not written by this run of the check: left from before, and not read. |
 | `"refused"` | There, and not read as its format: `fault` says why. |
+
+## CheckRequiredBy
+
+What makes a check required.
+
+Kind: enumeration. `swarmops schema CheckRequiredBy` prints its JSON Schema.
+
+| Value | Description |
+| --- | --- |
+| `"stage"` | Every check of the stage in the tree's check file is required. |
 
 ## CheckRunLine
 
@@ -1232,6 +1384,140 @@ Kind: enumeration. `swarmops schema CheckStage` prints its JSON Schema.
 | `"release"` | Before a release is cut. |
 | `"manual"` | Only when someone asks for it. |
 | `"deploy"` | Before a deployment. |
+
+## CheckStatusCheckOut
+
+One required check of a roll-up.
+
+Kind: object. `swarmops schema CheckStatusCheckOut` prints its JSON Schema.
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `definition_changed` | `boolean` | no | With `target`: the check is in both check files and its definition digest differs between them. Omitted when false. It does not change the verdict. |
+| `definition_digest` | `string` | yes | The digest of its definition in the tree's check file: 64 hex digits. |
+| `expired_by` | [`CheckExpiredBy`](#checkexpiredby) or `null` | no | Why `state` is `expired`. |
+| `key` | `string` | yes | Its check key on the tree: 64 hex digits. |
+| `max_age_s` | `integer` (uint64) or `null` | no | The `max_age_s` in force, when there is one: the tree's own, or with `target`, the stricter (the smaller) of the tree's and the target's for the same check. |
+| `name` | `string` | yes | The check's name. |
+| `record` | [`CheckStatusRecordOut`](#checkstatusrecordout) or `null` | no | The record `state` comes from: the latest counted final result, or the pending one shown, or the expired one. Omitted for `missing`. |
+| `required` | `boolean` | yes | Whether it is required: always `true` for now (`required_by` says why). |
+| `reused` | `boolean` | yes | Whether `record` is about another tree, with the same key. |
+| `state` | [`CheckStatusState`](#checkstatusstate) | yes | What it reads as. |
+| `uncounted` | `integer` (uint64) | yes | How many records for this check on this tree's key and stage the store holds that do not count (their recorder is not granted the check now), those past retention excepted. Counted, never shown. |
+| `waiting_s` | `integer` (uint64) or `null` | no | How long the `pending` record shown has been pending, in seconds. |
+| `waits_on` | [`CheckWaitsOn`](#checkwaitson) or `null` | no | What it waits for: `record`, for `missing`, `pending` and `expired`. |
+
+## CheckStatusRecordOut
+
+One check record as the roll-up shows it.
+
+Kind: object. `swarmops schema CheckStatusRecordOut` prints its JSON Schema.
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `age_s` | `integer` (uint64) | yes | How old it is, in seconds: from `completed_at` when set, else from `at`, never from a time later than `at`, and never negative. |
+| `at` | `integer` (int64) | yes | When it was recorded, in Unix seconds. |
+| `completed_at` | `integer` (int64) | yes | When the check completed, in Unix seconds; 0 when it gave none (the record's own time). |
+| `id` | `string` | yes | The record's id: 64 hex digits. |
+| `origin` | `string` | yes | Where it was recorded: `local`, `serve` or `forge`; `unknown` for a word a later build wrote. |
+| `recorded_by` | `string` | yes | Who recorded it. |
+| `report` | `string` or `null` | no | The blob that holds its report: 64 hex digits. Omitted when none. |
+| `stage` | `string` | yes | The stage it is for. |
+| `state` | [`CheckRecordState`](#checkrecordstate) | yes | The result it holds. |
+| `summary` | `string` | yes | What the result was, in one line. |
+| `tree` | `string` | yes | The tree it is about: a full id. Another than the rolled-up tree's when the check's key is the same there. |
+
+## CheckStatusReq
+
+`check_status` (CLI `check status`): the roll-up of a tree's checks for a stage, from the check records the store holds. Give at most one of `rev`, `tree` and `git_commit`; with none, the head of `target`, or of `main` when that is omitted too. Reads only: no lock, no identity, nothing written.
+
+Kind: object. `swarmops schema CheckStatusReq` prints its JSON Schema.
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `checks` | array of `string` | no | Only these checks are listed in `checks`, each a check of the stage (or one `removed`); empty (the default): every one. The verdict and `required_count` always cover every required check of the stage, whatever is listed. |
+| `git_commit` | `string` or `null` | no | The git commit whose tree to roll up, by its full oid (40 hex digits), found through the store's external id index: a commit the store neither imported nor exported is `E_REV_NOT_FOUND` (`details.reason` `git_commit_unknown`). Give this, `rev` or `tree`. |
+| `rev` | [`Rev`](#rev) or `null` | no | The changeset whose tree to roll up. Give this, `tree` or `git_commit`. |
+| `stage` | [`CheckStage`](#checkstage) or `null` | no | The stage to roll up; `before-land` when omitted. |
+| `target` | `string` or `null` | no | A ref whose head's check file is read too: a check of the stage that file defines and the tree's does not is `removed` and fails the verdict. With none of `rev`, `tree` and `git_commit`, the tree is this ref's head. Omitted: the tree's file only. |
+| `tree` | `string` or `null` | no | The tree to roll up, by its full id (64 hex digits). Give this, `rev` or `git_commit`. |
+
+## CheckStatusResp
+
+`check_status`'s answer: each required check's latest counting result, and the verdict. A roll-up that reads red is still an answer.
+
+Kind: object. `swarmops schema CheckStatusResp` prints its JSON Schema.
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `changeset` | `string` or `null` | no | The changeset `rev` or `git_commit` named, or the head `target` or `main` gave. Omitted for a tree named by its id. |
+| `checks` | array of [`CheckStatusCheckOut`](#checkstatuscheckout) | yes | The checks listed, by name. |
+| `file` | `string` or `null` | no | The check file the tree's checks came from, as `check list` names it. Omitted when the tree holds none. |
+| `narrowed` | `boolean` | no | Whether `checks` was narrowed by the request's `checks`: the verdict and `required_count` still cover every required check. Omitted when false. |
+| `outside` | array of [`CheckOutsideOut`](#checkoutsideout) | yes | Counted results for the tree and stage under names no check file read defines, by name, at most 100; never required. |
+| `outside_omitted` | `integer` (uint64) | no | How many more such names there were. Omitted when none. |
+| `removed` | array of `string` | yes | The checks of the stage that `target`'s file defines and the tree's does not, by name. Empty without `target`. |
+| `required_by` | [`CheckRequiredBy`](#checkrequiredby) | yes | What makes a check required. |
+| `required_count` | `integer` (uint64) | yes | How many checks are required: those of the stage in the tree's file, whatever `checks` lists. |
+| `retention_days` | `integer` (uint32) | yes | The days results stay in the roll-up: the access file's `[checks] retention_days`, 90 when it names none or the file cannot be used. |
+| `stage` | [`CheckStage`](#checkstage) | yes | The stage rolled up. |
+| `target` | `string` or `null` | no | The ref whose check file was compared, when `target` was given. |
+| `tree` | `string` | yes | The tree rolled up: a full id. |
+| `uncounted_because` | [`CheckUncountedOut`](#checkuncountedout) or `null` | no | Set when no record counts because the access file cannot be used. |
+| `verdict` | [`CheckVerdict`](#checkverdict) | yes | The roll-up: `none`, `failed`, `passed` or `pending`. |
+| `version` | `integer` (uint32) or `null` | no | The check file's `version`. Omitted unless `file` is `.swarmops/checks.toml`. |
+
+## CheckStatusState
+
+What a check's roll-up reads as: a final state a counted record gave, `pending`, or what no counted record gives.
+
+Kind: enumeration. `swarmops schema CheckStatusState` prints its JSON Schema.
+
+| Value | Description |
+| --- | --- |
+| `"passed"` | The latest counted final result passed, and has not expired. |
+| `"failed"` | It failed. |
+| `"timed_out"` | It ran out of time. |
+| `"cancelled"` | It was cancelled. |
+| `"error"` | The infrastructure failed, not the check. |
+| `"neutral"` | It was final, neither a pass nor a failure: not a pass. |
+| `"pending"` | No counted final result, and a counted `pending` one for this tree. |
+| `"missing"` | No counted result at all. |
+| `"expired"` | The latest counted final result is not to be trusted any more: see `expired_by`. Never a pass. |
+
+## CheckUncountedOut
+
+Why no record counts: the access file cannot be used.
+
+Kind: object. `swarmops schema CheckUncountedOut` prints its JSON Schema.
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `message` | `string` | yes | The refusal's words, as the access file's own refusal gives them: for an invalid file, its error line. |
+| `reason` | `string` | yes | `no_access_file` (the store has none) or `access_file_invalid` (it cannot be read). |
+
+## CheckVerdict
+
+The roll-up's verdict. `passed` only when there is a required check and every one of them passed.
+
+Kind: enumeration. `swarmops schema CheckVerdict` prints its JSON Schema.
+
+| Value | Description |
+| --- | --- |
+| `"none"` | No check is required: never `passed`. |
+| `"failed"` | A required check's latest counted result is final and not a pass, or a check the target defines is `removed`. |
+| `"passed"` | Every required check passed, and none has expired. |
+| `"pending"` | Otherwise: some required check is pending, missing or expired. |
+
+## CheckWaitsOn
+
+What a check that is not decided is waiting for.
+
+Kind: enumeration. `swarmops schema CheckWaitsOn` prints its JSON Schema.
+
+| Value | Description |
+| --- | --- |
+| `"record"` | A record: a result recorded for the check on this tree or one with the same key. |
 
 ## CloneReq
 

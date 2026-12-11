@@ -939,19 +939,19 @@ M7-C2. 15 units.
 
 | Slice | Deliverable | Depends on | State |
 | --- | --- | --- | --- |
-| M32-1 | The check key and the input digest, version 1: one id from a version, the check's name, its definition digest, its input digest, its variant values, its image digest, its declared variables' values, its labels and the runner's environment stamp, under a new derived kind of the hash recipe; a changed recipe is a new kind | M30-3 | planned |
-| M32-2 | `check record`: writes a result for a key as M7's Check record: a state, a summary and a report blob (findings, counts, the log's digest, timings) | M7-C1, M32-1 | planned |
-| M32-3 | `check status <rev or tree>`: the roll-up for a stage and a target: each required and optional check's latest counting state, who recorded it, what it waits on and for how long, and the frame and age of the last trigger pass; no runner takes part | M32-2 | planned |
+| M32-1 | The check key and the input digest, version 1: one id from a version, the check's name, its definition digest, its input digest, its variant values, its image digest, its declared variables' values, its labels and the runner's environment stamp, under a new derived kind of the hash recipe; a changed recipe is a new kind; a need's key is part of its dependant's key, and an outside result's key has no definition | M30-3 | on stable |
+| M32-2 | `check record`: writes a result for a key as M7's Check record: a state, a summary and a report blob (version 1: up to 1,000 listed findings and the total reported, the counts of findings by level, the log's digest, how long the check ran and when it started) | M7-C1, M32-1 | on stable |
+| M32-3 | `check status <rev or tree>`: the roll-up for a stage and a target: each check of the stage (all are required until the required list of M32-15): its latest counting result, who recorded it, its age and what it waits on; no runner takes part. Optional checks join with M32-15 and the frame and age of the last trigger pass with M33-3 (there are no optional checks and no trigger pass yet) | M32-2 | on stable |
 | M32-4 | `check wait <rev or tree>`: returns when every required check of the stage is final; the exit status says pass, fail or timeout; it ends with the reason `stalled` when nothing was claimed or recorded within a bound | M32-3 | planned |
 | M32-5 | Reuse (issue #43): `check run`, the gate, the queue and runners take a passing record under the same key in place of a run; the plan says `reused` and names the record | M32-2 | planned |
 | M32-6 | Reuse rules: a result counts only when it passed, came from a granted recorder, carries the same definition digest, is for the rule's stage and is younger than the check's maximum age | M32-5, M32-8 | planned |
 | M32-7 | "Not applicable" is an answer: a required check the plan marks `not_applicable` or `reused` satisfies the gate; a required check that the candidate's file no longer defines refuses the land; nothing waits for a result that will not come | M7-C2, M32-5, M30-5, M30-11 | planned |
-| M32-8 | The `check` grant: the access file says which identities may record results for which check names; through `serve` anyone else's record is refused, and a record from anyone else that reached the journal another way is kept and does not count | M32-2 | planned |
-| M32-9 | Expired results: a result past its maximum age, or recorded under a definition since replaced, reads `expired`, never `passed` | M32-6 | planned |
+| M32-8 | The `check` grant: the access file says which identities may record results for which check names; through `serve` anyone else's record is refused, and a record from anyone else that reached the journal another way is kept and does not count; a store with no access file refuses every record | M32-2 | on stable |
+| M32-9 | Expired results: a result past its maximum age, or recorded under a definition since replaced, reads `expired`, never `passed` | M32-6 | on stable |
 | M32-10 | `check publish --remote <name>`: writes a tree's roll-up to GitHub as a commit status on the exported commit, under one context name; meant for a host that runs no repository code | M32-3, M13 | planned |
 | M32-11 | `check fetch --remote <name> <rev>`: reads GitHub's checks and statuses for the exported commit and records them as results under a name of their own, so a store's gate can require a check GitHub ran | M32-2, M13 | planned |
 | M32-12 | `check offer --remote <name>`: pushes a queue attempt's prepared changeset to a candidate branch on the remote, so that the remote's checks run on the tree the land would have, and removes the branch when the attempt ends | M22-C1, M13 | planned |
-| M32-13 | Result retention: results older than a period leave the roll-ups; the records stay until M23 erases them | M32-3 | planned |
+| M32-13 | Result retention: results older than `retention_days` of the access file's `[checks]` table (90 by default) leave the roll-ups; the records stay until M23 erases them | M32-3 | on stable |
 | M32-14 | Guide "Gate a land on recorded checks", which says where the gate defends and where it only guides (D12) | M32-7 | planned |
 | M32-15 | The required list: a rules file beside the access file, `version = 1`: per target pattern, the names of the checks a land needs with their stage, and the longest timeout any check of that target may set; an invalid file refuses every land with its line | M14 | planned |
 
@@ -1143,7 +1143,7 @@ rows are accepted and read `planned` (2026-11-28): M7-C1, M7-C2, M22-C1 and M22-
 
 | Slice | Deliverable | Depends on | State |
 | --- | --- | --- | --- |
-| M7-C1 | The `check` feature is released ahead of change requests and blame: a Check record carries the check's name, the check key, the root tree it is for, a state, a one-line summary and a report blob | M20 | planned |
+| M7-C1 | The `check` feature is released ahead of change requests and blame: a Check record carries the check's name, the check key, the root tree it is for, a state, a one-line summary and a report blob | M20 | on stable |
 | M7-C2 | The landing gate reads recorded results: a land onto a target with required checks (M32-15) is refused unless each has a counting result for the tree the land produces; the refusal names what is missing, under a code M7's plan names; the land's result names the results that admitted it | M7-C1, M32-15, M32-8 | planned |
 | M7-C3 | Trigger: a change request's new revision starts the `before-land` stage on its tree; drafts by option | M7, M33-3 | proposed |
 
@@ -1248,7 +1248,7 @@ existing milestone or a unit of an earlier step.
 | 8 | A | M31-8 | The `bench-gate` and `perf-cases` jobs of `scheduled.yml` take the host's heavy lock as an exclusive group, in place of the lock taken in the workflow file | Nothing; starts now. Before it, how many machines the maintainers' runners are is settled: it decides where the lock's directory lives |
 | 9 | B | none | Not a unit, and no trunk moves: the maintainers' host keeps a store that follows `stable` and the candidate branches with `so sync` and `so fetch` (M13, as it is today). Agents read from it and plan against it; nothing lands in it. The rule on `stable`, `ci.yml` and the hand-made queue are unchanged | Nothing in this plan; an operator's step |
 | 10 | B | M32-11, M7-C1, M32-1, M32-2, M32-8 | A timer on the store's host runs `check fetch` for each commit the store follows: GitHub's green or red `tests-pass` becomes a recorded result on that commit's tree, written by an identity that runs no repository code. The store holds a verdict per tree. The check key's kind is frozen here | M7's check record ships ahead of the rest of M7 (decided 2026-11-28) |
-| 11 | B | M32-5, M32-3, M32-6 | A tree that passed is not checked again: the `check` job of `ci.yml` first asks `check status` for the changeset its commit names, a read of the store that needs no key, and ends green from the recorded result when it counts. The second gate run of every landed change stops, and the `feat/lq-*` skip in `site.yml` and `freshness.py` is deleted. Before it, how a job on a git checkout names the changeset of its commit is settled against the code | Step 10 |
+| 11 | B | M32-5, M32-3, M32-6 | A tree that passed is not checked again: the `check` job of `ci.yml` first asks `check status` for the changeset its commit names, a read of the store that needs no key, and ends green from the recorded result when it counts. The second gate run of every landed change stops, and the `feat/lq-*` skip in `site.yml` and `freshness.py` is deleted. A job on a git checkout names its commit with `check status --git-commit <oid>`, which the store resolves through its external id index | Step 10 |
 | 12 | B | M22-C3, M22-C1, M7-C2, M32-15, M32-12, M32-4 | The trunk moves into the store, and the hand-made queue retires in the same step, so the store never holds a land its gate could not refuse. A land is a queue entry (M22's own `enqueue`); its attempt is offered to GitHub as a candidate branch under `feat/`; GitHub's runners check the tree the land will produce; `check fetch` records the verdict; the entry lands by itself, and `so sync` moves `stable` forward to the commit that was checked. An agent waits with `check wait` | **Open:** whether this repository's trunk moves into a store; the facts of the hand-made queue |
 
 After step 8 the first half is in use with no format change and no store. After step 11 a landed
@@ -1391,9 +1391,7 @@ Not measured:
 
 Not verified yet, each to be checked by whoever builds the unit that rests on it:
 
-- whether M22's plan already holds any of the proposed slices, and how many states M7 intends for
-  the Check record;
-- how a job on a git checkout names the changeset of its commit (step 11);
+- whether M22's plan already holds any of the proposed slices;
 - whether `ws create --base` accepts a changeset that no ref names (M22-C1);
 - whether an offered candidate's commit id equals the landed one's (M32-12 pins it by a test);
 - the `health` command that M40-1 adds figures to, and the page that M36-12 extends.

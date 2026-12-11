@@ -47,7 +47,7 @@ left).
   open: the images come from a model of the disk, not a real device; the runs are recorded through
   the library the binary calls, not the binary; the readers run on the writer's host, so they read
   frames the page cache holds before their fdatasync, which only a power loss can take back; no
-  image covers a check result or an approval (neither exists yet); and the recorded run is
+  image covers an approval (none exists yet); and the recorded run is
   short (its journal ends at 2,460 B on FORMAT 1, 2,732 B on FORMAT 2 and 2,885 B on FORMAT 3,
   17 frames, lengths the default sweep asserts), so a cut
   at 4 KiB is in the model but never differs from dropping there; only the slow variant's bulk frame (1,025 changeset records, about 76 KB) reaches
@@ -1263,6 +1263,17 @@ check file with its stages, `check list` and `check run` are built
 - **A check result is not recorded.** A checked land's result is in the command's envelope and
   nowhere in the store: no record says which tree passed which check, so no gate and no later
   land can read it. *Target: M7, M32. Found: requirement CD-E20.*
+- **A check result's recorder is self-asserted on the store's host.** `check record` takes the
+  recorder's identity from `--as` or `SWARMOPS_AGENT`, and anyone with the store's files can append
+  facts, so the access file's `check` grant ("counts only if granted") defends only the records
+  that arrive through `serve` with the recorder's own key. The record's `origin` (`local` today)
+  lets a later gate count only `serve` records. *Target: M34-3, M37-6. Found: the M32-8 plan.*
+- **A check record's id need not be unique.** The id of a record is a hash of its content, its
+  time in whole seconds included, and the same content can be recorded again after another
+  result (passed, failed, passed again). Two such records written in the same second have the
+  same id, so an id names a record's content and not one record; journal order, not the id, says
+  which is later, and a reader that keeps records by id keeps one of the two. *Found: the M32-2
+  review.*
 - **Every land's push starts a run on GitHub, even for an unchanged tree.** Where the checks run
   on GitHub (topology 2), a pushed commit is checked again although the same tree already passed,
   because nothing keys a result by tree (issue #43). *Target: M32. Found: requirement CD-E20.*

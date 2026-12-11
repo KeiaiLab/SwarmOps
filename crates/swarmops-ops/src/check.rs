@@ -50,14 +50,17 @@ pub mod group;
 pub mod inputs;
 mod intake;
 pub mod junit;
+mod key;
 pub mod lines;
 pub mod lint;
 pub mod log;
 pub mod plan;
+pub mod record;
 pub mod run;
 pub mod runs;
 pub mod sarif;
 pub mod selection;
+pub mod status;
 
 use std::fs::OpenOptions;
 use std::io::{ErrorKind, Read as _};
@@ -160,6 +163,33 @@ pub const MAX_FINDING_MESSAGE_BYTES: usize = 4 * 1024;
 /// The most bytes of a finding's path: 4 KiB.
 pub const MAX_FINDING_PATH_BYTES: usize = 4 * 1024;
 
+/// The most bytes of a check record's summary (M32-2): one line, at least one byte.
+pub const MAX_CHECK_SUMMARY_BYTES: usize = 255;
+
+/// The most bytes of a check record's report blob, encoded: 1 MiB. A report file is measured
+/// against it before it is read.
+pub const MAX_CHECK_REPORT_BLOB_BYTES: u64 = 1 << 20;
+
+/// The most days `[checks] retention_days` of the access file may name (M32-8): ten years.
+pub const MAX_RETENTION_DAYS: u32 = 3_650;
+
+/// The days results stay in the roll-ups when the access file names no `retention_days`.
+pub const DEFAULT_RETENTION_DAYS: u32 = 90;
+
+/// The most findings a check record's report lists.
+pub const MAX_RECORD_FINDINGS: usize = 1_000;
+
+/// The most seconds a check's `max_age_s` may give (M32-9): 365 days.
+pub const MAX_CHECK_MAX_AGE_S: u64 = 31_536_000;
+
+/// How far past the clock a check record's time may be before `check status` reads its result as
+/// `expired` by `clock` (M32-9): 5 minutes, for the clocks of hosts that differ a little.
+pub const CLOCK_SKEW_S: i64 = 300;
+
+/// The most results under names no check file defines that `check status` lists (M32-3); the
+/// rest are counted in `outside_omitted`.
+pub const MAX_STATUS_OUTSIDE: usize = 100;
+
 /// The most bytes of [`LEGACY_FILE`] read, as a workspace reads it.
 pub(crate) const MAX_LEGACY_BYTES: u64 = 64 * 1024;
 
@@ -246,11 +276,33 @@ pub(crate) enum Src<'a> {
     At(&'a dyn StoreOps, &'a str),
     /// The files below a directory of the caller's host, `.swarmops` of it already looked at.
     Host(&'a Utf8Path),
+    /// A tree of a store, by the tree's own id.
+    Tree(&'a dyn TreeFiles),
     /// Nothing: the path is not there.
     Absent,
 }
 
+/// The files of a tree that a store holds, read by the tree's id rather than a changeset's.
+pub(crate) trait TreeFiles {
+    /// The bytes of the file `path`, at most `limit` of them; none when the tree holds no such
+    /// path. A link or a directory there is `not_a_file`, a file over `limit` `too_large`.
+    fn file(&self, path: &'static str, limit: u64) -> Result<Option<Vec<u8>>, OpError>;
+
+    /// Whether `path` is a symbolic link in the tree.
+    fn linked(&self, path: &'static str) -> Result<bool, OpError>;
+}
+
 impl<'a> Sources<'a> {
+    /// Every file of a tree that `tree` reads.
+    pub(crate) fn tree(tree: &'a dyn TreeFiles) -> Sources<'a> {
+        let src = Src::Tree(tree);
+        Sources {
+            dir: src,
+            file: src,
+            legacy: src,
+        }
+    }
+
     /// Every file at changeset `id` of `store`.
     pub(crate) fn at(store: &'a dyn StoreOps, id: &'a str) -> Sources<'a> {
         let src = Src::At(store, id);
@@ -284,6 +336,7 @@ impl Src<'_> {
         match *self {
             Src::At(store, id) => stored(store, id, name, limit),
             Src::Host(dir) => on_host(dir, name, limit),
+            Src::Tree(tree) => tree.file(name, limit),
             Src::Absent => Ok(None),
         }
     }
@@ -303,6 +356,9 @@ pub(crate) fn read_from(sources: &Sources<'_>) -> Result<Listed, OpError> {
             Some(bytes) => legacy(&bytes, sources.legacy.vouched()),
             None => match sources.dir {
                 Src::At(store, id) if linked_in_store(store, id)? => {
+                    Err(Refusal::linked_dir(CHECK_FILE).into_error(false))
+                }
+                Src::Tree(tree) if tree.linked(SWARMOPS_DIR)? => {
                     Err(Refusal::linked_dir(CHECK_FILE).into_error(false))
                 }
                 _ => Ok((None, None, Vec::new())),

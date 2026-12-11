@@ -1,0 +1,1 @@
+check record writes a check's result on a tree as a Check record under the store's key, and the same record twice is written once.

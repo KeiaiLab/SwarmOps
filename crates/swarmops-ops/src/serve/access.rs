@@ -13,6 +13,7 @@ use toml::Spanned;
 
 use super::{IdentitySource, refused};
 use crate::LocalOps;
+use crate::check::{DEFAULT_RETENTION_DAYS, MAX_RETENTION_DAYS};
 use crate::error::{self, line_of};
 use crate::pattern::Pattern;
 
@@ -34,7 +35,7 @@ line: the command= of its authorized_keys line, or the web server's CGI entry";
 
 /// What the hint of a refusal for a missing or invalid `access.toml` says to do.
 const ACCESS_HINT: &str = "the operator writes access.toml in the store's root: version = 1, then \
-one [[grant]] per set of callers (who, read, push, force, land)";
+one [[grant]] per set of callers (who, read, push, force, land, check)";
 
 /// What a caller asks to do with a ref.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,6 +72,8 @@ impl Action {
 pub struct Access {
     /// Every `[[grant]]`, in file order (order never matters: grants form a union).
     grants: Vec<Grant>,
+    /// `[checks] retention_days`, or [`DEFAULT_RETENTION_DAYS`].
+    retention_days: u32,
 }
 
 /// One `[[grant]]`: what the callers its `who` names may do.
@@ -86,12 +89,18 @@ struct Grant {
     force: Vec<Pattern>,
     /// The targets a push to `refs/land/<target>` may land onto.
     land: Vec<Pattern>,
+    /// The check names whose results the callers may record (M32-8).
+    check: Vec<Pattern>,
 }
 
 impl Grant {
     /// Whether the grant gives any reading at all: `read`, or a list that implies it.
     fn reads(&self) -> bool {
-        self.read || !self.push.is_empty() || !self.force.is_empty() || !self.land.is_empty()
+        self.read
+            || !self.push.is_empty()
+            || !self.force.is_empty()
+            || !self.land.is_empty()
+            || !self.check.is_empty()
     }
 }
 
@@ -102,6 +111,7 @@ struct File {
     version: Spanned<i64>,
     #[serde(default)]
     grant: Vec<GrantFile>,
+    checks: Option<ChecksFile>,
 }
 
 /// One `[[grant]]` as written.
@@ -117,6 +127,15 @@ struct GrantFile {
     force: Vec<Spanned<String>>,
     #[serde(default)]
     land: Vec<Spanned<String>>,
+    #[serde(default)]
+    check: Vec<Spanned<String>>,
+}
+
+/// `[checks]` as written.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChecksFile {
+    retention_days: Option<Spanned<i64>>,
 }
 
 impl Access {
@@ -138,29 +157,12 @@ impl Access {
             return Err(no_access_file());
         };
 
-        // 2. Text, then the shape and the version.
+        // 2. Text, then what it says.
         let text = String::from_utf8(bytes).map_err(|e| {
             let at = e.utf8_error().valid_up_to();
             invalid(line_of(e.as_bytes(), at), "is not UTF-8")
         })?;
-        let file: File = toml::from_str(&text).map_err(|e| {
-            let at = e.span().map_or(0, |span| span.start);
-            invalid(line_of(text.as_bytes(), at), e.message())
-        })?;
-        if *file.version.get_ref() != VERSION {
-            let line = line_of(text.as_bytes(), file.version.span().start);
-            let found = file.version.get_ref();
-            return Err(invalid(
-                line,
-                &format!("has version {found}, not {VERSION}"),
-            ));
-        }
-
-        // 3. Each grant's patterns, and no force on main.
-        let grants = (file.grant.into_iter())
-            .map(|grant| grant_of(&text, grant))
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(Access { grants })
+        parse(&text)
     }
 
     /// Whether `who` may do `action` with the store ref `name`. `E_AUTH` if no grant names
@@ -207,6 +209,60 @@ impl Access {
         Err(error)
     }
 
+    /// Whether `who` may record a result for the check `name` (M32-8). `E_AUTH`
+    /// `unknown_identity` if no grant names `who`; `E_POLICY_DENIED` `not_granted`
+    /// `{identity, action: "check", check}` if the grants that do name no such check. The check
+    /// name is judged as it is given: whether the check exists is not asked.
+    pub fn check_record(&self, who: &Identity, name: &str) -> Result<(), OpError> {
+        let agent = who.agent();
+        let mut named = false;
+        for grant in self.grants_of(agent) {
+            named = true;
+            if grant.check.iter().any(|p| p.matches(name)) {
+                return Ok(());
+            }
+        }
+        if !named {
+            return Err(refused(
+                ErrorCode::Auth,
+                "unknown_identity",
+                format!("no grant of access.toml names {agent}"),
+            )
+            .with_hint(ACCESS_HINT));
+        }
+        let mut error = refused(
+            ErrorCode::PolicyDenied,
+            "not_granted",
+            format!("{agent} may not record check {name}"),
+        );
+        error.details.insert("identity".to_owned(), agent.into());
+        error.details.insert("action".to_owned(), "check".into());
+        error.details.insert("check".to_owned(), name.into());
+        Err(error)
+    }
+
+    /// Whether a result of the check `name` recorded by `actor` counts: some grant names `actor`
+    /// and lists `name` in `check`, in the file as it is now. An `actor` that is no identity
+    /// (a word a later build or a hand-made record holds) counts for no grant, whatever the
+    /// patterns say.
+    pub fn grants_check(&self, actor: &str, name: &str) -> bool {
+        let Ok(who) = Identity::parse(actor) else {
+            return false;
+        };
+        (self.grants_of(who.agent())).any(|grant| grant.check.iter().any(|p| p.matches(name)))
+    }
+
+    /// `[checks] retention_days`: how many days results stay in the roll-ups, or
+    /// [`DEFAULT_RETENTION_DAYS`].
+    pub fn retention_days(&self) -> u32 {
+        self.retention_days
+    }
+
+    /// The grants whose `who` names `agent`.
+    fn grants_of<'a>(&'a self, agent: &'a str) -> impl Iterator<Item = &'a Grant> {
+        (self.grants.iter()).filter(move |grant| grant.who.iter().any(|p| p.matches(agent)))
+    }
+
     /// Whether `who` may upload objects over the native wire: a grant that names `who` gives
     /// `push` or `land` on some ref (the native sync design §1 N8). `E_AUTH` if no grant names
     /// `who`; `E_POLICY_DENIED` `{identity, action}` if none of them does.
@@ -234,6 +290,58 @@ impl Access {
         error.details.insert("action".to_owned(), "upload".into());
         Err(error)
     }
+}
+
+/// The grants `text` gives, read as `access.toml`: its shape and version, then each grant's
+/// patterns and `[checks]`. `E_POLICY_DENIED` `access_file_invalid`, with its line, otherwise.
+/// [`Access::load`] reads the bytes (bounded) and calls this; nothing here touches a store.
+pub(crate) fn parse(text: &str) -> Result<Access, OpError> {
+    // 1. The shape and the version.
+    let file: File = toml::from_str(text).map_err(|e| {
+        let at = e.span().map_or(0, |span| span.start);
+        invalid(line_of(text.as_bytes(), at), e.message())
+    })?;
+    if *file.version.get_ref() != VERSION {
+        let line = line_of(text.as_bytes(), file.version.span().start);
+        let found = file.version.get_ref();
+        return Err(invalid(
+            line,
+            &format!("has version {found}, not {VERSION}"),
+        ));
+    }
+
+    // 2. `[checks]`: how long results stay, in days, from 1 to the most.
+    let retention_days = match file.checks.and_then(|checks| checks.retention_days) {
+        None => DEFAULT_RETENTION_DAYS,
+        Some(days) => u32::try_from(*days.get_ref())
+            .ok()
+            .filter(|days| (1..=MAX_RETENTION_DAYS).contains(days))
+            .ok_or_else(|| {
+                let line = line_of(text.as_bytes(), days.span().start);
+                let found = days.get_ref();
+                invalid(
+                    line,
+                    &format!("has retention_days {found}, not from 1 to {MAX_RETENTION_DAYS}"),
+                )
+            })?,
+    };
+
+    // 3. Each grant's patterns, and no force on main.
+    let grants = (file.grant.into_iter())
+        .map(|grant| grant_of(text, grant))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Access {
+        grants,
+        retention_days,
+    })
+}
+
+/// The access file's reader for the fuzz target: the grants `bytes` give, or the refusal.
+#[cfg(feature = "fuzzing")]
+pub fn fuzz_access_file(bytes: &[u8]) -> Result<Access, OpError> {
+    let text = std::str::from_utf8(bytes)
+        .map_err(|e| invalid(line_of(bytes, e.valid_up_to()), "is not UTF-8"))?;
+    parse(text)
 }
 
 /// The grant `file` gives, its patterns checked against `text`'s lines.
@@ -268,6 +376,7 @@ fn grant_of(text: &str, file: GrantFile) -> Result<Grant, OpError> {
         push: patterns(file.push)?,
         force: patterns(file.force)?,
         land: patterns(file.land)?,
+        check: patterns(file.check)?,
     })
 }
 
@@ -683,6 +792,136 @@ push = ["b"]
         assert_eq!(error.details["identity"], "ci/runner-1", "{error:?}");
         assert_eq!(error.details["action"], "delete", "{error:?}");
         assert_eq!(error.details["ref"], "release/2", "{error:?}");
+    }
+
+    /// A grant of `who` for `check`, as a file.
+    fn check_file(who: &str, check: &str) -> String {
+        format!("version = 1\n[[grant]]\nwho = [{who:?}]\ncheck = [{check}]\n")
+    }
+
+    /// `check` lists names whole-segment by the pattern grammar, and implies `read` and nothing
+    /// more: no push, force, delete, land or upload.
+    #[test]
+    fn check_grant_parses_and_implies_read() {
+        let text = check_file("ci/*", "\"unit\", \"github/*\"");
+        let access = load(&text).unwrap();
+        assert!(access.check_record(&who("ci/a"), "unit").is_ok());
+        assert!(access.grants_check("ci/a", "unit"));
+        assert!(access.grants_check("ci/a", "github/lint"));
+        assert!(!access.grants_check("ci/a", "github/lint/x"), "one segment");
+        assert!(!access.grants_check("ci/a", "github"));
+        assert!(!access.grants_check("ci/a", "unit2"));
+        assert!(!access.grants_check("ci/a", "lint"));
+
+        // 1. It implies read.
+        assert!(may(&access, "ci/a", Action::Read, "main"));
+        // 2. And nothing else.
+        for action in [Action::Push, Action::Force, Action::Delete, Action::Land] {
+            assert!(!may(&access, "ci/a", action, "main"), "{action:?}");
+        }
+        assert!(access.check_upload(&who("ci/a")).is_err());
+
+        // 3. A grant of no check reads nothing, as before.
+        let bare = load("version = 1\n[[grant]]\nwho = [\"ci/*\"]\ncheck = []\n").unwrap();
+        assert!(!may(&bare, "ci/a", Action::Read, "main"));
+    }
+
+    /// A bad pattern of `check` is invalid, at its line, as the other lists' are.
+    #[test]
+    fn check_grant_bad_pattern_has_its_line() {
+        for pattern in ["a/**/b", "fe*", "a//b", ""] {
+            let text = check_file("ci/*", &format!("\"unit\", {pattern:?}"));
+            assert_invalid(&load(&text).unwrap_err(), 4);
+        }
+    }
+
+    /// `retention_days` is from 1 to 3,650: the ends are read, what is beyond them is invalid at
+    /// its line.
+    #[test]
+    fn retention_days_out_of_range_is_invalid() {
+        for days in ["0", "3651", "-1", "4294967297"] {
+            let text = format!("version = 1\n[checks]\nretention_days = {days}\n");
+            assert_invalid(&load(&text).unwrap_err(), 3);
+        }
+        for (days, read) in [("1", 1), ("3650", 3_650), ("30", 30)] {
+            let text = format!("version = 1\n[checks]\nretention_days = {days}\n");
+            assert_eq!(load(&text).unwrap().retention_days(), read);
+        }
+        let text = "version = 1\n[checks]\nretention_days = \"90\"\n";
+        assert_invalid(&load(text).unwrap_err(), 3);
+    }
+
+    /// No `[checks]`, or one that names no `retention_days`, keeps results 90 days; a file
+    /// without the new keys reads as it did.
+    #[test]
+    fn retention_days_defaults_to_90() {
+        assert_eq!(load(EXAMPLE).unwrap().retention_days(), 90);
+        assert_eq!(load("version = 1\n").unwrap().retention_days(), 90);
+        assert_eq!(
+            load("version = 1\n[checks]\n").unwrap().retention_days(),
+            90
+        );
+        let access = load(EXAMPLE).unwrap();
+        assert!(!access.grants_check("person/ada", "unit"), "no check list");
+        assert!(access.check_record(&who("person/ada"), "unit").is_err());
+    }
+
+    /// An unknown key of `[checks]` is invalid, at its line.
+    #[test]
+    fn unknown_key_in_checks_is_invalid() {
+        let text = "version = 1\n[checks]\nretention_days = 5\nmax_age = 1\n";
+        assert_invalid(&load(text).unwrap_err(), 4);
+        let table = "version = 1\nchecks = 7\n";
+        assert_invalid(&load(table).unwrap_err(), 2);
+    }
+
+    /// A caller no grant names is `E_AUTH` `unknown_identity`; one a grant names that covers no
+    /// such check is `E_POLICY_DENIED` `not_granted` with the check and the action.
+    #[test]
+    fn check_record_refusals_have_their_codes() {
+        let access = load(&check_file("ci/*", "\"unit\"")).unwrap();
+
+        let error = access.check_record(&who("person/bob"), "unit").unwrap_err();
+        assert_eq!(error.code, ErrorCode::Auth.as_str(), "{error:?}");
+        assert_eq!(error.details["reason"], "unknown_identity", "{error:?}");
+        assert!(error.hint.as_deref().unwrap_or("").contains("check"));
+
+        let error = access.check_record(&who("ci/a"), "lint").unwrap_err();
+        assert_eq!(error.code, ErrorCode::PolicyDenied.as_str(), "{error:?}");
+        assert_eq!(error.details["reason"], "not_granted", "{error:?}");
+        assert_eq!(error.details["identity"], "ci/a", "{error:?}");
+        assert_eq!(error.details["action"], "check", "{error:?}");
+        assert_eq!(error.details["check"], "lint", "{error:?}");
+        assert_eq!(error.message, "ci/a may not record check lint");
+    }
+
+    /// Grants add up per name: a grant for one check does not let its holder record another,
+    /// and one identity's grant is not another's.
+    #[test]
+    fn a_grant_for_one_check_is_not_another() {
+        let text = "version = 1\n\
+            [[grant]]\nwho = [\"ci/ada\"]\ncheck = [\"unit\"]\n\
+            [[grant]]\nwho = [\"ci/*\"]\ncheck = [\"docs\"]\n\
+            [[grant]]\nwho = [\"person/bob\"]\ncheck = [\"lint\"]\n";
+        let access = load(text).unwrap();
+        assert!(access.grants_check("ci/ada", "unit"));
+        assert!(access.grants_check("ci/ada", "docs"));
+        assert!(!access.grants_check("ci/ada", "lint"));
+        assert!(!access.grants_check("ci/eve", "unit"));
+        assert!(access.grants_check("ci/eve", "docs"));
+        assert!(access.grants_check("person/bob", "lint"));
+        assert!(!access.grants_check("person/bob", "unit"));
+        assert!(!access.grants_check("cix/eve", "docs"), "a family is whole");
+    }
+
+    /// An actor that is no identity counts for no grant, whatever the patterns say.
+    #[test]
+    fn grants_check_refuses_an_unparseable_actor() {
+        let access = load(&check_file("**", "\"*\"")).unwrap();
+        assert!(access.grants_check("ci/a", "unit"), "a parsed identity");
+        for actor in ["", "ci", "ci/", "/a", "ci/.a", "ci/a b", "CI/a", "a/b/c"] {
+            assert!(!access.grants_check(actor, "unit"), "{actor:?}");
+        }
     }
 
     /// `--user-family person` with the web server's user `ada` names `person/ada`.

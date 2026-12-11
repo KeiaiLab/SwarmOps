@@ -2068,6 +2068,87 @@ fn recorded_group(store: &Store, pid: u32) {
     }
 }
 
+/// The kills [`check_record_sigkilled_records_once`] makes.
+const CHECK_RECORD_KILLS: usize = 3;
+
+/// The seed of the check record test's delays, apart from the other tests'.
+const CHECK_RECORD_SEED: u64 = 0xc4ec_7e0d;
+
+/// `check record` SIGKILLed at a seeded moment, then run again (M32-2): each round records
+/// another result (`--summary run-<n>`); whatever the moment, the store verifies clean, the key
+/// holds that round's record once, and the record a killed run reported is the one kept.
+#[test]
+fn check_record_sigkilled_records_once() {
+    use crate::support::check::{REPORT, checked, records};
+
+    // 1. A store whose main names `unit`, the report beside it, and a first record: the window.
+    let store = Store::init();
+    checked(&store);
+    let report = store.tmp().join("report.json");
+    fs::write(&report, REPORT).unwrap();
+    let report = report.to_str().unwrap().to_owned();
+    let line = |n: usize| {
+        let summary = format!("run-{n}");
+        let args = [
+            "check",
+            "record",
+            "main",
+            "unit",
+            "--state",
+            "passed",
+            "--summary",
+            &summary,
+            "--report",
+            &report,
+        ];
+        store.args(&agent(4), &args)
+    };
+    let start = Instant::now();
+    let first = result_of(&swarmops(&line(0), &[]).output().unwrap().stdout).expect("a record");
+    let mut window = u64::try_from(start.elapsed().as_micros()).expect("a short record");
+    let key = first["key"].as_str().unwrap().to_owned();
+    let mut rng = Rng::new(CHECK_RECORD_SEED);
+
+    // 2. Each round: a record killed, then the same record again.
+    let (mut killed, mut n) = (0, 0);
+    while killed < CHECK_RECORD_KILLS {
+        n += 1;
+        assert!(
+            n <= CHECK_RECORD_KILLS * LAND_RUNS_PER_KILL,
+            "{killed} kills in {n} records"
+        );
+        let delay = Duration::from_micros(rng.next_u64() % window.max(1));
+        let what = format!("seed {CHECK_RECORD_SEED:#x} record {n} delay {delay:?}");
+        let reported = match kill_run(&line(n), delay) {
+            Cut::Killed(reported) => {
+                killed += 1;
+                reported
+            }
+            Cut::Exited => {
+                window -= window / WINDOW_SHRINK;
+                None
+            }
+        };
+        let again = swarmops(&line(n), &[]).output().unwrap();
+        let again = result_of(&again.stdout).unwrap_or_else(|| panic!("{what}: {again:?}"));
+        if let Some(reported) = reported {
+            assert_eq!(
+                reported["record"], again["record"],
+                "{what}: the reported is kept"
+            );
+            assert_eq!(again["replayed"], true, "{what}");
+        }
+
+        // 3. Clean, and the round's record once under the key, after the rounds before it.
+        store.assert_clean(&what);
+        let held = records(store.path(), &key);
+        let summaries: Vec<&str> = held.iter().map(|r| r.summary.as_str()).collect();
+        let want: Vec<String> = (0..=n).map(|i| format!("run-{i}")).collect();
+        assert_eq!(summaries, want, "{what}");
+    }
+    println!("check record: {killed} kills in {n} records, window {window} us");
+}
+
 /// The pids the check recorded in `runs`, once it holds at least `at_least` of them.
 fn check_pids(runs: &Path, at_least: usize) -> Vec<u32> {
     let deadline = Instant::now() + CHECK_WITHIN;

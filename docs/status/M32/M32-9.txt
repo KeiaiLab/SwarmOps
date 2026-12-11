@@ -1,0 +1,1 @@
+A result past its check's max_age_s, under a replaced definition or from the future reads expired, computed at read and never passed.

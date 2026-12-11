@@ -4073,3 +4073,197 @@ mod queue_loss {
 fn a_queue_of_32_survives_power_loss() {
     queue_loss::sampled();
 }
+
+mod check_loss {
+    //! Power loss while check records are written (M7-C1, M32-2): a FORMAT 3 store, then
+    //! [`RECORDS`] check records under one key, each with a report blob, recorded call by call.
+    //! Every image verifies clean; its records under the key are a prefix of those written, every
+    //! one whose record had returned among them, each with its report blob readable; and the
+    //! store's features list `check` whenever a Check fact survives.
+
+    use std::collections::HashMap;
+    use std::sync::Arc;
+    use std::thread;
+
+    use camino::Utf8PathBuf;
+    use swarmops_core::{ObjectId, TreeId};
+    use swarmops_repo::LocalRepo;
+    use swarmops_repo::check::{CheckState, RecordRequest};
+    use swarmops_store::{FsOps, Layout, StoreFormat};
+    use swarmops_testkit::power::{ImageRecordingFs, Seeded, Timeline};
+
+    use super::{AT_ONCE, clean};
+
+    /// The seeds each cut is checked with: 0 the least the disk can hold, 1 the most, the rest
+    /// at random ([`Seeded`]).
+    const SEEDS: [u64; 4] = [0, 1, 2, 3];
+
+    /// How many records the run writes.
+    const RECORDS: usize = 6;
+
+    /// The key every record is under.
+    const KEY: [u8; 32] = [0x4b; 32];
+
+    /// What the run recorded.
+    struct Run {
+        timeline: Timeline,
+        /// The records, in the order written: their ids.
+        records: Vec<[u8; 32]>,
+        /// The step the first record starts at.
+        from: usize,
+        /// The step at which each record had returned.
+        acked: Vec<usize>,
+    }
+
+    /// Record `i`: a result of `unit` on one tree, its summary and report its own.
+    fn request(i: usize) -> RecordRequest {
+        let tree = TreeId::new(ObjectId::new([7; 32]));
+        let state = if i.is_multiple_of(2) {
+            CheckState::Failed
+        } else {
+            CheckState::Passed
+        };
+        let mut req =
+            RecordRequest::new(tree, KEY, state, "unit", "test-power/check", 1_700_000_000);
+        req.summary = format!("run {i}");
+        req.report = Some(format!("{{\"version\":1,\"run\":{i}}}").into_bytes());
+        req
+    }
+
+    /// Records the run (the module documentation) on one thread.
+    fn record_run() -> (tempfile::TempDir, Run) {
+        let dir = tempfile::tempdir().expect("make a temp dir");
+        let base = dir.path().canonicalize().expect("the temp dir's path");
+        let root = Utf8PathBuf::from_path_buf(base.join("store")).expect("UTF-8 temp paths");
+        let fs = Arc::new(ImageRecordingFs::new());
+        let shared = Arc::clone(&fs) as Arc<dyn FsOps>;
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .expect("a one-thread pool");
+        let records = pool.install(|| {
+            let repo = LocalRepo::create_with_fs_as(&root, "power", StoreFormat::V3, shared)
+                .expect("init");
+            fs.mark("before");
+            (0..RECORDS)
+                .map(|i| {
+                    let recorded = repo.check_record(&request(i)).expect("check_record");
+                    assert!(!recorded.replayed, "record {i}");
+                    fs.mark(&format!("acked {i}"));
+                    recorded.record.record
+                })
+                .collect::<Vec<_>>()
+        });
+        let calls = fs.calls();
+        let timeline = Timeline::new(&base, &calls);
+        let run = Run {
+            from: timeline.mark("before"),
+            acked: (0..RECORDS)
+                .map(|i| timeline.mark(&format!("acked {i}")))
+                .collect(),
+            timeline,
+            records,
+        };
+        (dir, run)
+    }
+
+    /// How many records the store in the image of `cut`, `seed` held, once `verify --deep`
+    /// found it clean: a prefix of those written, every acknowledged one in it, each report
+    /// blob readable, and `check` listed among the features if any is held.
+    fn records_in(run: &Run, cut: usize, seed: u64) -> Result<usize, String> {
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let image = run.timeline.image(cut, &mut Seeded::new(seed, cut));
+        image.materialize(dir.path()).map_err(|e| e.to_string())?;
+        let root = dir.path().join("store");
+        let store = root.to_str().expect("a UTF-8 path");
+        clean(store, "after the power loss")?;
+
+        // 1. A prefix of the records, every acknowledged one in it.
+        let repo =
+            LocalRepo::open(camino::Utf8Path::new(store)).map_err(|e| format!("open: {e}"))?;
+        let read = repo.snapshot().map_err(|e| format!("snapshot: {e}"))?;
+        let held = read
+            .check_records_by_key(KEY)
+            .map_err(|e| format!("read: {e}"))?;
+        let ids: Vec<[u8; 32]> = held.iter().map(|record| record.record).collect();
+        if run.records.get(..ids.len()) != Some(ids.as_slice()) {
+            return Err(format!("not a prefix of the records: {} held", ids.len()));
+        }
+        let acked = run.acked.iter().filter(|&&at| at <= cut).count();
+        if ids.len() < acked {
+            return Err(format!("{acked} records had returned, {} held", ids.len()));
+        }
+
+        // 2. Each report blob there; the feature listed once a record is.
+        for (i, record) in held.iter().enumerate() {
+            let blob = record
+                .report
+                .ok_or_else(|| format!("record {i}: no report"))?;
+            let bytes = read
+                .blob(blob)
+                .map_err(|e| format!("record {i}'s report: {e}"))?;
+            if bytes != format!("{{\"version\":1,\"run\":{i}}}").into_bytes() {
+                return Err(format!("record {i}: another report"));
+            }
+        }
+        let utf8 = Utf8PathBuf::from_path_buf(root.clone()).map_err(|_| "a UTF-8 path")?;
+        let features = Layout::with_format(utf8, StoreFormat::V3).features_file();
+        let listed = std::fs::read_to_string(features.as_std_path()).unwrap_or_default();
+        if !ids.is_empty() && !listed.lines().any(|name| name == "check") {
+            return Err(format!("{} records held, features {listed:?}", ids.len()));
+        }
+        Ok(ids.len())
+    }
+
+    /// Every distinct image of every cut from the first record's start and [`SEEDS`] holds what
+    /// [`records_in`] asks, an empty run and a whole one among them.
+    #[test]
+    fn check_records_survive_power_loss() {
+        let (_dir, run) = record_run();
+        let mut images: HashMap<u64, (usize, u64)> = HashMap::new();
+        for cut in run.from..=run.timeline.steps() {
+            for seed in SEEDS {
+                let image = run.timeline.image(cut, &mut Seeded::new(seed, cut));
+                images.entry(image.digest()).or_insert((cut, seed));
+            }
+        }
+        let mut images: Vec<(usize, u64)> = images.into_values().collect();
+        images.sort_unstable();
+        let (mut held, mut failures) = (Vec::new(), Vec::new());
+        for batch in images.chunks(AT_ONCE) {
+            thread::scope(|scope| {
+                let checks: Vec<_> = (batch.iter())
+                    .map(|&(cut, seed)| {
+                        let run = &run;
+                        scope.spawn(move || {
+                            records_in(run, cut, seed)
+                                .map_err(|why| format!("cut {cut}, seed {seed}: {why}"))
+                        })
+                    })
+                    .collect();
+                for check in checks {
+                    match check
+                        .join()
+                        .unwrap_or_else(|p| std::panic::resume_unwind(p))
+                    {
+                        Ok(found) => held.push(found),
+                        Err(why) => failures.push(why),
+                    }
+                }
+            });
+        }
+        assert!(
+            failures.is_empty(),
+            "{} images failed; the first ones:\n{}",
+            failures.len(),
+            failures[..failures.len().min(5)].join("\n")
+        );
+        assert!(held.contains(&0), "no image without a record");
+        assert!(held.contains(&RECORDS), "no image with every record");
+        println!(
+            "check loss: {} steps from the first record, {} distinct images",
+            run.timeline.steps() - run.from,
+            images.len()
+        );
+    }
+}

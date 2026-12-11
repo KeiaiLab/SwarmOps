@@ -33,6 +33,10 @@
 //!                                            checks that did not pass, in one envelope
 //! so check log … --run R --run-lines DIR  ─▶ check::follow::run_through_lines: the runs found
 //!                                            by the run's line, in place of --dir or --ws
+//! so check record REV|--tree T CHECK …    ─▶ the identity, --state's word, the --report file
+//!                                            (measured, then check::record::parse_report)
+//!                                            ─▶ StoreOps::check_record
+//! so check status [REV] [--tree --git-commit --stage --target --check] ─▶ StoreOps::check_status
 //! ```
 //!
 //! `check log --follow` prints more than one envelope: the first with the last `--tail` lines,
@@ -51,11 +55,14 @@ use camino::{Utf8Path, Utf8PathBuf};
 use serde_json::Value;
 use swarmops_api::{
     CheckLintReq, CheckListReq, CheckLogLineOut, CheckLogResp, CheckLogStream, CheckPlanReq,
-    CheckRunReq, CheckRunsReq, CheckRunsResp, ErrorCode, OpError, Rev,
+    CheckRecordReq, CheckRecordState, CheckReportBlob, CheckRunReq, CheckRunsReq, CheckRunsResp,
+    CheckStatusReq, ErrorCode, OpError, Rev,
 };
+use swarmops_ops::check::MAX_CHECK_REPORT_BLOB_BYTES;
 use swarmops_ops::check::follow::{self, Follower};
 use swarmops_ops::check::lines as check_lines;
 use swarmops_ops::check::plan::{self, Changed, ChangedFile};
+use swarmops_ops::check::record::parse_report;
 use swarmops_ops::check::run::{self as check_run, RunOpts, WS_RUNS_DIR};
 use swarmops_ops::check::runs;
 use swarmops_ws::RealFs;
@@ -113,7 +120,112 @@ pub(super) fn run(ctx: &Ctx<'_>, op: &'static str, command: CheckCommand) -> Pri
         run @ CheckCommand::Run { .. } => run_checks(ctx, op, run),
         runs @ CheckCommand::Runs(_) => list_runs(ctx, op, runs),
         log @ CheckCommand::Log { .. } => read_log(ctx, op, log),
+        record @ CheckCommand::Record { .. } => record_check(ctx, op, record),
+        CheckCommand::Status {
+            rev,
+            tree,
+            git_commit,
+            stage,
+            target,
+            checks,
+        } => ctx.on_store(
+            op,
+            || {
+                let mut req = CheckStatusReq::new();
+                req.rev = rev.map(Rev::from);
+                req.tree = tree;
+                req.git_commit = git_commit;
+                req.stage = stage.map(StageArg::stage);
+                req.target = target;
+                req.checks = checks;
+                Ok(req)
+            },
+            |ops, req| ops.check_status(req),
+        ),
     }
+}
+
+/// `check record`, which names operation `op`: the identity, the arguments and the report file
+/// read here, then `check_record` on the store.
+fn record_check(ctx: &Ctx<'_>, op: &'static str, command: CheckCommand) -> Printed {
+    let CheckCommand::Record {
+        targets,
+        tree,
+        state: word,
+        summary,
+        stage,
+        report,
+        expect_key,
+        completed_at,
+    } = command
+    else {
+        unreachable!("record_check runs check record only");
+    };
+    let agent = ctx.global.agent.as_deref();
+    ctx.on_store(
+        op,
+        || {
+            // 1. Who records, then REV and CHECK, or CHECK alone with --tree.
+            let who = context::mutator(agent, ctx.env)?;
+            let (rev, check) = match (tree.is_some(), targets.as_slice()) {
+                (false, [rev, check]) => (Some(Rev::from(rev.clone())), check.clone()),
+                (true, [check]) => (None, check.clone()),
+                _ => {
+                    return Err(invalid_arg(
+                        "target",
+                        "give REV CHECK, or --tree TREE CHECK".to_owned(),
+                    ));
+                }
+            };
+
+            // 2. The state's word, then the request; the report file read last.
+            let parsed = CheckRecordState::parse(&word).ok_or_else(|| {
+                invalid_arg(
+                    "state",
+                    format!(
+                        "--state {word:?} is none of pending, passed, failed, timed_out, \
+                         cancelled, error, neutral"
+                    ),
+                )
+            })?;
+            let mut req = CheckRecordReq::new(Rev::from(String::new()), check, parsed, summary);
+            req.rev = rev;
+            req.tree = tree;
+            req.stage = stage;
+            req.expect_key = expect_key;
+            req.completed_at = completed_at.unwrap_or(0);
+            req.report = report.as_deref().map(read_report).transpose()?;
+            Ok((who, req))
+        },
+        |ops, (who, req)| ops.check_record(&who, req),
+    )
+}
+
+/// The report file at `path`, as `check record --report` takes it: measured before it is read
+/// (at most [`MAX_CHECK_REPORT_BLOB_BYTES`]), then read as a version 1 report.
+/// `E_INVALID_ARG`, `report`, for a file that is none.
+fn read_report(path: &Utf8Path) -> Result<CheckReportBlob, OpError> {
+    let failed = |e: &io::Error| invalid_arg("report", format!("--report {path:?}: {e}"));
+    let len = std::fs::metadata(path).map_err(|e| failed(&e))?.len();
+    if len > MAX_CHECK_REPORT_BLOB_BYTES {
+        return Err(invalid_arg(
+            "report",
+            format!("--report {path:?} holds {len} bytes: at most {MAX_CHECK_REPORT_BLOB_BYTES}"),
+        ));
+    }
+    let mut bytes = Vec::new();
+    let file = std::fs::File::open(path).map_err(|e| failed(&e))?;
+    file.take(MAX_CHECK_REPORT_BLOB_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| failed(&e))?;
+    parse_report(&bytes)
+}
+
+/// `E_INVALID_ARG` with `details.reason` `reason`.
+fn invalid_arg(reason: &str, message: String) -> OpError {
+    let mut err = OpError::new(ErrorCode::InvalidArg, message);
+    err.details.insert("reason".to_owned(), reason.into());
+    err
 }
 
 /// `check plan`, which names operation `op`: the plan of a change in the store, of a workspace

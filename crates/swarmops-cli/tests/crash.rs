@@ -1419,6 +1419,74 @@ fn crash_queue_at(template: &Store, base: &str, entries: &[String], k: u64) -> b
     aborted
 }
 
+/// `check record` crashed at each of its filesystem calls (M32-2): after recovery the record is
+/// there with a readable report blob, or absent; the store verifies clean, so no record names a
+/// missing blob; and a rerun records once, the record the dry run wrote, byte for byte (the
+/// record time is fixed).
+#[test]
+fn check_record_crashing_at_every_step_is_whole_or_absent() {
+    use crate::support::check::{REPORT, checked, record_line, records, whole_or_absent};
+
+    // 1. The template: main names `unit`; the report beside the store, shared by the copies.
+    let template = Store::init().with_env(&[(NOW_ENV, &NOW.to_string())]);
+    checked(&template);
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let report = dir.path().join("report.json");
+    fs::write(&report, REPORT).unwrap();
+    let line = record_line(&report);
+    let line: Vec<&str> = line.iter().map(String::as_str).collect();
+
+    // 2. The dry run: its calls counted, the record it writes.
+    let dry = Store::copy_of(&template);
+    let file = calls_file(&dry);
+    let written = dry.run_as(&agent(3), &line, &[(FS_CALLS_ENV, file.to_str().unwrap())]);
+    let written = written.ok();
+    let (key, record) = (
+        written["key"].as_str().unwrap(),
+        written["record"].as_str().unwrap(),
+    );
+    assert_eq!(
+        records(dry.path(), key).len(),
+        1,
+        "the dry run records once"
+    );
+    let counted = reported_calls(&file);
+    assert!(counted > 5, "a record makes a blob and a frame: {counted}");
+
+    // 3. Each call crashed, then the record run again.
+    let aborted = sweep(1..=counted + 1, |k| {
+        let store = Store::copy_of(&template);
+        let crashed = store.run_as(&agent(3), &line, &[(CRASH_AT_ENV, &k.to_string())]);
+        let aborted = crashed.aborted();
+        if !aborted {
+            assert_eq!(crashed.exit(), 0, "k={k}: {crashed}");
+        }
+        store.assert_clean(&format!("k={k}: after the crash"));
+        let held = whole_or_absent(store.path(), key, record, &format!("k={k}: crashed"));
+        let again = store.run_as(&agent(3), &line, &[]).ok();
+        assert_eq!(again["record"], record, "k={k}: {again}");
+        assert_eq!(again["replayed"], held, "k={k}: {again}");
+        assert!(whole_or_absent(
+            store.path(),
+            key,
+            record,
+            &format!("k={k}: rerun")
+        ));
+        store.assert_clean(&format!("k={k}: after the rerun"));
+        aborted
+    });
+    assert!(
+        aborted[..usize::try_from(counted).unwrap()]
+            .iter()
+            .all(|&a| a),
+        "{aborted:?}"
+    );
+    assert!(
+        !aborted[usize::try_from(counted).unwrap()],
+        "past the last call"
+    );
+}
+
 /// Runs `queue status` until `count` entries landed: each run starts a runner when the queue
 /// has work and none runs.
 fn resume_by_status(store: &Store, count: usize, k: u64) {

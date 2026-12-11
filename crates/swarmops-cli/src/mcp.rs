@@ -72,7 +72,9 @@
 //! `commit`, `land`, `revert`, `land_check`, `land_group`, `check_list` (M30: a tree's checks,
 //! through the store's own reads), `check_lint` (M30: what they name that cannot work, through
 //! the same reads), `check_plan` (M30: which of them a change needs, planned
-//! through `land_check`), `blob_put`, `blob_has`, `verify` and the maintenance's `gc`,
+//! through `land_check`), `check_record` (M32: a check's result written as a check record, as
+//! the server's identity), `check_status` (M32: a tree's checks rolled up, with their latest
+//! counting results and a verdict), `blob_put`, `blob_has`, `verify` and the maintenance's `gc`,
 //! `repair` and `upgrade` (M6), in `tools/list`'s order; then the git remotes' client-side
 //! operations (M13), which no [`StoreOps`] has: `remote_list`, `fetch`, `push`, `sync` and `sync_status`, run on the
 //! store's own operations ([`operate_local`]) and taking a remote by its name only, never a URL
@@ -294,7 +296,7 @@ const READ_FILE_RESULT_CHARS: u32 = 200_000;
 const RESULT_CHARS_KEY: &str = "anthropic/maxResultSizeChars";
 
 /// The tools, in the order `tools/list` gives them.
-static TOOLS: [Spec; 41] = [
+static TOOLS: [Spec; 43] = [
     Spec {
         tool: Tool::RepoInfo,
         name: "repo_info",
@@ -635,6 +637,55 @@ static TOOLS: [Spec; 41] = [
                       paths or a path it cannot read makes every check run, and widened_by \
                       says why. Reads only: nothing runs a check. A check file that does not \
                       read is E_CHECK_FILE with its line and key.",
+        effect: Effect::Reads,
+        result_chars: None,
+    },
+    Spec {
+        tool: Tool::CheckRecord,
+        name: "check_record",
+        request: "CheckRecordReq",
+        title: "Record a check's result",
+        description: "Writes a check's result on a tree (rev's, or tree by its full id) as a \
+                      check record, under the key the store computes for that check of the \
+                      tree's .swarmops/checks.toml: its state (pending, passed, failed, \
+                      timed_out, cancelled, error or neutral), its stage (before-land by \
+                      default, one of the check's), a one-line summary of 1 to 255 bytes and \
+                      an optional version 1 report (at most 1,000 findings, 1 MiB), as this \
+                      server's identity. The same record again is written once (replayed) when it is the last under \
+                      its key for its stage, completed at the same time (no completion time \
+                      completes when recorded: only a repeat within the same second) and the \
+                      held record is at most a day old; a re-run records a new result. A \
+                      check the file does not name is E_INVALID_ARG (no_such_check); \
+                      expect_key refuses another key (key_mismatch). Needs the check grant of \
+                      the store's access.toml for that check: no file is E_AUTH \
+                      (no_access_file), no grant that names the identity E_AUTH \
+                      (unknown_identity), none that covers the check E_POLICY_DENIED \
+                      (not_granted), and nothing is written. Runs no check.",
+        effect: Effect::Adds,
+        result_chars: None,
+    },
+    Spec {
+        tool: Tool::CheckStatus,
+        name: "check_status",
+        request: "CheckStatusReq",
+        title: "Roll up a tree's checks",
+        description: "Rolls up the checks of one stage (before-land by default) of a tree, \
+                      named by rev, tree (a full id) or git_commit (a full oid the store \
+                      imported or exported), at most one of them; none is the head of target, \
+                      or of main: each required check with its latest counting result \
+                      (passed, failed, timed_out, cancelled, error, neutral, pending, missing \
+                      or expired), the record, who recorded it, its age, and a verdict that is \
+                      passed only when something is required and all of it passed (none when \
+                      nothing is; failed on a final result that is no pass, or on a check the \
+                      target's file defines and the tree's does not). A record counts when its \
+                      recorder is granted the check by the store's access.toml now; with no \
+                      usable file nothing counts, and uncounted_because says why. A pass older \
+                      than the check's max_age_s, a result under a replaced definition or \
+                      dated in the future reads expired; results older than the file's \
+                      retention_days (90) leave the answer. checks lists only those named; the \
+                      verdict covers all. Reads only: nothing runs, nothing is written, and a \
+                      red verdict is still an answer. A git_commit the store does not know is \
+                      E_REV_NOT_FOUND (git_commit_unknown).",
         effect: Effect::Reads,
         result_chars: None,
     },
@@ -1671,6 +1722,8 @@ fn operate<O: Operate>(tool: Tool, how: O) -> O::Done {
         Tool::CheckList => how.read(|ops, req| swarmops_ops::check::list(ops, req)),
         Tool::CheckLint => how.read(|ops, req| swarmops_ops::check::lint::lint(ops, req)),
         Tool::CheckPlan => how.read(|ops, req| swarmops_ops::check::plan::plan(ops, req)),
+        Tool::CheckRecord => how.mutate(|ops, who, req| ops.check_record(who, req)),
+        Tool::CheckStatus => how.read(|ops, req| ops.check_status(req)),
         Tool::Rebase => how.mutate(|ops, who, req| ops.rebase(who, req)),
         Tool::BlobPut => how.mutate(|ops, who, req| ops.blob_put(who, req)),
         Tool::BlobHas => how.read(|ops, req| ops.blob_has(req)),
@@ -2022,6 +2075,8 @@ impl Refuse for swarmops_api::LandGroupReq {}
 impl Refuse for swarmops_api::CheckListReq {}
 impl Refuse for swarmops_api::CheckLintReq {}
 impl Refuse for swarmops_api::CheckPlanReq {}
+impl Refuse for swarmops_api::CheckRecordReq {}
+impl Refuse for swarmops_api::CheckStatusReq {}
 impl Refuse for UndoReq {}
 impl Refuse for VerifyReq {}
 impl Refuse for swarmops_api::GcReq {}
@@ -2647,6 +2702,8 @@ enum Tool {
     CheckList,
     CheckLint,
     CheckPlan,
+    CheckRecord,
+    CheckStatus,
     Rebase,
     BlobPut,
     BlobHas,
@@ -2940,6 +2997,9 @@ pub(crate) mod probe {
             "moves": [],
             "target": "main",
             "entry": "0".repeat(64),
+            "check": "unit",
+            "state": "passed",
+            "summary": "ok",
         })
     }
 
@@ -2994,7 +3054,9 @@ pub(crate) mod probe {
             // `check_log`'s: the sample gives the name to the request that does not read it bare.
             let mut named = sample();
             named["check"] = json!("probe");
-            let req = (serde_json::from_value(sample()).or_else(|_| serde_json::from_value(named)))
+            let mut bare = sample();
+            bare.as_object_mut().map(|fields| fields.remove("check"));
+            let req = (serde_json::from_value(bare).or_else(|_| serde_json::from_value(named)))
                 .expect("every request reads the sample");
             let root = tempfile::tempdir().expect("a temporary store root");
             let root = Utf8Path::from_path(root.path()).expect("a UTF-8 temporary directory");
@@ -3180,6 +3242,21 @@ pub(crate) mod probe {
             _: swarmops_api::LandGroupReq,
         ) -> Result<swarmops_api::LandGroupResp, OpError> {
             self.called("land_group", "LandGroupReq")
+        }
+
+        fn check_record(
+            &self,
+            _: &Identity,
+            _: swarmops_api::CheckRecordReq,
+        ) -> Result<swarmops_api::CheckRecordResp, OpError> {
+            self.called("check_record", "CheckRecordReq")
+        }
+
+        fn check_status(
+            &self,
+            _: swarmops_api::CheckStatusReq,
+        ) -> Result<swarmops_api::CheckStatusResp, OpError> {
+            self.called("check_status", "CheckStatusReq")
         }
 
         fn merge_base(

@@ -885,6 +885,7 @@ pub enum Command {
     /// One tool per operation (repo_info, resolve_rev, read_file, read_tree, show, log, ancestry,
     /// path_history, diff, merge_base, op_log, ref_list, ref_set, ref_delete, ref_log, ref_txn,
     /// undo, commit, land, revert, land_check, land_group, check_list, check_lint, check_plan,
+    /// check_record, check_status,
     /// rebase,
     /// blob_put, blob_has, verify, the maintenance's gc, repair and upgrade, the git remotes'
     /// remote_list, fetch, push, sync and sync_status, the landing queue's queue_enqueue,
@@ -1984,6 +1985,99 @@ pub enum CheckCommand {
         )]
         interval_ms: u64,
     },
+    /// Write a check's result on a tree as a check record, under the key the store computes.
+    ///
+    /// REV CHECK names the check CHECK of the check file of REV's tree; --tree TREE CHECK names
+    /// it in the tree TREE (a full id) instead. The store computes the check's key from the
+    /// tree, the check's definition and the keys of the checks it needs, and writes one Check
+    /// record under it: the --state (pending, passed, failed, timed_out, cancelled, error or
+    /// neutral), the --stage (default before-land, one of the check's stages), the --summary (one
+    /// line of 1 to 255 bytes, no control character), when the check completed (--completed-at,
+    /// Unix seconds, no later than now; default the record's own time), and the --report, a
+    /// version 1 report file of at most 1 MiB (at most 1,000 findings), stored as a blob beside
+    /// the record. --expect-key HEX refuses another key (E_INVALID_ARG key_mismatch,
+    /// details.key the store's). The same record again is written once when it is the last under
+    /// its key for its stage, completed at the same time (a result with no completion time
+    /// completes when it is recorded, so only a repeat within the same second) and the held
+    /// record is at most a day old: the answer is that record, replayed, and writes nothing; a
+    /// re-run records a new result. The first record turns on the store's
+    /// check feature, after which an older build refuses the store. A store below FORMAT 3 is
+    /// E_FORMAT_REQUIRED. Needs an identity (--as or SWARMOPS_AGENT). Runs no check.
+    Record {
+        /// The changeset whose tree the result is about, then the check; with --tree, the check
+        /// alone.
+        #[arg(value_name = "REV|CHECK", num_args = 1..=2, required = true)]
+        targets: Vec<String>,
+        /// The tree the result is about, by its full id, in place of REV.
+        #[arg(long, value_name = "TREE")]
+        tree: Option<String>,
+        /// The result: pending, passed, failed, timed_out, cancelled, error or neutral.
+        #[arg(long, value_name = "STATE")]
+        state: String,
+        /// What the result was, in one line of 1 to 255 bytes.
+        #[arg(long, value_name = "TEXT")]
+        summary: String,
+        /// The stage the result is for, one of the check's stages (default before-land).
+        #[arg(long, value_name = "STAGE")]
+        stage: Option<String>,
+        /// A version 1 report file (JSON, at most 1 MiB) to store beside the record.
+        #[arg(long, value_name = "FILE")]
+        report: Option<Utf8PathBuf>,
+        /// Refuse a key other than this one, 64 hex digits.
+        #[arg(long = "expect-key", value_name = "HEX")]
+        expect_key: Option<String>,
+        /// When the check completed, in Unix seconds (default the record's own time).
+        #[arg(long = "completed-at", value_name = "SECS")]
+        completed_at: Option<i64>,
+    },
+    /// Roll up a tree's checks for a stage: each one's latest counting result, and a verdict.
+    ///
+    /// The tree is REV's, or --tree's (a full id), or the git commit's --git-commit (a full oid,
+    /// found through the store's external id index: a commit the store neither imported nor
+    /// exported is E_REV_NOT_FOUND, reason git_commit_unknown); at most one of them, else
+    /// E_INVALID_ARG (subject). With none it is the head of --target, or of main. Every check of
+    /// the --stage (default before-land) in the tree's .swarmops/checks.toml is required. With
+    /// --target REF the file at REF's head is read too: a check of the stage it defines and the
+    /// tree's file does not is listed in removed, and fails the verdict. Without --target there
+    /// is no removed and no target in the answer.
+    ///
+    /// A check's result is its latest final record under its check key, on this tree or another
+    /// with the same key, recorded by someone the access file grants that check now: a later
+    /// record of another granted recorder replaces an earlier one, pass to fail or fail to pass. A pending record shows only where no final one
+    /// counts, and only if it is of this tree. The state is passed, failed, timed_out,
+    /// cancelled, error, neutral, pending, missing or expired; only passed passes. A result reads
+    /// expired, never passed, when it is older than its check's max_age_s (a passed one), was
+    /// recorded under a definition of the check since replaced, or is dated more than 300 seconds
+    /// past the clock; this is worked out when read and never written. A record older than the
+    /// access file's retention_days (90 by default) leaves the answer, and stays in the store.
+    ///
+    /// The verdict is passed only when something is required and every required check passed;
+    /// none when nothing is required (never passed); failed when a required check's result is
+    /// final and not a pass, or a check was removed; else pending. It is the verdict of all the
+    /// required checks, whatever --check lists. A red verdict is still ok: true, exit 0. Without
+    /// a usable access file (none, or one that does not read) nothing counts: the answer says so
+    /// in uncounted_because instead of failing. Reads only: no identity, no lock, nothing
+    /// written, no check run; a store with no check record reads as every check missing.
+    Status {
+        /// The changeset whose tree to roll up (default: the head of --target, or of main).
+        #[arg(value_name = "REV")]
+        rev: Option<String>,
+        /// The tree to roll up, by its full id (64 hex digits), in place of REV.
+        #[arg(long, value_name = "TREE")]
+        tree: Option<String>,
+        /// The git commit whose tree to roll up, by its full oid (40 hex digits).
+        #[arg(long = "git-commit", value_name = "OID")]
+        git_commit: Option<String>,
+        /// The stage to roll up (default before-land).
+        #[arg(long, value_enum, value_name = "STAGE")]
+        stage: Option<StageArg>,
+        /// Compare the checks with those the head of this ref defines.
+        #[arg(long, value_name = "REF")]
+        target: Option<String>,
+        /// List only this check, a check of the stage; repeatable. The verdict covers them all.
+        #[arg(long = "check", value_name = "NAME")]
+        checks: Vec<String>,
+    },
 }
 
 /// What `check runs` takes: where the lines are, the filters, and the page. Boxed in its
@@ -2590,6 +2684,8 @@ pub fn op_name<S: AsRef<str>>(path: &[S]) -> Option<&'static str> {
         ["check", "run"] => "check_run",
         ["check", "runs"] => "check_runs",
         ["check", "log"] => "check_log",
+        ["check", "record"] => "check_record",
+        ["check", "status"] => "check_status",
         ["cat"] => "read_file",
         ["ls"] => "read_tree",
         ["show"] => "show",
@@ -2771,10 +2867,10 @@ mod tests {
             .iter()
             .map(|path| op_name(path).unwrap_or_else(|| panic!("{path:?} names no op")))
             .collect();
-        assert_eq!(ops.len(), 77);
+        assert_eq!(ops.len(), 79);
         ops.sort_unstable();
         ops.dedup();
-        assert_eq!(ops.len(), 77, "two subcommands name one op");
+        assert_eq!(ops.len(), 79, "two subcommands name one op");
         assert_eq!(op_name(&["remote", "set"]), Some("remote_set"));
 
         // Automatic update follows every operation but these, and not `serve --prepare`,
