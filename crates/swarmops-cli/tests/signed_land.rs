@@ -861,3 +861,71 @@ mod openpgp {
         assert_eq!(p.main(), landed["landed"].as_str().unwrap());
     }
 }
+
+#[cfg(feature = "test-hooks")]
+mod recovery {
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::{Command, ExitStatus};
+    use std::time::{Duration, Instant};
+
+    use swarmops_testkit::child::{self, Child, SIGABRT, SIGKILL};
+
+    use super::{SIGNING_KEY_ENV, SSH_KEYGEN_ENV, Signed};
+    use crate::support::swarmops;
+
+    /// Exercise interruption before and during startup, including the case where the land wins.
+    #[test]
+    fn signed_kill_replay() {
+        retry([0, 2, 10], SIGKILL, |command, cut| {
+            let mut child = Child::spawn(command);
+            child
+                .finish(Instant::now() + Duration::from_millis(cut))
+                .0
+                .status
+        });
+    }
+
+    /// The first filesystem calls include cuts before the signing tool can run.
+    #[test]
+    fn signed_crash_replay() {
+        retry([1, 3, 7], SIGABRT, |command, cut| {
+            command.env("SWARMOPS_TEST_CRASH_AT", cut.to_string());
+            child::run(command).status
+        });
+    }
+
+    /// After each cut the same key must give one signed change, even on a second retry.
+    fn retry(cuts: [u64; 3], signal: i32, interrupt: impl Fn(&mut Command, u64) -> ExitStatus) {
+        let mut interrupted = false;
+        for cut in cuts {
+            let s = Signed::new("lander");
+            s.mark("lander", "\"main\"");
+            let head = s.change("b.txt");
+            let args = ["land", &head, "--key", "m42-signed-recovery"];
+            let tool = s.signer.path();
+            let key = s.signer.key("lander");
+            let env = [
+                (SSH_KEYGEN_ENV, tool.to_str().unwrap()),
+                (SIGNING_KEY_ENV, key.to_str().unwrap()),
+            ];
+            let mut command = swarmops(&s.store.args(&s.lander, &args), &env);
+            let exit = interrupt(&mut command, cut);
+            assert!(
+                exit.success() || exit.signal() == Some(signal),
+                "cut {cut}: {exit}"
+            );
+            interrupted |= exit.signal() == Some(signal);
+            let first = s.run(&args).ok();
+            let again = s.run(&args).ok();
+            assert_eq!(again["status"], "replayed");
+            assert_eq!(again["landed"], first["landed"]);
+            assert_eq!(s.main(), first["landed"].as_str().unwrap());
+            let log = s.store.read(&["log"]).ok();
+            assert_eq!(log["entries"].as_array().unwrap().len(), 2);
+            let shown = s.store.read(&["show", "main", "--signed"]).ok();
+            assert_eq!(shown["signed"]["status"], "good");
+            s.store.assert_clean("after signed replay");
+        }
+        assert!(interrupted, "no interruption observed");
+    }
+}
