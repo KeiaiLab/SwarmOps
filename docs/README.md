@@ -93,6 +93,7 @@ item.
 | [Serve over ssh](operate/serve-over-ssh.md) | Let people and CI clone, fetch and push a store with stock git over ssh. |
 | [Serve over HTTP](operate/serve-over-http.md) | Serve the same store over HTTPS, through a web server. |
 | [Where serve differs from git](operate/serve-differences.md) | See each place where `swarmops serve` answers stock git differently from git's server. |
+| [Sign what lands](operate/sign-what-lands.md) | Require a signature on lands onto selected refs through `signing.toml`. |
 | [Troubleshooting](troubleshooting.md) | Go from a symptom to its cause and the command that fixes it. |
 
 ### Reference
