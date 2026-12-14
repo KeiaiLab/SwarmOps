@@ -70,8 +70,12 @@ mod serve_prepare;
 mod serve_push;
 mod serve_records;
 mod sigkill;
+#[cfg(feature = "test-hooks")]
+mod signed_crash_replay;
 mod signed_intake;
 mod signed_interop;
+#[cfg(feature = "test-hooks")]
+mod signed_kill_replay;
 mod signed_land;
 mod signed_read;
 mod signed_rewrite;
