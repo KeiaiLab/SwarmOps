@@ -24,6 +24,184 @@ use swarmops_api::{
 use super::plan::Changed;
 use crate::error;
 
+// ── Variant expansion (M30-8) ─────────────────────────────────────────────────
+
+/// A variant dimension: a key with an ordered list of possible values.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Variant {
+    /// The dimension key (e.g. `"os"`).
+    pub key: String,
+    /// The declared values in expansion order.
+    pub values: Vec<String>,
+}
+
+impl Variant {
+    /// A new variant dimension from a key and its values.
+    pub fn new(key: impl Into<String>, values: Vec<String>) -> Self {
+        Self {
+            key: key.into(),
+            values,
+        }
+    }
+}
+
+/// The variant expansion declaration for a check: the value lists to expand over, explicit
+/// combinations to add, combinations to exclude, an optional cap and a stop-at-first-failure
+/// switch.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct VariantSpec {
+    /// The value lists to expand (each becomes one dimension of the Cartesian product).
+    pub variants: Vec<Variant>,
+    /// Explicit combination keys to add beyond the Cartesian product.
+    pub extra: Vec<String>,
+    /// Combination keys to exclude from the result.
+    pub exclude: Vec<String>,
+    /// A hard cap on the total variant count; `None` means no limit.
+    pub cap: Option<usize>,
+    /// When true, the first failure stops expansion and later variants are skipped.
+    pub stop_at_first_failure: bool,
+}
+
+impl VariantSpec {
+    /// A new, empty variant spec.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Adds a variant dimension.
+    #[must_use]
+    pub fn with_variant(mut self, variant: Variant) -> Self {
+        self.variants.push(variant);
+        self
+    }
+
+    /// Adds an extra combination key.
+    #[must_use]
+    pub fn with_extra(mut self, key: impl Into<String>) -> Self {
+        self.extra.push(key.into());
+        self
+    }
+
+    /// Adds an exclusion key.
+    #[must_use]
+    pub fn with_exclude(mut self, key: impl Into<String>) -> Self {
+        self.exclude.push(key.into());
+        self
+    }
+
+    /// Sets the cap on total variant count.
+    #[must_use]
+    pub fn with_cap(mut self, cap: usize) -> Self {
+        self.cap = Some(cap);
+        self
+    }
+
+    /// Enables or disables stop-at-first-failure.
+    #[must_use]
+    pub fn with_stop_at_first_failure(mut self, stop: bool) -> Self {
+        self.stop_at_first_failure = stop;
+        self
+    }
+}
+
+/// One expanded variant: its name and its key-value assignments.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Expansion {
+    /// The combination name, e.g. `"os=linux/arch=x86"`.
+    pub name: String,
+    /// The key-value assignments in variant order.
+    pub values: Vec<(String, String)>,
+}
+
+impl Expansion {
+    /// Looks up the value of dimension `key`.
+    pub fn value_of(&self, key: &str) -> Option<&str> {
+        self.values
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.as_str())
+    }
+}
+
+/// Expands `spec` into its named variants.
+///
+/// The declared value lists are expanded via Cartesian product; exclusion keys remove
+/// matching combinations; extra keys add combinations beyond the product; a `cap` on the
+/// total count is enforced, returning an error when exceeded.
+///
+/// When `stop_at_first_failure` is set on the spec the flag is carried into the result so
+/// that a caller can stop processing variants after the first failure.
+pub fn expand(spec: &VariantSpec) -> Result<Vec<Expansion>, String> {
+    // 1. Cartesian product of the value lists.
+    let mut product: Vec<Vec<(String, String)>> = vec![vec![]];
+    for variant in &spec.variants {
+        let mut next = Vec::new();
+        for prefix in &product {
+            for value in &variant.values {
+                let mut row = prefix.clone();
+                row.push((variant.key.clone(), value.clone()));
+                next.push(row);
+            }
+        }
+        product = next;
+    }
+
+    // 2. Drop excluded combinations.
+    let exclusion_set: std::collections::HashSet<&str> =
+        spec.exclude.iter().map(String::as_str).collect();
+    let mut product: Vec<Vec<(String, String)>> = product
+        .into_iter()
+        .filter(|row| {
+            let key = variant_key(row);
+            !exclusion_set.contains(key.as_str())
+        })
+        .collect();
+
+    // 3. Add extra combinations.
+    for extra in &spec.extra {
+        let row: Vec<(String, String)> = extra
+            .split('/')
+            .filter(|s| !s.is_empty())
+            .map(|pair| {
+                let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+                (k.to_owned(), v.to_owned())
+            })
+            .collect();
+        product.push(row);
+    }
+
+    // 4. Enforce the cap.
+    if let Some(cap) = spec.cap
+        && product.len() > cap
+    {
+        return Err(format!(
+            "variant expansion exceeds cap of {cap}: {} variants",
+            product.len()
+        ));
+    }
+
+    // 5. Build named expansions.
+    Ok(product
+        .into_iter()
+        .map(|row| {
+            let name = variant_key(&row);
+            Expansion { name, values: row }
+        })
+        .collect())
+}
+
+/// Joins `k=v` pairs with `/` into one combination key string.
+fn variant_key(pairs: &[(String, String)]) -> String {
+    pairs
+        .iter()
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 /// The most check names `check runs --selection` lists, the smallest bytewise: the lines of the
 /// others are counted in `checks_omitted`.
 pub const MAX_SELECTION_CHECKS: usize = 1_000;
@@ -75,6 +253,11 @@ impl Shadow {
     pub fn of(&self, name: &str) -> (CheckPlanState, CheckPlanReason) {
         (self.plan.get(name).copied()).unwrap_or((CheckPlanState::Run, CheckPlanReason::Widened))
     }
+}
+
+/// Whether this variant spec stops at the first failure.
+pub fn should_stop_at_first_failure(spec: &VariantSpec) -> bool {
+    spec.stop_at_first_failure
 }
 
 /// The shadow of a run of `selected` check names, from `planned`: the plan and the changed paths

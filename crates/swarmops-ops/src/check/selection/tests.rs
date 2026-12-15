@@ -99,3 +99,116 @@ fn a_tally_keeps_the_smallest_names_in_any_order() {
         (2, 1, 1)
     );
 }
+
+// ── Variant expansion tests (M30-8) ──────────────────────────────────────────────
+
+/// The full Cartesian product of two value lists.
+#[test]
+fn variant_expansion_gives_the_cartesian_product() {
+    let spec = VariantSpec::new()
+        .with_variant(Variant::new("env", vec!["dev".into(), "prod".into()]))
+        .with_variant(Variant::new("fmt", vec!["json".into(), "yaml".into()]));
+    let result = expand(&spec).unwrap();
+    let names: Vec<&str> = result.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(
+        names,
+        vec![
+            "env=dev/fmt=json",
+            "env=dev/fmt=yaml",
+            "env=prod/fmt=json",
+            "env=prod/fmt=yaml"
+        ]
+    );
+    assert_eq!(result[0].value_of("env"), Some("dev"));
+    assert_eq!(result[0].value_of("fmt"), Some("json"));
+}
+
+/// A three-dimensional product.
+#[test]
+fn variant_expansion_over_three_dimensions() {
+    let spec = VariantSpec::new()
+        .with_variant(Variant::new("os", vec!["linux".into(), "macos".into()]))
+        .with_variant(Variant::new("arch", vec!["x86".into(), "arm".into()]))
+        .with_variant(Variant::new("ver", vec!["1".into(), "2".into()]));
+    let result = expand(&spec).unwrap();
+    assert_eq!(result.len(), 8);
+}
+
+/// Exclusion keys remove matching combinations.
+#[test]
+fn variant_expansion_excludes_named_combinations() {
+    let spec = VariantSpec::new()
+        .with_variant(Variant::new("env", vec!["dev".into(), "prod".into()]))
+        .with_variant(Variant::new("fmt", vec!["json".into(), "yaml".into()]))
+        .with_exclude("env=prod/fmt=yaml");
+    let result = expand(&spec).unwrap();
+    let names: Vec<&str> = result.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(
+        names,
+        vec!["env=dev/fmt=json", "env=dev/fmt=yaml", "env=prod/fmt=json"]
+    );
+}
+
+/// Extra combination keys are added beyond the Cartesian product.
+#[test]
+fn variant_expansion_adds_extra_combinations() {
+    let spec = VariantSpec::new()
+        .with_variant(Variant::new("env", vec!["dev".into()]))
+        .with_extra("env=staging/fmt=json");
+    let result = expand(&spec).unwrap();
+    let names: Vec<&str> = result.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(names, vec!["env=dev", "env=staging/fmt=json"]);
+}
+
+/// A cap on total variant count errors when exceeded.
+#[test]
+fn variant_expansion_enforces_the_cap() {
+    let spec = VariantSpec::new()
+        .with_variant(Variant::new("env", vec!["dev".into(), "prod".into()]))
+        .with_variant(Variant::new("fmt", vec!["json".into(), "yaml".into()]))
+        .with_cap(3);
+    let err = expand(&spec).unwrap_err();
+    assert!(err.contains("cap of 3"), "got: {err}");
+
+    // Exactly at the cap is fine.
+    let spec = spec.with_cap(4);
+    assert_eq!(expand(&spec).unwrap().len(), 4);
+}
+
+/// Stop-at-first-failure is carried from the spec to the query function.
+#[test]
+fn variant_expansion_stop_at_first_failure_flag() {
+    let spec = VariantSpec::new()
+        .with_variant(Variant::new("os", vec!["linux".into(), "macos".into()]))
+        .with_stop_at_first_failure(true);
+    assert!(should_stop_at_first_failure(&spec));
+
+    let spec = VariantSpec::new().with_stop_at_first_failure(false);
+    assert!(!should_stop_at_first_failure(&spec));
+}
+
+/// An empty spec expands to one empty variant (the empty Cartesian product).
+#[test]
+fn variant_expansion_empty_spec_gives_empty_product() {
+    let spec = VariantSpec::new();
+    let result = expand(&spec).unwrap();
+    assert_eq!(result.len(), 1);
+    assert_eq!(result[0].name, "");
+}
+
+/// Exclusions, extras, and cap work together.
+#[test]
+fn variant_expansion_combined_exclusions_extras_and_cap() {
+    let spec = VariantSpec::new()
+        .with_variant(Variant::new("a", vec!["1".into(), "2".into()]))
+        .with_variant(Variant::new("b", vec!["x".into(), "y".into()]))
+        .with_exclude("a=1/b=y")
+        .with_extra("a=3/b=z")
+        .with_cap(10);
+    let result = expand(&spec).unwrap();
+    let names: Vec<&str> = result.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(
+        names,
+        vec!["a=1/b=x", "a=1/b=y", "a=2/b=x", "a=2/b=y", "a=3/b=z"]
+    );
+}
