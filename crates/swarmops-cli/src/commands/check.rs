@@ -132,6 +132,7 @@ fn plan_checks(ctx: &Ctx<'_>, op: &'static str, command: CheckCommand) -> Printe
         stage,
         checks,
         changed,
+        force_all,
     } = *args;
     let stage = stage.map(StageArg::stage);
     if dir.is_none() && changed.given() {
@@ -144,11 +145,22 @@ fn plan_checks(ctx: &Ctx<'_>, op: &'static str, command: CheckCommand) -> Printe
         return ctx.finish(op, ctx.used.meta(), Err::<(), _>(error));
     }
 
+    let apply = |mut plan: swarmops_api::CheckPlanResp| {
+        if force_all {
+            for check in &mut plan.checks {
+                check.state = swarmops_api::CheckPlanState::Run;
+                check.reason = swarmops_api::CheckPlanReason::Forced;
+                check.needed_by = None;
+            }
+        }
+        plan
+    };
+
     // 1. A directory: no store, and the changed paths from the caller.
     if let Some(dir) = dir {
         let planned =
             changed_of(&changed).and_then(|changed| plan::plan_dir(&dir, &changed, stage, &checks));
-        return ctx.finish(op, (None, BTreeMap::new(), None), planned);
+        return ctx.finish(op, (None, BTreeMap::new(), None), planned.map(apply));
     }
 
     // 2. A change in the store, by its head.
@@ -166,7 +178,7 @@ fn plan_checks(ctx: &Ctx<'_>, op: &'static str, command: CheckCommand) -> Printe
                 req.checks = checks;
                 Ok(req)
             },
-            |ops, req| plan::plan(ops, req),
+            |ops, req| plan::plan(ops, req).map(apply),
         );
     }
 
@@ -176,7 +188,7 @@ fn plan_checks(ctx: &Ctx<'_>, op: &'static str, command: CheckCommand) -> Printe
         op,
         at,
         |name| name,
-        |wctx, name| plan::plan_ws(wctx, &Locate::Name(name), stage, &checks),
+        |wctx, name| plan::plan_ws(wctx, &Locate::Name(name), stage, &checks).map(apply),
     )
 }
 

@@ -2083,6 +2083,9 @@ pub struct PlanArgs {
     pub checks: Vec<String>,
     #[command(flatten)]
     pub changed: ChangedArgs,
+    /// Force all selected checks to run, regardless of change detection.
+    #[arg(long)]
+    pub force_all: bool,
 }
 
 /// The changed paths of a directory, as `check plan --dir` and `check run --dir --shadow` take

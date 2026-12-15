@@ -590,6 +590,8 @@ pub enum CheckPlanReason {
     Needed,
     /// No changed path matches the check's `inputs`, or no path changed (`not_applicable`).
     NoInputChanged,
+    /// The plan was forced with --force-all (`run`).
+    Forced,
 }
 
 impl CheckPlanReason {
@@ -602,6 +604,7 @@ impl CheckPlanReason {
             CheckPlanReason::Widened => "widened",
             CheckPlanReason::Needed => "needed",
             CheckPlanReason::NoInputChanged => "no_input_changed",
+            CheckPlanReason::Forced => "forced",
         }
     }
 }

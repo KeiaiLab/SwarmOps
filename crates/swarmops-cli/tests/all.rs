@@ -310,3 +310,38 @@ fn the_isolation_s_switch_is_the_one_the_program_reads() {
     let (_, value) = switch.expect("the isolation names the program's variable");
     assert_eq!(Switch::of(Some(value.as_os_str())), Switch::Off);
 }
+
+#[test]
+fn factory_m30_11() {
+    let tree = check_run::Tree::new(
+        "[check.docs]\nargv = [\"true\"]\ninputs = [\"docs/**\"]\n\
+         [check.rust]\nargv = [\"true\"]\ninputs = [\"src/**\"]\n",
+    );
+    let plan = |extra: &[&str]| {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_so"))
+            .current_dir(tree.tmp())
+            .args(["check", "plan", "--dir"])
+            .arg(tree.dir())
+            .args(["--changed", "src/lib.rs"])
+            .args(extra)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        let envelope: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        envelope["result"]["checks"].as_array().unwrap().clone()
+    };
+    let normal = plan(&[]);
+    assert_eq!(normal.len(), 2);
+    assert_eq!(normal[0]["state"], "not_applicable");
+    assert_eq!(normal[1]["state"], "run");
+    let forced = plan(&["--force-all"]);
+    assert_eq!(forced.len(), 2);
+    for check in forced {
+        assert_eq!(check["state"], "run");
+        assert_eq!(check["reason"], "forced");
+    }
+    let selected = plan(&["--force-all", "--check", "docs"]);
+    assert_eq!(selected.len(), 1);
+    assert_eq!(selected[0]["name"], "docs");
+    assert_eq!(selected[0]["state"], "run");
+}
