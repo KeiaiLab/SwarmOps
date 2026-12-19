@@ -394,7 +394,7 @@ mod tests {
     #[test]
     fn features_match_their_golden() {
         // 1. The golden: one line of hex.
-        let golden = include_str!("../../tests/golden3/features.hex");
+        let golden = crate::meta::golden3("features.hex");
         let line = golden.lines().next().expect("one line");
         let bytes: Vec<u8> = (0..line.len())
             .step_by(2)

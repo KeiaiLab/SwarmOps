@@ -78,3 +78,13 @@ pub use store::{
     Recovered, RefMismatch, RefMoveEntry,
 };
 pub use upgrade::Upgraded;
+
+/// The text of a file of `tests/golden3`, for the unit tests that hold the encoders to it. It
+/// is read when the test runs: the Rattle build embeds no file from outside `src`.
+#[cfg(test)]
+pub(crate) fn golden3(name: &str) -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/golden3")
+        .join(name);
+    std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+}

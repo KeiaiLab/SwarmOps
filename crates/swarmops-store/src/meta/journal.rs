@@ -2168,7 +2168,7 @@ mod tests {
     #[test]
     fn ckpt3_matches_its_golden() {
         // 1. The golden: one line of hex.
-        let golden = include_str!("../../tests/golden3/ckpt3.hex");
+        let golden = crate::meta::golden3("ckpt3.hex");
         let line = golden.lines().next().expect("one line");
         let bytes: Vec<u8> = (0..line.len())
             .step_by(2)

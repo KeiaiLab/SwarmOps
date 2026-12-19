@@ -1305,7 +1305,7 @@ mod tests {
     #[test]
     fn frame3_encodes_with_its_nonce() {
         // 1. The golden's frame: a RefMove at seq 3, its nonce last.
-        let golden = include_str!("../../tests/golden3/nonce_frame.hex");
+        let golden = crate::meta::golden3("nonce_frame.hex");
         let line = golden.lines().next().unwrap();
         let want: Vec<u8> = (0..line.len())
             .step_by(2)
@@ -1494,7 +1494,7 @@ mod tests {
     #[test]
     fn the_envelope_matches_its_golden() {
         // 1. The golden: two lines of hex, an envelope filled and an empty one.
-        let golden = include_str!("../../tests/golden3/envelope.hex");
+        let golden = crate::meta::golden3("envelope.hex");
         let lines: Vec<Vec<u8>> = (golden.lines())
             .map(|line| {
                 (0..line.len())

@@ -637,7 +637,7 @@ pub(crate) fn fsync_dirs(
     if threads <= 1 || dirs.len() <= 1 {
         return dirs.iter().map(fsync).collect();
     }
-    let fsync_all = || dirs.par_iter().map(fsync).collect();
+    let fsync_all = || dirs.into_par_iter().map(fsync).collect();
     match pool {
         Some(pool) => pool.install(fsync_all),
         None => fsync_all(),

@@ -49,7 +49,6 @@
 
 use std::num::NonZero;
 use std::ops::{ControlFlow, Range};
-use std::panic;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
@@ -632,9 +631,7 @@ impl Index {
             syncs
                 .into_iter()
                 .map(|sync| match sync {
-                    Ok(sync) => sync
-                        .join()
-                        .unwrap_or_else(|panic| panic::resume_unwind(panic)),
+                    Ok(sync) => sync.join().unwrap_or_else(|panic| pass_on(panic)),
                     // No thread for this share: sync it here, in its place in write order.
                     Err(share) => sync_all(share),
                 })
@@ -1856,6 +1853,18 @@ impl Prefix {
         key[..whole] == self.low[..whole]
             && (self.nibbles.is_multiple_of(2) || key[whole] >> 4 == self.low[whole] >> 4)
     }
+}
+
+/// Carries the panic of a thread that was joined on in this one.
+#[cfg(panic = "unwind")]
+fn pass_on(panic: Box<dyn std::any::Any + Send>) -> ! {
+    std::panic::resume_unwind(panic)
+}
+
+/// Where a panic ends the process (the Rattle build), no thread that panicked is ever joined.
+#[cfg(not(panic = "unwind"))]
+fn pass_on<P>(_panic: P) -> ! {
+    unreachable!("a panic ends the process before its thread is joined")
 }
 
 #[cfg(test)]
