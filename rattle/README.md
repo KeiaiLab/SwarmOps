@@ -13,23 +13,32 @@ crates.io:
   plain safe Rust with no dependency. The Rattle build gives it to a crate under the name
   `<name>`, where Cargo gives the crate itself. A shim is not a Cargo package. A test of the
   crate that first needs it reads it with `#[path]` and compares it with the real crate
-  (`crates/swarmops-core/tests/shim_blake3.rs`, `shim_hex.rs`), so `just check` holds the two
-  together for as long as both builds exist.
+  (`crates/swarmops-core/tests/shim_blake3.rs`, for one), so `just check` holds the two
+  together for as long as both builds exist. A comparison too long for `just check` is an
+  ignored test, which the slow suite runs.
 - **A derive from a procedural macro is written out** in the crate itself, as every error
   type's is: an `impl Display` and an `impl Error` where `thiserror` derived them. No crate of
   the workspace depends on `thiserror` any more.
 
 ## Where it stands
 
-| Crate | Outside crates left | Builds with Rattle |
-|---|---|---|
-| `swarmops-core` | `blake3`, `hex` (both have shims) | not yet tried |
-| `swarmops-merge` | `imara-diff` (has a shim) | not yet tried |
-| the other eight | not started | no |
+No crate has been built with Rattle yet: the shims below are only known to behave as the
+crates do under Cargo.
 
-The imara-diff shim is a port of that crate's histogram diff, its Myers fallback and its
-postprocessing, under the crate's licence (`shims/imara-diff/LICENSE`, Apache-2.0); the other
-shims are written from the formats' specifications.
+| Shim | Stands in for | Compared in | How it differs |
+|---|---|---|---|
+| `blake3` | blake3 1.8 | `swarmops-core` | no SIMD, no threads: slower |
+| `hex` | hex 0.4 | `swarmops-core` | |
+| `imara-diff` | imara-diff 0.2 | `swarmops-merge` | a port of the crate, under its licence (`shims/imara-diff/LICENSE`, Apache-2.0); no indent heuristic |
+| `base64` | base64 0.22 | `swarmops-merge` | the standard engine alone; the error's variants have other names |
+| `crc32fast` | crc32fast 1.5 | `swarmops-store` | a byte at a time: slower |
+| `getrandom` | getrandom 0.4 | `swarmops-store` (no comparison possible) | reads `/dev/urandom`, where the crate calls `getrandom(2)` |
+| `libc` | libc 0.2 | `swarmops-store` | five constants, for x86-64 Linux |
+| `uuid` | uuid 1 | `swarmops-ws` | parsing, the hyphenated form and version 7 alone |
+
+Still to come from outside: `camino`, `tempfile`, `zstd`, `rayon`, `rustix`, `postcard`,
+`serde` and `serde_json`, `ignore`, `gix`, `toml`, `quick-xml`, `schemars`, `clap` and
+`signal-hook`, and the derives of `serde`, `schemars` and `clap`.
 
 The BLAKE3 shim has no SIMD and no threads. On the same input it gives the same digest as the
 `blake3` crate, and is slower.
