@@ -6,7 +6,11 @@
 mod conflict;
 mod diff3;
 mod line_diff;
+// A shim of `rattle/shims` against the crate it stands in for. Only Cargo's build has that
+// crate, so the Rattle build, where a panic aborts, leaves these modules out.
+#[cfg(panic = "unwind")]
 mod shim_base64;
+#[cfg(panic = "unwind")]
 mod shim_imara_diff;
 mod tree_diff;
 

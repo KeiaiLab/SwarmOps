@@ -33,10 +33,17 @@ mod queue;
 mod realfs_syncs;
 mod refs2;
 mod runs;
+// A shim of `rattle/shims` against the crate it stands in for. Only Cargo's build has that
+// crate, so the Rattle build, where a panic aborts, leaves these modules out.
+#[cfg(panic = "unwind")]
 mod shim_crc32fast;
+#[cfg(panic = "unwind")]
 mod shim_getrandom;
+#[cfg(panic = "unwind")]
 mod shim_libc;
+#[cfg(panic = "unwind")]
 mod shim_rayon;
+#[cfg(panic = "unwind")]
 mod shim_tempfile;
 mod sources;
 // Every test of it builds its store with the sweeps' harness, which needs the hooks.
@@ -59,11 +66,13 @@ fn every_test_file_is_a_module_of_all_rs() {
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
         .collect();
     let files: Vec<&str> = names.iter().map(String::as_str).collect();
-    let forgotten = undeclared(
-        &files,
-        include_str!("all.rs"),
-        include_str!("../Cargo.toml"),
-    );
+    // Read as the test runs: the manifest is outside `tests/`, where the Rattle build lets no
+    // `include_str!` reach.
+    let manifest = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"),
+    )
+    .unwrap();
+    let forgotten = undeclared(&files, include_str!("all.rs"), &manifest);
     assert!(
         forgotten.is_empty(),
         "no `mod` line of tests/all.rs names {forgotten:?} in tests/, so Cargo never builds them"

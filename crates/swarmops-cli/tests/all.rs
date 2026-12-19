@@ -101,11 +101,13 @@ fn every_test_file_is_a_module_of_all_rs() {
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
         .collect();
     let files: Vec<&str> = names.iter().map(String::as_str).collect();
-    let forgotten = undeclared(
-        &files,
-        include_str!("all.rs"),
-        include_str!("../Cargo.toml"),
-    );
+    // Read as the test runs: the manifest is outside `tests/`, where the Rattle build lets no
+    // `include_str!` reach.
+    let manifest = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"),
+    )
+    .unwrap();
+    let forgotten = undeclared(&files, include_str!("all.rs"), &manifest);
     assert!(
         forgotten.is_empty(),
         "no `mod` line of tests/all.rs names {forgotten:?} in tests/, so Cargo never builds them"
