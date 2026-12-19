@@ -24,7 +24,12 @@ crates.io:
 | Crate | Outside crates left | Builds with Rattle |
 |---|---|---|
 | `swarmops-core` | `blake3`, `hex` (both have shims) | not yet tried |
-| the other nine | not started | no |
+| `swarmops-merge` | `imara-diff` (has a shim) | not yet tried |
+| the other eight | not started | no |
+
+The imara-diff shim is a port of that crate's histogram diff, its Myers fallback and its
+postprocessing, under the crate's licence (`shims/imara-diff/LICENSE`, Apache-2.0); the other
+shims are written from the formats' specifications.
 
 The BLAKE3 shim has no SIMD and no threads. On the same input it gives the same digest as the
 `blake3` crate, and is slower.

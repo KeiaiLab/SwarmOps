@@ -13,21 +13,19 @@ pub mod tree_merge;
 
 #[cfg(test)]
 mod tests {
-    use imara_diff::{Algorithm, Diff, Hunk, InternedInput};
+    use imara_diff::{Algorithm, Diff, InternedInput};
 
     /// The line diff storage §4 cites, pinned: `imara-diff` 0.2's histogram diff over interned
-    /// lines, whose hunks are 0-based, half-open `u32` line ranges of each side.
+    /// lines, whose hunks are 0-based, half-open `u32` line ranges of each side. Written with
+    /// the calls the Rattle build's shim of the crate has too (`rattle/shims/imara-diff`).
     #[test]
     fn a_histogram_diff_finds_one_changed_line() {
-        let input = InternedInput::new("a\nb\nc\n", "a\nx\nc\n");
+        let lines = |text: &'static str| text.as_bytes().split_inclusive(|&byte| byte == b'\n');
+        let mut input = InternedInput::<&[u8]>::default();
+        input.update_before(lines("a\nb\nc\n"));
+        input.update_after(lines("a\nx\nc\n"));
         let diff = Diff::compute(Algorithm::Histogram, &input);
-        let hunks: Vec<Hunk> = diff.hunks().collect();
-        assert_eq!(
-            hunks,
-            [Hunk {
-                before: 1_u32..2,
-                after: 1_u32..2
-            }]
-        );
+        let hunks: Vec<_> = diff.hunks().map(|hunk| (hunk.before, hunk.after)).collect();
+        assert_eq!(hunks, [(1_u32..2, 1_u32..2)]);
     }
 }
