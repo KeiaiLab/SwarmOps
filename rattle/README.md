@@ -22,8 +22,23 @@ crates.io:
 
 ## Where it stands
 
-No crate has been built with Rattle yet: the shims below are only known to behave as the
-crates do under Cargo.
+`rattle/build.sh` builds what builds so far, with no proofs (`rattle build --unproved`: Rattle
+makes no guarantee for such a build), and runs the unit tests it can:
+
+```sh
+RATTLE=<a bootstrapped checkout>/rattle rattle/build.sh
+```
+
+| Crate | Compiles with Rattle | Its tests under Rattle |
+|---|---|---|
+| the ten shims below | yes | none of their own: Cargo's tests compare them with the crates |
+| `swarmops-core` | yes | the unit test passes; `tests/` needs `proptest` |
+| `swarmops-merge` | yes | none run yet: they need `proptest` |
+| the other eight | not tried | |
+
+Nothing is proved yet, and no contract is written. The shims are known to behave as the crates
+do under Cargo; under Rattle they compile, and a program that calls seven of them printed what
+the crates give.
 
 | Shim | Stands in for | Compared in | How it differs |
 |---|---|---|---|
@@ -40,7 +55,8 @@ crates do under Cargo.
 
 Still to come from outside: `camino`, `zstd`, `rustix`, `postcard`,
 `serde` and `serde_json`, `ignore`, `gix`, `toml`, `quick-xml`, `schemars`, `clap` and
-`signal-hook`, and the derives of `serde`, `schemars` and `clap`.
+`signal-hook`, the derives of `serde`, `schemars` and `clap`, and for the tests `proptest`,
+`insta`, `assert_cmd`, `diffy` and `criterion`.
 
 The BLAKE3 shim has no SIMD and no threads. On the same input it gives the same digest as the
 `blake3` crate, and is slower.
