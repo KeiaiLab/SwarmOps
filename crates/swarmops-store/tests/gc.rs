@@ -6,7 +6,6 @@
 //! Every test owns a fresh store root (`tempfile::tempdir()`).
 
 use std::fs::{self, File};
-use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -349,7 +348,10 @@ fn a_lease_file_that_is_no_regular_file_is_refused() {
 }
 
 /// The order is the lease, then `meta/lock`: taken so, both are held at once; a lease asked for
-/// while a `meta/lock` taken under one is held is the reverse order, and panics.
+/// while a `meta/lock` taken under one is held is the reverse order, and panics. Cargo's build
+/// alone: it goes on after the panic, which ends the process where a panic aborts (the Rattle
+/// build). `a_lease_asked_for_under_meta_lock_panics` holds the panic in both.
+#[cfg(panic = "unwind")]
 #[test]
 fn the_lease_comes_before_meta_lock() {
     let (_dir, layout) = new_store();
@@ -357,11 +359,36 @@ fn the_lease_comes_before_meta_lock() {
     let meta = lease.meta_lock(&layout, Duration::ZERO).unwrap();
 
     drop(lease);
-    let reversed = panic::catch_unwind(AssertUnwindSafe(|| MaintLease::try_acquire(&layout)));
+    let reversed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        MaintLease::try_acquire(&layout)
+    }));
     let message = reversed.expect_err("the reverse order was taken");
     let message = message.downcast_ref::<String>().expect("a formatted panic");
     assert!(message.contains("lock order"), "{message}");
 
+    drop(meta);
+    let lease = MaintLease::try_acquire(&layout).expect("in order again");
+    drop(lease.meta_lock(&layout, Duration::ZERO).unwrap());
+}
+
+/// A lease asked for while a `meta/lock` taken under one is held panics, naming the lock order.
+#[test]
+#[should_panic(expected = "lock order")]
+fn a_lease_asked_for_under_meta_lock_panics() {
+    let (_dir, layout) = new_store();
+    let lease = MaintLease::try_acquire(&layout).unwrap();
+    let _meta = lease.meta_lock(&layout, Duration::ZERO).unwrap();
+    drop(lease);
+    let _ = MaintLease::try_acquire(&layout);
+}
+
+/// The lease and then `meta/lock` are held at once, and taken again after both are let go.
+#[test]
+fn the_lease_and_meta_lock_are_taken_in_order_again() {
+    let (_dir, layout) = new_store();
+    let lease = MaintLease::try_acquire(&layout).unwrap();
+    let meta = lease.meta_lock(&layout, Duration::ZERO).unwrap();
+    drop(lease);
     drop(meta);
     let lease = MaintLease::try_acquire(&layout).expect("in order again");
     drop(lease.meta_lock(&layout, Duration::ZERO).unwrap());

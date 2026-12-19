@@ -40,6 +40,10 @@ struct RawActions {
 }
 
 unsafe extern "C" {
+    /// Ends this process by `SIGABRT`, which it lets through and raises. It returns to no one,
+    /// and reads nothing of this process's.
+    safe fn abort() -> !;
+
     /// Empties `set`. It writes within `set`.
     safe fn sigemptyset(set: &mut SignalSet) -> c_int;
 
@@ -292,4 +296,9 @@ pub(super) fn end(pid: c_int) -> io::Result<()> {
     } else {
         Err(last_error())
     }
+}
+
+/// Ends this process by `SIGABRT`.
+pub(super) fn give_up() -> ! {
+    abort()
 }

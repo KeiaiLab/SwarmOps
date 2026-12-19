@@ -672,3 +672,27 @@ fn a_killed_child_is_reaped() {
     let mut child = sh("sleep 60").spawn().unwrap();
     assert_eq!(reap(&mut child).signal(), Some(9));
 }
+
+/// The name of the environment variable that tells this test binary's child to abort.
+const ABORTS: &str = "SWARMOPS_PROCESS_TEST_ABORTS";
+
+#[test]
+fn abort_ends_the_process_by_sigabrt() {
+    const NAME: &str = "abort_ends_the_process_by_sigabrt";
+    if std::env::var_os(ABORTS).is_some() {
+        swarmops_process::abort();
+    }
+    // The test harness knows this test by its module's path past the crate's name, then NAME.
+    let name = match module_path!().split_once("::") {
+        Some((_crate, module)) => format!("{module}::{NAME}"),
+        None => NAME.to_owned(),
+    };
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &name, "--nocapture"])
+        .env(ABORTS, "1")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    assert_eq!(status.signal(), Some(6), "{status:?}");
+}

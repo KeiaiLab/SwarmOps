@@ -896,7 +896,7 @@ fn import_killed(root: &Path) {
     let killing = FailingFs::new(move |method, path| {
         let append = method == FsMethod::AppendDurable && path == journal;
         if append && appends.fetch_add(1, Ordering::SeqCst) + 1 == KILL_AT_APPEND {
-            std::process::abort();
+            swarmops_process::abort();
         }
         false
     });
@@ -1239,7 +1239,7 @@ mod export {
         fn call(&mut self) {
             self.calls += 1;
             if self.crash == Crash::Before(self.calls) {
-                std::process::abort();
+                swarmops_process::abort();
             }
         }
     }
@@ -1291,7 +1291,7 @@ mod export {
                     .expect("take the branch's lock");
                 (file.write_all(format!("{new}\n").as_bytes())).expect("write the lock");
                 file.sync_all().expect("sync the lock");
-                std::process::abort();
+                swarmops_process::abort();
             }
             self.sink.cas_branch(name, expected, new)
         }

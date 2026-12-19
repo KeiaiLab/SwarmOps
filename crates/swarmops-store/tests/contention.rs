@@ -805,7 +805,7 @@ fn object_syncs_prelude_writes_new_objects_and_flushes_them() {
     let shared = checked(Arc::clone(&recorder));
     let store = MetaStore::open_with_fs(&root, Arc::clone(&shared)).expect("open the store");
     let prelude = Prelude {
-        objects: FsObjectStore::open(layout.clone(), Box::new(Arc::clone(&shared))),
+        objects: FsObjectStore::open_shared(layout.clone(), Arc::clone(&shared)),
         blobs: BLOBS,
     };
     calls();
@@ -913,7 +913,9 @@ fn in_lock_subtracts_each_transactions_own_wait() {
 
 /// Self-check of [`check_object_syncs`]: it passes a store that holds every object the lines
 /// say the children put, and fails one that holds none, and a line that says a child put no
-/// objects.
+/// objects. Cargo's build alone: it catches the check's panics, and where a panic aborts (the
+/// Rattle build) none is caught.
+#[cfg(panic = "unwind")]
 #[test]
 fn check_object_syncs_fails_without_the_objects_or_with_a_wrong_line() {
     use std::panic::catch_unwind;

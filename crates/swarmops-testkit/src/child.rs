@@ -19,7 +19,7 @@ use swarmops_process::{Command, Output, Stdio};
 /// How long a child may run.
 pub const CHILD_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// The signal `std::process::abort` raises: how a `SWARMOPS_TEST_CRASH_AT` crash ends.
+/// The signal `swarmops_process::abort` raises: how a `SWARMOPS_TEST_CRASH_AT` crash ends.
 pub const SIGABRT: i32 = 6;
 
 /// The signal a kill sends: how a child that [`Child::finish`] killed at its deadline ends, and

@@ -1065,7 +1065,7 @@ impl<F: FsOps + ?Sized> FsOps for Box<F> {
 
 /// Fault injection for crash tests (feature `test-hooks`): forwards to `inner`, except that the
 /// k-th call (counting every [`FsOps`] method, from 1) aborts the process with
-/// [`std::process::abort`] instead of running, as a crash at that exact point would. It
+/// [`swarmops_process::abort`] instead of running, as a crash at that exact point would. It
 /// counts every call ([`CrashAtFs::calls`]), and can write the count to a file when it is
 /// dropped ([`CrashAtFs::reporting_calls_to`]).
 #[cfg(feature = "test-hooks")]
@@ -1206,7 +1206,7 @@ impl<F: FsOps> CrashAtFs<F> {
                 left.checked_sub(1)
             });
         if before == Ok(1) {
-            std::process::abort();
+            swarmops_process::abort();
         }
     }
 }

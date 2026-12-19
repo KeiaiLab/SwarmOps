@@ -778,7 +778,7 @@ fn set_aside(layout: &Layout, fs: &StoreFs) -> Result<(), IoFailure> {
 /// failed writeback once, so no later sync could tell whether its name reached the disk. So it
 /// is removed again, the removal synced, and the create fails: the store is not complete, and
 /// the next create makes it so (storage spec §2). If that fails too, the process aborts
-/// ([`std::process::abort`]), saying why on stderr, as a crash between the link and the sync
+/// ([`swarmops_process::abort`]), saying why on stderr, as a crash between the link and the sync
 /// would leave it: the next `open` finds a store or none, and `create` finishes it.
 fn take_format_back(fs: &StoreFs, root: &Path, e: &IoFailure) {
     let format = Layout::new(root).format_file();
@@ -792,7 +792,7 @@ fn take_format_back(fs: &StoreFs, root: &Path, e: &IoFailure) {
             format = format.display(),
             root = root.display()
         );
-        std::process::abort();
+        swarmops_process::abort();
     }
 }
 

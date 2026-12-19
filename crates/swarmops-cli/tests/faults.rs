@@ -97,7 +97,7 @@ const ABORTS_DOCUMENTED: [(&str, &str); 2] = [
 ];
 
 /// The call that ends the process in an abort.
-const ABORT_CALL: &str = "std::process::abort();";
+const ABORT_CALL: &str = "swarmops_process::abort();";
 
 /// How each abort's reason starts on stderr.
 const FATAL: &str = "swarmops: fatal:";
@@ -858,7 +858,7 @@ mod land {
 
 per_format! {
 /// The documented abort of a commit (a failed journal append whose cut back off the journal
-/// fails too, [`ABORTS`]) ends the process by `std::process::abort` even when its reason cannot
+/// fails too, [`ABORTS`]) ends the process by `swarmops_process::abort` even when its reason cannot
 /// be written: here the run's stderr is a pipe nobody reads (its read end dropped before the
 /// run, so every write to it fails with `EPIPE`), and the run must still abort, not panic at
 /// the write and report `E_INTERNAL` (which `swarmops mcp`, catching a panic per call, would

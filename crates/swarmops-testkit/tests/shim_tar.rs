@@ -690,7 +690,9 @@ fn the_shim_refuses_links_and_sparse_files() {
             .unpack(base.path())
             .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::Unsupported);
-        assert_eq!(tree(base.path(), false), [" dir 755"]);
+        // Nothing was made: the folder is as one that was never unpacked into (whose mode is
+        // the system's choice: a set-group-ID parent gives it that bit).
+        assert_eq!(tree(base.path(), false), tree(scratch().path(), false));
     }
     let sparse = block(b"sparse", b'S', 0, GNU, b"");
     let mut archive = mine::Archive::new(sparse.as_slice());

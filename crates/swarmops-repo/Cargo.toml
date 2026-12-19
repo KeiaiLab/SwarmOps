@@ -22,6 +22,8 @@ test-hooks = ["swarmops-store/test-hooks", "swarmops-testkit/test-hooks"]
 
 [dependencies]
 swarmops-core = { path = "../swarmops-core", version = "0.13.0" }
+# The abort that ends the process, and the child processes the tests start.
+swarmops-process = { path = "../swarmops-process", version = "0.13.0" }
 swarmops-merge = { path = "../swarmops-merge", version = "0.13.0" }
 swarmops-store = { path = "../swarmops-store", version = "0.13.0" }
 # A land's backoff draws its jitter from a hash of its key and attempt, not from an RNG.
@@ -30,8 +32,6 @@ postcard.workspace = true
 serde.workspace = true
 
 [dev-dependencies]
-# The child processes its tests start.
-swarmops-process = { path = "../swarmops-process", version = "0.13.0" }
 swarmops-testkit = { path = "../swarmops-testkit", version = "0.13.0" }
 criterion.workspace = true
 proptest.workspace = true

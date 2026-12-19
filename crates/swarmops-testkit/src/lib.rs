@@ -110,3 +110,15 @@ pub mod store;
 #[cfg(all(feature = "cli", feature = "repo"))]
 pub mod sync_load;
 pub mod ws;
+
+/// Carries on, in this thread, the panic of a thread that was joined on in it.
+#[cfg(panic = "unwind")]
+pub fn pass_on(panic: Box<dyn std::any::Any + Send>) -> ! {
+    std::panic::resume_unwind(panic)
+}
+
+/// Where a panic ends the process (the Rattle build), no thread that panicked is ever joined.
+#[cfg(not(panic = "unwind"))]
+pub fn pass_on<P>(_panic: P) -> ! {
+    unreachable!("a panic ends the process before its thread is joined")
+}

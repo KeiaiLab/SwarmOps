@@ -613,7 +613,7 @@ fn an_object_file_longer_than_any_the_store_writes_is_bad_header_before_it_is_re
         "read {}",
         swarmops_store::utf8_path::file_name(&path).unwrap()
     );
-    failing.set(Box::leak(read.clone().into_boxed_str()));
+    failing.set(read.clone().leak());
     calls();
 
     // The object's file, made `len` bytes long, its header recording a payload of `ulen` bytes.

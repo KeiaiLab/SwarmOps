@@ -150,14 +150,12 @@ impl SyncLane {
 
             // 3. Every record, then the syncer stopped.
             let join = |t: thread::ScopedJoinHandle<'_, Vec<LandRecord>>| {
-                t.join().unwrap_or_else(|e| std::panic::resume_unwind(e))
+                t.join().unwrap_or_else(|e| crate::pass_on(e))
             };
             let lands = landers.into_iter().map(join).collect();
             let wall = go.elapsed();
             drop(stopper);
-            let syncs = syncer
-                .join()
-                .unwrap_or_else(|e| std::panic::resume_unwind(e));
+            let syncs = syncer.join().unwrap_or_else(|e| crate::pass_on(e));
             LaneRun {
                 lands,
                 samples,

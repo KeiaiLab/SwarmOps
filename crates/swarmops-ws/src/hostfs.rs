@@ -812,7 +812,7 @@ impl<H: HostFs> HostFs for RecordingHost<H> {
 
 /// Fault injection for crash tests (feature `test-hooks`), as the store's `CrashAtFs`: forwards
 /// to `inner`, except that the k-th call (counting every [`HostFs`] method, from 1) aborts the
-/// process with [`std::process::abort`] instead of running, as a crash at that exact point
+/// process with [`swarmops_process::abort`] instead of running, as a crash at that exact point
 /// would. It counts every call ([`CrashAtHost::calls`]). A [`HostFs::write_private`] runs as the
 /// trait's default, a write then a mode: two calls, as through a wrapper that does not forward
 /// it.
@@ -852,7 +852,7 @@ impl<H: HostFs> CrashAtHost<H> {
                 left.checked_sub(1)
             });
         if before == Ok(1) {
-            std::process::abort();
+            swarmops_process::abort();
         }
     }
 }

@@ -3480,7 +3480,7 @@ mod tests {
         /// Set only in a child: the store root it runs on.
         const ROOT_ENV: &str = "SWARMOPS_TEST_QUEUE_ROOT";
 
-        /// The signal `std::process::abort` raises.
+        /// The signal `swarmops_process::abort` raises.
         const SIGABRT: i32 = 6;
 
         /// This test binary, running its test `test` of this module alone, with `env`.

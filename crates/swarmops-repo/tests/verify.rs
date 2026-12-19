@@ -338,9 +338,7 @@ fn verify_deep_lists_an_object_file_of_huge_length_without_reading_it() {
 
     let (recording, calls) = RecordingFs::new();
     let read = format!("read {}", utf8_path::file_name(&file).unwrap());
-    recording
-        .failing()
-        .set(Box::leak(read.clone().into_boxed_str()));
+    recording.failing().set(read.clone().leak());
     let repo = LocalRepo::open_with_fs(&root, Arc::new(recording)).unwrap();
     assert_problems_when(&repo, Depth::Deep, vec![VerifyProblem::CorruptObject(huge)]);
     assert_problems_when(&repo, Depth::Shallow, Vec::new());

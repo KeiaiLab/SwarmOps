@@ -108,7 +108,7 @@ pub fn swarmops<P: Program, S: AsRef<str>>(args: &[S], env: &[(&str, &str)]) -> 
 /// [`swarmops`] by the name `bin`: the binary's path by either of its names.
 fn named<S: AsRef<str>>(bin: &str, args: &[S], env: &[(&str, &str)]) -> Command {
     let mut command = Command::new(bin);
-    command.args(args.iter().map(AsRef::as_ref));
+    command.args(args.iter().map(<S as AsRef<str>>::as_ref));
     with_env(&mut command, env);
     command
 }
@@ -441,7 +441,7 @@ impl<P: Program> Racers<P> {
             .args(["-c", BARRIER, "sh"])
             .arg(ready)
             .arg(P::BIN)
-            .args(args.iter().map(AsRef::as_ref));
+            .args(args.iter().map(<S as AsRef<str>>::as_ref));
         with_env(&mut shell, env);
         shell.stdin(Stdio::piped());
         no_core_dumps();

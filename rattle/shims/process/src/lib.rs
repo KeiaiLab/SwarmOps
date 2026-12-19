@@ -14,6 +14,7 @@
 //! - `CommandExt` has `process_group` alone: no `pre_exec`, `exec`, `arg0`, `uid`, `gid` or
 //!   `groups`, which nothing here calls.
 //! - A command's `{:#?}` is its `{:?}`.
+//! - `abort` is the C library's, which closes no stream of the standard library's either.
 //! - A child's descriptors are numbers above 2 in this process while it starts, so starting one
 //!   may open up to three descriptors more than the standard library would.
 
@@ -27,3 +28,10 @@ pub use child::{Child, ChildStderr, ChildStdin, ChildStdout, Output};
 pub use command::{Command, CommandArgs, CommandEnvs, CommandExt};
 pub use status::{ExitStatus, ExitStatusExt};
 pub use stdio::Stdio;
+
+/// Ends the process at once and abnormally, by `SIGABRT`, as the standard library's `abort`
+/// does: no destructor runs and nothing buffered is written. Rattle's own `abort` ends the
+/// process by an illegal instruction, which a parent sees as `SIGILL`.
+pub fn abort() -> ! {
+    sys::give_up()
+}

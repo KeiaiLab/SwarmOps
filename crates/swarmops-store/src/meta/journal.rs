@@ -480,7 +480,7 @@ impl Journal {
     /// meets it, and may drop the pages it could not write: a frame left in the file after its
     /// sync failed could be listed by a later writer whose sync succeeds without it, and lost to
     /// a power loss after that. When even the cut fails, nothing here can keep a later write of
-    /// this process from listing the frame: the process aborts ([`std::process::abort`]), saying
+    /// this process from listing the frame: the process aborts ([`swarmops_process::abort`]), saying
     /// why on stderr.
     ///
     /// When the second append fails, the frame being durable, the error is
@@ -1297,7 +1297,7 @@ impl Journal {
                  lists a frame that may not be on disk",
                 self.log_path.display()
             );
-            std::process::abort();
+            swarmops_process::abort();
         }
         StoreError::NotCommitted { source: e }
     }
@@ -1354,7 +1354,7 @@ impl Journal {
                  may not be on disk",
                 self.log_path.display()
             );
-            std::process::abort();
+            swarmops_process::abort();
         }
         match self.fs.append_durable(&self.log_path, frames) {
             Ok(landed) if landed == from => Ok(()),
@@ -1368,7 +1368,7 @@ impl Journal {
                          process lists a frame where it is not",
                         self.log_path.display()
                     );
-                    std::process::abort();
+                    swarmops_process::abort();
                 }
                 Err(StoreError::JournalCorrupt { offset: from })
             }

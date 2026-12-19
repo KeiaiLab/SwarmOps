@@ -52,9 +52,7 @@ pub fn sweep<T: Send>(ks: RangeInclusive<u64>, run: impl Fn(u64) -> T + Sync) ->
         thread::scope(|scope| {
             let runs: Vec<_> = batch.iter().map(|&k| scope.spawn(move || run(k))).collect();
             for handle in runs {
-                let outcome = handle
-                    .join()
-                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+                let outcome = handle.join().unwrap_or_else(|panic| crate::pass_on(panic));
                 outcomes.push(outcome);
             }
         });

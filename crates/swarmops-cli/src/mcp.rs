@@ -9,7 +9,7 @@
 //! is neither a request nor a notification (a response from the client), a line for the I/O
 //! error that stops the server, a line for a signal that stops it during a `check_run`, the panic
 //! hook's report of a bug, and the reason one of the store's four documented aborts (storage
-//! spec §2; README) writes before `std::process::abort` ends the process; nothing else. The
+//! spec §2; README) writes before `swarmops_process::abort` ends the process; nothing else. The
 //! server exits 0 when stdin ends, 1 if reading stdin or writing stdout fails, and by SIGABRT on
 //! those aborts. SIGINT, SIGTERM and SIGHUP end it as they end any process, but while a
 //! `check_run` runs: then they cancel the run, the call is answered, and the server exits 0.

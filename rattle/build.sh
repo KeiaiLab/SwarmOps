@@ -67,7 +67,7 @@ zstd rattle/shims/zstd/src/lib.rs
 swarmops_expand rattle/expand/src/lib.rs
 swarmops_core crates/swarmops-core/src/lib.rs blake3 hex
 swarmops_merge crates/swarmops-merge/src/lib.rs swarmops_core imara_diff
-swarmops_store crates/swarmops-store/src/lib.rs swarmops_core blake3 crc32fast getrandom libc rayon tempfile zstd rustix
+swarmops_store crates/swarmops-store/src/lib.rs swarmops_core swarmops_process blake3 crc32fast getrandom libc rayon tempfile zstd rustix
 memchr rattle/shims/memchr/src/lib.rs
 serde_core outside:serde_core-1.0.229
 serde outside:serde-1.0.229 serde_core
@@ -95,13 +95,14 @@ clap_lex outside:clap_lex-1.1.1
 clap_builder outside:clap_builder-4.6.7 anstyle anstream clap_lex strsim anstyle_parse anstyle_query colorchoice is_terminal_polyfill utf8parse
 clap outside:clap-4.6.7 clap_builder anstyle anstream clap_lex strsim anstyle_parse anstyle_query colorchoice is_terminal_polyfill utf8parse
 swarmops_api expanded:crates/swarmops-api/src/lib.rs serde serde_json serde_core schemars
-swarmops_repo expanded:crates/swarmops-repo/src/lib.rs swarmops_core swarmops_merge swarmops_store blake3 postcard serde
+swarmops_repo expanded:crates/swarmops-repo/src/lib.rs swarmops_core swarmops_merge swarmops_store swarmops_process blake3 postcard serde
 swarmops_testkit expanded:crates/swarmops-testkit/src/lib.rs swarmops_core swarmops_process swarmops_repo swarmops_store base64 serde serde_json tar tempfile
 EOF
 }
 
-# NAME EDITION FEATURE.., what Cargo would tell the compiler of an outside crate: its edition
-# (`-` for the compiler's own) and the features this workspace turns on.
+# NAME EDITION FEATURE.., what Cargo would tell the compiler of a crate: its edition (`-` for the
+# compiler's own) and the features this workspace turns on, the default ones of its own crates
+# among them.
 manifests() {
   cat <<'EOF'
 serde_core 2021 std result alloc
@@ -129,6 +130,7 @@ strsim 2015
 clap_lex -
 clap_builder - std color help usage error-context suggestions
 clap - std color help usage error-context suggestions
+swarmops_testkit - cli git repo
 EOF
 }
 
@@ -164,7 +166,8 @@ swarmops_expand rattle/expand/src/lib.rs -
 swarmops_store crates/swarmops-store/src/lib.rs crates/swarmops-store swarmops_core blake3 crc32fast getrandom libc rayon tempfile zstd rustix proptest swarmops_process
 swarmops_api expanded:crates/swarmops-api/src/lib.rs crates/swarmops-api serde serde_json serde_core schemars
 api_tests expanded:crates/swarmops-api/tests/all.rs crates/swarmops-api swarmops_api serde serde_json serde_core schemars
-swarmops_repo expanded:crates/swarmops-repo/src/lib.rs crates/swarmops-repo swarmops_core swarmops_merge swarmops_store blake3 postcard serde tempfile
+swarmops_repo expanded:crates/swarmops-repo/src/lib.rs crates/swarmops-repo swarmops_core swarmops_merge swarmops_store swarmops_process blake3 postcard serde tempfile
+store_tests expanded:crates/swarmops-store/tests/all.rs crates/swarmops-store swarmops_store swarmops_core swarmops_testkit swarmops_process proptest blake3 crc32fast getrandom libc rayon tempfile zstd rustix
 EOF
 }
 
@@ -301,10 +304,11 @@ run_tests() {
   mapfile -t interfaces < <(below "$out" "$@" | tr ' ' '\n')
   step "$tests" test-list "$name" "${options[@]}" "${interfaces[@]}" "$root"
   compile "$tests" "$name" "$root" "${options[@]}" -- "$@"
-  compile "$tests" harness "$RATTLE/bazel/harness/plain.rt" -- "$name"
+  compile "$tests" harness rattle/harness.rs --env "harness/TEST_LIST=$tests/$name.test-list" -- "$name"
   for crate in $(closure "$@"); do objects+=("$out/$crate.object"); done
   link "$tests" harness "${objects[@]}" "$tests/$name.object" "$tests/harness.object"
-  # The second harness is the one for tests with `io` clauses: these crates have none.
+  # The harness is this build's own (rattle/harness.rs): a test may run it again as a child.
+  # The second one is for tests with `io` clauses, and these crates have none.
   bash "$RATTLE/bazel/run_tests.sh" "$tests/harness" "$tests/harness" "$tests/$name.test-list" "${TEST_SECONDS:-60}" |
     grep -v '^ok ' | sed "s/^/    /"
 }
@@ -312,9 +316,15 @@ run_tests() {
 echo "compiling"
 while read -r name root dependencies; do
   echo "  $name"
+  # A crate of the workspace is told its folder, as Cargo tells it.
+  manifest=()
+  folder=${root#expanded:}
+  case $folder in
+    crates/*/src/lib.rs) manifest=(--env "$name/CARGO_MANIFEST_DIR=$PWD/${folder%/src/lib.rs}") ;;
+  esac
   root=$(root_of "$name" "$root")
   # shellcheck disable=SC2046,SC2086  # The options and the dependencies are words.
-  compile "$out" "$name" "$root" $(options_of "$name") -- $dependencies
+  compile "$out" "$name" "$root" $(options_of "$name") "${manifest[@]}" -- $dependencies
 done < <(crates)
 
 echo "testing"
@@ -324,5 +334,5 @@ while read -r name root manifest dependencies; do
   run_tests "$name" "$root" "$manifest" $dependencies
 done < <(tests)
 echo "  not run: crates/swarmops-merge/tests/all.rs, which needs serde_json and diffy"
-echo "  not run: crates/swarmops-store/tests/all.rs and crates/swarmops-repo/tests/all.rs, which need swarmops-testkit"
+echo "  not run: crates/swarmops-repo/tests/all.rs"
 echo "built with Rattle, with no proofs: $(crates | wc -l) crates, $(tests | wc -l) sets of tests"

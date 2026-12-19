@@ -1,5 +1,5 @@
 //! Constants of the C library on x86-64 Linux: the part of the `libc` crate's interface that
-//! SwarmOps calls there, three error numbers and two flags of `open`.
+//! SwarmOps calls there, three error numbers, two flags of `open` and a signal.
 
 /// The `open` flag that fails with `ELOOP` when the path's last component is a symbolic link.
 pub const O_NOFOLLOW: i32 = 0o400_000;
@@ -15,3 +15,6 @@ pub const ENXIO: i32 = 6;
 
 /// The error number of too many symbolic links met while resolving a path.
 pub const ELOOP: i32 = 40;
+
+/// The signal that ends a process at once, which none can catch.
+pub const SIGKILL: i32 = 9;
