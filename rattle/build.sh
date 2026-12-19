@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Builds with Rattle, with no proofs, every crate of the first list below, and runs the tests of
-# the second. It uses no package manager and no build system: it calls the compiler once per
-# step, as Rattle's own bootstrap does.
+# Builds with Rattle, with no proofs, every crate of the first list below, links the programs
+# (`swarmops` and `so`, as OUT/programs/NAME), and runs the tests of the second list. It uses no
+# package manager and no build system: it calls the compiler once per step, as Rattle's own
+# bootstrap does.
 #
 #   RATTLE=<checkout>/rattle CRATES=<folder> rattle/build.sh [OUT]
 #
@@ -102,6 +103,8 @@ swarmops_repo expanded:crates/swarmops-repo/src/lib.rs swarmops_core swarmops_me
 swarmops_testkit expanded:crates/swarmops-testkit/src/lib.rs swarmops_core swarmops_process swarmops_repo swarmops_store base64 serde serde_json tar tempfile
 swarmops_ws expanded:crates/swarmops-ws/src/lib.rs swarmops_api swarmops_core swarmops_merge swarmops_store swarmops_process rayon base64 serde serde_json blake3 tempfile ignore uuid rustix
 swarmops_git expanded:crates/swarmops-git/src/lib.rs swarmops_core swarmops_repo swarmops_store swarmops_process base64 blake3 rayon serde
+swarmops_ops expanded:crates/swarmops-ops/src/lib.rs swarmops_api swarmops_core swarmops_git swarmops_repo swarmops_store swarmops_ws swarmops_process base64 blake3 libc quick_xml rustix serde serde_json tempfile toml uuid
+swarmops_cli expanded:crates/swarmops-cli/src/lib.rs swarmops_api swarmops_ops swarmops_process swarmops_ws base64 clap clap_builder getrandom rustix serde serde_json signal_hook
 EOF
 }
 
@@ -150,8 +153,14 @@ swarmops_repo
 swarmops_testkit
 swarmops_ws
 swarmops_git
+swarmops_ops
+swarmops_cli
 store_tests
 repo_tests
+ops_tests
+ws_tests
+git_tests
+cli_tests
 EOF
 }
 
@@ -194,8 +203,39 @@ swarmops_repo expanded:crates/swarmops-repo/src/lib.rs crates/swarmops-repo swar
 store_tests expanded:crates/swarmops-store/tests/all.rs crates/swarmops-store swarmops_store swarmops_core swarmops_testkit swarmops_process proptest blake3 crc32fast getrandom libc rayon tempfile zstd rustix
 repo_tests expanded:crates/swarmops-repo/tests/all.rs crates/swarmops-repo swarmops_repo swarmops_core swarmops_merge swarmops_store swarmops_testkit swarmops_process proptest tempfile blake3 postcard serde
 swarmops_ws expanded:crates/swarmops-ws/src/lib.rs crates/swarmops-ws swarmops_api swarmops_core swarmops_merge swarmops_store swarmops_process rayon base64 serde serde_json blake3 tempfile ignore uuid rustix swarmops_testkit proptest
-ws_run_tests crates/swarmops-ws/tests/run.rs crates/swarmops-ws swarmops_ws swarmops_api swarmops_core swarmops_merge swarmops_store swarmops_process rayon base64 serde serde_json blake3 tempfile ignore uuid rustix swarmops_testkit proptest
 swarmops_git expanded:crates/swarmops-git/src/lib.rs crates/swarmops-git swarmops_core swarmops_repo swarmops_store swarmops_process base64 blake3 rayon serde swarmops_testkit proptest tempfile serde_json
+swarmops_ops expanded:crates/swarmops-ops/src/lib.rs crates/swarmops-ops swarmops_api swarmops_core swarmops_git swarmops_repo swarmops_store swarmops_ws swarmops_process base64 blake3 libc quick_xml rustix serde serde_json tempfile toml uuid proptest schemars swarmops_testkit
+ops_tests expanded:crates/swarmops-ops/tests/all.rs crates/swarmops-ops swarmops_ops swarmops_api swarmops_core swarmops_git swarmops_repo swarmops_store swarmops_ws swarmops_process base64 blake3 libc quick_xml rustix serde serde_json tempfile toml uuid proptest schemars swarmops_testkit
+ws_tests expanded:crates/swarmops-ws/tests/all.rs crates/swarmops-ws swarmops_ws swarmops_ops swarmops_api swarmops_core swarmops_merge swarmops_store swarmops_repo swarmops_git swarmops_process rayon base64 serde serde_json blake3 tempfile ignore uuid rustix swarmops_testkit proptest
+swarmops_cli expanded:crates/swarmops-cli/src/lib.rs crates/swarmops-cli swarmops_api swarmops_ops swarmops_process swarmops_ws base64 clap clap_builder getrandom rustix serde serde_json signal_hook swarmops_core swarmops_git swarmops_repo swarmops_store swarmops_testkit rayon tempfile
+git_tests expanded:crates/swarmops-git/tests/all.rs crates/swarmops-git swarmops_git swarmops_core swarmops_repo swarmops_store swarmops_process base64 blake3 rayon serde swarmops_testkit proptest tempfile serde_json
+cli_tests expanded:crates/swarmops-cli/tests/all.rs crates/swarmops-cli swarmops_cli swarmops_api swarmops_ops swarmops_process swarmops_ws base64 clap clap_builder getrandom rustix serde serde_json signal_hook swarmops_core swarmops_git swarmops_repo swarmops_store swarmops_testkit rayon tempfile insta assert_cmd
+EOF
+}
+
+# told NAME FOLDER BUILD: the options that tell the crate NAME of the workspace, whose package is
+# in FOLDER, what Cargo tells it, for the build in BUILD (OUT, or OUT/hooks): its folder and its version; for the command line's crate and its
+# tests, also the build's commit and channel when the environment sets them (as Cargo's build
+# reads SWARMOPS_BUILD_COMMIT and SWARMOPS_BUILD_CHANNEL from its own), and the programs of BUILD.
+told() {
+  local name=$1 folder=$2 build=$3 variable program
+  echo "--env $name/CARGO_MANIFEST_DIR=$PWD/$folder"
+  echo "--env $name/CARGO_PKG_VERSION=$version"
+  [ "$folder" = crates/swarmops-cli ] || return 0
+  for variable in SWARMOPS_BUILD_COMMIT SWARMOPS_BUILD_CHANNEL; do
+    [ -z "${!variable:-}" ] || echo "--env $name/$variable=${!variable}"
+  done
+  while read -r program _; do
+    echo "--env $name/CARGO_BIN_EXE_$program=$build/programs/$program"
+  done < <(programs)
+}
+
+# NAME ROOT DEPENDENCY.., the programs: ROOT is the file that holds `main`, and the program is
+# linked as OUT/programs/NAME.
+programs() {
+  cat <<'EOF'
+swarmops crates/swarmops-cli/src/main.rs swarmops_cli
+so crates/swarmops-cli/src/bin/so.rs swarmops_cli
 EOF
 }
 
@@ -223,6 +263,9 @@ root_of() {
         link "$out" expand "$out/swarmops_expand.object" "$out/expand.object"
         mkdir "$out/expanded"
         cp -R crates "$out/expanded/crates"
+        # `update` holds the installer, which is outside its crate's folder, where Rattle
+        # includes no file: the copy has it beside the file that includes it.
+        cp scripts/install.sh "$out/expanded/crates/swarmops-cli/src/commands/install.sh"
         "$out/expand" --tree "$out/expanded/crates" "$out/expanded/crates" | sed "s/^/    derives: /" >&2
       fi
       echo "$out/expanded/${root#expanded:}"
@@ -266,11 +309,14 @@ step() {
 }
 
 # where FOLDER CRATE: the folder whose build of that crate a step in FOLDER uses: FOLDER's own,
-# else the one with the test hooks unless FOLDER is the plain build, else the plain one.
+# else the one with the test hooks unless FOLDER is the plain build or holds its programs, else
+# the plain one.
 where() {
   local folder
   for folder in "$1" "$out/hooks"; do
-    if [ "$1" = "$out" ] && [ "$folder" != "$out" ]; then continue; fi
+    case $1 in
+      ("$out" | "$out/programs") [ "$folder" = "$1" ] || continue ;;
+    esac
     if [ -e "$folder/$2.interface" ]; then
       echo "$folder"
       return
@@ -346,14 +392,16 @@ run_tests() {
   local name=$1 root=$2 manifest=$3 tests=$out/tests-$1 options=(--tests) interfaces objects=() crate
   shift 3
   mapfile -t -O 1 options < <({ options_of "$name"; hook_of "$name"; } | tr ' ' '\n')
-  [ "$manifest" = - ] || options+=(--env "$name/CARGO_MANIFEST_DIR=$PWD/$manifest")
+  # The tests run over the build with the test hooks, and so over its programs.
+  # shellcheck disable=SC2207  # The options are words.
+  [ "$manifest" = - ] || options+=($(told "$name" "$manifest" "$out/hooks") --env "$name/CARGO_TARGET_TMPDIR=$tests/tmp")
   # Cargo names a crate of tests after its file, and tells the crate that name: a snapshot's
   # file is named after it.
   crate=$(basename "$root" .rs)
   [ "$crate" != lib ] || crate=$name
   options+=(--env "$name/CARGO_CRATE_NAME=$crate")
   root=$(root_of "$name" "$root")
-  mkdir -p "$tests"
+  mkdir -p "$tests/tmp"
   mapfile -t interfaces < <(below "$tests" "$@" | tr ' ' '\n')
   step "$tests" test-list "$name" "${options[@]}" "${interfaces[@]}" "$root"
   compile "$tests" "$name" "$root" "${options[@]}" -- "$@"
@@ -366,6 +414,10 @@ run_tests() {
     grep -v '^ok ' | sed "s/^/    /"
 }
 
+# The version of the workspace, which every crate of it has (`version.workspace = true`).
+version=$(sed -n '/^\[workspace\.package\]$/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
+[ -n "$version" ] || { echo "error: Cargo.toml names no version of the workspace" >&2; exit 1; }
+
 # compile_line FOLDER NAME ROOT DEPENDENCY..: a line of `crates`, compiled into FOLDER; with the
 # test hooks, where the crate has them, unless FOLDER is the plain build.
 compile_line() {
@@ -374,14 +426,32 @@ compile_line() {
   mapfile -t options < <({
     options_of "$name"
     if [ "$folder" != "$out" ]; then hook_of "$name"; fi
-    # A crate of the workspace is told its folder, as Cargo tells it.
+    # A crate of the workspace is told what Cargo tells it.
     path=${root#expanded:}
     case $path in
-      (crates/*/src/lib.rs) echo "--env $name/CARGO_MANIFEST_DIR=$PWD/${path%/src/lib.rs}" ;;
+      (crates/*/src/lib.rs) told "$name" "${path%/src/lib.rs}" "$folder" ;;
     esac
   } | tr ' ' '\n')
   root=$(root_of "$name" "$root")
   compile "$folder" "$name" "$root" "${options[@]}" -- "$@"
+}
+
+# link_programs FOLDER: the programs, over the build in FOLDER, as FOLDER/programs/NAME.
+link_programs() {
+  local folder=$1 name root dependencies options objects crate
+  mkdir -p "$folder/programs"
+  while read -r name root dependencies; do
+    echo "  $name"
+    mapfile -t options < <(told "$name" crates/swarmops-cli "$folder" | tr ' ' '\n')
+    # shellcheck disable=SC2086  # The dependencies are words.
+    compile "$folder/programs" "$name" "$root" "${options[@]}" -- $dependencies
+    objects=()
+    # shellcheck disable=SC2086
+    for crate in $(closure $dependencies); do
+      objects+=("$(where "$folder/programs" "$crate")/$crate.object")
+    done
+    link "$folder/programs" "$name" "${objects[@]}" "$folder/programs/$name.object"
+  done < <(programs)
 }
 
 echo "compiling"
@@ -401,11 +471,15 @@ while read -r name root dependencies; do
   compile_line "$out/hooks" "$name" "$root" $dependencies
 done < <(crates)
 
+echo "linking"
+link_programs "$out"
+echo "linking with the test hooks"
+link_programs "$out/hooks"
+
 echo "testing"
 while read -r name root manifest dependencies; do
   echo "  $name"
   # shellcheck disable=SC2086
   run_tests "$name" "$root" "$manifest" $dependencies
 done < <(tests)
-echo "  not run: crates/swarmops-ws/tests/all.rs but its run.rs, which needs swarmops-ops"
 echo "built with Rattle, with no proofs: $(crates | wc -l) crates, $(tests | wc -l) sets of tests"

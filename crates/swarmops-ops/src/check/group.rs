@@ -134,17 +134,31 @@ pub(crate) fn open(dir: &Path, name: &str) -> Result<File, OpError> {
         match make(&path) {
             Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(e) => return Err(refused(&path, &e)),
+            Err(e) => return Err(refused(&path, &Unusable::Os(e.kind()))),
         }
     }
     Err(refused(
         &path,
-        &io::Error::other("it keeps going missing as it is made"),
+        &Unusable::Found("it keeps going missing as it is made"),
     ))
 }
 
+/// Why a lock file cannot be used.
+enum Unusable {
+    /// What was found there in place of a lock file, in words.
+    Found(&'static str),
+    /// The system refused the open, or the call after it, with an error of this kind.
+    Os(io::ErrorKind),
+}
+
+impl From<io::Error> for Unusable {
+    fn from(e: io::Error) -> Self {
+        Self::Os(e.kind())
+    }
+}
+
 /// The lock file at `path`, opened to read if it is a regular file: none when it is not there.
-fn open_existing(path: &Path) -> io::Result<Option<File>> {
+fn open_existing(path: &Path) -> Result<Option<File>, Unusable> {
     let opened = (OpenOptions::new().read(true))
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path);
@@ -152,12 +166,12 @@ fn open_existing(path: &Path) -> io::Result<Option<File>> {
         Ok(file) => file,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) if e.raw_os_error() == Some(libc::ELOOP) => {
-            return Err(io::Error::other("it is a symbolic link"));
+            return Err(Unusable::Found("it is a symbolic link"));
         }
-        Err(e) => return Err(e),
+        Err(e) => return Err(e.into()),
     };
     if !file.metadata()?.is_file() {
-        return Err(io::Error::other("it is not a regular file"));
+        return Err(Unusable::Found("it is not a regular file"));
     }
     Ok(Some(file))
 }
@@ -170,11 +184,10 @@ fn make(path: &Path) -> io::Result<()> {
 }
 
 /// `E_IO` for the lock file `path`, which `e` kept from being opened or made.
-fn refused(path: &Path, e: &io::Error) -> OpError {
-    let why = if e.get_ref().is_some() {
-        e.to_string()
-    } else {
-        e.kind().to_string()
+fn refused(path: &Path, e: &Unusable) -> OpError {
+    let why = match e {
+        Unusable::Found(what) => (*what).to_owned(),
+        Unusable::Os(kind) => kind.to_string(),
     };
     let mut error = error::error(
         ErrorCode::Io,

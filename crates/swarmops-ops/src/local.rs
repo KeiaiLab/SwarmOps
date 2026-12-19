@@ -1764,7 +1764,9 @@ impl<'a> Recording<'a> {
         let read = self.snapshot()?;
         let landed = stored(&read, outcome.landed)?;
         let reverted = metadata_text(&landed.changeset.metadata, REVERTS)
-            .map_or_default(|ids| ids.split_whitespace().map(str::to_owned).collect());
+            .map_or_else(Vec::new, |ids| {
+                ids.split_whitespace().map(str::to_owned).collect()
+            });
         drop(read);
         let mut land = land_resp(outcome, target)?;
         land.warnings.append(&mut warnings);
@@ -2533,9 +2535,12 @@ impl StoreOps for Recording<'_> {
         out.lander = lander(&changeset.metadata);
         out.land_key = metadata_text(&changeset.metadata, LAND_KEY_KEY);
         out.squashed_from = (metadata_text(&changeset.metadata, SQUASHED_FROM_KEY))
-            .map_or_default(|chain| chain.split_whitespace().map(str::to_owned).collect());
-        out.reverts = (metadata_text(&changeset.metadata, REVERTS))
-            .map_or_default(|ids| ids.split_whitespace().map(str::to_owned).collect());
+            .map_or_else(Vec::new, |chain| {
+                chain.split_whitespace().map(str::to_owned).collect()
+            });
+        out.reverts = (metadata_text(&changeset.metadata, REVERTS)).map_or_else(Vec::new, |ids| {
+            ids.split_whitespace().map(str::to_owned).collect()
+        });
         out.revert_reason = metadata_text(&changeset.metadata, REVERT_REASON);
         if signed {
             // The snapshot is let go first: the tool may run for as long as its bound.

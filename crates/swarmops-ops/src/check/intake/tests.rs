@@ -3,18 +3,20 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use std::time::{Duration, SystemTime};
 
 use swarmops_api::{CheckReportFault, CheckReportFormat, CheckReportOut, CheckReportState};
 use swarmops_store::utf8_path;
 
 use super::*;
+use crate::check::report_fixture;
 
 /// The nextest fixture, two failed cases.
-const NEXTEST: &[u8] = include_bytes!("../../../tests/fixtures/check/nextest-junit.xml");
+static NEXTEST: LazyLock<Vec<u8>> = LazyLock::new(|| report_fixture("nextest-junit.xml"));
 
 /// The SARIF fixture, four findings.
-const SARIF: &[u8] = include_bytes!("../../../tests/fixtures/check/sarif.json");
+static SARIF: LazyLock<Vec<u8>> = LazyLock::new(|| report_fixture("sarif.json"));
 
 /// A temporary check directory.
 fn cwd() -> (tempfile::TempDir, PathBuf) {
@@ -63,8 +65,8 @@ fn a_fresh_report_is_read_and_an_absent_one_is_missing() {
     ];
     put(&cwd, "file", b"a file");
     let intake = after(&cwd, &reports, || {
-        put(&cwd, "out/junit.xml", NEXTEST);
-        put(&cwd, "out/a.sarif", SARIF);
+        put(&cwd, "out/junit.xml", NEXTEST.as_slice());
+        put(&cwd, "out/a.sarif", SARIF.as_slice());
     });
     let states: Vec<CheckReportState> = intake.reports.iter().map(|r| r.state).collect();
     assert_eq!(
@@ -95,7 +97,7 @@ fn a_fresh_report_is_read_and_an_absent_one_is_missing() {
 fn a_report_left_from_before_is_stale_and_a_rewritten_one_read() {
     let (_tmp, cwd) = cwd();
     let reports = [junit("junit.xml")];
-    put(&cwd, "junit.xml", NEXTEST);
+    put(&cwd, "junit.xml", NEXTEST.as_slice());
     let untouched = after(&cwd, &reports, || {});
     assert_eq!(state(&untouched), (CheckReportState::Stale, None));
     assert_eq!((untouched.total, untouched.reports[0].findings), (0, None));
@@ -107,7 +109,7 @@ fn a_report_left_from_before_is_stale_and_a_rewritten_one_read() {
             .truncate(true)
             .open(cwd.join("junit.xml"))
             .unwrap();
-        std::io::Write::write_all(&mut file, NEXTEST).unwrap();
+        std::io::Write::write_all(&mut file, NEXTEST.as_slice()).unwrap();
     });
     assert_eq!(state(&rewritten), (CheckReportState::Read, None));
 }
@@ -129,19 +131,19 @@ fn a_copy_that_keeps_an_old_time_is_stale() {
     };
     let copied = after(&cwd, &reports, || {
         assert!(!cwd.join("junit.xml").exists());
-        put(&cwd, "junit.xml", NEXTEST);
+        put(&cwd, "junit.xml", NEXTEST.as_slice());
         set_mtime(Duration::from_secs(3_600));
     });
     assert_eq!(state(&copied), (CheckReportState::Stale, None));
-    put(&cwd, "junit.xml", NEXTEST);
+    put(&cwd, "junit.xml", NEXTEST.as_slice());
     let over = after(&cwd, &reports, || {
         std::thread::sleep(Duration::from_millis(20));
-        put(&cwd, "junit.xml", NEXTEST);
+        put(&cwd, "junit.xml", NEXTEST.as_slice());
         set_mtime(Duration::from_secs(3_600));
     });
     assert_eq!(state(&over), (CheckReportState::Stale, None));
     let coarse = after(&cwd, &reports, || {
-        put(&cwd, "junit.xml", NEXTEST);
+        put(&cwd, "junit.xml", NEXTEST.as_slice());
         set_mtime(Duration::from_millis(500));
     });
     assert_eq!(state(&coarse), (CheckReportState::Read, None));
@@ -155,7 +157,7 @@ fn a_link_at_any_component_is_refused_and_not_followed() {
     use std::os::unix::fs::PermissionsExt as _;
     let (_tmp, cwd) = cwd();
     let (_outside_tmp, outside) = super::tests::cwd();
-    put(&outside, "secret/junit.xml", NEXTEST);
+    put(&outside, "secret/junit.xml", NEXTEST.as_slice());
     let secret = outside.join("secret/junit.xml");
     fs::set_permissions(&secret, fs::Permissions::from_mode(0o000)).unwrap();
     let reports = [junit("linked.xml"), junit("dir/junit.xml")];
@@ -246,8 +248,8 @@ fn the_run_s_bound_holds_across_reports() {
     let (_tmp, cwd) = cwd();
     let reports = [junit("a.xml"), junit("b.xml")];
     let before = Before::look(&cwd, &reports);
-    put(&cwd, "a.xml", NEXTEST);
-    put(&cwd, "b.xml", NEXTEST);
+    put(&cwd, "a.xml", NEXTEST.as_slice());
+    put(&cwd, "b.xml", NEXTEST.as_slice());
     let mut budget = Budget::bounded(1, 1 << 20);
     let mut intake = Intake::default();
     take_declared(&mut intake, &cwd, ".", &reports, &before, &mut budget);

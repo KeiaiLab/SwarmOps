@@ -104,7 +104,7 @@ fn eight_processes_land_concurrently_none_lost() {
             .map(|lander| {
                 lander
                     .join()
-                    .unwrap_or_else(|e| std::panic::resume_unwind(e))
+                    .unwrap_or_else(|e| swarmops_testkit::pass_on(e))
             })
             .collect()
     });
@@ -1001,13 +1001,13 @@ mod perf {
             start.wait();
             let go = Instant::now();
             let join = |t: thread::ScopedJoinHandle<'_, Vec<LandRecord>>| {
-                t.join().unwrap_or_else(|e| std::panic::resume_unwind(e))
+                t.join().unwrap_or_else(|e| swarmops_testkit::pass_on(e))
             };
             let lands = agents.into_iter().map(join).collect();
             let moves = shifters.into_iter().map(join).collect();
             let wall = go.elapsed();
             drop(stopper);
-            let lock = sampler.map(|t| t.join().unwrap_or_else(|e| std::panic::resume_unwind(e)));
+            let lock = sampler.map(|t| t.join().unwrap_or_else(|e| swarmops_testkit::pass_on(e)));
             (lands, moves, wall, lock)
         });
         Measured {

@@ -92,7 +92,7 @@ impl<'a, M: ser::SerializeMap> ser::Serializer for FlatMapSerializer<'a, M> {
         _: u32,
         variant: &'static str,
     ) -> Result<(), M::Error> {
-        self.0.serialize_entry(variant, &())
+        self.0.serialize_entry(&variant, &())
     }
 
     fn serialize_newtype_struct<T>(self, _: Name, value: &T) -> Result<(), M::Error>
@@ -112,7 +112,7 @@ impl<'a, M: ser::SerializeMap> ser::Serializer for FlatMapSerializer<'a, M> {
     where
         T: ?Sized + ser::Serialize,
     {
-        self.0.serialize_entry(variant, value)
+        self.0.serialize_entry(&variant, value)
     }
 
     fn serialize_seq(self, _: Option<usize>) -> Result<Refused<M>, M::Error> {
@@ -204,7 +204,7 @@ impl<M: ser::SerializeMap> ser::SerializeStruct for Entries<'_, M> {
     where
         T: ?Sized + ser::Serialize,
     {
-        self.0.serialize_entry(key, value)
+        self.0.serialize_entry(&key, value)
     }
 
     fn end(self) -> Result<(), M::Error> {

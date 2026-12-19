@@ -626,7 +626,9 @@ fn mixed(targets: &[String]) -> bool {
 // The harness's own deadlines.
 // ---------------------------------------------------------------------------------------------
 
-/// The message of a panic that `catch_unwind` caught.
+/// The message of a panic that `catch_unwind` caught. Cargo's alone, with the three tests that
+/// catch one: under Rattle a panic ends the process.
+#[cfg(panic = "unwind")]
 fn panic_message(panic: Box<dyn Any + Send>) -> String {
     match panic.downcast::<String>() {
         Ok(message) => *message,
@@ -646,6 +648,7 @@ fn hold_the_lock(store: &Store) -> MetaLock {
 
 /// A run still going at its deadline is killed (SIGKILL), reaped, and fails the test with what
 /// it printed; at its deadline, not at the end of its wait.
+#[cfg(panic = "unwind")]
 #[test]
 fn a_run_past_its_deadline_is_killed_and_reported() {
     let store = Store::init();
@@ -670,6 +673,7 @@ fn a_run_past_its_deadline_is_killed_and_reported() {
 /// is written while the deadline runs, not before it starts. Here the child, a commit waiting
 /// for the lock, reads none of it, and it is more than a pipe holds (64 KiB on Linux), so a
 /// write of all of it would block until the child ends.
+#[cfg(panic = "unwind")]
 #[test]
 fn a_run_whose_input_goes_unread_is_killed_at_its_deadline() {
     let store = Store::init();
@@ -694,6 +698,7 @@ fn a_run_whose_input_goes_unread_is_killed_at_its_deadline() {
 
 /// Racers still going at their deadline are killed and reaped, every one of them, though the
 /// test fails at the first: none is left running, nor unreaped.
+#[cfg(panic = "unwind")]
 #[test]
 fn racers_past_their_deadline_are_killed_and_reaped() {
     let store = Store::init();
@@ -722,6 +727,45 @@ fn racers_past_their_deadline_are_killed_and_reaped() {
     }
     drop(lock);
     store.assert_clean("after commits killed while they waited for the lock");
+}
+
+/// A run still going at its deadline fails the test, where the panic is caught or not: the three
+/// tests above in the one form both builds run.
+#[test]
+#[should_panic(expected = "past its deadline")]
+fn a_run_past_its_deadline_fails_the_test() {
+    let store = Store::init();
+    let _lock = hold_the_lock(&store);
+    let changes = store.changes("waits", "waits.txt", "waits for the lock\n");
+    let args = store.args(&agent(0), &["commit", "-m", "waits", "--changes", &changes]);
+    run_within(&args, &[], Duration::from_millis(300));
+}
+
+/// The same of a run whose input goes unread.
+#[test]
+#[should_panic(expected = "past its deadline")]
+fn a_run_whose_input_goes_unread_fails_the_test_at_its_deadline() {
+    let store = Store::init();
+    let _lock = hold_the_lock(&store);
+    let changes = store.changes("waits", "waits.txt", "waits for the lock\n");
+    let args = store.args(&agent(0), &["commit", "-m", "waits", "--changes", &changes]);
+    let input = "x".repeat(1 << 20);
+    run_bin_within(BIN, &args, &[], &input, Duration::from_millis(300));
+}
+
+/// The same of racers.
+#[test]
+#[should_panic(expected = "past its deadline")]
+fn racers_past_their_deadline_fail_the_test() {
+    let store = Store::init();
+    let _lock = hold_the_lock(&store);
+    let mut racers = Racers::new(store.tmp());
+    for n in 0..3 {
+        let changes = store.changes(&format!("waits-{n}"), &format!("{n}.txt"), "waits\n");
+        let args = store.args(&agent(n), &["commit", "-m", "waits", "--changes", &changes]);
+        racers.spawn(&args, &[]);
+    }
+    racers.race_within(Duration::from_millis(300));
 }
 
 // ---------------------------------------------------------------------------------------------

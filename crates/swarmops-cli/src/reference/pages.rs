@@ -228,7 +228,8 @@ pub(super) fn slug(heading: &str) -> String {
 
 /// The command's one-line help.
 pub(super) fn about_short(cmd: &clap::Command) -> String {
-    cmd.get_about().map_or_default(ToString::to_string)
+    cmd.get_about()
+        .map_or_else(String::new, ToString::to_string)
 }
 
 /// Whether `arg` is clap's own `--help` or `--version`.
@@ -268,7 +269,7 @@ pub(super) fn long_helps(out: &mut String, args: &[&Arg]) {
 
 /// An argument's short help, and the values it takes when they are a fixed list.
 pub(super) fn arg_help(arg: &Arg) -> String {
-    let help = arg.get_help().map_or_default(ToString::to_string);
+    let help = arg.get_help().map_or_else(String::new, ToString::to_string);
     let help = sentence(&help);
     let values = possible_values(arg);
     if values.is_empty() {

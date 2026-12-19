@@ -10,5 +10,5 @@ where
 {
     matches
         .remove_many::<T>(id)
-        .map_or_default(Iterator::collect)
+        .map_or_else(Vec::new, Iterator::collect)
 }

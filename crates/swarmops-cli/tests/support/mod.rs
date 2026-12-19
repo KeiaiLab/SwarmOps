@@ -21,6 +21,15 @@ pub const BIN: &str = env!("CARGO_BIN_EXE_swarmops");
 /// The binary under test by its short name, `so`: the same program.
 pub const SO: &str = env!("CARGO_BIN_EXE_so");
 
+/// The text of the file at `path` from this repository's root, read as the test runs: the
+/// Rattle build includes no file from outside the tests' folder.
+pub fn repo_text(path: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(path);
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
 /// The line `--version` prints: `swarmops <version>`, and `+<commit>` when the build set
 /// `SWARMOPS_BUILD_COMMIT`, which this crate reads at compile time as the binaries do.
 pub fn version_line() -> String {

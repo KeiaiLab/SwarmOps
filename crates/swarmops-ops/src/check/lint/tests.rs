@@ -77,7 +77,7 @@ fn dir_with(file: &str) -> (tempfile::TempDir, PathBuf) {
     for (path, content) in TREE.iter().chain([(".swarmops/checks.toml", file)].iter()) {
         let at = root.join(path);
         std::fs::create_dir_all(at.parent().unwrap()).unwrap();
-        std::fs::write(at, content).unwrap();
+        std::fs::write(at, *content).unwrap();
     }
     (dir, root)
 }

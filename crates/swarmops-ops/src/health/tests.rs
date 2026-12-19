@@ -357,7 +357,7 @@ fn no_maintain_record_is_unknown_not_young() {
             .filter(|g| g.name.starts_with("maintain."))
             .map(|g| (g.name.as_str(), g.value))
             .collect();
-        assert_eq!(names, [("maintain.last", None)], "{:?}", resp.gauges);
+        assert_eq!(names, [("maintain.last", None::<u64>)], "{:?}", resp.gauges);
     }
 }
 

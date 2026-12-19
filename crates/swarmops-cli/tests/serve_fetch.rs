@@ -229,7 +229,7 @@ fn serve_has_no_mcp_tool() {
     );
 
     // 2. The module's documentation.
-    let doc = include_str!("../src/mcp.rs");
+    let doc = support::repo_text("crates/swarmops-cli/src/mcp.rs");
     let said = doc
         .lines()
         .filter(|line| line.starts_with("//!"))

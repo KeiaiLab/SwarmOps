@@ -843,15 +843,14 @@ struct Step {
 
 /// A CLI step as its snapshot holds it.
 #[derive(Deserialize)]
-struct RawStep<'a> {
+struct RawStep {
     args: String,
     #[serde(default)]
     env: BTreeMap<String, String>,
-    #[serde(borrow, default)]
-    stdin: Option<&'a RawValue>,
+    #[serde(default)]
+    stdin: Option<Box<RawValue>>,
     exit: i64,
-    #[serde(borrow)]
-    stdout: &'a RawValue,
+    stdout: Box<RawValue>,
 }
 
 /// One MCP step: a `tools/call` and its reply.
@@ -863,11 +862,9 @@ struct Call {
 
 /// An MCP step as its snapshot holds it.
 #[derive(Deserialize)]
-struct RawCall<'a> {
-    #[serde(borrow)]
-    request: &'a RawValue,
-    #[serde(borrow)]
-    response: &'a RawValue,
+struct RawCall {
+    request: Box<RawValue>,
+    response: Box<RawValue>,
 }
 
 /// Every golden step, what the pages show of them.
@@ -970,7 +967,7 @@ fn snapshot_body<'a>(name: &str, text: &'a str) -> &'a str {
 
 /// The steps of CLI transcript `name`, whose value is `body`.
 fn cli_steps(name: &str, body: &str) -> Vec<Step> {
-    let raws: Vec<RawStep<'_>> =
+    let raws: Vec<RawStep> =
         serde_json::from_str(body).unwrap_or_else(|e| panic!("{SNAPSHOTS}/{name}: {e}"));
     raws.iter()
         .map(|raw| {
@@ -980,7 +977,7 @@ fn cli_steps(name: &str, body: &str) -> Vec<Step> {
             let code = envelope["error"]["code"].as_str().map(str::to_owned);
             Step {
                 line: command_line(&raw.env, &raw.args),
-                stdin: raw.stdin.map(stdin_text),
+                stdin: raw.stdin.as_deref().map(stdin_text),
                 exit: raw.exit,
                 op: envelope["op"].as_str().unwrap_or_default().to_owned(),
                 envelope: dedent(raw.stdout.get()),
@@ -997,7 +994,7 @@ fn mcp_calls(name: &str, body: &str) -> Vec<Call> {
         return Vec::new();
     };
     raws.iter()
-        .filter_map(|raw| serde_json::from_str::<RawCall<'_>>(raw.get()).ok())
+        .filter_map(|raw| serde_json::from_str::<RawCall>(raw.get()).ok())
         .filter_map(|raw| {
             let request: Value = serde_json::from_str(raw.request.get())
                 .unwrap_or_else(|e| panic!("{SNAPSHOTS}/{name}: a request: {e}"));
@@ -1131,7 +1128,7 @@ fn render(leaf: &Leaf, leaves: &[Leaf], golden: &Golden) -> String {
         .cmd
         .get_long_about()
         .or(leaf.cmd.get_about())
-        .map_or_default(ToString::to_string);
+        .map_or_else(String::new, ToString::to_string);
     paragraphs(&mut out, &sentence(&about));
     metadata(&mut out, &command);
 
@@ -1159,7 +1156,7 @@ fn metadata(out: &mut String, command: &Entry<'_>) {
         .leaf
         .cmd
         .get_about()
-        .map_or_default(ToString::to_string);
+        .map_or_else(String::new, ToString::to_string);
     let codes: Vec<&str> = command.codes.iter().map(ErrorCode::as_str).collect();
     let exits: Vec<String> = command.exits.iter().map(ToString::to_string).collect();
 
@@ -1466,7 +1463,9 @@ fn result_fields(out: &mut String, name: &str) {
     };
     let required: Vec<&str> = schema["required"]
         .as_array()
-        .map_or_default(|names| names.iter().filter_map(Value::as_str).collect());
+        .map_or_else(Vec::new, |names| {
+            names.iter().filter_map(Value::as_str).collect()
+        });
     let _ = writeln!(out, "| Field | Type | Required | Description |");
     let _ = writeln!(out, "| --- | --- | --- | --- |");
     for (field, property) in properties {

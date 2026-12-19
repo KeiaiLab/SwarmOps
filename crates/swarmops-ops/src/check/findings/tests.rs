@@ -3,6 +3,7 @@
 use swarmops_api::{CheckFindingLevel, CheckFindingOut};
 
 use super::*;
+use crate::check::report_fixture;
 
 /// The one finding `line` gives, or the test fails.
 fn one(line: &str) -> CheckFindingOut {
@@ -24,9 +25,7 @@ fn why(line: &[u8]) -> String {
 /// blank line, a finding with a path and no line.
 #[test]
 fn the_fixture_reads_in_line_order() {
-    let read = read_report_file(include_bytes!(
-        "../../../tests/fixtures/check/findings.jsonl"
-    ));
+    let read = read_report_file(&report_fixture("findings.jsonl"));
     let mut first = CheckFindingOut::new(CheckFindingLevel::Error, "unused variable `x`");
     first.path = Some("crates/app/src/lib.rs".to_owned());
     first.line = Some(12);

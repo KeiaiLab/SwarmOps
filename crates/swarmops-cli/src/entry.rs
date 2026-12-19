@@ -308,6 +308,8 @@ mod tests {
         serde_json::from_str(&printed.stdout).expect("one JSON document")
     }
 
+    // Cargo's alone: under Rattle a panic ends the process, and `guarded` catches none.
+    #[cfg(panic = "unwind")]
     #[test]
     fn a_panic_is_e_internal_with_its_message() {
         let format = Format::Json {
@@ -340,7 +342,8 @@ mod tests {
     }
 
     /// A panic after the command named its store and resolved a revision reports both, as the
-    /// command's own envelope would.
+    /// command's own envelope would. Cargo's alone, as the test above is.
+    #[cfg(panic = "unwind")]
     #[test]
     fn a_panic_keeps_the_store_named_and_what_it_resolved() {
         let dir = tempfile::tempdir().unwrap();

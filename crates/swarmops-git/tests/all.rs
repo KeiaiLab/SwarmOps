@@ -13,6 +13,9 @@ mod host_repos;
 mod import;
 mod limits;
 mod mirror;
+// The crate's own reader and writer held to gix. Only Cargo's build has that crate, so the
+// Rattle build, where a panic aborts, leaves this module out.
+#[cfg(panic = "unwind")]
 mod ondisk;
 mod raw;
 mod round_trip;

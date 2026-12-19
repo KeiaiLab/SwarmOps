@@ -3043,7 +3043,7 @@ fn check_tool(name: &str, request: &str, tool: &Value, all: &Value) {
     let fields = |schema: &Value| -> Vec<String> {
         schema["properties"]
             .as_object()
-            .map_or_default(|properties| properties.keys().cloned().collect())
+            .map_or_else(Vec::new, |properties| properties.keys().cloned().collect())
     };
     assert_eq!(fields(schema), fields(original), "{name}");
     assert_no_references(name, schema);

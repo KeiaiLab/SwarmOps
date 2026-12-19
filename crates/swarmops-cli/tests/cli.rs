@@ -655,7 +655,7 @@ fn check_log_golden() {
 }
 
 /// The run lines `check runs` reads in its golden: the fixture of the reader's own tests.
-const RUN_LINES_FIXTURE: &[u8] = include_bytes!("fixtures/check/run-lines.jsonl");
+const RUN_LINES_FIXTURE: &[u8] = include_str!("fixtures/check/run-lines.jsonl").as_bytes();
 
 /// `check runs` (M31-12), its pinned JSON form over a fixture file of run lines in a directory
 /// the caller names: the passed checks, two a page, newest first, with a cursor and the three

@@ -1082,8 +1082,17 @@ mod tests {
         unreached_changeset_answers(Reach::Checked);
     }
 
+    /// The self-check of the reach tests, where a panic can be caught or not: without the reach
+    /// check the test above fails.
+    #[test]
+    #[should_panic(expected = "result")]
+    fn without_the_reach_check_the_reach_test_fails() {
+        unreached_changeset_answers(Reach::Unchecked);
+    }
+
     /// The self-check of the reach tests: without the reach check, the unreached changeset is
-    /// sent, so the test above fails.
+    /// sent, so the test above fails. Cargo's alone: it catches the panic to go on.
+    #[cfg(panic = "unwind")]
     #[test]
     fn without_the_reach_check_the_unreached_object_is_sent() {
         let unchecked = std::panic::catch_unwind(|| unreached_changeset_answers(Reach::Unchecked));

@@ -2712,7 +2712,7 @@ mod land {
                 None
             ]
         );
-        assert_eq!(texts(first), [None, None, None]);
+        assert_eq!(texts(first), [None::<String>, None, None]);
         assert!(first.truncated);
         assert_eq!(
             (heads(second), texts(second)),
@@ -5230,7 +5230,7 @@ mod diff {
 
     /// How many bytes `files` take as the JSON array they print as.
     fn json_len(files: &[FileDiff]) -> usize {
-        serde_json::to_string(files).unwrap().len()
+        serde_json::to_string(&files).unwrap().len()
     }
 
     /// A symlink put at `path`, to `target`.

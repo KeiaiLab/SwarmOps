@@ -11,11 +11,16 @@
 //! crate's own to.
 
 mod mem_sink;
+// gix is Cargo's alone: the Rattle build, where a panic aborts, leaves the two oracles out.
+#[cfg(panic = "unwind")]
 mod oracle_sink;
+#[cfg(panic = "unwind")]
 mod oracle_source;
 
 pub use mem_sink::{Keep, MemImage, MemSink, SinkCall, reaches_only_kept};
+#[cfg(panic = "unwind")]
 pub use oracle_sink::OracleSink;
+#[cfg(panic = "unwind")]
 pub use oracle_source::{OracleSource, object_sha1 as oracle_sha1};
 
 use std::collections::HashMap;

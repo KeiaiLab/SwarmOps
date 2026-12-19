@@ -20,7 +20,7 @@ use crate::ws::{AGENT, Out, run_in};
 
 /// The fixture the reader's unit tests read: twelve lines of three runs and four checks, two
 /// more of keys already seen, then three lines that do not read.
-const FIXTURE: &[u8] = include_bytes!("fixtures/check/run-lines.jsonl");
+const FIXTURE: &[u8] = include_str!("fixtures/check/run-lines.jsonl").as_bytes();
 
 /// The fixture's three runs, oldest first.
 const R1: &str = "0193f1e2-0000-7000-8000-0000000000a1";

@@ -68,7 +68,7 @@ fn dir_with(files: &[(&str, &str, ModeInput)]) -> (tempfile::TempDir, PathBuf) {
         if *mode == ModeInput::Symlink {
             std::os::unix::fs::symlink(content, &at).unwrap();
         } else {
-            std::fs::write(&at, content).unwrap();
+            std::fs::write(&at, *content).unwrap();
         }
         if *mode == ModeInput::Exec {
             std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -398,7 +398,7 @@ struct MemTree {
 
 impl Tree for MemTree {
     fn list(&self, dir: Option<&str>) -> Result<Vec<Entry>, OpError> {
-        let below = dir.map_or_default(|dir| format!("{dir}/"));
+        let below = dir.map_or_else(String::new, |dir| format!("{dir}/"));
         let mut seen = BTreeSet::new();
         let mut entries = Vec::new();
         for (path, kind) in &self.files {

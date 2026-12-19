@@ -1,12 +1,15 @@
 //! The SARIF reader: the fixture, the mapping of levels, kinds and locations, and every refusal.
 
+use std::sync::LazyLock;
+
 use swarmops_api::{CheckFindingLevel, CheckReportFault};
 
 use super::*;
+use crate::check::report_fixture;
 use crate::check::{MAX_FINDING_MESSAGE_BYTES, MAX_FINDING_TITLE_BYTES};
 
 /// Three results of `error`, `warning` and `note`, one of kind `pass`, one with no level.
-const FIXTURE: &[u8] = include_bytes!("../../../tests/fixtures/check/sarif.json");
+static FIXTURE: LazyLock<Vec<u8>> = LazyLock::new(|| report_fixture("sarif.json"));
 
 /// The root of a check in `.` with no host directory.
 const ROOT: Place<'static> = Place {
@@ -37,7 +40,7 @@ fn log(results: &str) -> String {
 /// message, group and location; the `pass` result counted and no finding; no level is `warning`.
 #[test]
 fn the_fixture_gives_a_finding_a_failing_result() {
-    let read = read(FIXTURE, Place::new("crates/app", None)).unwrap();
+    let read = read(FIXTURE.as_slice(), Place::new("crates/app", None)).unwrap();
     assert_eq!((read.results, read.found), (5, 4));
     let shown: Vec<Shown<'_>> = (read.findings.iter())
         .map(|f| {
@@ -311,7 +314,7 @@ fn each_fault_is_refused() {
 /// A reader asked to keep one finding keeps one and counts them all; a UTF-8 mark reads.
 #[test]
 fn a_reader_keeps_what_it_is_asked_to() {
-    let kept = read_keeping(FIXTURE, ROOT, 1).unwrap();
+    let kept = read_keeping(FIXTURE.as_slice(), ROOT, 1).unwrap();
     assert_eq!((kept.findings.len(), kept.found, kept.results), (1, 4, 5));
     let marked = [&b"\xEF\xBB\xBF"[..], br#"{"version":"2.1.0","runs":[]}"#].concat();
     assert_eq!(read(&marked, ROOT).unwrap(), SarifRead::default());

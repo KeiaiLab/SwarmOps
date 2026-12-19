@@ -2,6 +2,8 @@
 //! and the files.
 
 use std::io::{BufReader, Cursor as Bytes};
+use std::path::Path;
+use std::sync::LazyLock;
 
 use swarmops_api::{
     CheckOutcome, CheckRunLine, CheckRunsReq, CheckSelection, CheckSelectionOut, CheckStage,
@@ -14,8 +16,13 @@ use crate::check::lines::{RUN_LINES_FILE, RUN_LINES_OLDER_FILE};
 
 /// The fixture the binary's tests copy: twelve lines of three runs and four checks, two more of
 /// keys already seen, then a foreign object, a `not_run` line and a torn last line.
-const FIXTURE: &[u8] =
-    include_bytes!("../../../../swarmops-cli/tests/fixtures/check/run-lines.jsonl");
+/// It is read when a test first asks for it: the file is outside this crate, where Rattle
+/// includes none.
+static FIXTURE: LazyLock<Vec<u8>> = LazyLock::new(|| {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../swarmops-cli/tests/fixtures/check/run-lines.jsonl");
+    std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+});
 
 /// The fixture's three runs, oldest first.
 const R1: &str = "0193f1e2-0000-7000-8000-0000000000a1";
@@ -83,13 +90,13 @@ fn line(at: u64, run: &str, check: &str) -> String {
 /// key once (the first read stands), three lines skipped, no cursor.
 #[test]
 fn the_fixture_reads_newest_first_by_key() {
-    let whole = page_of(FIXTURE, &all());
+    let whole = page_of(FIXTURE.as_slice(), &all());
     assert_eq!(named(&whole.runs), NEWEST_FIRST);
     assert_eq!((whole.scanned, whole.skipped), (17, 3));
     assert_eq!(whole.cursor, None);
 
     // The file holds R1's `unit` before its `test`, which started first.
-    let file = String::from_utf8_lossy(FIXTURE);
+    let file = String::from_utf8_lossy(FIXTURE.as_slice());
     let of_unit = file.find(r#""check":"unit""#).unwrap();
     let of_test = file.find(r#""check":"test""#).unwrap();
     assert!(of_unit < of_test, "the fixture's swapped lines");
@@ -118,33 +125,37 @@ fn each_filter_gives_its_lines() {
     let mut req = all();
     req.checks = vec!["lint".to_owned()];
     assert_eq!(
-        named(&page_of(FIXTURE, &req).runs),
+        named(&page_of(FIXTURE.as_slice(), &req).runs),
         [(R3, "lint"), (R2, "lint"), (R1, "lint")]
     );
     req.checks.push("unit".to_owned());
-    assert_eq!(page_of(FIXTURE, &req).runs.len(), 6);
+    assert_eq!(page_of(FIXTURE.as_slice(), &req).runs.len(), 6);
 
     // 2. A tree, by a prefix of 12 digits and by all 64: a line of no tree never matches.
     let mut req = all();
     req.tree = Some("bbbbbbbbbbbb".to_owned());
-    let of_tree = page_of(FIXTURE, &req);
+    let of_tree = page_of(FIXTURE.as_slice(), &req);
     assert_eq!(of_tree.runs.len(), 4, "{:?}", named(&of_tree.runs));
     assert!(of_tree.runs.iter().all(|line| line.run == R2));
     req.tree = Some(format!("aaaaaaaaaaaa{}", "0".repeat(52)));
     assert!(
-        page_of(FIXTURE, &req)
+        page_of(FIXTURE.as_slice(), &req)
             .runs
             .iter()
             .all(|line| line.run == R1)
     );
     req.tree = Some("aaaaaaaaaaaa1".to_owned());
-    assert_eq!(page_of(FIXTURE, &req).runs.len(), 0, "no such tree");
+    assert_eq!(
+        page_of(FIXTURE.as_slice(), &req).runs.len(),
+        0,
+        "no such tree"
+    );
 
     // 3. An outcome, and two.
     let mut req = all();
     req.outcomes = vec![CheckOutcome::Failed];
     assert_eq!(
-        named(&page_of(FIXTURE, &req).runs),
+        named(&page_of(FIXTURE.as_slice(), &req).runs),
         [(R3, "test"), (R1, "lint")]
     );
     req.outcomes = vec![
@@ -153,25 +164,28 @@ fn each_filter_gives_its_lines() {
         CheckOutcome::NotStarted,
     ];
     assert_eq!(
-        named(&page_of(FIXTURE, &req).runs),
+        named(&page_of(FIXTURE.as_slice(), &req).runs),
         [(R3, "build"), (R2, "unit"), (R1, "test")]
     );
 
     // 4. A run.
     let mut req = all();
     req.run = Some(R3.to_owned());
-    assert_eq!(named(&page_of(FIXTURE, &req).runs), NEWEST_FIRST[..4]);
+    assert_eq!(
+        named(&page_of(FIXTURE.as_slice(), &req).runs),
+        NEWEST_FIRST[..4]
+    );
 
     // 5. Two together: the checks named, of the outcome named.
     let mut req = all();
     req.checks = vec!["test".to_owned(), "lint".to_owned()];
     req.outcomes = vec![CheckOutcome::Passed];
     assert_eq!(
-        named(&page_of(FIXTURE, &req).runs),
+        named(&page_of(FIXTURE.as_slice(), &req).runs),
         [(R3, "lint"), (R2, "test"), (R2, "lint")]
     );
     assert_eq!(
-        page_of(FIXTURE, &req).skipped,
+        page_of(FIXTURE.as_slice(), &req).skipped,
         3,
         "skipped whatever matches"
     );
@@ -184,27 +198,34 @@ fn a_window_takes_its_start_and_leaves_its_end() {
     req.since = Some(T0 + 100_000);
     req.until = Some(T0 + 200_000);
     assert_eq!(
-        named(&page_of(FIXTURE, &req).runs),
+        named(&page_of(FIXTURE.as_slice(), &req).runs),
         NEWEST_FIRST[4..8],
         "R2 alone"
     );
     req.until = Some(T0 + 200_001);
     assert_eq!(
-        page_of(FIXTURE, &req).runs.len(),
+        page_of(FIXTURE.as_slice(), &req).runs.len(),
         5,
         "R3's first, at the end"
     );
     req.since = Some(T0 + 100_001);
     assert_eq!(
-        page_of(FIXTURE, &req).runs.len(),
+        page_of(FIXTURE.as_slice(), &req).runs.len(),
         4,
         "R2's first, before the start"
     );
     req.until = req.since;
-    assert_eq!(page_of(FIXTURE, &req).runs.len(), 0, "an empty window");
+    assert_eq!(
+        page_of(FIXTURE.as_slice(), &req).runs.len(),
+        0,
+        "an empty window"
+    );
     let mut only = all();
     only.until = Some(T0 + 1);
-    assert_eq!(named(&page_of(FIXTURE, &only).runs), [(R1, "build")]);
+    assert_eq!(
+        named(&page_of(FIXTURE.as_slice(), &only).runs),
+        [(R1, "build")]
+    );
 }
 
 /// The order is the key's, whichever file holds a line and wherever in it; a key in both files
@@ -247,7 +268,7 @@ fn a_cursor_reads_back_and_a_bad_one_is_refused() {
     let first = {
         let mut req = all();
         req.limit = 1;
-        page_of(FIXTURE, &req)
+        page_of(FIXTURE.as_slice(), &req)
     };
     let text = first.cursor.clone().expect("more match");
     assert_eq!(text, format!("r1.{}.{R3}.1.unit", T0 + 203_000));
@@ -289,7 +310,7 @@ fn pages_walked_to_the_end_are_the_whole() {
         let mut walked = Vec::new();
         let mut pages = 0;
         loop {
-            let got = page_of(FIXTURE, &req);
+            let got = page_of(FIXTURE.as_slice(), &req);
             assert!(got.runs.len() <= limit, "limit {limit}");
             walked.extend(got.runs);
             pages += 1;
@@ -313,14 +334,19 @@ fn appends_and_a_rotation_between_pages_change_no_later_page() {
     // 1. The first page of four, and the second as it is with nothing changed.
     let mut req = all();
     req.limit = 4;
-    let first = page_of(FIXTURE, &req);
+    let first = page_of(FIXTURE.as_slice(), &req);
     req.cursor.clone_from(&first.cursor);
-    let second = page_of(FIXTURE, &req);
+    let second = page_of(FIXTURE.as_slice(), &req);
     assert_eq!(named(&second.runs), NEWEST_FIRST[4..8]);
 
     // 2. A newer run appends its lines (the fixture's torn line ended first): the same page.
     let run4 = "0193f1e2-0000-7000-8000-0000000000a4";
-    let appended = [FIXTURE, b"\n", line(T0 + 500_000, run4, "build").as_bytes()].concat();
+    let appended = [
+        FIXTURE.as_slice(),
+        b"\n",
+        line(T0 + 500_000, run4, "build").as_bytes(),
+    ]
+    .concat();
     let after = page_of(&appended, &req);
     assert_eq!(
         after.runs, second.runs,
@@ -336,7 +362,11 @@ fn appends_and_a_rotation_between_pages_change_no_later_page() {
     );
 
     // 3. A rotation: the current file is now the older one, and new lines start another.
-    let rotated = paged(FIXTURE, line(T0 + 500_000, run4, "build").as_bytes(), &req);
+    let rotated = paged(
+        FIXTURE.as_slice(),
+        line(T0 + 500_000, run4, "build").as_bytes(),
+        &req,
+    );
     assert_eq!(rotated.runs, second.runs, "nothing twice, nothing lost");
     assert_eq!(rotated.cursor, second.cursor);
 
@@ -493,7 +523,7 @@ fn the_files_of_a_directory_are_read() {
 
     // 2. Both files, and the answer's fields.
     std::fs::write(dir.join(RUN_LINES_OLDER_FILE), line(1, R1, "unit")).unwrap();
-    std::fs::write(dir.join(RUN_LINES_FILE), FIXTURE).unwrap();
+    std::fs::write(dir.join(RUN_LINES_FILE), FIXTURE.as_slice()).unwrap();
     let mut req = all();
     req.limit = 12;
     let both = runs_at(&dir, false, &req).unwrap();

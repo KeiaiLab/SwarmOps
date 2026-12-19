@@ -1,12 +1,15 @@
 //! The JUnit reader: nextest's report, the format's shapes, and every refusal.
 
+use std::sync::LazyLock;
+
 use swarmops_api::{CheckFindingLevel, CheckReportFault};
 
 use super::*;
+use crate::check::report_fixture;
 
 /// The JUnit report nextest's `ci` profile wrote for three tests of swarmops-api, two of whose
 /// assertions were broken for it (tests/fixtures/check/nextest-junit.xml).
-const NEXTEST: &[u8] = include_bytes!("../../../tests/fixtures/check/nextest-junit.xml");
+static NEXTEST: LazyLock<Vec<u8>> = LazyLock::new(|| report_fixture("nextest-junit.xml"));
 
 /// What `xml` reads as, in the root directory, or the test fails.
 fn read_ok(xml: &str) -> JunitRead {
@@ -26,7 +29,7 @@ fn refused(bytes: &[u8]) -> (CheckReportFault, String) {
 /// the panic's first line, its assertion and the end of its stderr; three tests, two failed.
 #[test]
 fn nextest_s_report_gives_its_two_failed_tests() {
-    let read = read(NEXTEST, ".").unwrap();
+    let read = read(NEXTEST.as_slice(), ".").unwrap();
     assert_eq!((read.tests, read.failed, read.skipped), (3, 2, 0));
     let titles: Vec<&str> = read.findings.iter().map(|f| f.title.as_str()).collect();
     assert_eq!(
@@ -342,7 +345,7 @@ fn utf_8_reads_with_its_mark_or_its_name() {
 /// A reader asked to keep one finding keeps one and counts every failed case.
 #[test]
 fn a_reader_keeps_what_it_is_asked_to() {
-    let read = read_keeping(NEXTEST, ".", 1).unwrap();
+    let read = read_keeping(NEXTEST.as_slice(), ".", 1).unwrap();
     assert_eq!((read.findings.len(), read.failed), (1, 2));
 }
 

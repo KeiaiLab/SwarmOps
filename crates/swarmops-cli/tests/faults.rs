@@ -32,6 +32,7 @@
 //! Each test owns its temp dirs, and the tests share nothing.
 
 use std::io;
+#[cfg(panic = "unwind")]
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -73,27 +74,20 @@ const ABORT_COUNT: usize = 4;
 /// Where the aborts are, and how many each source holds: the journal's failed frame whose cut
 /// fails too, its cut that fails while unlisted frames are written afresh and its frames written
 /// afresh that land elsewhere and cannot be cut back; and the `init` that cannot take its
-/// `FORMAT` back. Each with what it says on stderr, one of [`ABORTS`].
+/// `FORMAT` back. Each source by its path from the repository's root, read as the test runs
+/// ([`support::repo_text`]), with what it says on stderr, one of [`ABORTS`].
 const ABORT_SITES: [(&str, &str, usize); 2] = [
-    (
-        include_str!("../../swarmops-store/src/meta/journal.rs"),
-        ABORTS[0],
-        3,
-    ),
-    (
-        include_str!("../../swarmops-repo/src/repo.rs"),
-        ABORTS[1],
-        1,
-    ),
+    ("crates/swarmops-store/src/meta/journal.rs", ABORTS[0], 3),
+    ("crates/swarmops-repo/src/repo.rs", ABORTS[1], 1),
 ];
 
-/// The sentences that count the aborts, each in the text that holds it.
+/// The sentences that count the aborts, each with the path of the text that holds it.
 const ABORTS_DOCUMENTED: [(&str, &str); 2] = [
     (
-        include_str!("../../../docs/architecture.md"),
+        "docs/architecture.md",
         "Four double faults abort the process",
     ),
-    (include_str!("../src/mcp.rs"), "four documented aborts"),
+    ("crates/swarmops-cli/src/mcp.rs", "four documented aborts"),
 ];
 
 /// The call that ends the process in an abort.
@@ -213,7 +207,9 @@ fn made_up_abort(stderr: &str) -> Run {
 /// that committed or is not retryable, a filesystem failure without its operation or with a file
 /// outside the store's root, and the store's path in an error or in a warning, with its leading
 /// `/` or without it ([`holds_store_path`]). A sweep whose oracle lost one of these checks would
-/// stay green; this test does not.
+/// stay green; this test does not. Each refusal is a panic, which this test catches: where a panic
+/// ends the process (the Rattle build) it makes the runs and judges none of them, and
+/// [`the_fault_oracle_refuses_an_abort_not_documented`] says the first refusal there.
 #[test]
 fn the_fault_oracle_refuses_each_thing_it_checks() {
     const STORE: &str = "/tmp/sweep/store";
@@ -308,15 +304,25 @@ fn the_fault_oracle_refuses_each_thing_it_checks() {
             made_up_failure(made(&format!("{STORE}/FORMAT"))),
         ),
     ];
-    for (what, run) in refused {
-        let judged = catch_unwind(AssertUnwindSafe(|| ended(&run, STORE)));
+    #[cfg(panic = "unwind")]
+    for (what, run) in &refused {
+        let judged = catch_unwind(AssertUnwindSafe(|| ended(run, STORE)));
         assert!(judged.is_err(), "{what} was taken: {run}");
     }
+    assert_eq!(refused.len(), 12);
 
     // 3. The path check itself, with the leading `/` and without it.
     assert!(holds_store_path("open /tmp/sweep/store/FORMAT", STORE));
     assert!(holds_store_path("tmp/sweep/store/FORMAT", STORE));
     assert!(!holds_store_path("meta/journal.log", STORE));
+}
+
+/// [`ended`] refuses an abort that is not documented, by a panic: the first refusal of
+/// [`the_fault_oracle_refuses_each_thing_it_checks`], said where a panic ends the process too.
+#[test]
+#[should_panic(expected = "an abort not documented")]
+fn the_fault_oracle_refuses_an_abort_not_documented() {
+    let _ = ended(&made_up_abort("it gave up"), "/tmp/sweep/store");
 }
 
 /// `source` as its messages are printed: its words a space apart, without the `\\` that ends a
@@ -336,7 +342,7 @@ fn as_printed(source: &str) -> String {
 fn the_documented_aborts_are_four() {
     let mut aborts = 0;
     for (source, says, count) in ABORT_SITES {
-        let source = as_printed(source);
+        let source = as_printed(&support::repo_text(source));
         let found = (
             source.matches(ABORT_CALL).count(),
             source.matches(FATAL).count(),
@@ -348,7 +354,7 @@ fn the_documented_aborts_are_four() {
     assert_eq!(aborts, ABORT_COUNT);
     for (text, sentence) in ABORTS_DOCUMENTED {
         assert!(
-            as_printed(text).contains(sentence),
+            as_printed(&support::repo_text(text)).contains(sentence),
             "no text says {sentence:?}"
         );
     }
@@ -636,7 +642,10 @@ mod advance {
     /// [`both_or_neither`]'s own check, on stores made to break it: the swept commit made
     /// without its `--advance` leaves the changeset without main's move, which the oracle
     /// refuses however the run ended; it refuses a success that left neither and a failure that
-    /// left both; and it takes a failure with neither and a success with both.
+    /// left both; and it takes a failure with neither and a success with both. Each refusal is
+    /// a panic, which this test catches: Cargo's alone, and the two tests below say the first
+    /// refusal and what the oracle takes where a panic ends the process too.
+    #[cfg(panic = "unwind")]
     #[test]
     fn the_advance_oracle_refuses_a_changeset_without_its_move() {
         let template = commit_template(swarmops_store::DEFAULT_INIT_FORMAT);
@@ -665,6 +674,40 @@ mod advance {
         // 3. Neither behind a failure, both behind a success: taken.
         both_or_neither(&neither, &failed(), &dry, "a failure with neither");
         both_or_neither(&both, &succeeded(), &dry, "a success with both");
+    }
+
+    /// [`both_or_neither`] refuses, by a panic, the changeset without main's move, behind a
+    /// success.
+    #[test]
+    #[should_panic(expected = "the changeset is there exactly when main names it")]
+    fn the_advance_oracle_refuses_half_a_publish() {
+        let template = commit_template(swarmops_store::DEFAULT_INIT_FORMAT);
+        let dry = dry_advance(&template);
+        let half = Store::copy_of(&template);
+        swept_commit(&half, &[]).ok();
+        both_or_neither(&half, &Ended::Succeeded(Value::Null), &dry, "a made-up run");
+    }
+
+    /// [`both_or_neither`] takes a failure that left neither and a success that left both.
+    #[test]
+    fn the_advance_oracle_takes_neither_or_both() {
+        let template = commit_template(swarmops_store::DEFAULT_INIT_FORMAT);
+        let dry = dry_advance(&template);
+        let neither = Store::copy_of(&template);
+        both_or_neither(
+            &neither,
+            &Ended::Failed(Value::Null),
+            &dry,
+            "a failure with neither",
+        );
+        let both = Store::copy_of(&template);
+        swept_advance(&both, &dry.1, &[]).ok();
+        both_or_neither(
+            &both,
+            &Ended::Succeeded(Value::Null),
+            &dry,
+            "a success with both",
+        );
     }
 
     per_format! {
@@ -1001,7 +1044,14 @@ fn fault_codes_golden() {
     insta::assert_json_snapshot!("io_transient", golden(&transient));
 
     // 2. E_INTERNAL: a value the hook cannot parse panics as the store opens.
-    let store = Store::copy_of(&template);
+    internal_golden(&template);
+}
+
+/// The golden envelope of `E_INTERNAL`, on a copy of `template`: the binary catches the panic
+/// of a malformed `SWARMOPS_TEST_FAIL_AT` and answers with an envelope.
+#[cfg(panic = "unwind")]
+fn internal_golden(template: &Store) {
+    let store = Store::copy_of(template);
     let internal = run(&["--repo", store.path(), "info"], &[(FAIL_AT_ENV, "bogus")]);
     let error = internal.err("E_INTERNAL");
     assert_eq!(internal.exit(), 1, "{internal}");
@@ -1009,6 +1059,11 @@ fn fault_codes_golden() {
     assert!(!holds_store_path(message, store.path()), "{internal}");
     insta::assert_json_snapshot!("internal", golden(&internal));
 }
+
+/// Where a panic ends the process (the Rattle build), the binary catches none and writes no
+/// envelope for one: there is nothing to pin.
+#[cfg(not(panic = "unwind"))]
+fn internal_golden(_template: &Store) {}
 
 /// `run`'s envelope without its `meta`: what a golden snapshot pins.
 fn golden(run: &Run) -> Value {

@@ -876,13 +876,15 @@ fn input_schema(out: &mut String, spec: &Spec, schema: &Value, citations: Citati
         Some(properties) if !properties.is_empty() => {
             let required: Vec<&str> = schema["required"]
                 .as_array()
-                .map_or_default(|names| names.iter().filter_map(Value::as_str).collect());
+                .map_or_else(Vec::new, |names| {
+                    names.iter().filter_map(Value::as_str).collect()
+                });
             let _ = writeln!(out, "| Field | Type | Required | Default | Description |");
             let _ = writeln!(out, "| --- | --- | --- | --- | --- |");
             for (field, property) in properties {
-                let default = property
-                    .get("default")
-                    .map_or_default(|value| format!("`{}`", cell_code(&value.to_string())));
+                let default = property.get("default").map_or_else(String::new, |value| {
+                    format!("`{}`", cell_code(&value.to_string()))
+                });
                 let _ = writeln!(
                     out,
                     "| `{field}` | {} | {} | {default} | {} |",

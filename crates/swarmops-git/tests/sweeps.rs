@@ -504,7 +504,7 @@ fn runs<K: Sync, T: Send>(items: &[K], run: impl Fn(&K) -> T + Sync) -> Vec<T> {
             .flat_map(|worker| {
                 worker
                     .join()
-                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                    .unwrap_or_else(|panic| swarmops_testkit::pass_on(panic))
             })
             .collect()
     });

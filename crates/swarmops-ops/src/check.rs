@@ -488,5 +488,15 @@ fn host_failed(name: &str, e: &std::io::Error) -> OpError {
     error
 }
 
+/// The report `name` of this crate's fixtures (`tests/fixtures/check`), read when a test asks
+/// for it: the file is outside `src`, where Rattle includes none.
+#[cfg(test)]
+pub(crate) fn report_fixture(name: &str) -> Vec<u8> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/check")
+        .join(name);
+    std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
 #[cfg(test)]
 mod tests;

@@ -744,10 +744,18 @@ impl State {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+    use std::sync::LazyLock;
+
     use super::*;
 
     /// The installer, whose receipt, file names and version rule this module shares.
-    const INSTALLER: &str = include_str!("../../../scripts/install.sh");
+    /// It is read when a test first asks for it: the file is outside this crate, where Rattle
+    /// includes none.
+    static INSTALLER: LazyLock<String> = LazyLock::new(|| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/install.sh");
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    });
 
     /// `text` as a version; it must be one.
     fn v(text: &str) -> Version {

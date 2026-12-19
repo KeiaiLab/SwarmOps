@@ -3,6 +3,8 @@
 //! step's exit status, the refs it reports and the client's objects must be equal, apart from the
 //! differences `docs/operate/serve-differences.md` lists with a reason.
 
+use std::sync::LazyLock;
+
 use swarmops_testkit::differential::{
     self, BRANCHES, Difference, STORE, Session, Step, TAGS, Transcript, compare, listed,
 };
@@ -13,7 +15,8 @@ use swarmops_testkit::serve::ServeSite;
 use crate::support::{self, Swarmops};
 
 /// The page that lists the differences.
-const DIFFERENCES: &str = include_str!("../../../docs/operate/serve-differences.md");
+static DIFFERENCES: LazyLock<String> =
+    LazyLock::new(|| support::repo_text("docs/operate/serve-differences.md"));
 
 /// The agent that imports the fixture into the served store.
 const WRITER: &str = "agent/worker-1";
@@ -54,7 +57,7 @@ fn transcripts(fixture: &GitFixture) -> (Transcript, Transcript) {
 
 /// The listed differences without the rows of `command`.
 fn without(command: &str) -> Vec<Difference> {
-    listed(DIFFERENCES)
+    listed(&DIFFERENCES)
         .into_iter()
         .filter(|row| row.command != command)
         .collect()
@@ -73,7 +76,7 @@ fn serve_answers_as_git_does() {
         let refused = outcome.step == Step::PushNonFastForward;
         assert_eq!(outcome.exit != 0, refused, "{outcome:?}");
     }
-    let failures = compare(&serve, &git, &listed(DIFFERENCES));
+    let failures = compare(&serve, &git, &listed(&DIFFERENCES));
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
@@ -94,7 +97,7 @@ fn a_wrong_ref_fails_naming_the_command() {
     let name = wrong.0.clone();
 
     // 2. Reported once, naming the step and the ref.
-    let failures = compare(&serve, &git, &listed(DIFFERENCES));
+    let failures = compare(&serve, &git, &listed(&DIFFERENCES));
     assert_eq!(failures.len(), 1, "{failures:#?}");
     assert!(failures[0].contains("Clone"), "{}", failures[0]);
     assert!(failures[0].contains(&name), "{}", failures[0]);
@@ -122,7 +125,7 @@ fn an_unlisted_difference_fails() {
 /// Every listed difference has a reason, and every listed command is a step of the script.
 #[test]
 fn every_listed_difference_has_a_reason() {
-    let rows = listed(DIFFERENCES);
+    let rows = listed(&DIFFERENCES);
     assert!(
         rows.iter().any(|row| row.command == "PushLand"),
         "{rows:#?}"

@@ -188,7 +188,7 @@ impl Setup {
         // 2. Each file's blob entered.
         for (path, bytes) in files {
             let file = self.dir.path().join("scratch-blob");
-            fs::write(&file, bytes).expect("write a blob");
+            fs::write(&file, *bytes).expect("write a blob");
             let blob = run(self.in_mirror().args(["hash-object", "-w"]).arg(&file));
             run(self
                 .in_mirror()

@@ -147,7 +147,8 @@ impl Scratch {
         for Ran { line, exit, stdout } in &ran {
             assert_eq!(exit, "0", "{line}\nstdout: {stdout}");
         }
-        ran.last().map_or_default(|ran| ran.stdout.clone())
+        ran.last()
+            .map_or_else(String::new, |ran| ran.stdout.clone())
     }
 }
 

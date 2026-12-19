@@ -57,8 +57,9 @@ written-out code follows, and their licences.
 
 ## Where it stands
 
-`rattle/build.sh` builds what builds so far, with no proofs (`rattle build --unproved`: Rattle
-makes no guarantee for such a build), and runs the unit tests it can:
+`rattle/build.sh` builds every crate of the workspace, with no proofs (`rattle build --unproved`:
+Rattle makes no guarantee for such a build), links the two programs, `swarmops` and `so`, and
+runs the tests:
 
 ```sh
 RATTLE=<a bootstrapped checkout>/rattle rattle/build.sh
@@ -76,19 +77,31 @@ RATTLE=<a bootstrapped checkout>/rattle rattle/build.sh
 | `swarmops-api` | yes | its 5 unit tests and the 91 of `tests/` pass |
 | `swarmops-repo` | yes | its 25 unit tests and 443 of `tests/` pass, the test hooks on |
 | `swarmops-testkit` | yes, with its default features | it has none of its own under Rattle |
-| `swarmops-ws` | yes | 31 of its unit tests pass (the 12 others open a store through `swarmops-ops`) and the 8 of `tests/run.rs`; the rest of `tests/` needs `swarmops-ops`, and `stale` the test kit's `git` |
-| `swarmops-git` | yes | its 152 unit tests pass, those of `src/ondisk` among them; `tests/` is not tried yet |
-| the other two (`ops`, `cli`) | not yet | |
+| `swarmops-ws` | yes | 31 of its unit tests pass (the 12 others open a store through `swarmops-ops`), and `tests/` runs whole, the test hooks on: 277 tests |
+| `swarmops-git` | yes | its 152 unit tests pass, those of `src/ondisk` among them, and `tests/` runs, the test hooks on: 348 tests, without the modules that hold the code to gix (`ondisk`, and the oracles of `support`) |
+| `swarmops-ops` | yes | its 635 unit tests and the 139 of `tests/` run, the test hooks on |
+| `swarmops-cli` | yes: the library, and the programs `swarmops` and `so` | its 198 unit tests run, and `tests/`, the test hooks on, over the programs the build links: 988 tests, of which 115 are slow ones kept out (`#[ignore]`) |
 
 The tests run over a second build of the crates, the one with the `test-hooks` feature (`hooks` in
 `build.sh`), as they do under `cargo test --all-features`: the build as it ships is compiled and
-not tested apart.
+not tested apart. The programs are linked twice likewise, as `OUT/programs/NAME` and, with the
+test hooks, as `OUT/hooks/programs/NAME`, which is what the tests of `swarmops-cli` run
+(`CARGO_BIN_EXE_NAME`).
+
+A test that fails under Cargo fails here too, and stops `build.sh` at its set. Many tests of
+the store sync every file they write, and a test has `TEST_SECONDS` to end: on a slow disk the
+sweeps that kill or fail a command at each of its calls need more than the 60 seconds a test
+has unless told otherwise.
 
 A test that catches a panic and goes on cannot run under Rattle, where a panic ends the process:
 it is kept for Cargo's build (`#[cfg(panic = "unwind")]`), and a `#[should_panic]` test beside it
 says the same of the first panic in both builds. That is so for the 20 tests of the store's order
 checker that break a rule on purpose (two tests stand for them under Rattle), and for a few
-others of the store.
+others of the store, of `swarmops-ops` and of the tests of `swarmops-cli`.
+
+For the same reason a program built with Rattle answers no panic with an `E_INTERNAL` envelope:
+`swarmops` and `swarmops mcp` catch a panic to do that (`catch_unwind`), and here the process has
+ended before. The tests of that answer are Cargo's alone.
 
 Nothing is proved yet, and no contract is written. The shims are known to behave as the crates
 do under Cargo; under Rattle they compile, and a program that calls seven of them printed what
@@ -119,9 +132,7 @@ the crates give.
 | `insta` | insta 1.49 | `swarmops-cli`: the JSON of a value, the value a file holds and whether a value matches it, on random values and on every snapshot of the CLI's tests; and the shim's own tests (`shims/insta/tests`) over both, against snapshots the crate wrote | `assert_snapshot!` and `assert_json_snapshot!` alone; it reads a snapshot and never writes one, so a difference or a missing file fails the test and is settled under Cargo; it skips a file's header without reading it; no settings, no inline snapshots |
 | `signal-hook` | signal-hook 0.4 | `swarmops-cli` runs the shim's own tests (`shims/signal-hook/tests`) over the crate; the Rattle build runs them over the shim | Rattle only: no handler runs; a thread reads `SIGHUP`, `SIGINT` and `SIGTERM` from a `signalfd` and acts a moment after one comes; the first registration has to come before the program starts a thread, and is refused after; it calls libc's `pthread_sigmask` and `raise` |
 
-Still to come from outside, for the tests: `criterion`. `insta` and `assert_cmd` are here before
-their only caller, the tests of `swarmops-cli`, compiles: until then their own tests are all
-that runs over them under Rattle.
+Still to come from outside, for the tests: `criterion`.
 Nothing stands in for `gix`: `swarmops-git` reads and writes a repository's files with its own
 code (`src/ondisk`), and Cargo's tests hold that code to gix.
 
@@ -139,6 +150,19 @@ The tests run under `rattle/harness.rs`, which takes what Rattle's own harness t
 the `--exact NAME` by which a test of SwarmOps runs its own test binary again in a child.
 Where a panic ends the process no test can catch one: the few that did are Cargo's alone
 (`#[cfg(panic = "unwind")]`), beside a `#[should_panic]` test that holds the panic in both.
+
+Rattle includes a file (`include_str!`) only from the folder of the crate's root file. The
+installer that `swarmops update` runs is `scripts/install.sh`, outside `crates/swarmops-cli/src`:
+Cargo's build includes it from there, and `build.sh` copies it beside the source that includes
+it in the written-out tree. A test that held a file of the repository by `include_str!` or
+`include_bytes!` reads it as it runs instead, in both builds.
+
+`build.sh` tells each crate of the workspace what Cargo tells it and the sources read with
+`env!`: its folder (`CARGO_MANIFEST_DIR`) and the workspace's version (`CARGO_PKG_VERSION`); the
+command line's crate also the build's commit and channel when the environment sets them
+(`SWARMOPS_BUILD_COMMIT`, `SWARMOPS_BUILD_CHANNEL`); and a crate of tests the programs
+(`CARGO_BIN_EXE_swarmops`, `CARGO_BIN_EXE_so`) and a folder of its own for what it keeps
+between tests (`CARGO_TARGET_TMPDIR`).
 
 Rattle builds for x86-64 Linux alone, and its standard library cannot start a process. So no
 crate of the workspace names `std::process::Command` or its kin: each names `swarmops-process`

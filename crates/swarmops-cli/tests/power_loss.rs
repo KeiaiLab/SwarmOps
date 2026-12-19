@@ -681,8 +681,7 @@ fn run(root: &Path, fs: &Arc<ImageRecordingFs>, format: StoreFormat, ops: &[Op])
                 content,
             } => {
                 let on = parent.map(|p| commits[p]);
-                let (id, blob) =
-                    commit_blob(root, &shared, &repo, on, path, content, commits.len());
+                let (id, blob) = commit_blob(root, fs, &repo, on, path, content, commits.len());
                 named.push((commits.len(), blob));
                 commits.push(id);
                 parents.push(parent);
@@ -738,19 +737,19 @@ fn compact(layout: &Layout, shared: &Arc<dyn FsOps>) {
 }
 
 /// [`Op::CommitBlob`] on the store at `root`, whose repository is `repo`, its calls through
-/// `shared`: the blob of `content` linked through an object store of its own, which never flushes
+/// `fs`: the blob of `content` linked through an object store of its own, which never flushes
 /// it, then commit number `number`, on `parent`, of `path` naming that blob by id. The
 /// changeset's id, and the blob's.
 fn commit_blob(
     root: &Path,
-    shared: &Arc<dyn FsOps>,
+    fs: &Arc<ImageRecordingFs>,
     repo: &LocalRepo,
     parent: Option<ChangesetId>,
     path: &str,
     content: &str,
     number: usize,
 ) -> (ChangesetId, swarmops_core::ObjectId) {
-    let writer = FsObjectStore::open(Layout::new(root), Box::new(Arc::clone(shared)));
+    let writer = FsObjectStore::open(Layout::new(root), Box::new(Arc::clone(fs)));
     let id = writer
         .put(ObjectKind::Blob, content.as_bytes())
         .expect("put the blob");
@@ -842,7 +841,7 @@ fn export_oids(repo: &LocalRepo, commits: &[ChangesetId]) -> Vec<swarmops_git::G
 
 /// [`Op::Bulk`] on the store at `root`, its calls through `shared` (the recorder `fs`, which
 /// marks where its objects are written); the changesets' ids, in the order it records them.
-fn bulk(root: &Path, shared: &Arc<dyn FsOps>, fs: &ImageRecordingFs) -> Vec<ChangesetId> {
+fn bulk(root: &Path, shared: &Arc<dyn FsOps>, fs: &Arc<ImageRecordingFs>) -> Vec<ChangesetId> {
     let tree = Tree::empty_root();
     let changesets: Vec<Changeset> = (0..BULK)
         .map(|n| {
@@ -864,7 +863,7 @@ fn bulk(root: &Path, shared: &Arc<dyn FsOps>, fs: &ImageRecordingFs) -> Vec<Chan
         objects.push((ObjectKind::Changeset, changeset.encode().expect("encode")));
     }
     fs.mark("bulk objects");
-    let store = FsObjectStore::open(Layout::new(root), Box::new(Arc::clone(shared)));
+    let store = FsObjectStore::open(Layout::new(root), Box::new(Arc::clone(fs)));
     store.put_batch(objects).expect("put the objects");
     store.flush().expect("flush the objects");
     fs.mark("bulk objects flushed");
@@ -1594,7 +1593,7 @@ fn sweep(rec: &Recorded, cuts: &[usize], seeds: &[u64]) -> Swept {
             for (uses, run) in batch.iter().zip(runs) {
                 let found = run
                     .join()
-                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+                    .unwrap_or_else(|panic| swarmops_testkit::pass_on(panic));
                 checked.push(Checked { uses, found });
             }
         });
@@ -2709,7 +2708,7 @@ mod committed_read {
                 for check in checks {
                     let failed = check
                         .join()
-                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+                        .unwrap_or_else(|panic| swarmops_testkit::pass_on(panic));
                     failures.extend(failed);
                 }
             });
@@ -3178,7 +3177,7 @@ mod batch_loss {
                     })
                     .collect();
                 for check in checks {
-                    match check.join().unwrap_or_else(|p| std::panic::resume_unwind(p)) {
+                    match check.join().unwrap_or_else(|p| swarmops_testkit::pass_on(p)) {
                         Ok(count) => counts.push(count),
                         Err(why) => failures.push(why),
                     }
@@ -3433,7 +3432,7 @@ mod revert_loss {
                     })
                     .collect();
                 for check in checks {
-                    match check.join().unwrap_or_else(|p| std::panic::resume_unwind(p)) {
+                    match check.join().unwrap_or_else(|p| swarmops_testkit::pass_on(p)) {
                         Ok(found) => held.push(found),
                         Err(why) => failures.push(why),
                     }
@@ -3670,7 +3669,7 @@ mod group_loss {
                     })
                     .collect();
                 for check in checks {
-                    match check.join().unwrap_or_else(|p| std::panic::resume_unwind(p)) {
+                    match check.join().unwrap_or_else(|p| swarmops_testkit::pass_on(p)) {
                         Ok(found) => held.push(found),
                         Err(why) => failures.push(why),
                     }
@@ -3992,7 +3991,7 @@ mod queue_loss {
                 for check in checks {
                     match check
                         .join()
-                        .unwrap_or_else(|p| std::panic::resume_unwind(p))
+                        .unwrap_or_else(|p| swarmops_testkit::pass_on(p))
                     {
                         Ok(found) => held.push(found),
                         Err(why) => failures.push(why),

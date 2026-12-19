@@ -64,7 +64,7 @@ fn every_fixture_commit_and_tree_renders_back_to_its_bytes() {
     let (mut commits, mut trees) = (0, 0);
     for name in git::names() {
         let fixture = git::fixture(&name);
-        let Some(manifest) = fixture.manifest else {
+        let Some(manifest) = &fixture.manifest else {
             continue;
         };
         // A SHA-256 repository's ids are not SHA-1s; the source refuses it before any read.

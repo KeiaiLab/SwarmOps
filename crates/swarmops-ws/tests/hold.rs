@@ -265,7 +265,7 @@ fn a_failed_hold_write_fails_no_mutation() {
 #[test]
 fn a_hold_write_makes_no_sync() {
     // 1. The `FsOps` calls of a commit, the hold written or refused.
-    let trace = |host: Arc<dyn HostFs>| {
+    let trace = |host: Arc<dyn HostFs + 'static>| {
         let f = Fixture::new();
         let base = f.commit(None, &[Put::File("src/a.txt", "a\n")]);
         let (recorder, calls) = swarmops_testkit::fs::RecordingFs::new();

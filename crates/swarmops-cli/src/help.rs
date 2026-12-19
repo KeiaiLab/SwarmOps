@@ -680,7 +680,7 @@ fn options(grammar: &Command, styles: &Styles) -> String {
         .get_arguments()
         .filter(|arg| arg.is_global_set() && !arg.is_hide_set())
         .map(|arg| {
-            let help = arg.get_help().map_or_default(ToString::to_string);
+            let help = arg.get_help().map_or_else(String::new, ToString::to_string);
             (format!("    {}", option_form(arg)), help)
         })
         .collect();

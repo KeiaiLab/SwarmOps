@@ -1,7 +1,8 @@
 //! The check file's reader, its digest, and `check list` in both forms.
 
 use std::fmt::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use proptest::prelude::*;
 use serde_json::{Value, json};
@@ -15,19 +16,26 @@ use super::*;
 use crate::LocalOps;
 
 /// The fixture: three checks, every key, a default written out.
-const FIXTURE: &str = include_str!("../../../swarmops-cli/tests/fixtures/check/checks.toml");
+static FIXTURE: LazyLock<String> = LazyLock::new(|| fixture("checks.toml"));
 
 /// The fixture with a key no version 1 takes, `stage`, on line 11.
-const REFUSED: &str = include_str!("../../../swarmops-cli/tests/fixtures/check/refused.toml");
+static REFUSED: LazyLock<String> = LazyLock::new(|| fixture("refused.toml"));
 
 /// A check file whose one check names a stage no build knows, `nightly`, on line 8.
-const REFUSED_STAGE: &str =
-    include_str!("../../../swarmops-cli/tests/fixtures/check/refused-stage.toml");
+static REFUSED_STAGE: LazyLock<String> = LazyLock::new(|| fixture("refused-stage.toml"));
 
 /// A check file whose one check declares a report of a format no build reads, `xunit`, on
 /// line 8.
-const REFUSED_REPORTS: &str =
-    include_str!("../../../swarmops-cli/tests/fixtures/check/refused-reports.toml");
+static REFUSED_REPORTS: LazyLock<String> = LazyLock::new(|| fixture("refused-reports.toml"));
+
+/// The check file `name` of the CLI's fixtures, read when a test first asks for it: the file is
+/// outside this crate, where Rattle includes none.
+fn fixture(name: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../swarmops-cli/tests/fixtures/check")
+        .join(name);
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
 
 /// The checks of `text`, or the test fails.
 #[track_caller]
@@ -207,7 +215,7 @@ fn stages_leave_the_definition_digest_alone() {
 #[test]
 fn both_forms_list_one_stage() {
     // 1. The store form.
-    let (_dir, ops) = store_with(&[(CHECK_FILE, FIXTURE, ModeInput::File)]);
+    let (_dir, ops) = store_with(&[(CHECK_FILE, FIXTURE.as_str(), ModeInput::File)]);
     let mut req = CheckListReq::default();
     req.stage = Some(CheckStage::AfterLand);
     let after = list(&ops, req).unwrap();
@@ -287,7 +295,7 @@ fn file_order_does_not_matter() {
 #[test]
 fn the_refused_fixture_names_its_key_and_line() {
     refuses(
-        REFUSED,
+        REFUSED.as_str(),
         Reason::UnknownKey,
         Some(11),
         Some("check.lint.stage"),
@@ -1591,7 +1599,7 @@ fn reports_refuse_each_fault_at_its_line() {
     // The fixture: an unknown format at its line, the two formats named, the hint naming
     // `reports`.
     refuses(
-        REFUSED_REPORTS,
+        REFUSED_REPORTS.as_str(),
         Reason::Value,
         Some(8),
         Some("check.unit.reports.format"),
@@ -1709,7 +1717,7 @@ fn error_of<T: std::fmt::Debug>(result: Result<T, OpError>) -> OpError {
 
 #[test]
 fn the_store_form_reads_the_tree_s_file() {
-    let (_dir, ops) = store_with(&[(CHECK_FILE, FIXTURE, ModeInput::File)]);
+    let (_dir, ops) = store_with(&[(CHECK_FILE, FIXTURE.as_str(), ModeInput::File)]);
     let resp = list(&ops, CheckListReq::default()).unwrap();
     assert!(!resp.vouched);
     assert_eq!(resp.file.as_deref(), Some(CHECK_FILE));
@@ -1763,12 +1771,12 @@ fn the_store_form_refuses_a_link_or_a_bad_file() {
     let error = error_of(list(&ops, CheckListReq::default()));
     assert_eq!(error.details["reason"], "not_a_file", "{error:?}");
 
-    let (_dir, ops) = store_with(&[(CHECK_FILE, REFUSED, ModeInput::File)]);
+    let (_dir, ops) = store_with(&[(CHECK_FILE, REFUSED.as_str(), ModeInput::File)]);
     let error = error_of(list(&ops, CheckListReq::default()));
     assert_eq!(error.details["line"], 11);
     assert_eq!(error.details["vouched"], false);
 
-    let (_dir, ops) = store_with(&[(CHECK_FILE, FIXTURE, ModeInput::File)]);
+    let (_dir, ops) = store_with(&[(CHECK_FILE, FIXTURE.as_str(), ModeInput::File)]);
     let error = error_of(list(&ops, CheckListReq::new("release/none")));
     assert_eq!(error.code, ErrorCode::RevNotFound.as_str());
 }
@@ -1780,7 +1788,7 @@ fn both_forms_refuse_swarmops_as_a_link() {
     let said = ".swarmops/checks.toml cannot be read: .swarmops is a symbolic link, which is not \
                 followed";
     let (_dir, ops) = store_with(&[
-        ("real/checks.toml", FIXTURE, ModeInput::File),
+        ("real/checks.toml", FIXTURE.as_str(), ModeInput::File),
         (".swarmops", "real", ModeInput::Symlink),
     ]);
     let error = error_of(list(&ops, CheckListReq::default()));
@@ -1819,7 +1827,7 @@ fn dir_with(files: &[(&str, &[u8])]) -> (tempfile::TempDir, PathBuf) {
     for (path, content) in files {
         let at = root.join(path);
         std::fs::create_dir_all(at.parent().unwrap()).unwrap();
-        std::fs::write(at, content).unwrap();
+        std::fs::write(at, *content).unwrap();
     }
     (dir, root)
 }
@@ -1830,7 +1838,7 @@ fn the_directory_form_is_vouched_for() {
     let resp = list_dir(&root, None).unwrap();
     assert!(resp.vouched);
     assert_eq!(resp.tree, None);
-    let (_store, ops) = store_with(&[(CHECK_FILE, FIXTURE, ModeInput::File)]);
+    let (_store, ops) = store_with(&[(CHECK_FILE, FIXTURE.as_str(), ModeInput::File)]);
     let stored = list(&ops, CheckListReq::default()).unwrap();
     assert_eq!(resp.checks, stored.checks);
 

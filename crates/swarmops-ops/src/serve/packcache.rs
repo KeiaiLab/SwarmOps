@@ -404,9 +404,23 @@ fn look_up(path: &Path, out: &mut dyn Write) -> io::Result<Found> {
 
     // 3. Sent, and marked used: the bound removes the least recently used first.
     file.seek(SeekFrom::Start(header.len() as u64))?;
-    io::copy(&mut file, out)?;
+    send_rest(&mut file, out)?;
     let _ = file.set_modified(SystemTime::now());
     Ok(Found::Sent)
+}
+
+/// Writes to `out` what is left of `file`, a chunk at a time.
+fn send_rest(file: &mut File, out: &mut dyn Write) -> io::Result<()> {
+    let mut chunk = vec![0; CHUNK];
+    loop {
+        let read = match file.read(&mut chunk) {
+            Ok(0) => return Ok(()),
+            Ok(read) => read,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        out.write_all(&chunk[..read])?;
+    }
 }
 
 /// The digest and length a header names, when it is one.

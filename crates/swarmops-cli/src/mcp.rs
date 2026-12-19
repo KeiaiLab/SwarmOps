@@ -1054,7 +1054,7 @@ impl<'a> Server<'a> {
                 "Invalid Request: a message is one JSON object; batches are not served",
             ));
         };
-        let id = match id.map(request_id) {
+        let id = match id.as_deref().map(request_id) {
             None => None,
             Some(Some(id)) => Some(id),
             Some(None) => {
@@ -1065,14 +1065,14 @@ impl<'a> Server<'a> {
                 ));
             }
         };
-        if jsonrpc.and_then(string).as_deref() != Some("2.0") {
+        if jsonrpc.as_deref().and_then(string).as_deref() != Some("2.0") {
             return Some(error(
                 id.as_ref(),
                 INVALID_REQUEST,
                 "Invalid Request: a message has \"jsonrpc\": \"2.0\"",
             ));
         }
-        let method = match method.map(string) {
+        let method = match method.as_deref().map(string) {
             Some(Some(method)) => method,
             Some(None) => {
                 return Some(error(
@@ -1099,7 +1099,7 @@ impl<'a> Server<'a> {
         };
         // A notification gets no answer, and none of them asks the server to do anything.
         let id = id?;
-        let params = match params {
+        let params = match params.as_deref() {
             None => Params::default(),
             Some(params) if is_null(params) => Params::default(),
             Some(params) => match Params::of(params) {
@@ -1113,7 +1113,7 @@ impl<'a> Server<'a> {
                 }
             },
         };
-        let answer = panic::catch_unwind(AssertUnwindSafe(|| self.request(&id, &method, params)));
+        let answer = panic::catch_unwind(AssertUnwindSafe(|| self.request(&id, &method, &params)));
         Some(answer.unwrap_or_else(|payload| {
             let bug = commands::panicked(&*payload);
             error(
@@ -1125,8 +1125,8 @@ impl<'a> Server<'a> {
     }
 
     /// The answer to request `id`, of `method` with `params`.
-    fn request(&mut self, id: &Value, method: &str, params: Params<'_>) -> String {
-        let claim = match claim(&params) {
+    fn request(&mut self, id: &Value, method: &str, params: &Params) -> String {
+        let claim = match claim(params) {
             Ok(claim) => claim,
             Err(rejected) => return rejected.answer(id),
         };
@@ -1143,13 +1143,13 @@ impl<'a> Server<'a> {
                     ttl_ms: TTL_MS,
                     cache_scope: "public",
                 }),
-                "tools/list" => self.list_tools(reply, &params),
+                "tools/list" => self.list_tools(reply, params),
                 "tools/call" => self.call_tool(reply, params),
                 _ => not_found(id, method),
             };
         }
         if method == "initialize" {
-            return self.initialize(id, &params);
+            return self.initialize(id, params);
         }
         if let (Claim::Handshake(requested), None) = (claim, self.session) {
             return Rejected::Handshake(requested).answer(id);
@@ -1176,7 +1176,7 @@ impl<'a> Server<'a> {
                      ({VERSION_KEY}), and no initialize has opened a session"
                 ),
             ),
-            "tools/list" => self.list_tools(reply, &params),
+            "tools/list" => self.list_tools(reply, params),
             "tools/call" => self.call_tool(reply, params),
             _ => not_found(id, method),
         }
@@ -1184,8 +1184,8 @@ impl<'a> Server<'a> {
 
     /// `initialize`: opens a session at the version the client asks for when it is one of
     /// [`HANDSHAKE`], else at [`PREVIOUS`].
-    fn initialize(&mut self, id: &Value, params: &Params<'_>) -> String {
-        let Some(asked) = params.protocol_version.and_then(string) else {
+    fn initialize(&mut self, id: &Value, params: &Params) -> String {
+        let Some(asked) = params.protocol_version.as_deref().and_then(string) else {
             return error(
                 Some(id),
                 INVALID_PARAMS,
@@ -1213,8 +1213,8 @@ impl<'a> Server<'a> {
     }
 
     /// `tools/list`: every tool, on one page.
-    fn list_tools(&self, reply: Reply<'_>, params: &Params<'_>) -> String {
-        if params.cursor.is_some_and(|cursor| !is_null(cursor)) {
+    fn list_tools(&self, reply: Reply<'_>, params: &Params) -> String {
+        if (params.cursor.as_deref()).is_some_and(|cursor| !is_null(cursor)) {
             return error(
                 Some(reply.id),
                 INVALID_PARAMS,
@@ -1233,8 +1233,8 @@ impl<'a> Server<'a> {
     }
 
     /// `tools/call`: runs the tool `params` names on its arguments.
-    fn call_tool(&self, reply: Reply<'_>, params: Params<'_>) -> String {
-        let Some(name) = params.name.and_then(string) else {
+    fn call_tool(&self, reply: Reply<'_>, params: &Params) -> String {
+        let Some(name) = params.name.as_deref().and_then(string) else {
             return error(
                 Some(reply.id),
                 INVALID_PARAMS,
@@ -1254,7 +1254,7 @@ impl<'a> Server<'a> {
                 );
             }
         };
-        let arguments = match params.arguments {
+        let arguments = match params.arguments.as_deref() {
             None => NO_ARGUMENTS,
             Some(arguments) if is_null(arguments) => NO_ARGUMENTS,
             Some(arguments) if is_object(arguments) => arguments.get(),
@@ -1293,23 +1293,23 @@ const NO_ARGUMENTS: &str = "{}";
 
 /// The members of a request's `params` that the server reads, each as its JSON text ([`members`]):
 /// none when the request has no `params`, or `null` ones.
-#[derive(Debug, Default, Clone, Copy)]
-struct Params<'a> {
+#[derive(Debug, Default, Clone)]
+struct Params {
     /// `_meta`, where a request of 2026-07-28 names its version ([`claim`]).
-    meta: Option<&'a RawValue>,
+    meta: Option<Box<RawValue>>,
     /// `initialize`'s `protocolVersion`.
-    protocol_version: Option<&'a RawValue>,
+    protocol_version: Option<Box<RawValue>>,
     /// A `tools/list` cursor, which no request needs: there is one page.
-    cursor: Option<&'a RawValue>,
+    cursor: Option<Box<RawValue>>,
     /// The tool a `tools/call` calls.
-    name: Option<&'a RawValue>,
+    name: Option<Box<RawValue>>,
     /// The tool's arguments, read as its request type only once the tool is known.
-    arguments: Option<&'a RawValue>,
+    arguments: Option<Box<RawValue>>,
 }
 
-impl<'a> Params<'a> {
+impl Params {
     /// The members of `params`; `None` when it is not an object.
-    fn of(params: &'a RawValue) -> Option<Params<'a>> {
+    fn of(params: &RawValue) -> Option<Params> {
         let [meta, protocol_version, cursor, name, arguments] = members(params.get(), PARAMS)?;
         Some(Params {
             meta,
@@ -1321,14 +1321,11 @@ impl<'a> Params<'a> {
     }
 }
 
-/// The members named `names` of the JSON object `json`, each as its own JSON text, a slice of
-/// `json` left unparsed (of a member named twice, the later, as a JSON value of the object keeps
-/// it); every other member is passed over, and nothing is built of it. `None` when `json` is not
+/// The members named `names` of the JSON object `json`, each as its own JSON text, a copy of its
+/// slice of `json` left unparsed: a text Rattle's `RawValue` can hold, which owns what it holds
+/// (of a member named twice, the later, as a JSON value of the object keeps it); every other member is passed over, and nothing is built of it. `None` when `json` is not
 /// an object. `json` has passed [`Json`]'s check, so what this passes over is JSON already.
-fn members<'j, const N: usize>(
-    json: &'j str,
-    names: [&str; N],
-) -> Option<[Option<&'j RawValue>; N]> {
+fn members<const N: usize>(json: &str, names: [&str; N]) -> Option<[Option<Box<RawValue>>; N]> {
     let mut deserializer = serde_json::Deserializer::from_str(json);
     let found = (&mut deserializer).deserialize_map(Members(&names)).ok()?;
     deserializer.end().ok()?;
@@ -1339,14 +1336,14 @@ fn members<'j, const N: usize>(
 struct Members<'n, const N: usize>(&'n [&'n str; N]);
 
 impl<'de, const N: usize> Visitor<'de> for Members<'_, N> {
-    type Value = [Option<&'de RawValue>; N];
+    type Value = [Option<Box<RawValue>>; N];
 
     fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("an object")
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-        let mut found = [None; N];
+        let mut found: Self::Value = std::array::from_fn(|_| None);
         while let Some(name) = map.next_key_seed(Name(self.0))? {
             match name {
                 Some(at) => found[at] = Some(map.next_value()?),
@@ -1462,7 +1459,7 @@ fn is_null(json: &RawValue) -> bool {
 fn advance_in(arguments: &str) -> Advance {
     let advance = members(arguments, ["advance"]).and_then(|[advance]| advance);
     match advance {
-        Some(advance) if !is_null(advance) => Advance::Named,
+        Some(advance) if !is_null(&advance) => Advance::Named,
         _ => Advance::Not,
     }
 }
@@ -1484,14 +1481,14 @@ fn request_id(json: &RawValue) -> Option<Value> {
 /// (before 2026-07-28), or 2026-07-28 with the client's capabilities. A version of 2026-07-28
 /// or later that is not 2026-07-28, and a 2026-07-28 `_meta` without the client's
 /// capabilities, are refused.
-fn claim(params: &Params<'_>) -> Result<Claim, Rejected> {
-    let Some(meta) = params.meta else {
+fn claim(params: &Params) -> Result<Claim, Rejected> {
+    let Some(meta) = params.meta.as_deref() else {
         return Ok(Claim::None);
     };
     let Some([version, capabilities]) = members(meta.get(), [VERSION_KEY, CAPABILITIES_KEY]) else {
         return Err(Rejected::params("params._meta is an object"));
     };
-    let version = match version.map(string) {
+    let version = match version.as_deref().map(string) {
         None => return Ok(Claim::None),
         Some(Some(version)) => version,
         Some(None) => return Err(Rejected::params(&format!("{VERSION_KEY} is a string"))),
@@ -1503,7 +1500,7 @@ fn claim(params: &Params<'_>) -> Result<Claim, Rejected> {
     if version != LATEST {
         return Err(Rejected::Version(version));
     }
-    if !capabilities.is_some_and(is_object) {
+    if !capabilities.as_deref().is_some_and(is_object) {
         return Err(Rejected::params(&format!(
             "a {LATEST} request carries {CAPABILITIES_KEY} in params._meta"
         )));
@@ -3706,6 +3703,8 @@ mod tests {
 
     /// A panic in a tool's operation is that call's `E_INTERNAL` envelope, with the store the
     /// server names and what the operation resolved before it panicked, as a command's is.
+    /// Cargo's alone: under Rattle a panic ends the process, and the server catches none.
+    #[cfg(panic = "unwind")]
     #[test]
     fn a_panic_in_an_operation_is_e_internal_with_what_it_resolved() {
         let dir = tempfile::tempdir().unwrap();
@@ -3874,8 +3873,8 @@ mod tests {
         // What `claim` makes of `params`, read from their JSON text as the server reads them.
         let claimed = |params: Value| {
             let text = params.to_string();
-            let params: &RawValue = serde_json::from_str(&text).unwrap();
-            claim(&Params::of(params).unwrap())
+            let params: Box<RawValue> = serde_json::from_str(&text).unwrap();
+            claim(&Params::of(&params).unwrap())
         };
         let meta = |meta: Value| json!({"_meta": meta});
         assert_eq!(claimed(json!({})).ok(), Some(Claim::None));

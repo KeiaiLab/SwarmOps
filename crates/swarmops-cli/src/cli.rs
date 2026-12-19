@@ -2577,7 +2577,7 @@ fn shown(args: &[OsString], error: clap::Error) -> clap::Error {
 /// operations spec's library name (`cat` runs `read_file`), so that a local and a remote
 /// store name it alike. `None` for a path that names no operation.
 pub fn op_name<S: AsRef<str>>(path: &[S]) -> Option<&'static str> {
-    let path: Vec<&str> = path.iter().map(AsRef::as_ref).collect();
+    let path: Vec<&str> = path.iter().map(<S as AsRef<str>>::as_ref).collect();
     Some(match path[..] {
         ["init"] => "repo_init",
         ["info"] => "repo_info",
@@ -2770,6 +2770,9 @@ fn innermost(matches: &ArgMatches) -> &ArgMatches {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    use std::os::unix::ffi::OsStrExt as _;
+
     use super::*;
 
     fn args(line: &[&str]) -> Vec<OsString> {
@@ -2942,7 +2945,7 @@ mod tests {
             OsString::new(),
             OsString::from("/"),
             #[cfg(unix)]
-            std::os::unix::ffi::OsStringExt::from_vec(vec![0xff]),
+            std::ffi::OsStr::from_bytes(&[0xff]).to_owned(),
         ];
         for first in firsts {
             for (rest, shown) in [

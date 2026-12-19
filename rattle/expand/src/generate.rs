@@ -251,7 +251,9 @@ fn struct_body(
                 code.line(&format!("{MODULE}::flatten({place}, &mut state)?;"));
                 continue;
             }
-            let args = [quote(&field.key), field_value(index, field, &place)];
+            // The key is a reference to the literal: Rattle takes no `str` for a type parameter.
+            let key = format!("&{}", quote(&field.key));
+            let args = [key, field_value(index, field, &place)];
             if let Some(skip) = &field.skip_if {
                 code.open(&format!("if !{skip}({place}) {{"));
                 code.call("", "state.serialize_entry", &args, "?;");

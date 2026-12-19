@@ -8,6 +8,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use rustix::process::{Pid, Signal};
@@ -623,11 +624,13 @@ fn the_10001st_finding_is_counted_not_returned() {
 
 /// The JUnit report nextest's `ci` profile wrote for three tests of swarmops-api, two of whose
 /// assertions were broken for it.
-const NEXTEST_JUNIT: &str =
-    include_str!("../../swarmops-ops/tests/fixtures/check/nextest-junit.xml");
+static NEXTEST_JUNIT: LazyLock<String> = LazyLock::new(|| {
+    support::repo_text("crates/swarmops-ops/tests/fixtures/check/nextest-junit.xml")
+});
 
 /// A SARIF log of four failing results and one passing, of the tool `fixture-lint`.
-const SARIF: &str = include_str!("../../swarmops-ops/tests/fixtures/check/sarif.json");
+static SARIF: LazyLock<String> =
+    LazyLock::new(|| support::repo_text("crates/swarmops-ops/tests/fixtures/check/sarif.json"));
 
 /// A tree whose check `test` declares `out/junit.xml` and runs `test.sh`, which copies the nextest
 /// fixture there when `copies`, and exits 101 as a failed `cargo nextest run` does.
@@ -636,7 +639,7 @@ fn junit_tree(copies: bool) -> Tree {
         "[check.test]\nargv = [\"sh\", \"test.sh\"]\n\
          reports = [{ format = \"junit\", path = \"out/junit.xml\" }]\n",
     );
-    write(&tree.dir(), "fixture/junit.xml", NEXTEST_JUNIT);
+    write(&tree.dir(), "fixture/junit.xml", NEXTEST_JUNIT.as_str());
     let script = if copies {
         "mkdir -p out && cp fixture/junit.xml out/junit.xml\nexit 101\n"
     } else {
@@ -716,7 +719,7 @@ fn a_report_left_from_before_is_stale() {
     );
     assert!(test.get("findings").is_none(), "{test}");
 
-    write(&tree.dir(), "out/junit.xml", NEXTEST_JUNIT);
+    write(&tree.dir(), "out/junit.xml", NEXTEST_JUNIT.as_str());
     let run = failed_run(&tree.run(&[], &[]));
     let test = check(&run, "test");
     assert_eq!(
@@ -741,8 +744,8 @@ fn a_linked_report_is_refused_and_a_sarif_one_read() {
          { format = \"sarif\", path = \"out/lint.sarif\" }]\n",
     );
     let outside = tree.tmp().join("outside.xml");
-    fs::write(&outside, NEXTEST_JUNIT).unwrap();
-    write(&tree.dir(), "app/lint.sarif.in", SARIF);
+    fs::write(&outside, NEXTEST_JUNIT.as_str()).unwrap();
+    write(&tree.dir(), "app/lint.sarif.in", SARIF.as_str());
     let script = format!(
         "mkdir -p out && ln -s {} out/junit.xml && cp lint.sarif.in out/lint.sarif\n",
         outside.display()
@@ -789,7 +792,7 @@ fn a_linked_report_is_refused_and_a_sarif_one_read() {
 fn the_workspace_form_reads_a_declared_report() {
     let lab = Lab::new();
     lab.publish(".gitignore", "out/\n");
-    lab.publish("fixture/junit.xml", NEXTEST_JUNIT);
+    lab.publish("fixture/junit.xml", NEXTEST_JUNIT.as_str());
     lab.publish(
         "test.sh",
         "mkdir -p out && cp fixture/junit.xml out/junit.xml\nexit 101\n",

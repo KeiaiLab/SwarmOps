@@ -210,7 +210,7 @@ impl Readers {
         for thread in std::mem::take(&mut self.threads) {
             let counted = thread
                 .join()
-                .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+                .unwrap_or_else(|panic| swarmops_testkit::pass_on(panic));
             tally.add(counted);
         }
         tally
@@ -1675,6 +1675,8 @@ fn readers_flag_a_missing_object() {
 
 /// Asserts that `check` fails, with a message that holds `needle`: an oracle given what breaks
 /// its rule.
+// Cargo's alone, with the tests that call it: under Rattle a panic ends the process.
+#[cfg(panic = "unwind")]
 #[track_caller]
 fn fires(check: impl FnOnce(), needle: &str) {
     let caught = panic::catch_unwind(AssertUnwindSafe(check));
@@ -1699,6 +1701,7 @@ fn read_run(exit: i32, stdout: &str) -> Run {
 
 /// The readers' count has a check of its own: `E_BUSY` and `E_IO` are counted apart and allowed,
 /// any other failure is a violation, and readers that read nothing fail the loop.
+#[cfg(panic = "unwind")]
 #[test]
 fn a_tally_with_a_violation_or_no_read_fails() {
     // 1. What each kind of run counts as.
@@ -1740,6 +1743,7 @@ fn a_tally_with_a_violation_or_no_read_fails() {
 
 /// The commit test's oracle has a check of its own: a reported commit `main` does not hold, a
 /// commit in the log twice, and a `main` that left the head read before each fail it.
+#[cfg(panic = "unwind")]
 #[test]
 fn the_commit_oracle_flags_a_lost_commit() {
     let store = Store::init();
@@ -1799,6 +1803,7 @@ fn the_commit_oracle_flags_a_lost_commit() {
 
 /// The land tests' oracles have a check of their own: a changeset too many or too few on `main`,
 /// a key on two changesets and a key on none each fail them.
+#[cfg(panic = "unwind")]
 #[test]
 fn the_land_oracle_flags_a_land_made_twice() {
     let store = Store::init();
@@ -1835,6 +1840,7 @@ fn the_land_oracle_flags_a_land_made_twice() {
 /// The ref test's model has a check of its own: an operation the model does not hold, one the
 /// store does not hold, a move recorded as another (the newest, or one before it), a ref at
 /// neither target and an acknowledged move that was not kept each fail it.
+#[cfg(panic = "unwind")]
 #[test]
 fn the_ref_oracle_flags_an_operation_recorded_twice() {
     let store = Store::init();
@@ -1904,6 +1910,7 @@ fn the_ref_oracle_flags_an_operation_recorded_twice() {
 
 /// The batch test's reading of a lander's end has a check of its own: a lander killed that the
 /// test did not kill, and one that failed otherwise than `E_BUSY`, each fail it.
+#[cfg(panic = "unwind")]
 #[test]
 fn a_lander_killed_unasked_or_failed_otherwise_fails() {
     let ended = |status: i32, stdout: &str| Output {

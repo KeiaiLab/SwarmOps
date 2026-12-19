@@ -401,7 +401,7 @@ fn drive(
         let watched = &progress;
         scope.spawn(move || watch(&finished, go + deadline(shape), watched, root));
         let traffic = (runs.into_iter())
-            .map(|run| run.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+            .map(|run| run.join().unwrap_or_else(|e| swarmops_testkit::pass_on(e)))
             .collect();
         let _ = done.send(());
         (traffic, go.elapsed())
@@ -609,7 +609,9 @@ fn assert_windows(side: &str, what: &str, records: &[Vec<LandRecord>], whole: &S
 /// Every client's branch, as `origin` lists it, names the commit its last acknowledged push
 /// set: no push lost, none made that its client was not told of.
 fn assert_acknowledged(clients: &[GitClient<'_>]) {
-    let heads = clients.first().map_or_default(GitClient::remote_heads);
+    let heads = clients
+        .first()
+        .map_or_else(std::collections::BTreeMap::new, GitClient::remote_heads);
     for client in clients {
         let branch = client.branch();
         assert_eq!(
@@ -791,7 +793,7 @@ fn served_traffic_under_load() {
             .map(|agent| {
                 agent
                     .join()
-                    .unwrap_or_else(|e| std::panic::resume_unwind(e))
+                    .unwrap_or_else(|e| swarmops_testkit::pass_on(e))
             })
             .collect();
         (lands, clients, traffic, go.elapsed())

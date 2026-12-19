@@ -79,7 +79,13 @@ use crate::version;
 
 /// The installer, as this build's source holds it: what `update` runs to download a release,
 /// check it against its SHA256SUMS and unpack it.
+#[cfg(panic = "unwind")]
 const INSTALLER: &str = include_str!("../../../../scripts/install.sh");
+
+/// The same file under Rattle, which includes none from outside the crate's folder: its build
+/// (`rattle/build.sh`) copies the installer beside this file.
+#[cfg(not(panic = "unwind"))]
+const INSTALLER: &str = include_str!("install.sh");
 
 /// The shell the installer runs under.
 const SHELL: &str = "/bin/sh";

@@ -12,6 +12,9 @@
 mod shim_assert_cmd;
 #[cfg(panic = "unwind")]
 mod shim_insta;
+// The shim's own tests, read from outside this crate's folder: the Rattle build, where a panic
+// aborts, runs that file over the shim by itself (`signal_hook_tests` of `rattle/build.sh`).
+#[cfg(panic = "unwind")]
 mod shim_signal_hook;
 mod support;
 
