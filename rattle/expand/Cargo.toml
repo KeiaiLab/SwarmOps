@@ -1,0 +1,15 @@
+# The tool the Rattle build runs over the crates' sources: Rattle has no procedural macros, so
+# the derives of serde, schemars and clap are written out before it compiles them. It uses
+# std alone, so Rattle builds it too. NOTICE.md names the sources its output follows.
+[package]
+name = "swarmops-expand"
+description = "Writes out the derives of serde, schemars and clap in Rust sources as the impls they stand for."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

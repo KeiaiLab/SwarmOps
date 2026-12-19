@@ -2213,6 +2213,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "swarmops-expand"
+version = "0.13.0"
+
+[[package]]
 name = "swarmops-git"
 version = "0.13.0"
 dependencies = [

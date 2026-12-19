@@ -43,6 +43,7 @@ uuid rattle/shims/uuid/src/lib.rs
 rayon rattle/shims/rayon/src/lib.rs
 tempfile rattle/shims/tempfile/src/lib.rs
 proptest rattle/shims/proptest/src/lib.rs
+swarmops_expand rattle/expand/src/lib.rs
 swarmops_core crates/swarmops-core/src/lib.rs blake3 hex
 swarmops_merge crates/swarmops-merge/src/lib.rs swarmops_core imara_diff
 EOF
@@ -57,6 +58,7 @@ swarmops_core crates/swarmops-core/src/lib.rs - blake3 hex
 swarmops_merge crates/swarmops-merge/src/lib.rs - swarmops_core imara_diff proptest
 core_tests crates/swarmops-core/tests/all.rs crates/swarmops-core swarmops_core blake3 hex proptest
 proptest_tests rattle/shims/proptest/tests/invariants.rs - proptest
+swarmops_expand rattle/expand/src/lib.rs -
 EOF
 }
 
@@ -139,6 +141,13 @@ while read -r name root dependencies; do
   # shellcheck disable=SC2086  # The dependencies are words.
   compile "$out" "$name" "$root" -- $dependencies
 done < <(crates)
+
+# Rattle has no procedural macros: the crates that derive are compiled from a copy of their
+# sources in which rattle/expand has written the derives out.
+echo "expanding"
+compile "$out" expand rattle/expand/src/main.rs -- swarmops_expand
+link "$out" expand "$out/swarmops_expand.object" "$out/expand.object"
+"$out/expand" --tree crates "$out/expanded/crates" | sed "s/^/  /"
 
 echo "testing"
 while read -r name root manifest dependencies; do

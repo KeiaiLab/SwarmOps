@@ -21,6 +21,23 @@ crates.io:
   type's is: an `impl Display` and an `impl Error` where `thiserror` derived them. No crate of
   the workspace depends on `thiserror` any more.
 
+## Derives
+
+Rattle has no procedural macros, and 381 items of the workspace derive serde's traits, 298
+schemars' `JsonSchema` and 35 clap's. `rattle/expand` (`swarmops-expand`, std alone) writes
+those derives out as the impls they stand for, in a copy of the sources: `build.sh` builds it
+with Rattle and runs it over `crates/` before it compiles a crate that derives. Cargo's build
+keeps the derives. It refuses, with the file and line, a form it does not know.
+
+Built by Rattle and by Cargo, it writes the same bytes for every file of `crates/`, `bench/`
+and `fuzz/`. The copy it writes builds under Cargo with the three derive features off. Its
+comparison with the derives themselves (what each impl writes, reads and refuses, every schema,
+every command, help page and parsed line) is not in this repository yet: it runs from a
+package of its own that needs the expanded copy.
+
+`rattle/expand/NOTICE.md` names the sources of serde, schemars, clap_derive and heck that the
+written-out code follows, and their licences.
+
 ## Where it stands
 
 `rattle/build.sh` builds what builds so far, with no proofs (`rattle build --unproved`: Rattle
@@ -32,6 +49,7 @@ RATTLE=<a bootstrapped checkout>/rattle rattle/build.sh
 
 | Crate | Compiles with Rattle | Its tests under Rattle |
 |---|---|---|
+| `swarmops-expand` | yes | its 55 unit tests pass |
 | the eleven shims below | yes | `proptest`'s own 32 pass; Cargo's tests compare the others with the crates |
 | `swarmops-core` | yes | its unit test and the 63 of `tests/` pass |
 | `swarmops-merge` | yes | its 3 unit tests pass; `tests/` needs `serde_json` and `diffy` |
@@ -57,8 +75,7 @@ the crates give.
 
 Still to come from outside: `camino`, `zstd`, `rustix`, `postcard`,
 `serde` and `serde_json`, `ignore`, `gix`, `toml`, `quick-xml`, `schemars`, `clap` and
-`signal-hook`, the derives of `serde`, `schemars` and `clap`, and for the tests `insta`,
-`assert_cmd`, `diffy` and `criterion`.
+`signal-hook`, and for the tests `insta`, `assert_cmd`, `diffy` and `criterion`.
 
 The BLAKE3 shim has no SIMD and no threads. On the same input it gives the same digest as the
 `blake3` crate, and is slower.
