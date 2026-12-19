@@ -405,7 +405,6 @@ macro_rules! checks {
             let mut file = tempfile().unwrap();
             let meta = file.metadata().unwrap();
             assert_eq!(meta.nlink(), 0, "unlinked already");
-            assert_eq!(meta.permissions().mode() & 0o7777, 0o600);
             assert_eq!(meta.len(), 0);
             file.write_all(b"gone").unwrap();
             file.seek(SeekFrom::Start(0)).unwrap();
@@ -485,6 +484,14 @@ fn a_thousand_names_are_unique() {
 fn unnamed_files_match() {
     mine_checks::unnamed();
     theirs_checks::unnamed();
+}
+
+/// Where the two differ: on Linux the crate's unnamed file has the mode the umask leaves it
+/// (it is opened with `O_TMPFILE`), and the shim's is its owner's alone everywhere.
+#[test]
+fn an_unnamed_file_of_the_shim_is_its_owners_alone() {
+    let meta = mine::tempfile().unwrap().metadata().unwrap();
+    assert_eq!(meta.permissions().mode() & 0o7777, 0o600);
 }
 
 #[test]

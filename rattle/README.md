@@ -51,7 +51,7 @@ the crates give.
 | `getrandom` | getrandom 0.4 | `swarmops-store` (no comparison possible) | reads `/dev/urandom`, where the crate calls `getrandom(2)` |
 | `libc` | libc 0.2 | `swarmops-store` | five constants, for x86-64 Linux |
 | `uuid` | uuid 1 | `swarmops-ws` | parsing, the hyphenated form and version 7 alone |
-| `tempfile` | tempfile 3 | `swarmops-store` | the calls SwarmOps makes; an unnamed file has a name for an instant, where the crate asks for `O_TMPFILE` |
+| `tempfile` | tempfile 3 | `swarmops-store` | the calls SwarmOps makes; an unnamed file has a name for an instant and mode 0600, where the crate asks for `O_TMPFILE` and leaves the mode to the umask |
 | `proptest` | proptest 1.12 | its own package's tests (`shims/proptest/tests`) | draws values and does not shrink a failure; its own distributions and seeds; the forms SwarmOps' tests use |
 | `rayon` | rayon 1.12 | `swarmops-store` | no standing workers: a call starts its threads, and a call made inside one runs in line |
 
