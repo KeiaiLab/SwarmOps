@@ -1,0 +1,691 @@
+--- a/src/builder/os_str.rs
++++ b/src/builder/os_str.rs
+@@ -118,13 +118,13 @@
+ 
+ impl From<&'static str> for OsStr {
+     fn from(name: &'static str) -> Self {
+-        Self::from_static_ref(name.as_ref())
++        Self::from_static_ref(std::ffi::OsStr::new(name))
+     }
+ }
+ 
+ impl From<&'_ &'static str> for OsStr {
+     fn from(name: &'_ &'static str) -> Self {
+-        Self::from_static_ref((*name).as_ref())
++        Self::from_static_ref(std::ffi::OsStr::new(*name))
+     }
+ }
+ 
+@@ -157,11 +157,12 @@
+     }
+ }
+ 
+-impl std::ops::Deref for OsStr {
+-    type Target = std::ffi::OsStr;
++// Rattle: a type that dereferences to one with no size says so with `DerefUnsized`.
++impl<'a> std::ops::DerefUnsized<'a> for OsStr {
++    type Ref = &'a std::ffi::OsStr;
+ 
+     #[inline]
+-    fn deref(&self) -> &std::ffi::OsStr {
++    fn deref(&'a self) -> &'a std::ffi::OsStr {
+         self.as_os_str()
+     }
+ }
+@@ -180,6 +181,8 @@
+     }
+ }
+ 
++// Rattle: `OsStr` can't be a trait's argument.
++#[cfg(any())]
+ impl std::borrow::Borrow<std::ffi::OsStr> for OsStr {
+     #[inline]
+     fn borrow(&self) -> &std::ffi::OsStr {
+@@ -187,12 +190,15 @@
+     }
+ }
+ 
++// Rattle: `str` can't be a trait's argument or have another crate's trait; `&str` has both.
++#[cfg(any())]
+ impl PartialEq<str> for OsStr {
+     #[inline]
+     fn eq(&self, other: &str) -> bool {
+         PartialEq::eq(self.as_os_str(), other)
+     }
+ }
++#[cfg(any())]
+ impl PartialEq<OsStr> for str {
+     #[inline]
+     fn eq(&self, other: &OsStr) -> bool {
+@@ -203,52 +209,52 @@
+ impl PartialEq<&'_ str> for OsStr {
+     #[inline]
+     fn eq(&self, other: &&str) -> bool {
+-        PartialEq::eq(self.as_os_str(), *other)
++        self.as_os_str() == *other
+     }
+ }
+ impl PartialEq<OsStr> for &'_ str {
+     #[inline]
+     fn eq(&self, other: &OsStr) -> bool {
+-        PartialEq::eq(*self, other.as_os_str())
++        *self == other.as_os_str()
+     }
+ }
+ 
+ impl PartialEq<&'_ std::ffi::OsStr> for OsStr {
+     #[inline]
+     fn eq(&self, other: &&std::ffi::OsStr) -> bool {
+-        PartialEq::eq(self.as_os_str(), *other)
++        self.as_os_str() == *other
+     }
+ }
+ impl PartialEq<OsStr> for &'_ std::ffi::OsStr {
+     #[inline]
+     fn eq(&self, other: &OsStr) -> bool {
+-        PartialEq::eq(*self, other.as_os_str())
++        *self == other.as_os_str()
+     }
+ }
+ 
+ impl PartialEq<String> for OsStr {
+     #[inline]
+     fn eq(&self, other: &String) -> bool {
+-        PartialEq::eq(self.as_os_str(), other.as_str())
++        self.as_os_str() == other.as_str()
+     }
+ }
+ impl PartialEq<OsStr> for String {
+     #[inline]
+     fn eq(&self, other: &OsStr) -> bool {
+-        PartialEq::eq(self.as_str(), other.as_os_str())
++        self.as_str() == other.as_os_str()
+     }
+ }
+ 
+ impl PartialEq<std::ffi::OsString> for OsStr {
+     #[inline]
+     fn eq(&self, other: &std::ffi::OsString) -> bool {
+-        PartialEq::eq(self.as_os_str(), other.as_os_str())
++        self.as_os_str() == other.as_os_str()
+     }
+ }
+ impl PartialEq<OsStr> for std::ffi::OsString {
+     #[inline]
+     fn eq(&self, other: &OsStr) -> bool {
+-        PartialEq::eq(self.as_os_str(), other.as_os_str())
++        self.as_os_str() == other.as_os_str()
+     }
+ }
+ 
+--- a/src/builder/str.rs
++++ b/src/builder/str.rs
+@@ -151,7 +151,7 @@
+ impl AsRef<std::ffi::OsStr> for Str {
+     #[inline]
+     fn as_ref(&self) -> &std::ffi::OsStr {
+-        (**self).as_ref()
++        std::ffi::OsStr::new(self.as_str())
+     }
+ }
+ 
+@@ -169,12 +169,15 @@
+     }
+ }
+ 
++// Rattle: `str` can't be a trait's argument or have another crate's trait; `&str` has both.
++#[cfg(any())]
+ impl PartialEq<str> for Str {
+     #[inline]
+     fn eq(&self, other: &str) -> bool {
+         PartialEq::eq(self.as_str(), other)
+     }
+ }
++#[cfg(any())]
+ impl PartialEq<Str> for str {
+     #[inline]
+     fn eq(&self, other: &Str) -> bool {
+@@ -182,25 +185,47 @@
+     }
+ }
+ 
++// Rattle: looking through an `Option<Str>` with `as_deref` asks for this, since `str` can't be
++// `Deref`'s target as a type argument.
++impl<'a> std::option::ToTarget for &'a Str {
++    type Target = &'a str;
++
++    #[inline]
++    fn to_target(it: Self) -> &'a str {
++        it.as_str()
++    }
++}
++
++// Rattle: `&Str == &str` asks for this, where it took `Str: PartialEq<str>`.
++impl PartialEq<&'_ str> for &'_ Str {
++    #[inline]
++    fn eq(&self, other: &&str) -> bool {
++        self.as_str() == *other
++    }
++}
++
+ impl PartialEq<&'_ str> for Str {
+     #[inline]
+     fn eq(&self, other: &&str) -> bool {
+-        PartialEq::eq(self.as_str(), *other)
++        self.as_str() == *other
+     }
+ }
+ impl PartialEq<Str> for &'_ str {
+     #[inline]
+     fn eq(&self, other: &Str) -> bool {
+-        PartialEq::eq(*self, other.as_str())
++        *self == other.as_str()
+     }
+ }
+ 
++// Rattle: `OsStr` can't be a trait's argument or take an impl; `&OsStr` has both.
++#[cfg(any())]
+ impl PartialEq<std::ffi::OsStr> for Str {
+     #[inline]
+     fn eq(&self, other: &std::ffi::OsStr) -> bool {
+         PartialEq::eq(self.as_str(), other)
+     }
+ }
++#[cfg(any())]
+ impl PartialEq<Str> for std::ffi::OsStr {
+     #[inline]
+     fn eq(&self, other: &Str) -> bool {
+@@ -211,26 +236,26 @@
+ impl PartialEq<&'_ std::ffi::OsStr> for Str {
+     #[inline]
+     fn eq(&self, other: &&std::ffi::OsStr) -> bool {
+-        PartialEq::eq(self.as_str(), *other)
++        self.as_str() == *other
+     }
+ }
+ impl PartialEq<Str> for &'_ std::ffi::OsStr {
+     #[inline]
+     fn eq(&self, other: &Str) -> bool {
+-        PartialEq::eq(*self, other.as_str())
++        *self == other.as_str()
+     }
+ }
+ 
+ impl PartialEq<String> for Str {
+     #[inline]
+     fn eq(&self, other: &String) -> bool {
+-        PartialEq::eq(self.as_str(), other.as_str())
++        self.as_str() == other.as_str()
+     }
+ }
+ impl PartialEq<Str> for String {
+     #[inline]
+     fn eq(&self, other: &Str) -> bool {
+-        PartialEq::eq(self.as_str(), other.as_str())
++        self.as_str() == other.as_str()
+     }
+ }
+ 
+--- a/src/builder/value_parser.rs
++++ b/src/builder/value_parser.rs
+@@ -649,7 +649,7 @@
+     fn possible_values(
+         &self,
+     ) -> Option<Box<dyn Iterator<Item = crate::builder::PossibleValue> + '_>> {
+-        P::possible_values(self)
++        TypedValueParser::possible_values(self)
+     }
+ 
+     fn clone_any(&self) -> Box<dyn AnyValueParser> {
+@@ -710,7 +710,8 @@
+ /// ```
+ pub trait TypedValueParser: Clone + Send + Sync + 'static {
+     /// Argument's value type
+-    type Value: Send + Sync + Clone;
++    // Rattle: a type is `Any` only if a bound says so; `'static` alone doesn't.
++    type Value: Send + Sync + Clone + std::any::Any;
+ 
+     /// Parse the argument value
+     ///
+@@ -809,7 +810,7 @@
+     /// ```
+     fn map<T, F>(self, func: F) -> MapValueParser<Self, F>
+     where
+-        T: Send + Sync + Clone,
++        T: Send + Sync + Clone + std::any::Any,
+         F: Fn(Self::Value) -> T + Clone,
+     {
+         MapValueParser::new(self, func)
+@@ -860,7 +861,7 @@
+     fn try_map<T, E, F>(self, func: F) -> TryMapValueParser<Self, F>
+     where
+         F: Fn(Self::Value) -> Result<T, E> + Clone + Send + Sync + 'static,
+-        T: Send + Sync + Clone,
++        T: Send + Sync + Clone + std::any::Any,
+         E: Into<Box<dyn std::error::Error + Send + Sync + 'static>>,
+     {
+         TryMapValueParser::new(self, func)
+@@ -871,7 +872,7 @@
+ where
+     F: Fn(&str) -> Result<T, E> + Clone + Send + Sync + 'static,
+     E: Into<Box<dyn std::error::Error + Send + Sync + 'static>>,
+-    T: Send + Sync + Clone,
++    T: Send + Sync + Clone + std::any::Any,
+ {
+     type Value = T;
+ 
+@@ -1076,11 +1077,11 @@
+ /// assert_eq!(value_parser.parse_ref(&cmd, arg, OsStr::new("never")).unwrap(), ColorChoice::Never);
+ /// ```
+ #[derive(Clone, Debug)]
+-pub struct EnumValueParser<E: crate::ValueEnum + Clone + Send + Sync + 'static>(
++pub struct EnumValueParser<E: crate::ValueEnum + Clone + Send + Sync + std::any::Any>(
+     std::marker::PhantomData<E>,
+ );
+ 
+-impl<E: crate::ValueEnum + Clone + Send + Sync + 'static> EnumValueParser<E> {
++impl<E: crate::ValueEnum + Clone + Send + Sync + std::any::Any> EnumValueParser<E> {
+     /// Parse an [`ValueEnum`][crate::ValueEnum]
+     pub fn new() -> Self {
+         let phantom: std::marker::PhantomData<E> = Default::default();
+@@ -1088,7 +1089,7 @@
+     }
+ }
+ 
+-impl<E: crate::ValueEnum + Clone + Send + Sync + 'static> TypedValueParser for EnumValueParser<E> {
++impl<E: crate::ValueEnum + Clone + Send + Sync + std::any::Any> TypedValueParser for EnumValueParser<E> {
+     type Value = E;
+ 
+     fn parse_ref(
+@@ -1147,7 +1148,7 @@
+     }
+ }
+ 
+-impl<E: crate::ValueEnum + Clone + Send + Sync + 'static> Default for EnumValueParser<E> {
++impl<E: crate::ValueEnum + Clone + Send + Sync + std::any::Any> Default for EnumValueParser<E> {
+     fn default() -> Self {
+         Self::new()
+     }
+@@ -1397,7 +1398,7 @@
+     }
+ }
+ 
+-impl<T: TryFrom<i64> + Clone + Send + Sync + 'static> TypedValueParser for RangedI64ValueParser<T>
++impl<T: TryFrom<i64> + Clone + Send + Sync + std::any::Any> TypedValueParser for RangedI64ValueParser<T>
+ where
+     <T as TryFrom<i64>>::Error: Send + Sync + 'static + std::error::Error + ToString,
+ {
+@@ -1596,7 +1597,7 @@
+     }
+ }
+ 
+-impl<T: TryFrom<u64> + Clone + Send + Sync + 'static> TypedValueParser for RangedU64ValueParser<T>
++impl<T: TryFrom<u64> + Clone + Send + Sync + std::any::Any> TypedValueParser for RangedU64ValueParser<T>
+ where
+     <T as TryFrom<u64>>::Error: Send + Sync + 'static + std::error::Error + ToString,
+ {
+@@ -2021,7 +2022,7 @@
+     P: TypedValueParser,
+     P::Value: Send + Sync + Clone,
+     F: Fn(P::Value) -> T + Clone,
+-    T: Send + Sync + Clone,
++    T: Send + Sync + Clone + std::any::Any,
+ {
+     fn new(parser: P, func: F) -> Self {
+         Self { parser, func }
+@@ -2033,7 +2034,7 @@
+     P: TypedValueParser,
+     P::Value: Send + Sync + Clone,
+     F: Fn(P::Value) -> T + Clone + Send + Sync + 'static,
+-    T: Send + Sync + Clone,
++    T: Send + Sync + Clone + std::any::Any,
+ {
+     type Value = T;
+ 
+@@ -2080,7 +2081,7 @@
+     P: TypedValueParser,
+     P::Value: Send + Sync + Clone,
+     F: Fn(P::Value) -> Result<T, E> + Clone + Send + Sync + 'static,
+-    T: Send + Sync + Clone,
++    T: Send + Sync + Clone + std::any::Any,
+     E: Into<Box<dyn std::error::Error + Send + Sync + 'static>>,
+ {
+     fn new(parser: P, func: F) -> Self {
+@@ -2093,7 +2094,7 @@
+     P: TypedValueParser,
+     P::Value: Send + Sync + Clone,
+     F: Fn(P::Value) -> Result<T, E> + Clone + Send + Sync + 'static,
+-    T: Send + Sync + Clone,
++    T: Send + Sync + Clone + std::any::Any,
+     E: Into<Box<dyn std::error::Error + Send + Sync + 'static>>,
+ {
+     type Value = T;
+@@ -2301,6 +2302,8 @@
+         ValueParser::os_string() // Default `clap_derive` to optimized implementation
+     }
+ }
++// Rattle: a `Box<OsStr>` isn't a type there.
++#[cfg(any())]
+ impl ValueParserFactory for Box<std::ffi::OsStr> {
+     type Parser = MapValueParser<OsStringValueParser, fn(std::ffi::OsString) -> Self>;
+     fn value_parser() -> Self::Parser {
+@@ -2389,7 +2392,7 @@
+ where
+     T: ValueParserFactory,
+     <T as ValueParserFactory>::Parser: TypedValueParser<Value = T>,
+-    T: Send + Sync + Clone,
++    T: Send + Sync + Clone + std::any::Any,
+ {
+     type Parser = MapValueParser<<T as ValueParserFactory>::Parser, fn(T) -> Self>;
+     fn value_parser() -> Self::Parser {
+@@ -2400,7 +2403,7 @@
+ where
+     T: ValueParserFactory,
+     <T as ValueParserFactory>::Parser: TypedValueParser<Value = T>,
+-    T: Send + Sync + Clone,
++    T: Send + Sync + Clone + std::any::Any,
+ {
+     type Parser = MapValueParser<<T as ValueParserFactory>::Parser, fn(T) -> Self>;
+     fn value_parser() -> Self::Parser {
+@@ -2411,7 +2414,7 @@
+ where
+     T: ValueParserFactory,
+     <T as ValueParserFactory>::Parser: TypedValueParser<Value = T>,
+-    T: Send + Sync + Clone,
++    T: Send + Sync + Clone + std::any::Any,
+ {
+     type Parser = MapValueParser<<T as ValueParserFactory>::Parser, fn(T) -> Self>;
+     fn value_parser() -> Self::Parser {
+@@ -2422,7 +2425,7 @@
+ where
+     T: ValueParserFactory,
+     <T as ValueParserFactory>::Parser: TypedValueParser<Value = T>,
+-    T: Send + Sync + Clone,
++    T: Send + Sync + Clone + std::any::Any,
+ {
+     type Parser = MapValueParser<<T as ValueParserFactory>::Parser, fn(T) -> Self>;
+     fn value_parser() -> Self::Parser {
+@@ -2474,7 +2477,7 @@
+ 
+         fn value_parser(&self) -> Self::Output;
+     }
+-    impl<E: crate::ValueEnum + Clone + Send + Sync + 'static> _impls_ValueEnum
++    impl<E: crate::ValueEnum + Clone + Send + Sync + std::any::Any> _impls_ValueEnum
+         for &&&&&_infer_ValueParser_for<E>
+     {
+         type Output = EnumValueParser<E>;
+--- a/src/mkeymap.rs
++++ b/src/mkeymap.rs
+@@ -52,6 +52,8 @@
+     }
+ }
+ 
++// Rattle: `str` can't be a trait's argument or have another crate's trait; `&str` has both.
++#[cfg(any())]
+ impl PartialEq<str> for KeyType {
+     fn eq(&self, rhs: &str) -> bool {
+         match self {
+--- a/src/parser/matches/arg_matches.rs
++++ b/src/parser/matches/arg_matches.rs
+@@ -1427,7 +1427,8 @@
+ #[derive(Clone, Debug)]
+ pub struct Values<T> {
+     #[allow(clippy::type_complexity)]
+-    iter: Map<Flatten<std::vec::IntoIter<Vec<AnyValue>>>, fn(AnyValue) -> T>,
++    // Rattle: `Flatten` also names the iterator that each item turns into.
++    iter: Map<Flatten<std::vec::IntoIter<Vec<AnyValue>>, std::vec::IntoIter<AnyValue>>, fn(AnyValue) -> T>,
+     len: usize,
+ }
+ 
+@@ -1495,7 +1496,7 @@
+ #[derive(Clone, Debug)]
+ pub struct ValuesRef<'a, T> {
+     #[allow(clippy::type_complexity)]
+-    iter: Map<Flatten<Iter<'a, Vec<AnyValue>>>, fn(&AnyValue) -> &T>,
++    iter: Map<Flatten<Iter<'a, Vec<AnyValue>>, Iter<'a, AnyValue>>, fn(&AnyValue) -> &T>,
+     len: usize,
+ }
+ 
+@@ -1568,7 +1569,7 @@
+ #[derive(Clone, Debug)]
+ pub struct RawValues<'a> {
+     #[allow(clippy::type_complexity)]
+-    iter: Map<Flatten<Iter<'a, Vec<OsString>>>, fn(&OsString) -> &OsStr>,
++    iter: Map<Flatten<Iter<'a, Vec<OsString>>, Iter<'a, OsString>>, fn(&OsString) -> &OsStr>,
+     len: usize,
+ }
+ 
+--- a/src/parser/matches/matched_arg.rs
++++ b/src/parser/matches/matched_arg.rs
+@@ -83,11 +83,11 @@
+         self.vals
+     }
+ 
+-    pub(crate) fn vals_flatten(&self) -> Flatten<Iter<'_, Vec<AnyValue>>> {
++    pub(crate) fn vals_flatten(&self) -> Flatten<Iter<'_, Vec<AnyValue>>, Iter<'_, AnyValue>> {
+         self.vals.iter().flatten()
+     }
+ 
+-    pub(crate) fn into_vals_flatten(self) -> Flatten<std::vec::IntoIter<Vec<AnyValue>>> {
++    pub(crate) fn into_vals_flatten(self) -> Flatten<std::vec::IntoIter<Vec<AnyValue>>, std::vec::IntoIter<AnyValue>> {
+         self.vals.into_iter().flatten()
+     }
+ 
+@@ -95,7 +95,7 @@
+         self.raw_vals.iter()
+     }
+ 
+-    pub(crate) fn raw_vals_flatten(&self) -> Flatten<Iter<'_, Vec<OsString>>> {
++    pub(crate) fn raw_vals_flatten(&self) -> Flatten<Iter<'_, Vec<OsString>>, Iter<'_, OsString>> {
+         self.raw_vals.iter().flatten()
+     }
+ 
+--- a/src/parser/parser.rs
++++ b/src/parser/parser.rs
+@@ -796,7 +796,7 @@
+             );
+         }
+ 
+-        let arg = if let Some(arg) = self.cmd.get_keymap().get(long_arg) {
++        let arg = if let Some(arg) = self.cmd.get_keymap().get(&long_arg) {
+             debug!("Parser::parse_long_arg: Found valid arg or flag '{arg}'");
+             Some((long_arg, arg))
+         } else if self.cmd.is_infer_long_args_set() {
+--- a/src/util/any_value.rs
++++ b/src/util/any_value.rs
+@@ -46,7 +46,7 @@
+ }
+ 
+ impl AnyValueId {
+-    pub(crate) fn of<A: ?Sized + 'static>() -> Self {
++    pub(crate) fn of<A: std::any::Any>() -> Self {
+         Self {
+             type_id: std::any::TypeId::of::<A>(),
+             #[cfg(debug_assertions)]
+@@ -100,7 +100,7 @@
+     }
+ }
+ 
+-impl<'a, A: ?Sized + 'static> From<&'a A> for AnyValueId {
++impl<'a, A: std::any::Any> From<&'a A> for AnyValueId {
+     fn from(_: &'a A) -> Self {
+         Self::of::<A>()
+     }
+--- a/src/util/flat_map.rs
++++ b/src/util/flat_map.rs
+@@ -1,7 +1,25 @@
+ #![allow(dead_code)]
+ 
+-use std::borrow::Borrow;
++// Rattle: a key is looked up by a reference that is itself the parameter, as `&str` is, since
++// `str` can't be a type argument. So the lookups take a `Q: Sought<K>`, where they took a `&Q`
++// with `K: Borrow<Q>`.
++pub(crate) trait Sought<K>: Copy {
++    /// Whether this is the key `key`.
++    fn is(self, key: &K) -> bool;
++}
+ 
++impl<K: PartialEq> Sought<K> for &K {
++    fn is(self, key: &K) -> bool {
++        self == key
++    }
++}
++
++impl Sought<crate::util::Id> for &str {
++    fn is(self, key: &crate::util::Id) -> bool {
++        key.as_str() == self
++    }
++}
++
+ /// Flat (Vec) backed map
+ ///
+ /// This preserves insertion order
+@@ -39,37 +57,25 @@
+         }
+     }
+ 
+-    pub(crate) fn contains_key<Q: ?Sized>(&self, key: &Q) -> bool
+-    where
+-        K: Borrow<Q>,
+-        Q: Eq,
+-    {
++    pub(crate) fn contains_key<Q: Sought<K>>(&self, key: Q) -> bool {
+         for existing in &self.keys {
+-            if existing.borrow() == key {
++            if key.is(existing) {
+                 return true;
+             }
+         }
+         false
+     }
+ 
+-    pub(crate) fn remove<Q: ?Sized>(&mut self, key: &Q) -> Option<V>
+-    where
+-        K: Borrow<Q>,
+-        Q: std::hash::Hash + Eq,
+-    {
++    pub(crate) fn remove<Q: Sought<K>>(&mut self, key: Q) -> Option<V> {
+         self.remove_entry(key).map(|(_, v)| v)
+     }
+ 
+-    pub(crate) fn remove_entry<Q: ?Sized>(&mut self, key: &Q) -> Option<(K, V)>
+-    where
+-        K: Borrow<Q>,
+-        Q: std::hash::Hash + Eq,
+-    {
++    pub(crate) fn remove_entry<Q: Sought<K>>(&mut self, key: Q) -> Option<(K, V)> {
+         let index = some!(
+             self.keys
+                 .iter()
+                 .enumerate()
+-                .find_map(|(i, k)| (k.borrow() == key).then_some(i))
++                .find_map(|(i, k)| key.is(k).then_some(i))
+         );
+         let key = self.keys.remove(index);
+         let value = self.values.remove(index);
+@@ -89,26 +95,18 @@
+         Entry::Vacant(VacantEntry { v: self, key })
+     }
+ 
+-    pub(crate) fn get<Q: ?Sized>(&self, k: &Q) -> Option<&V>
+-    where
+-        K: Borrow<Q>,
+-        Q: Eq,
+-    {
++    pub(crate) fn get<Q: Sought<K>>(&self, k: Q) -> Option<&V> {
+         for (index, existing) in self.keys.iter().enumerate() {
+-            if existing.borrow() == k {
++            if k.is(existing) {
+                 return Some(&self.values[index]);
+             }
+         }
+         None
+     }
+ 
+-    pub(crate) fn get_mut<Q: ?Sized>(&mut self, k: &Q) -> Option<&mut V>
+-    where
+-        K: Borrow<Q>,
+-        Q: Eq,
+-    {
++    pub(crate) fn get_mut<Q: Sought<K>>(&mut self, k: Q) -> Option<&mut V> {
+         for (index, existing) in self.keys.iter().enumerate() {
+-            if existing.borrow() == k {
++            if k.is(existing) {
+                 return Some(&mut self.values[index]);
+             }
+         }
+--- a/src/util/id.rs
++++ b/src/util/id.rs
+@@ -120,12 +120,15 @@
+     }
+ }
+ 
++// Rattle: `str` can't be a trait's argument or have another crate's trait; `&str` has both.
++#[cfg(any())]
+ impl PartialEq<str> for Id {
+     #[inline]
+     fn eq(&self, other: &str) -> bool {
+         PartialEq::eq(self.as_str(), other)
+     }
+ }
++#[cfg(any())]
+ impl PartialEq<Id> for str {
+     #[inline]
+     fn eq(&self, other: &Id) -> bool {
+@@ -133,42 +136,50 @@
+     }
+ }
+ 
++// Rattle: `&Id == &str` asks for this, where it took `Id: PartialEq<str>`.
++impl PartialEq<&'_ str> for &'_ Id {
++    #[inline]
++    fn eq(&self, other: &&str) -> bool {
++        self.as_str() == *other
++    }
++}
++
+ impl PartialEq<&'_ str> for Id {
+     #[inline]
+     fn eq(&self, other: &&str) -> bool {
+-        PartialEq::eq(self.as_str(), *other)
++        self.as_str() == *other
+     }
+ }
+ impl PartialEq<Id> for &'_ str {
+     #[inline]
+     fn eq(&self, other: &Id) -> bool {
+-        PartialEq::eq(*self, other.as_str())
++        *self == other.as_str()
+     }
+ }
+ 
+ impl PartialEq<Str> for Id {
+     #[inline]
+     fn eq(&self, other: &Str) -> bool {
+-        PartialEq::eq(self.as_str(), other.as_str())
++        self.as_str() == other.as_str()
+     }
+ }
+ impl PartialEq<Id> for Str {
+     #[inline]
+     fn eq(&self, other: &Id) -> bool {
+-        PartialEq::eq(self.as_str(), other.as_str())
++        self.as_str() == other.as_str()
+     }
+ }
+ 
+ impl PartialEq<String> for Id {
+     #[inline]
+     fn eq(&self, other: &String) -> bool {
+-        PartialEq::eq(self.as_str(), other.as_str())
++        self.as_str() == other.as_str()
+     }
+ }
+ impl PartialEq<Id> for String {
+     #[inline]
+     fn eq(&self, other: &Id) -> bool {
+-        PartialEq::eq(other, self)
++        *other == *self
+     }
+ }
+ 

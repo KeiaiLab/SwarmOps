@@ -411,6 +411,9 @@ fn store_ops_signatures<S: StoreOps + ?Sized>() {
 
 #[test]
 fn every_operation_takes_a_request_and_returns_a_response() {
+    // The signatures are checked where `store_ops_signatures` is compiled. Rattle takes no `dyn`
+    // type as a type parameter, so the call is Cargo's alone.
+    #[cfg(panic = "unwind")]
     store_ops_signatures::<dyn StoreOps>();
 }
 
@@ -1432,8 +1435,11 @@ fn listings_page_with_truncated_and_cursor() {
 /// schema's: it drifted as types were added (41 for 42, then 44 for 45).
 #[test]
 fn the_architecture_overview_counts_the_schema_s_types() {
-    const OVERVIEW: &str = include_str!("../../../docs/architecture.md");
-    let text = OVERVIEW.split_whitespace().collect::<Vec<_>>().join(" ");
+    // Read when the test runs: Rattle's `include_str!` takes no file outside the crate's folder.
+    let overview =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/architecture.md");
+    let overview = std::fs::read_to_string(overview).unwrap();
+    let text = overview.split_whitespace().collect::<Vec<_>>().join(" ");
     let said = text
         .split_once("prints the JSON Schema of ")
         .and_then(|(_, rest)| rest.split_once(" types"))

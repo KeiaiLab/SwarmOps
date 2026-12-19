@@ -730,6 +730,20 @@
  impl PartialEq<Value> for str {
      fn eq(&self, other: &Value) -> bool {
          eq_str(other, self)
+@@ -49,6 +52,13 @@
+ impl PartialEq<Value> for &str {
+     fn eq(&self, other: &Value) -> bool {
+         eq_str(other, *self)
++    }
++}
++
++// Rattle: `&Value == &str` is rustc's `Value: PartialEq<str>` above, which can't be had here.
++impl PartialEq<&str> for &Value {
++    fn eq(&self, other: &&str) -> bool {
++        eq_str(*self, *other)
+     }
+ }
+ 
 --- a/src/value/ser.rs
 +++ b/src/value/ser.rs
 @@ -656,7 +656,7 @@

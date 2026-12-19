@@ -50,7 +50,9 @@ fn reads_back<T: Serialize + DeserializeOwned + JsonSchema + PartialEq + Debug>(
     let schema = schemars::schema_for!(T).to_value();
     let required: Vec<&str> = schema["required"]
         .as_array()
-        .map_or_default(|names| names.iter().filter_map(Value::as_str).collect());
+        .map_or_else(Vec::new, |names| {
+            names.iter().filter_map(Value::as_str).collect()
+        });
 
     // 2. Only those fields, read back.
     let Value::Object(mut fields) = serde_json::to_value(built).unwrap() else {
@@ -68,7 +70,7 @@ fn whole<T: DeserializeOwned>(value: &Value) -> T {
 
 /// `T::default()` is what an empty JSON object reads.
 #[track_caller]
-fn reads_empty<T: DeserializeOwned + Default + PartialEq + Debug>() {
+fn reads_empty<T: DeserializeOwned + Default + PartialEq + Debug + std::any::Any>() {
     let read: T = serde_json::from_str("{}").unwrap();
     assert_eq!(read, T::default(), "{}", std::any::type_name::<T>());
 }

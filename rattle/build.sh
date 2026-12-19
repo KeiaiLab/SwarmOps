@@ -17,6 +17,8 @@
 #
 # Three shims call foreign code (`foreign` below), so the build also needs the system's C compiler
 # (`cc`) and `libzstd.so.1`, and a program that holds one of them needs that library to run.
+#
+# A test has TEST_SECONDS to end, 60 unless set: a loaded machine may need more.
 set -euo pipefail
 # A function that fails inside `$( )` stops the build too.
 shopt -s inherit_errexit
@@ -76,11 +78,24 @@ toml_writer outside:toml_writer-1.1.3+spec-1.1.0
 winnow outside:winnow-1.0.4
 toml_parser outside:toml_parser-1.1.5+spec-1.1.0 winnow
 toml outside:toml-1.1.8+spec-1.1.0 serde_core serde_spanned toml_datetime toml_parser toml_writer winnow
+schemars outside:schemars-1.2.3 serde serde_json serde_core
+utf8parse outside:utf8parse-0.2.2
+colorchoice outside:colorchoice-1.0.5
+is_terminal_polyfill outside:is_terminal_polyfill-1.70.2
+anstyle outside:anstyle-1.0.14
+anstyle_query outside:anstyle-query-1.1.5
+anstyle_parse outside:anstyle-parse-1.0.0 utf8parse
+anstream outside:anstream-1.0.0 anstyle anstyle_parse anstyle_query colorchoice is_terminal_polyfill utf8parse
+strsim outside:strsim-0.11.1
+clap_lex outside:clap_lex-1.1.1
+clap_builder outside:clap_builder-4.6.7 anstyle anstream clap_lex strsim anstyle_parse anstyle_query colorchoice is_terminal_polyfill utf8parse
+clap outside:clap-4.6.7 clap_builder anstyle anstream clap_lex strsim anstyle_parse anstyle_query colorchoice is_terminal_polyfill utf8parse
+swarmops_api expanded:crates/swarmops-api/src/lib.rs serde serde_json serde_core schemars
 EOF
 }
 
 # NAME EDITION FEATURE.., what Cargo would tell the compiler of an outside crate: its edition
-# and the features this workspace turns on.
+# (`-` for the compiler's own) and the features this workspace turns on.
 manifests() {
   cat <<'EOF'
 serde_core 2021 std result alloc
@@ -96,6 +111,18 @@ toml_writer 2021 std alloc
 winnow 2021 std alloc
 toml_parser 2021 std alloc
 toml 2021 parse display serde std
+schemars 2021 std
+utf8parse 2018
+colorchoice 2021
+is_terminal_polyfill 2021
+anstyle 2021 std
+anstyle_query 2021
+anstyle_parse 2021 utf8
+anstream 2021 auto wincon
+strsim 2015
+clap_lex -
+clap_builder - std color help usage error-context suggestions
+clap - std color help usage error-context suggestions
 EOF
 }
 
@@ -125,6 +152,8 @@ process_tests rattle/shims/process/tests/behaviour.rs - swarmops_process
 process_signal_tests rattle/shims/process/tests/signals.rs - swarmops_process
 swarmops_expand rattle/expand/src/lib.rs -
 swarmops_store crates/swarmops-store/src/lib.rs crates/swarmops-store swarmops_core blake3 crc32fast getrandom libc rayon tempfile zstd rustix proptest swarmops_process
+swarmops_api expanded:crates/swarmops-api/src/lib.rs crates/swarmops-api serde serde_json serde_core schemars
+api_tests expanded:crates/swarmops-api/tests/all.rs crates/swarmops-api swarmops_api serde serde_json serde_core schemars
 EOF
 }
 
@@ -167,7 +196,7 @@ options_of() {
   local name=$1 crate edition features feature
   while read -r crate edition features; do
     [ "$crate" = "$name" ] || continue
-    echo "--edition $name/$edition"
+    [ "$edition" = - ] || echo "--edition $name/$edition"
     for feature in $features; do echo "--feature $name/$feature"; done
   done < <(manifests)
 }
@@ -265,7 +294,7 @@ run_tests() {
   for crate in $(closure "$@"); do objects+=("$out/$crate.object"); done
   link "$tests" harness "${objects[@]}" "$tests/$name.object" "$tests/harness.object"
   # The second harness is the one for tests with `io` clauses: these crates have none.
-  bash "$RATTLE/bazel/run_tests.sh" "$tests/harness" "$tests/harness" "$tests/$name.test-list" |
+  bash "$RATTLE/bazel/run_tests.sh" "$tests/harness" "$tests/harness" "$tests/$name.test-list" "${TEST_SECONDS:-60}" |
     grep -v '^ok ' | sed "s/^/    /"
 }
 

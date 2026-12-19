@@ -1,0 +1,97 @@
+--- a/src/auto.rs
++++ b/src/auto.rs
+@@ -301,6 +301,8 @@
+         }
+     }
+     // write_all_vectored: nightly only
++    // Rattle: `write_fmt` is final there; the provided one calls `write_all`.
++    #[cfg(any())]
+     #[inline]
+     fn write_fmt(&mut self, args: std::fmt::Arguments<'_>) -> std::io::Result<()> {
+         match &mut self.inner {
+--- a/src/stream.rs
++++ b/src/stream.rs
+@@ -22,8 +22,12 @@
+ 
+ impl RawStream for std::io::StderrLock<'_> {}
+ 
++// Rattle: a `dyn` takes no impl, so a `Box<dyn Write>` is no stream there.
++#[cfg(any())]
+ impl RawStream for dyn std::io::Write {}
++#[cfg(any())]
+ impl RawStream for dyn std::io::Write + Send {}
++#[cfg(any())]
+ impl RawStream for dyn std::io::Write + Send + Sync {}
+ 
+ impl RawStream for Vec<u8> {}
+@@ -88,6 +92,7 @@
+     }
+ }
+ 
++#[cfg(any())]
+ impl IsTerminal for dyn std::io::Write {
+     #[inline]
+     fn is_terminal(&self) -> bool {
+@@ -95,6 +100,7 @@
+     }
+ }
+ 
++#[cfg(any())]
+ impl IsTerminal for dyn std::io::Write + Send {
+     #[inline]
+     fn is_terminal(&self) -> bool {
+@@ -102,6 +108,7 @@
+     }
+ }
+ 
++#[cfg(any())]
+ impl IsTerminal for dyn std::io::Write + Send + Sync {
+     #[inline]
+     fn is_terminal(&self) -> bool {
+@@ -202,6 +209,7 @@
+     }
+ }
+ 
++#[cfg(any())]
+ impl AsLockedWrite for dyn std::io::Write {
+     type Write<'w> = &'w mut Self;
+ 
+@@ -211,6 +219,7 @@
+     }
+ }
+ 
++#[cfg(any())]
+ impl AsLockedWrite for dyn std::io::Write + Send {
+     type Write<'w> = &'w mut Self;
+ 
+@@ -220,6 +229,7 @@
+     }
+ }
+ 
++#[cfg(any())]
+ impl AsLockedWrite for dyn std::io::Write + Send + Sync {
+     type Write<'w> = &'w mut Self;
+ 
+@@ -273,8 +283,11 @@
+ 
+     impl Sealed for std::io::StderrLock<'_> {}
+ 
++    #[cfg(any())]
+     impl Sealed for dyn std::io::Write {}
++    #[cfg(any())]
+     impl Sealed for dyn std::io::Write + Send {}
++    #[cfg(any())]
+     impl Sealed for dyn std::io::Write + Send + Sync {}
+ 
+     impl Sealed for Vec<u8> {}
+--- a/src/strip.rs
++++ b/src/strip.rs
+@@ -109,6 +109,8 @@
+         write_all(&mut self.raw.as_locked_write(), &mut self.state, buf)
+     }
+     // write_all_vectored: nightly only
++    // Rattle: `write_fmt` is final there; the provided one calls `write_all`.
++    #[cfg(any())]
+     #[inline]
+     fn write_fmt(&mut self, args: std::fmt::Arguments<'_>) -> std::io::Result<()> {
+         write_fmt(&mut self.raw.as_locked_write(), &mut self.state, args)

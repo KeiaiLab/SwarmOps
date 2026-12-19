@@ -1,0 +1,185 @@
+--- a/src/ext.rs
++++ b/src/ext.rs
+@@ -1,12 +1,14 @@
+ use std::ffi::OsStr;
+ 
+ /// String-like methods for [`OsStr`]
+-pub trait OsStrExt: private::Sealed {
++// Rattle: `OsStr` takes no impl, since it has no size, so the trait is `&'s OsStr`'s, its methods
++// take that reference itself, and what they return lasts as long as it does.
++pub trait OsStrExt<'s>: private::Sealed {
+     /// Converts to a string slice.
+     ///
+     /// The `Utf8Error` is guaranteed to have a valid UTF8 boundary
+     /// in its `valid_up_to()`
+-    fn try_str(&self) -> Result<&str, std::str::Utf8Error>;
++    fn try_str(self) -> Result<&'s str, std::str::Utf8Error>;
+     /// Returns `true` if the given pattern matches a sub-slice of
+     /// this string slice.
+     ///
+@@ -21,7 +23,7 @@
+     /// assert!(bananas.contains("nana"));
+     /// assert!(!bananas.contains("apples"));
+     /// ```
+-    fn contains(&self, needle: &str) -> bool;
++    fn contains(self, needle: &str) -> bool;
+     /// Returns the byte index of the first character of this string slice that
+     /// matches the pattern.
+     ///
+@@ -46,7 +48,7 @@
+     ///
+     /// assert_eq!(s.find("1"), None);
+     /// ```
+-    fn find(&self, needle: &str) -> Option<usize>;
++    fn find(self, needle: &str) -> Option<usize>;
+     /// Returns a string slice with the prefix removed.
+     ///
+     /// If the string starts with the pattern `prefix`, returns substring after the prefix, wrapped
+@@ -63,7 +65,7 @@
+     /// assert_eq!(OsStr::new("foo:bar").strip_prefix("bar"), None);
+     /// assert_eq!(OsStr::new("foofoo").strip_prefix("foo"), Some(OsStr::new("foo")));
+     /// ```
+-    fn strip_prefix(&self, prefix: &str) -> Option<&OsStr>;
++    fn strip_prefix(self, prefix: &str) -> Option<&'s OsStr>;
+     /// Returns `true` if the given pattern matches a prefix of this
+     /// string slice.
+     ///
+@@ -78,7 +80,7 @@
+     /// assert!(bananas.starts_with("bana"));
+     /// assert!(!bananas.starts_with("nana"));
+     /// ```
+-    fn starts_with(&self, prefix: &str) -> bool;
++    fn starts_with(self, prefix: &str) -> bool;
+     /// An iterator over substrings of this string slice, separated by
+     /// characters matched by a pattern.
+     ///
+@@ -165,7 +167,7 @@
+     /// Use [`split_whitespace`] for this behavior.
+     ///
+     /// [`split_whitespace`]: str::split_whitespace
+-    fn split<'s, 'n>(&'s self, needle: &'n str) -> Split<'s, 'n>;
++    fn split<'n>(self, needle: &'n str) -> Split<'s, 'n>;
+     /// Splits the string on the first occurrence of the specified delimiter and
+     /// returns prefix before delimiter and suffix after delimiter.
+     ///
+@@ -179,40 +181,36 @@
+     /// assert_eq!(OsStr::new("cfg=foo").split_once("="), Some((OsStr::new("cfg"), OsStr::new("foo"))));
+     /// assert_eq!(OsStr::new("cfg=foo=bar").split_once("="), Some((OsStr::new("cfg"), OsStr::new("foo=bar"))));
+     /// ```
+-    fn split_once(&self, needle: &'_ str) -> Option<(&OsStr, &OsStr)>;
++    fn split_once(self, needle: &'_ str) -> Option<(&'s OsStr, &'s OsStr)>;
+ }
+ 
+-impl OsStrExt for OsStr {
+-    fn try_str(&self) -> Result<&str, std::str::Utf8Error> {
++impl<'s> OsStrExt<'s> for &'s OsStr {
++    fn try_str(self) -> Result<&'s str, std::str::Utf8Error> {
+         let bytes = self.as_encoded_bytes();
+         std::str::from_utf8(bytes)
+     }
+ 
+-    fn contains(&self, needle: &str) -> bool {
++    fn contains(self, needle: &str) -> bool {
+         self.find(needle).is_some()
+     }
+ 
+-    fn find(&self, needle: &str) -> Option<usize> {
++    fn find(self, needle: &str) -> Option<usize> {
+         let bytes = self.as_encoded_bytes();
+         (0..=self.len().checked_sub(needle.len())?)
+             .find(|&x| bytes[x..].starts_with(needle.as_bytes()))
+     }
+ 
+-    fn strip_prefix(&self, prefix: &str) -> Option<&OsStr> {
++    fn strip_prefix(self, prefix: &str) -> Option<&'s OsStr> {
+         let bytes = self.as_encoded_bytes();
+-        bytes.strip_prefix(prefix.as_bytes()).map(|s| {
+-            // SAFETY:
+-            // - This came from `as_encoded_bytes`
+-            // - Since `prefix` is `&str`, any split will be along UTF-8 boundary
+-            unsafe { Self::from_encoded_bytes_unchecked(s) }
+-        })
++        // Rattle: an `OsStr` is any bytes there, so this needs no `unsafe`.
++        bytes.strip_prefix(prefix.as_bytes()).map(OsStr::from_bytes)
+     }
+-    fn starts_with(&self, prefix: &str) -> bool {
++    fn starts_with(self, prefix: &str) -> bool {
+         let bytes = self.as_encoded_bytes();
+         bytes.starts_with(prefix.as_bytes())
+     }
+ 
+-    fn split<'s, 'n>(&'s self, needle: &'n str) -> Split<'s, 'n> {
++    fn split<'n>(self, needle: &'n str) -> Split<'s, 'n> {
+         assert_ne!(needle, "");
+         Split {
+             haystack: Some(self),
+@@ -220,28 +218,20 @@
+         }
+     }
+ 
+-    fn split_once(&self, needle: &'_ str) -> Option<(&OsStr, &OsStr)> {
++    fn split_once(self, needle: &'_ str) -> Option<(&'s OsStr, &'s OsStr)> {
+         let start = self.find(needle)?;
+         let end = start + needle.len();
+         let haystack = self.as_encoded_bytes();
+         let first = &haystack[0..start];
+         let second = &haystack[end..];
+-        // SAFETY:
+-        // - This came from `as_encoded_bytes`
+-        // - Since `needle` is `&str`, any split will be along UTF-8 boundary
+-        unsafe {
+-            Some((
+-                Self::from_encoded_bytes_unchecked(first),
+-                Self::from_encoded_bytes_unchecked(second),
+-            ))
+-        }
++        Some((OsStr::from_bytes(first), OsStr::from_bytes(second)))
+     }
+ }
+ 
+ mod private {
+     pub trait Sealed {}
+ 
+-    impl Sealed for std::ffi::OsStr {}
++    impl Sealed for &std::ffi::OsStr {}
+ }
+ 
+ pub struct Split<'s, 'n> {
+@@ -272,13 +262,8 @@
+ /// # Safety
+ ///
+ /// `index` must be at a valid UTF-8 boundary
+-pub(crate) unsafe fn split_at(os: &OsStr, index: usize) -> (&OsStr, &OsStr) {
+-    unsafe {
+-        let bytes = os.as_encoded_bytes();
+-        let (first, second) = bytes.split_at(index);
+-        (
+-            OsStr::from_encoded_bytes_unchecked(first),
+-            OsStr::from_encoded_bytes_unchecked(second),
+-        )
+-    }
++pub(crate) fn split_at(os: &OsStr, index: usize) -> (&OsStr, &OsStr) {
++    let bytes = os.as_encoded_bytes();
++    let (first, second) = bytes.split_at(index);
++    (OsStr::from_bytes(first), OsStr::from_bytes(second))
+ }
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -455,7 +455,7 @@
+             self.utf8_prefix = "".char_indices();
+             self.invalid_suffix = None;
+             // SAFETY: `char_indices` ensures `index` is at a valid UTF-8 boundary
+-            let remainder = unsafe { ext::split_at(self.inner, index).1 };
++            let remainder = ext::split_at(self.inner, index).1;
+             return Some(remainder);
+         }
+ 
+@@ -482,7 +482,7 @@
+         Err(err) => {
+             // SAFETY: `err.valid_up_to()`, which came from str::from_utf8(), is guaranteed
+             // to be a valid UTF8 boundary
+-            let (valid, after_valid) = unsafe { ext::split_at(b, err.valid_up_to()) };
++            let (valid, after_valid) = ext::split_at(b, err.valid_up_to());
+             let valid = valid.try_str().unwrap();
+             (valid, Some(after_valid))
+         }
