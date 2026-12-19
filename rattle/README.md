@@ -72,7 +72,8 @@ RATTLE=<a bootstrapped checkout>/rattle rattle/build.sh
 | `swarmops-merge` | yes | its 3 unit tests pass; `tests/` needs `serde_json` and `diffy` |
 | `swarmops-store` | yes | its unit tests pass; `tests/` needs `swarmops-testkit`, and the `test-hooks` feature does not compile yet |
 | `swarmops-api` | yes | its 5 unit tests and the 91 of `tests/` pass |
-| the other six | not tried | |
+| `swarmops-repo` | yes | 24 of its 25 unit tests pass (the other needs `test-hooks`); `tests/` needs `swarmops-testkit` |
+| the other five | not tried | |
 
 Nothing is proved yet, and no contract is written. The shims are known to behave as the crates
 do under Cargo; under Rattle they compile, and a program that calls seven of them printed what

@@ -697,8 +697,8 @@ pub(crate) fn post_commit_warning(what: &str, id: impl Display, source: impl Dis
 
 /// The payload of `kind` object `id`, verified against its id. [`RepoError::MissingObject`] if
 /// `objects` lacks it, or holds an object of another kind under that id.
-pub(crate) fn object<O: ObjectStore + ?Sized>(
-    objects: &O,
+pub(crate) fn object(
+    objects: &dyn ObjectStore,
     id: ObjectId,
     kind: ObjectKind,
 ) -> Result<Vec<u8>, RepoError> {
@@ -709,7 +709,7 @@ pub(crate) fn object<O: ObjectStore + ?Sized>(
 }
 
 /// Tree `id`, decoded.
-pub(crate) fn tree<O: ObjectStore + ?Sized>(objects: &O, id: TreeId) -> Result<Tree, RepoError> {
+pub(crate) fn tree(objects: &dyn ObjectStore, id: TreeId) -> Result<Tree, RepoError> {
     Ok(Tree::decode(&object(objects, id.0, ObjectKind::Tree)?)?)
 }
 

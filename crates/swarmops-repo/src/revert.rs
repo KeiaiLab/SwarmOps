@@ -291,7 +291,7 @@ fn default_message<O: ObjectStore>(
             Some(first) => read.first_parent(first)?,
             None => None,
         };
-        let since = since.map_or_default(short);
+        let since = since.map_or_else(String::new, short);
         let subject = format!("Revert {} changesets {since}..{}", range.len(), short(x));
         return Ok(format!("{subject}\n\n{}\n", req.reason).into_bytes());
     }

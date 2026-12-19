@@ -1,6 +1,6 @@
 //! The [`Derivation`] trait, its [`Registry`], and the engine's entry points on [`Repo`].
 
-use std::any::TypeId;
+use std::any::{Any, TypeId};
 use std::fmt;
 use std::sync::Arc;
 
@@ -28,7 +28,10 @@ pub struct Subject<'a> {
 /// a key, out of immutable objects and other derived values only, so that it never changes once
 /// derived. Registered in a repository ([`Repo::register`]), it is derived when asked for
 /// ([`Repo::derived`]) and cached in the derived store under its name and version.
-pub trait Derivation: Send + Sync + 'static {
+///
+/// The `Any` bound, which every `'static` type meets, is what the registry tells two derivations
+/// of one name apart by.
+pub trait Derivation: Any + Send + Sync {
     /// Its name, and its directory under `meta/derived/`: 1 to 64 bytes of `[a-z0-9_]`, and not
     /// `tmp`, the directory of the derived store's temp files.
     const NAME: &'static str;
@@ -46,8 +49,9 @@ pub trait Derivation: Send + Sync + 'static {
     const MEMO_EVERY: Option<u32> = None;
     /// What tells a changeset's values apart: `()` for one value per changeset, a path for one per
     /// path, and so on. Its postcard bytes are the slot's key, so the same key must always make the
-    /// same bytes (a `HashMap`'s order does not).
-    type Key: Serialize + DeserializeOwned + Ord + Clone + Send + Sync + 'static;
+    /// same bytes (a `HashMap`'s order does not). It is `Any` so that the registry can tell a key of
+    /// `()` from every other.
+    type Key: Any + Serialize + DeserializeOwned + Ord + Clone + Send + Sync;
     /// The value, stored as its postcard bytes.
     type Value: Serialize + DeserializeOwned + Clone + Send + Sync + 'static;
 

@@ -91,6 +91,7 @@ clap_lex outside:clap_lex-1.1.1
 clap_builder outside:clap_builder-4.6.7 anstyle anstream clap_lex strsim anstyle_parse anstyle_query colorchoice is_terminal_polyfill utf8parse
 clap outside:clap-4.6.7 clap_builder anstyle anstream clap_lex strsim anstyle_parse anstyle_query colorchoice is_terminal_polyfill utf8parse
 swarmops_api expanded:crates/swarmops-api/src/lib.rs serde serde_json serde_core schemars
+swarmops_repo expanded:crates/swarmops-repo/src/lib.rs swarmops_core swarmops_merge swarmops_store blake3 postcard serde
 EOF
 }
 
@@ -154,6 +155,7 @@ swarmops_expand rattle/expand/src/lib.rs -
 swarmops_store crates/swarmops-store/src/lib.rs crates/swarmops-store swarmops_core blake3 crc32fast getrandom libc rayon tempfile zstd rustix proptest swarmops_process
 swarmops_api expanded:crates/swarmops-api/src/lib.rs crates/swarmops-api serde serde_json serde_core schemars
 api_tests expanded:crates/swarmops-api/tests/all.rs crates/swarmops-api swarmops_api serde serde_json serde_core schemars
+swarmops_repo expanded:crates/swarmops-repo/src/lib.rs crates/swarmops-repo swarmops_core swarmops_merge swarmops_store blake3 postcard serde tempfile
 EOF
 }
 
@@ -313,5 +315,5 @@ while read -r name root manifest dependencies; do
   run_tests "$name" "$root" "$manifest" $dependencies
 done < <(tests)
 echo "  not run: crates/swarmops-merge/tests/all.rs, which needs serde_json and diffy"
-echo "  not run: crates/swarmops-store/tests/all.rs, which needs swarmops-testkit"
+echo "  not run: crates/swarmops-store/tests/all.rs and crates/swarmops-repo/tests/all.rs, which need swarmops-testkit"
 echo "built with Rattle, with no proofs: $(crates | wc -l) crates, $(tests | wc -l) sets of tests"

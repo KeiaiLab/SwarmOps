@@ -211,7 +211,7 @@ mod tests {
         let bytes = postcard::to_stdvec(&key).unwrap();
         assert_eq!(bytes, [&[10_u8][..], b"src/lib.rs"].concat());
         assert_eq!(postcard::from_bytes::<PathKey>(&bytes).unwrap(), key);
-        let not_a_path = postcard::to_stdvec("a//b").unwrap();
+        let not_a_path = postcard::to_stdvec(&String::from("a//b")).unwrap();
         assert!(postcard::from_bytes::<PathKey>(&not_a_path).is_err());
 
         let touch = LastTouch(Some(ChangesetId::new(ObjectId::new([7; 32]))));

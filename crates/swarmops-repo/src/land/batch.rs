@@ -954,6 +954,18 @@ fn id_of(bytes: Id) -> ChangesetId {
 mod tests {
     use super::*;
 
+    /// A fixed signature: the test kit's, written here so that these tests need no other crate.
+    fn signature() -> swarmops_core::Signature {
+        swarmops_core::Signature::new(
+            b"test/agent".to_vec(),
+            b"agent@test.swarmops.local".to_vec(),
+            1_760_000_000,
+            0,
+            false,
+        )
+        .unwrap()
+    }
+
     /// A publication of no changeset worth reading: its fields only.
     fn publication_of(key: Option<&str>) -> Publication {
         let id = |n: u8| id_of([n; 32]);
@@ -961,8 +973,8 @@ mod tests {
             vec![id(1)],
             swarmops_core::TreeId::new(ObjectId::new([2; 32])),
             Vec::new(),
-            swarmops_testkit::repo::signature(),
-            swarmops_testkit::repo::signature(),
+            signature(),
+            signature(),
             b"m".to_vec(),
             Vec::new(),
             Vec::new(),

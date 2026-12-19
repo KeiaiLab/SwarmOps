@@ -72,6 +72,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
+use std::mem;
 
 use swarmops_core::bytes;
 use swarmops_core::{Changeset, ChangesetId, EntryTarget, ObjectId, ObjectKind, Tree, TreeId};
@@ -474,7 +475,7 @@ impl<'r, O: ObjectStore> Check<'r, O> {
         self.external = self.external_ids()?;
         self.wants_git_oids = (self.external.iter())
             .any(|(system, entries)| system == SYSTEM_GIT && !entries.is_empty());
-        let checked = self.repo.meta.check()?;
+        let mut checked = self.repo.meta.check()?;
         // The blobs facts name, roots as the trees' are: looked for with them, a tree's first.
         self.fact_blobs = checked.fact_blobs().to_vec();
         for (name, corrupt) in checked.ref_problems() {
@@ -486,16 +487,15 @@ impl<'r, O: ObjectStore> Check<'r, O> {
             self.refs.push(problem);
         }
         self.meta.extend(
-            checked
-                .meta_corrupt
+            mem::take(&mut checked.meta_corrupt)
                 .into_iter()
                 .map(VerifyProblem::MetaCorrupt),
         );
         self.journal_corrupt = checked.journal_corrupt;
-        for seq in checked.journal_mismatches {
+        for seq in mem::take(&mut checked.journal_mismatches) {
             self.mismatches.insert((seq, MismatchCause::Journal));
         }
-        for seq in checked.view_mismatches {
+        for seq in mem::take(&mut checked.view_mismatches) {
             self.mismatches.insert((seq, MismatchCause::SortedView));
         }
         self.targets_known = checked.targets_known;
@@ -504,7 +504,7 @@ impl<'r, O: ObjectStore> Check<'r, O> {
             .iter()
             .map(|meta| (meta.id, meta.generation))
             .collect();
-        Ok(checked.changesets)
+        Ok(mem::take(&mut checked.changesets))
     }
 
     /// Every entry of the external id index, system by system: what
