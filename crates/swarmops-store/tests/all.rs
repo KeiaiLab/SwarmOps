@@ -35,6 +35,7 @@ mod refs2;
 mod runs;
 mod shim_crc32fast;
 mod shim_getrandom;
+mod shim_libc;
 mod sources;
 // Every test of it builds its store with the sweeps' harness, which needs the hooks.
 #[cfg(feature = "test-hooks")]
