@@ -136,6 +136,22 @@ swarmops_testkit - cli git repo
 EOF
 }
 
+# NAME, the crates and the sets of tests that have the feature `test-hooks`, which lets a test
+# make the store fail or stop at a chosen call. Such a crate is compiled twice: as it ships, and
+# with the feature, in OUT/hooks, where every crate above one of them is compiled again too. The
+# tests run over the second, as they do under `cargo test --all-features`.
+hooks() {
+  cat <<'EOF'
+swarmops_store
+swarmops_repo
+swarmops_testkit
+swarmops_ws
+swarmops_git
+store_tests
+repo_tests
+EOF
+}
+
 # NAME ARGUMENT.., the crates that have an `extern "C"` block: a program that holds one is
 # linked with an image, which the system's linker makes of what they import. The arguments are
 # what that linker needs beside the C library, which it always has.
@@ -221,6 +237,11 @@ options_of() {
   done < <(manifests)
 }
 
+# hook_of NAME: the option that turns the test hooks on in that crate, if it has them.
+hook_of() {
+  if hooks | grep -qxF "$1"; then echo "--feature $1/test-hooks"; fi
+}
+
 # closure NAME..: those crates and every crate below them, each once.
 closure() {
   local name line
@@ -238,17 +259,31 @@ step() {
     --crate-name "$3" --output "$1/$3.$2" "${@:4}"
 }
 
+# where FOLDER CRATE: the folder whose build of that crate a step in FOLDER uses: FOLDER's own,
+# else the one with the test hooks unless FOLDER is the plain build, else the plain one.
+where() {
+  local folder
+  for folder in "$1" "$out/hooks"; do
+    if [ "$1" = "$out" ] && [ "$folder" != "$out" ]; then continue; fi
+    if [ -e "$folder/$2.interface" ]; then
+      echo "$folder"
+      return
+    fi
+  done
+  echo "$out"
+}
+
 # below FOLDER DEPENDENCY..: the options that name the interfaces of the library and of those
-# crates, the crates' in `out` unless FOLDER has them.
+# crates, each crate's from the folder `where` gives.
 below() {
-  local folder=$1 crate
+  local start=$1 folder crate
   shift
   for crate in "${library[@]}"; do
     echo "--interface $RATTLE/build/stage5/$crate.interface"
     echo "--codegen-interface $RATTLE/build/stage5/$crate.codegen-interface"
   done
   for crate; do
-    [ -e "$folder/$crate.interface" ] || folder=$out
+    folder=$(where "$start" "$crate")
     echo "--interface $folder/$crate.interface"
     echo "--codegen-interface $folder/$crate.codegen-interface"
   done
@@ -304,14 +339,15 @@ link() {
 run_tests() {
   local name=$1 root=$2 manifest=$3 tests=$out/tests-$1 options=(--tests) interfaces objects=() crate
   shift 3
+  mapfile -t -O 1 options < <({ options_of "$name"; hook_of "$name"; } | tr ' ' '\n')
   [ "$manifest" = - ] || options+=(--env "$name/CARGO_MANIFEST_DIR=$PWD/$manifest")
   root=$(root_of "$name" "$root")
   mkdir -p "$tests"
-  mapfile -t interfaces < <(below "$out" "$@" | tr ' ' '\n')
+  mapfile -t interfaces < <(below "$tests" "$@" | tr ' ' '\n')
   step "$tests" test-list "$name" "${options[@]}" "${interfaces[@]}" "$root"
   compile "$tests" "$name" "$root" "${options[@]}" -- "$@"
   compile "$tests" harness rattle/harness.rs --env "harness/TEST_LIST=$tests/$name.test-list" -- "$name"
-  for crate in $(closure "$@"); do objects+=("$out/$crate.object"); done
+  for crate in $(closure "$@"); do objects+=("$(where "$tests" "$crate")/$crate.object"); done
   link "$tests" harness "${objects[@]}" "$tests/$name.object" "$tests/harness.object"
   # The harness is this build's own (rattle/harness.rs): a test may run it again as a child.
   # The second one is for tests with `io` clauses, and these crates have none.
@@ -319,18 +355,39 @@ run_tests() {
     grep -v '^ok ' | sed "s/^/    /"
 }
 
+# compile_line FOLDER NAME ROOT DEPENDENCY..: a line of `crates`, compiled into FOLDER; with the
+# test hooks, where the crate has them, unless FOLDER is the plain build.
+compile_line() {
+  local folder=$1 name=$2 root=$3 path options
+  shift 3
+  mapfile -t options < <({
+    options_of "$name"
+    if [ "$folder" != "$out" ]; then hook_of "$name"; fi
+    # A crate of the workspace is told its folder, as Cargo tells it.
+    path=${root#expanded:}
+    case $path in
+      (crates/*/src/lib.rs) echo "--env $name/CARGO_MANIFEST_DIR=$PWD/${path%/src/lib.rs}" ;;
+    esac
+  } | tr ' ' '\n')
+  root=$(root_of "$name" "$root")
+  compile "$folder" "$name" "$root" "${options[@]}" -- "$@"
+}
+
 echo "compiling"
 while read -r name root dependencies; do
   echo "  $name"
-  # A crate of the workspace is told its folder, as Cargo tells it.
-  manifest=()
-  folder=${root#expanded:}
-  case $folder in
-    crates/*/src/lib.rs) manifest=(--env "$name/CARGO_MANIFEST_DIR=$PWD/${folder%/src/lib.rs}") ;;
-  esac
-  root=$(root_of "$name" "$root")
-  # shellcheck disable=SC2046,SC2086  # The options and the dependencies are words.
-  compile "$out" "$name" "$root" $(options_of "$name") "${manifest[@]}" -- $dependencies
+  # shellcheck disable=SC2086  # The dependencies are words.
+  compile_line "$out" "$name" "$root" $dependencies
+done < <(crates)
+
+echo "compiling with the test hooks"
+mkdir -p "$out/hooks"
+while read -r name root dependencies; do
+  # Those that have the hooks, and those above one that has.
+  [ -n "$(closure "$name" | grep -xFf <(hooks) || true)" ] || continue
+  echo "  $name"
+  # shellcheck disable=SC2086
+  compile_line "$out/hooks" "$name" "$root" $dependencies
 done < <(crates)
 
 echo "testing"

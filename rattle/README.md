@@ -72,13 +72,23 @@ RATTLE=<a bootstrapped checkout>/rattle rattle/build.sh
 | the shims below | yes | `proptest`'s own 32, `rustix`'s 24, `zstd`'s 16, `process`' 34, `ignore`'s 11, `tar`'s 6 and `signal-hook`'s 6 pass; Cargo's tests compare the others with the crates |
 | `swarmops-core` | yes | its unit test and the 63 of `tests/` pass |
 | `swarmops-merge` | yes | its 3 unit tests pass; `tests/` needs `serde_json` and `diffy` |
-| `swarmops-store` | yes | its 113 unit tests and 374 of `tests/` pass; the `test-hooks` feature does not compile yet, so the tests that need it are not built |
+| `swarmops-store` | yes | 137 unit tests and 452 of `tests/` pass, the test hooks on |
 | `swarmops-api` | yes | its 5 unit tests and the 91 of `tests/` pass |
-| `swarmops-repo` | yes | 24 of its 25 unit tests pass (the other needs `test-hooks`), and 405 of `tests/`, which are those that need no test hook |
+| `swarmops-repo` | yes | its 25 unit tests and 443 of `tests/` pass, the test hooks on |
 | `swarmops-testkit` | yes, with its default features | it has none of its own under Rattle |
 | `swarmops-ws` | yes | 31 of its unit tests pass (the 12 others open a store through `swarmops-ops`) and the 8 of `tests/run.rs`; the rest of `tests/` needs `swarmops-ops`, and `stale` the test kit's `git` |
 | `swarmops-git` | yes | its 152 unit tests pass, those of `src/ondisk` among them; `tests/` is not tried yet |
 | the other two (`ops`, `cli`) | not yet | |
+
+The tests run over a second build of the crates, the one with the `test-hooks` feature (`hooks` in
+`build.sh`), as they do under `cargo test --all-features`: the build as it ships is compiled and
+not tested apart.
+
+A test that catches a panic and goes on cannot run under Rattle, where a panic ends the process:
+it is kept for Cargo's build (`#[cfg(panic = "unwind")]`), and a `#[should_panic]` test beside it
+says the same of the first panic in both builds. That is so for the 20 tests of the store's order
+checker that break a rule on purpose (two tests stand for them under Rattle), and for a few
+others of the store.
 
 Nothing is proved yet, and no contract is written. The shims are known to behave as the crates
 do under Cargo; under Rattle they compile, and a program that calls seven of them printed what

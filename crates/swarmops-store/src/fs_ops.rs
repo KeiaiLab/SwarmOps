@@ -626,7 +626,7 @@ pub fn watch_syncs<T>(dropped: Option<usize>, run: impl FnOnce() -> T) -> (T, Ve
     let out = run();
     let calls = SYNC_WATCH
         .with(|watch| watch.borrow_mut().take())
-        .map_or_default(|watch| watch.calls);
+        .map_or_else(Vec::new, |watch| watch.calls);
     (out, calls)
 }
 
@@ -920,147 +920,96 @@ pub fn store_relative(root: &Path, path: &Path) -> Option<PathBuf> {
     Some(relative)
 }
 
-/// One set of operations shared by several stores, so that they share one `CrashAtFs` call
-/// count.
-impl<F: FsOps + ?Sized> FsOps for Arc<F> {
-    fn create_dir_all(&self, p: &Path) -> io::Result<()> {
-        (**self).create_dir_all(p)
-    }
+/// The [`FsOps`] of a pointer to operations: each method is that of what it points to. One
+/// impl over `F: ?Sized` would say it for the sized and the `dyn` alike, but the Rattle build
+/// takes no `dyn` for a type parameter, so each is written out.
+macro_rules! forwarded {
+    ($(#[$doc:meta])* impl[$($generics:tt)*] for $pointer:ty) => {
+        $(#[$doc])*
+        impl<$($generics)*> FsOps for $pointer {
+        fn create_dir_all(&self, p: &Path) -> io::Result<()> {
+            (**self).create_dir_all(p)
+        }
 
-    fn write_durable_temp(&self, dir: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
-        (**self).write_durable_temp(dir, bytes)
-    }
+        fn write_durable_temp(&self, dir: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
+            (**self).write_durable_temp(dir, bytes)
+        }
 
-    fn link_noclobber(&self, from: &Path, to: &Path) -> io::Result<LinkOutcome> {
-        (**self).link_noclobber(from, to)
-    }
+        fn link_noclobber(&self, from: &Path, to: &Path) -> io::Result<LinkOutcome> {
+            (**self).link_noclobber(from, to)
+        }
 
-    fn fsync_dir(&self, p: &Path) -> io::Result<()> {
-        (**self).fsync_dir(p)
-    }
+        fn fsync_dir(&self, p: &Path) -> io::Result<()> {
+            (**self).fsync_dir(p)
+        }
 
-    fn read(&self, p: &Path) -> io::Result<Option<Vec<u8>>> {
-        (**self).read(p)
-    }
+        fn read(&self, p: &Path) -> io::Result<Option<Vec<u8>>> {
+            (**self).read(p)
+        }
 
-    fn exists(&self, p: &Path) -> io::Result<bool> {
-        (**self).exists(p)
-    }
+        fn exists(&self, p: &Path) -> io::Result<bool> {
+            (**self).exists(p)
+        }
 
-    fn remove(&self, p: &Path) -> io::Result<()> {
-        (**self).remove(p)
-    }
+        fn remove(&self, p: &Path) -> io::Result<()> {
+            (**self).remove(p)
+        }
 
-    fn remove_dir_all(&self, p: &Path) -> io::Result<()> {
-        (**self).remove_dir_all(p)
-    }
+        fn remove_dir_all(&self, p: &Path) -> io::Result<()> {
+            (**self).remove_dir_all(p)
+        }
 
-    fn append_durable(&self, path: &Path, bytes: &[u8]) -> io::Result<u64> {
-        (**self).append_durable(path, bytes)
-    }
+        fn append_durable(&self, path: &Path, bytes: &[u8]) -> io::Result<u64> {
+            (**self).append_durable(path, bytes)
+        }
 
-    fn file_len(&self, path: &Path) -> io::Result<u64> {
-        (**self).file_len(path)
-    }
+        fn file_len(&self, path: &Path) -> io::Result<u64> {
+            (**self).file_len(path)
+        }
 
-    fn truncate(&self, path: &Path, len: u64) -> io::Result<()> {
-        (**self).truncate(path, len)
-    }
+        fn truncate(&self, path: &Path, len: u64) -> io::Result<()> {
+            (**self).truncate(path, len)
+        }
 
-    fn atomic_replace(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
-        (**self).atomic_replace(path, bytes)
-    }
+        fn atomic_replace(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+            (**self).atomic_replace(path, bytes)
+        }
 
-    fn sync_data(&self, path: &Path) -> io::Result<()> {
-        (**self).sync_data(path)
-    }
+        fn sync_data(&self, path: &Path) -> io::Result<()> {
+            (**self).sync_data(path)
+        }
 
-    fn append(&self, path: &Path, bytes: &[u8]) -> io::Result<u64> {
-        (**self).append(path, bytes)
-    }
+        fn append(&self, path: &Path, bytes: &[u8]) -> io::Result<u64> {
+            (**self).append(path, bytes)
+        }
 
-    fn rename_durable(&self, from: &Path, to: &Path) -> io::Result<()> {
-        (**self).rename_durable(from, to)
-    }
+        fn rename_durable(&self, from: &Path, to: &Path) -> io::Result<()> {
+            (**self).rename_durable(from, to)
+        }
 
-    fn crash_point(&self) {
-        (**self).crash_point();
-    }
+        fn crash_point(&self) {
+            (**self).crash_point();
+        }
 
-    fn lead_wait(&self) -> Option<usize> {
-        (**self).lead_wait()
-    }
+        fn lead_wait(&self) -> Option<usize> {
+            (**self).lead_wait()
+        }
+        }
+    };
 }
 
-/// Operations chosen at run time: the test hooks stack their wrappers so.
-impl<F: FsOps + ?Sized> FsOps for Box<F> {
-    fn create_dir_all(&self, p: &Path) -> io::Result<()> {
-        (**self).create_dir_all(p)
-    }
-
-    fn write_durable_temp(&self, dir: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
-        (**self).write_durable_temp(dir, bytes)
-    }
-
-    fn link_noclobber(&self, from: &Path, to: &Path) -> io::Result<LinkOutcome> {
-        (**self).link_noclobber(from, to)
-    }
-
-    fn fsync_dir(&self, p: &Path) -> io::Result<()> {
-        (**self).fsync_dir(p)
-    }
-
-    fn read(&self, p: &Path) -> io::Result<Option<Vec<u8>>> {
-        (**self).read(p)
-    }
-
-    fn exists(&self, p: &Path) -> io::Result<bool> {
-        (**self).exists(p)
-    }
-
-    fn remove(&self, p: &Path) -> io::Result<()> {
-        (**self).remove(p)
-    }
-
-    fn remove_dir_all(&self, p: &Path) -> io::Result<()> {
-        (**self).remove_dir_all(p)
-    }
-
-    fn append_durable(&self, path: &Path, bytes: &[u8]) -> io::Result<u64> {
-        (**self).append_durable(path, bytes)
-    }
-
-    fn file_len(&self, path: &Path) -> io::Result<u64> {
-        (**self).file_len(path)
-    }
-
-    fn truncate(&self, path: &Path, len: u64) -> io::Result<()> {
-        (**self).truncate(path, len)
-    }
-
-    fn atomic_replace(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
-        (**self).atomic_replace(path, bytes)
-    }
-
-    fn sync_data(&self, path: &Path) -> io::Result<()> {
-        (**self).sync_data(path)
-    }
-
-    fn append(&self, path: &Path, bytes: &[u8]) -> io::Result<u64> {
-        (**self).append(path, bytes)
-    }
-
-    fn rename_durable(&self, from: &Path, to: &Path) -> io::Result<()> {
-        (**self).rename_durable(from, to)
-    }
-
-    fn crash_point(&self) {
-        (**self).crash_point();
-    }
-
-    fn lead_wait(&self) -> Option<usize> {
-        (**self).lead_wait()
-    }
+forwarded! {
+    /// One set of operations shared by several stores, so that they share one `CrashAtFs` call
+    /// count.
+    impl[F: FsOps] for Arc<F>
+}
+forwarded! {
+    /// As for a sized `F`, behind `dyn`.
+    impl[] for Arc<dyn FsOps>
+}
+forwarded! {
+    /// Operations chosen at run time: the test hooks stack their wrappers so.
+    impl[] for Box<dyn FsOps>
 }
 
 /// Fault injection for crash tests (feature `test-hooks`): forwards to `inner`, except that the

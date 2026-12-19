@@ -795,6 +795,7 @@ mod hooks {
     const CRASH_ROOT: &str = "SWARMOPS_TEST_JOURNAL2_CRASH_ROOT";
 
     /// The panic message of `run`, if it panics.
+    #[cfg(panic = "unwind")]
     fn panic_message(run: impl FnOnce()) -> Option<String> {
         let hook = panic::take_hook();
         panic::set_hook(Box::new(|_| {}));
@@ -831,7 +832,9 @@ mod hooks {
     }
 
     /// And it catches FORMAT 2 writes out of order: a frame listed before it is durable (W1), a
-    /// checkpoint past the durable journal (W3).
+    /// checkpoint past the durable journal (W3). It goes on after each panic, which takes a build
+    /// that unwinds (Cargo's): the two tests after it are for one that aborts.
+    #[cfg(panic = "unwind")]
     #[test]
     fn the_order_check_catches_format_2_writes_out_of_order() {
         let (_dir, layout) = v2_root();
@@ -860,6 +863,34 @@ mod hooks {
         fs.sync_data(&log).unwrap();
         fs.append_durable(&off, &entry2(0, 0, crc)).unwrap();
         fs.atomic_replace(&layout.journal_ckpt(), &ckpt).unwrap();
+    }
+
+    /// A FORMAT 2 frame listed before it is durable: W1, in a process that ends with the panic.
+    #[test]
+    #[should_panic(expected = "order check: W1 violated")]
+    fn a_format_2_frame_listed_before_it_is_durable_panics() {
+        let (_dir, layout) = v2_root();
+        Journal::create(&layout, Arc::new(RealFs::new())).unwrap();
+        let fs = OrderCheckFs::new(RealFs::new());
+        let frame = frame2(&payload(&[compacted(0)]), 0, 0);
+        fs.append(&layout.journal_log(), &frame).unwrap();
+        let crc = crc32fast::hash(&payload(&[compacted(0)]));
+        let _ = fs.append_durable(&layout.journal_off(), &entry2(0, 0, crc));
+    }
+
+    /// A FORMAT 2 checkpoint moved past the durable journal: W3, likewise.
+    #[test]
+    #[should_panic(expected = "order check: W3 violated")]
+    fn a_format_2_checkpoint_past_the_durable_journal_panics() {
+        let (_dir, layout) = v2_root();
+        Journal::create(&layout, Arc::new(RealFs::new())).unwrap();
+        let fs = OrderCheckFs::new(RealFs::new());
+        let frame = frame2(&payload(&[compacted(0)]), 0, 0);
+        fs.append(&layout.journal_log(), &frame).unwrap();
+        let mut ckpt = COMPACTED_FRAME.to_le_bytes().to_vec();
+        ckpt.extend(1u64.to_le_bytes());
+        ckpt.extend(crc32fast::hash(&ckpt).to_le_bytes());
+        let _ = fs.atomic_replace(&layout.journal_ckpt(), &ckpt);
     }
 
     /// One transaction in a child process, on the FORMAT 2 store at `root`, through a

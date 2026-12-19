@@ -54,6 +54,7 @@ fn changeset_of(id: [u8; 32]) -> Vec<u8> {
 }
 
 /// The message `run` panics with; `None` if it does not panic.
+#[cfg(panic = "unwind")]
 fn panic_message(run: impl FnOnce()) -> Option<String> {
     let payload = panic::catch_unwind(AssertUnwindSafe(run)).err()?;
     Some(
@@ -66,18 +67,21 @@ fn panic_message(run: impl FnOnce()) -> Option<String> {
 }
 
 /// The rule `run` breaks, from its panic; `None` if it does not panic.
+#[cfg(panic = "unwind")]
 fn broken(run: impl FnOnce()) -> Option<String> {
     let message = panic_message(run)?;
     let rule = message.strip_prefix("order check: ")?.split(' ').next()?;
     Some(rule.to_owned())
 }
 
+#[cfg(panic = "unwind")]
 #[track_caller]
 fn assert_breaks(rule: &str, run: impl FnOnce()) {
     assert_eq!(broken(run).as_deref(), Some(rule));
 }
 
 /// [`assert_breaks`], and the panic names `method` as the call that broke the rule.
+#[cfg(panic = "unwind")]
 #[track_caller]
 fn assert_breaks_by(rule: &str, method: &str, run: impl FnOnce()) {
     let message = panic_message(run).unwrap_or_default();
@@ -87,6 +91,7 @@ fn assert_breaks_by(rule: &str, method: &str, run: impl FnOnce()) {
 
 /// The rule ids are W1 to W11, the names storage spec §2 rule 4 and the FORMAT 3 design §2.9
 /// state the rules under, and a violation's panic starts with its rule's id.
+#[cfg(panic = "unwind")]
 #[test]
 fn rule_ids_are_w1_to_w11() {
     let ids: Vec<String> = Rule::ALL.iter().map(ToString::to_string).collect();
@@ -238,6 +243,7 @@ fn eio_at(k: u64) -> FailAtFs<RealFs> {
     FailAtFs::new(RealFs, fail)
 }
 
+#[cfg(panic = "unwind")]
 #[test]
 fn w1_a_frame_is_listed_only_once_it_is_durable() {
     let (_dir, root) = root();
@@ -259,6 +265,7 @@ fn w1_a_frame_is_listed_only_once_it_is_durable() {
 /// The fsyncgate pattern: a frame whose sync failed, then listed after a later sync that
 /// succeeds, breaks W1 (Linux reports a failed writeback once); and so does any append to a
 /// journal file after bytes a failed sync left behind, until a cut takes them off.
+#[cfg(panic = "unwind")]
 #[test]
 fn w1_a_failed_sync_is_not_made_good_by_a_later_one() {
     let (_dir, root) = root();
@@ -293,6 +300,7 @@ fn w1_a_failed_sync_is_not_made_good_by_a_later_one() {
 /// file (entry 0 lists frame 0 at offset 0, whatever it holds). A torn tail past the listed
 /// frames may go, and so may a partial entry, and the zeroed entries past frame 0 that a power
 /// loss leaves at the end of `journal.off`, which list no frame (the tail check drops them).
+#[cfg(panic = "unwind")]
 #[test]
 fn w1_a_cut_never_takes_a_listed_frame_or_a_synced_entry() {
     let (_dir, root) = root();
@@ -326,6 +334,7 @@ fn w1_a_cut_never_takes_a_listed_frame_or_a_synced_entry() {
 /// An entry of `journal.off` that the checker cannot read counts as one that lists a frame (the
 /// safe way): a `journal.off` that holds no entry it can read, a directory in its place here, is
 /// not cut below the entries this process synced there.
+#[cfg(panic = "unwind")]
 #[test]
 fn w1_an_entry_the_checker_cannot_read_counts_as_listed() {
     let (_dir, root) = root();
@@ -343,6 +352,7 @@ fn w1_an_entry_the_checker_cannot_read_counts_as_listed() {
     assert_breaks("W1", || fs.truncate(&off, ENTRY_LEN).unwrap());
 }
 
+#[cfg(panic = "unwind")]
 #[test]
 fn w2_a_ref_moves_only_once_its_frame_is_durable() {
     let (_dir, root) = root();
@@ -358,6 +368,7 @@ fn w2_a_ref_moves_only_once_its_frame_is_durable() {
     assert_breaks_by("W2", "remove", || fs.remove(&main).unwrap());
 }
 
+#[cfg(panic = "unwind")]
 #[test]
 fn w3_the_checkpoint_waits_for_the_index_the_journal_and_the_refs() {
     let (_dir, root) = root();
@@ -443,6 +454,7 @@ fn compacting(
     (dir, root, fs, rename)
 }
 
+#[cfg(panic = "unwind")]
 #[test]
 fn w4_views_are_renamed_synced_after_the_index_and_in_order() {
     let (_dir, _root, fs, rename) = compacting(false);
@@ -469,6 +481,7 @@ fn w4_views_are_renamed_synced_after_the_index_and_in_order() {
     rename(&fs, "ids.key");
 }
 
+#[cfg(panic = "unwind")]
 #[test]
 fn w5_objects_are_durable_before_the_frame_that_names_them() {
     let (_dir, root) = root();
@@ -493,6 +506,7 @@ fn w5_objects_are_durable_before_the_frame_that_names_them() {
 /// An append of several frames, a batch, is judged frame by frame: a changeset recorded in its
 /// second frame, behind a `Compacted` one, breaks W5 while an object is not durable, as it would
 /// alone; once the object is, the same append passes.
+#[cfg(panic = "unwind")]
 #[test]
 fn w5_is_judged_on_every_frame_of_an_append() {
     let (_dir, root) = root();
@@ -513,6 +527,7 @@ fn w5_is_judged_on_every_frame_of_an_append() {
     fs.append_durable(&log, &batch).unwrap();
 }
 
+#[cfg(panic = "unwind")]
 #[test]
 fn w6_a_directory_is_renamed_only_once_its_tree_is_durable() {
     let (_dir, root) = root();
@@ -536,6 +551,7 @@ fn w6_a_directory_is_renamed_only_once_its_tree_is_durable() {
 /// A file renamed into another directory moves only once its own entry is durable: the rename
 /// syncs the target's directory alone, and a power loss may take back a new name in the source
 /// directory, and the file with it.
+#[cfg(panic = "unwind")]
 #[test]
 fn w6_a_file_moved_out_of_its_directory_has_a_durable_entry() {
     let (_dir, root) = root3();
@@ -557,6 +573,36 @@ fn w6_a_file_moved_out_of_its_directory_has_a_durable_entry() {
     fs.rename_durable(&again, &views.join("kept")).unwrap();
 }
 
+/// A broken rule ends the call in a panic that names the rule and the call. The tests of this
+/// file that go on after such a panic catch it, which a build that aborts on a panic cannot do
+/// (`panic = "unwind"` is Cargo's build, and the Rattle build is the other): there these two
+/// tests alone say what a violation does, each in a process that ends with it.
+#[test]
+#[should_panic(expected = "order check: W1 violated by append_durable meta/journal.off: why")]
+fn a_violation_panics_with_its_rule_and_its_call() {
+    let off = Path::new("meta/journal.off");
+    verdict(
+        Rule::W1,
+        FsMethod::AppendDurable,
+        &[off],
+        Some("why".to_owned()),
+    );
+}
+
+/// FORMAT linked while the rest of the store is not durable: W7, by the link.
+#[test]
+#[should_panic(expected = "order check: W7 violated by link_noclobber ")]
+fn format_linked_first_panics() {
+    let (_dir, root) = root();
+    let fs = OrderCheckFs::new(RealFs);
+    fs.create_dir_all(&root.join("objects/cd")).unwrap();
+    let temp = fs
+        .write_durable_temp(&root.join("objects/tmp"), b"1\n")
+        .unwrap();
+    let _ = fs.link_noclobber(&temp, &root.join("FORMAT"));
+}
+
+#[cfg(panic = "unwind")]
 #[test]
 fn w7_format_is_linked_last() {
     let (_dir, root) = root();
@@ -593,6 +639,7 @@ fn entry(id: [u8; 32]) -> Vec<u8> {
 /// An external id entry is linked only from synced data, and only once a frame that records the
 /// entry's changeset (bytes 8..40 of the entry) is durable in `journal.log`: synced in this
 /// process, or listed, by whichever process wrote it.
+#[cfg(panic = "unwind")]
 #[test]
 fn w8_an_external_id_is_linked_only_once_its_frame_is_durable() {
     use std::io::Write as _;
@@ -652,6 +699,7 @@ fn w8_an_external_id_is_linked_only_once_its_frame_is_durable() {
 
 /// A frame whose sync failed holds its changeset's entries back for good: Linux reports a failed
 /// writeback once, so a later sync that succeeds does not make the frame durable.
+#[cfg(panic = "unwind")]
 #[test]
 fn w8_a_frame_a_failed_sync_left_holds_its_entry_back() {
     let (_dir, root) = root();
@@ -730,6 +778,7 @@ fn annotation() -> Record {
 
 /// W3's FORMAT 3 form: `journal3.ckpt` moves past 0 only once the six index files, `facts.col`
 /// among them, are synced since they last changed; it holds 44 bytes, and no poison.
+#[cfg(panic = "unwind")]
 #[test]
 fn w3_a_format_3_checkpoint_waits_for_six_index_files() {
     let (_dir, root) = root3();
@@ -803,6 +852,7 @@ fn manifest(generation: u64, runs: Vec<Run>) -> Vec<u8> {
 /// W4′: a run is built only within what `journal3.ckpt` passed; `MANIFEST` is replaced only
 /// once every run it names is durable; a run it replaced is removed only once a durable
 /// manifest no longer names it.
+#[cfg(panic = "unwind")]
 #[test]
 fn w4_prime_refuses_a_manifest_before_its_runs() {
     let (_dir, root) = root3();
@@ -853,6 +903,7 @@ fn w4_prime_refuses_a_manifest_before_its_runs() {
 
 /// W9: a frame holding a fact that names a blob is appended only once every object linked in
 /// this process is durable, as W5 asks of a changeset's frame.
+#[cfg(panic = "unwind")]
 #[test]
 fn w9_a_fact_frame_waits_for_its_objects() {
     let (_dir, root) = root3();
@@ -876,6 +927,7 @@ fn w9_a_fact_frame_waits_for_its_objects() {
 
 /// W10: a frame holding a fact of a kind is appended only once `meta/features` lists the kind's
 /// feature durably.
+#[cfg(panic = "unwind")]
 #[test]
 fn w10_refuses_a_record_before_its_feature() {
     let (_dir, root) = root3();
@@ -911,6 +963,7 @@ fn w10_refuses_a_record_before_its_feature() {
 
 /// W11: the poison over `journal2.ckpt` is written only once FORMAT 3's files are durable, and
 /// `FORMAT` names FORMAT 3 only once the poison is.
+#[cfg(panic = "unwind")]
 #[test]
 fn w11_refuses_format_before_the_poison() {
     let (_dir, root) = root3();
