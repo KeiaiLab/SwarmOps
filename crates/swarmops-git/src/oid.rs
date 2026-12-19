@@ -79,10 +79,17 @@ impl FromStr for GitOid {
 }
 
 /// Text that is not a [`GitOid`]: not 40 hex digits.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("a git object id is 40 hex digits")]
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ParseGitOidError;
+
+impl fmt::Display for ParseGitOidError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a git object id is 40 hex digits")
+    }
+}
+
+impl std::error::Error for ParseGitOidError {}
 
 /// The hash a git repository names its objects by (`extensions.objectFormat`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

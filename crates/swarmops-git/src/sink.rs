@@ -1,6 +1,8 @@
 //! Where the git export writes: a repository's objects and one of its branches or tags, behind
 //! [`GitSink`].
 
+use std::fmt;
+
 use crate::{GitOid, ObjectFormat, RawKind, Unsupported};
 
 /// A git repository as the export writes it: the one seam between the export and a git library
@@ -121,47 +123,40 @@ pub enum BranchUpdate {
 ///
 /// A sink runs on the caller's host (`git export` is a client-side operation), so its errors may
 /// name the repository's own files: relative to its git directory, and objects by their ids.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SinkError {
     /// There is no git repository it can open at the path it was given.
-    #[error("no git repository it can open there: {reason}")]
     NotARepo {
         /// What the git library found instead.
         reason: String,
     },
     /// The repository is one the sink does not write, refused before any read.
-    #[error("the repository is not written as it is: {0}")]
     Unsupported(Unsupported),
     /// The name is no branch or tag name git takes (`refs/heads/<name>` or `refs/tags/<name>` is
     /// no valid ref name).
-    #[error("{name:?} is not a branch or tag name git takes")]
     BadBranch {
         /// The name, as given.
         name: String,
     },
     /// Another writer holds the branch's lock file, or one that died left it: as with git, it
     /// stays until it is removed once no git process runs.
-    #[error("{lock} is there: another writer holds the branch, or one that died left it")]
     RefLocked {
         /// The lock file, relative to the git directory (`refs/heads/<name>.lock`).
         lock: String,
     },
     /// Another ref, a file or a directory is where the branch would go: a ref whose name is a
     /// directory of the branch's, a ref under the branch's name, or a symbolic ref.
-    #[error("{name} is in the way of the branch")]
     RefConflict {
         /// What is in the way: the full name of that ref, or the branch's own.
         name: String,
     },
     /// The repository lacks the object.
-    #[error("the repository lacks object {oid}")]
     Missing {
         /// The object's id.
         oid: GitOid,
     },
     /// The object's bytes are not the object its id names, or they do not decode.
-    #[error("object {oid} is damaged: {reason}")]
     Corrupt {
         /// The object's id.
         oid: GitOid,
@@ -169,7 +164,6 @@ pub enum SinkError {
         reason: String,
     },
     /// Reading the repository failed otherwise.
-    #[error("cannot read {what}: {reason}")]
     Read {
         /// What was read: a file relative to the git directory, or an object.
         what: String,
@@ -177,7 +171,6 @@ pub enum SinkError {
         reason: String,
     },
     /// Writing the repository, or making what was written durable, failed.
-    #[error("cannot write {what}: {reason}")]
     Write {
         /// What was written: a file or a directory relative to the git directory.
         what: String,
@@ -185,3 +178,26 @@ pub enum SinkError {
         reason: String,
     },
 }
+
+impl fmt::Display for SinkError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotARepo { reason } => write!(f, "no git repository it can open there: {reason}"),
+            Self::Unsupported(field0) => {
+                write!(f, "the repository is not written as it is: {field0}")
+            }
+            Self::BadBranch { name } => write!(f, "{name:?} is not a branch or tag name git takes"),
+            Self::RefLocked { lock } => write!(
+                f,
+                "{lock} is there: another writer holds the branch, or one that died left it"
+            ),
+            Self::RefConflict { name } => write!(f, "{name} is in the way of the branch"),
+            Self::Missing { oid } => write!(f, "the repository lacks object {oid}"),
+            Self::Corrupt { oid, reason } => write!(f, "object {oid} is damaged: {reason}"),
+            Self::Read { what, reason } => write!(f, "cannot read {what}: {reason}"),
+            Self::Write { what, reason } => write!(f, "cannot write {what}: {reason}"),
+        }
+    }
+}
+
+impl std::error::Error for SinkError {}

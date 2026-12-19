@@ -790,7 +790,6 @@ dependencies = [
  "rustix",
  "swarmops-core",
  "tempfile",
- "thiserror",
  "zstd",
 ]
 

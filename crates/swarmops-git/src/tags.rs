@@ -19,6 +19,8 @@
 //! store refuses an annotated tag before any import or blob put; the bytes of a tag object are
 //! never rewritten: unknown header lines and a missing tagger are kept as they are.
 
+use std::fmt;
+
 use swarmops_core::ChangesetId;
 use swarmops_repo::{
     Applied, LocalRepo, RefKind, RepoError, StoreError, StoreFormat, TAG_BATCH, TagObject, TagWant,
@@ -46,23 +48,37 @@ pub enum TagTaken {
 
 /// Why the intake refuses a git tag: the store could not write it back as git has it. Each is
 /// `E_INVALID_ARG` with its [`as_str`](TagRefusal::as_str) as `details.reason`.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum TagRefusal {
     /// The tag names another tag (`type tag`).
-    #[error("a tag of a tag is refused: a store tag names a changeset")]
     Nested,
     /// The tag, or a lightweight tag's ref, names a tree or a blob.
-    #[error("a tag of a {0} is refused: a store tag names a changeset")]
     TargetKind(RawKind),
     /// The commit is taken only lossily, or its changeset exports as another commit: the tag's
     /// `object` line could never be written back.
-    #[error("a tag of a lossy commit is refused: its changeset exports as another commit")]
     Lossy,
     /// The tag object is no tag git's own checks take.
-    #[error("the tag object is malformed: {0}")]
     Malformed(RawError),
 }
+
+impl fmt::Display for TagRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Nested => f.write_str("a tag of a tag is refused: a store tag names a changeset"),
+            Self::TargetKind(field0) => write!(
+                f,
+                "a tag of a {field0} is refused: a store tag names a changeset"
+            ),
+            Self::Lossy => f.write_str(
+                "a tag of a lossy commit is refused: its changeset exports as another commit",
+            ),
+            Self::Malformed(field0) => write!(f, "the tag object is malformed: {field0}"),
+        }
+    }
+}
+
+impl std::error::Error for TagRefusal {}
 
 impl TagRefusal {
     /// The refusal's name, as `details.reason` gives it: `tag_of_tag`, `tag_target_kind`,
@@ -79,18 +95,15 @@ impl TagRefusal {
 
 /// Why the intake did not take a tag. Nothing is written for the tag, but the commits an
 /// objects-only import recorded before a later refusal.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 #[non_exhaustive]
 pub enum TagError {
     /// The store could not hold the tag as git has it: [`TagRefusal`] says why.
-    #[error(transparent)]
     Refused(TagRefusal),
     /// The store holds the tag at another target or with another object: a tag never moves.
-    #[error("tag {0:?} cannot move: delete it and create it again")]
     Immutable(String),
     /// The store's format holds no such tag: a tag below FORMAT 2 (`name` the ref), an annotated
     /// tag below FORMAT 3 (`name` the feature, `tag_object`). An upgrade makes it valid.
-    #[error("{name} needs store format {needs}; this store is format {store}")]
     Format {
         /// The ref name, or the feature.
         name: String,
@@ -100,11 +113,38 @@ pub enum TagError {
         store: u32,
     },
     /// The git source or the import of the tag's commit failed.
-    #[error(transparent)]
     Import(ImportError),
     /// The store failed, or the name is no tag name.
-    #[error(transparent)]
     Repo(RepoError),
+}
+
+impl fmt::Display for TagError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Refused(field0) => fmt::Display::fmt(field0, f),
+            Self::Immutable(field0) => write!(
+                f,
+                "tag {field0:?} cannot move: delete it and create it again"
+            ),
+            Self::Format { name, needs, store } => write!(
+                f,
+                "{name} needs store format {needs}; this store is format {store}"
+            ),
+            Self::Import(field0) => fmt::Display::fmt(field0, f),
+            Self::Repo(field0) => fmt::Display::fmt(field0, f),
+        }
+    }
+}
+
+impl std::error::Error for TagError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Refused(source) => std::error::Error::source(source),
+            Self::Import(source) => std::error::Error::source(source),
+            Self::Repo(source) => std::error::Error::source(source),
+            _ => None,
+        }
+    }
 }
 
 impl TagError {

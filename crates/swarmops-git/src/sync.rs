@@ -21,11 +21,11 @@
 //! history answers them all, each step taken once (`Reach`).
 
 use std::collections::{BinaryHeap, HashSet};
+use std::fmt;
 
 use swarmops_core::{Changeset, ChangesetId, ObjectId, Signature};
 use swarmops_repo::land::{DetachedLand, DetachedOutcome, SealFn};
 use swarmops_repo::{LocalRepo, MergeConflicts, RepoError};
-use thiserror::Error;
 
 use crate::native::TRAILERS;
 
@@ -115,14 +115,12 @@ pub struct Relocated {
 }
 
 /// Why the sync engine stopped.
-#[derive(Debug, Error)]
+#[derive(Debug)]
 #[non_exhaustive]
 pub enum SyncError {
     /// `main` and the remote share no changeset within [`MAX_SYNC_WALK`].
-    #[error("main and the remote's head share no changeset")]
     NoCommonBase,
     /// A change conflicts with what it lands onto.
-    #[error("{change} conflicts with {onto}")]
     Conflict {
         /// The change.
         change: ChangesetId,
@@ -132,11 +130,35 @@ pub enum SyncError {
         conflicts: Box<MergeConflicts>,
     },
     /// An unpublished change is a merge changeset, which the sync does not relocate.
-    #[error("{0} is a merge changeset")]
     MergeChangeset(ChangesetId),
     /// The repository failed.
-    #[error(transparent)]
-    Repo(#[from] RepoError),
+    Repo(RepoError),
+}
+
+impl fmt::Display for SyncError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoCommonBase => f.write_str("main and the remote's head share no changeset"),
+            Self::Conflict { change, onto, .. } => write!(f, "{change} conflicts with {onto}"),
+            Self::MergeChangeset(field0) => write!(f, "{field0} is a merge changeset"),
+            Self::Repo(field0) => fmt::Display::fmt(field0, f),
+        }
+    }
+}
+
+impl std::error::Error for SyncError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Repo(source) => std::error::Error::source(source),
+            _ => None,
+        }
+    }
+}
+
+impl From<RepoError> for SyncError {
+    fn from(source: RepoError) -> Self {
+        Self::Repo(source)
+    }
 }
 
 /// Where `main` (at `main`) and the remote's head (`remote_head`) stand.

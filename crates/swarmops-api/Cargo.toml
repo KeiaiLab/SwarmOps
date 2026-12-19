@@ -17,7 +17,6 @@ workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-thiserror.workspace = true
 
 # One integration-test binary, one link: each file of `tests/` is a module of `tests/all.rs`,
 # its tests named `<file>::<test>`. Cargo builds no other test target from `tests/`

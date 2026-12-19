@@ -16,6 +16,8 @@
 //! [`RawError::Malformed`]. A tree is kept exactly as stored, the digits of its modes and the
 //! order of its entries included, so every tree that parses renders back to its bytes.
 
+use std::fmt;
+
 use crate::{GitOid, RawKind};
 
 /// A git commit's fields, as its bytes hold them.
@@ -84,7 +86,7 @@ impl RawTreeEntry {
 }
 
 /// Bytes that are no commit, tree or tag the fields can hold.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum RawError {
     /// The bytes cannot be held at all: a commit whose first line is not its tree, an id that is
@@ -92,12 +94,20 @@ pub enum RawError {
     /// a tree entry without its mode's octal digits, its name's NUL or its id's 20 bytes; a tag
     /// whose first three lines are not its object, its type (one of git's four kinds) and its
     /// name, or whose head no blank line ends.
-    #[error("not a git object this crate can hold: {what}")]
     Malformed {
         /// What is wrong, in a few words.
         what: &'static str,
     },
 }
+
+impl fmt::Display for RawError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self::Malformed { what } = self;
+        write!(f, "not a git object this crate can hold: {what}")
+    }
+}
+
+impl std::error::Error for RawError {}
 
 fn malformed(what: &'static str) -> RawError {
     RawError::Malformed { what }

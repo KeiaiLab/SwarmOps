@@ -83,10 +83,17 @@ impl fmt::Display for OpId {
 }
 
 /// A string that is not an [`OpId`].
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("not an operation id: expected <op>:<crc>, as `op log` prints it (4:9f3a01c2)")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct OpIdError;
+
+impl fmt::Display for OpIdError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("not an operation id: expected <op>:<crc>, as `op log` prints it (4:9f3a01c2)")
+    }
+}
+
+impl std::error::Error for OpIdError {}
 
 /// The longest operation number an id spells: `u64::MAX` has 20 digits.
 const MAX_SEQ_DIGITS: usize = 20;

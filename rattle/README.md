@@ -15,9 +15,9 @@ crates.io:
   crate that first needs it reads it with `#[path]` and compares it with the real crate
   (`crates/swarmops-core/tests/shim_blake3.rs`, `shim_hex.rs`), so `just check` holds the two
   together for as long as both builds exist.
-- **A derive from a procedural macro is written out** in the crate itself, as
-  `swarmops-core`'s errors are: an `impl Display` and an `impl Error` where `thiserror`
-  derived them.
+- **A derive from a procedural macro is written out** in the crate itself, as every error
+  type's is: an `impl Display` and an `impl Error` where `thiserror` derived them. No crate of
+  the workspace depends on `thiserror` any more.
 
 ## Where it stands
 

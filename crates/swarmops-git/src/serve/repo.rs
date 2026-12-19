@@ -20,6 +20,7 @@
 //! unlike the mirror's, which a fetch holds for its whole run, it is held only while refs move.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::fs::{self, File, OpenOptions, Permissions, TryLockError};
 use std::io::{self, Write as _};
 use std::os::unix::fs::PermissionsExt;
@@ -168,17 +169,14 @@ pub struct ServeLock {
 
 /// Why the serving repository failed. Its texts name files relative to the store's `git/`,
 /// never a host path.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ServeError {
     /// The part of `serve` this is has not been built yet.
-    #[error("not built")]
     NotBuilt,
     /// Another connection held the lock for longer than the wait (`E_BUSY`).
-    #[error("another connection holds git/serve.lock")]
     Busy,
     /// The filesystem refused an operation on a file of `git/`.
-    #[error("git/{what}: {reason}")]
     Io {
         /// The file or directory, relative to `git/`.
         what: String,
@@ -186,8 +184,33 @@ pub enum ServeError {
         reason: String,
     },
     /// Reading or writing `serve.git` failed.
-    #[error("serve.git: {0}")]
-    Sink(#[from] SinkError),
+    Sink(SinkError),
+}
+
+impl fmt::Display for ServeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotBuilt => f.write_str("not built"),
+            Self::Busy => f.write_str("another connection holds git/serve.lock"),
+            Self::Io { what, reason } => write!(f, "git/{what}: {reason}"),
+            Self::Sink(field0) => write!(f, "serve.git: {field0}"),
+        }
+    }
+}
+
+impl std::error::Error for ServeError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Sink(source) => Some(source),
+            _ => None,
+        }
+    }
+}
+
+impl From<SinkError> for ServeError {
+    fn from(source: SinkError) -> Self {
+        Self::Sink(source)
+    }
 }
 
 impl ServeRepo {

@@ -50,7 +50,6 @@ gix.workspace = true
 rayon.workspace = true
 # An export oid's serde form, which the derived store keeps (as postcard).
 serde.workspace = true
-thiserror.workspace = true
 
 [dev-dependencies]
 swarmops-testkit = { path = "../swarmops-testkit", version = "0.13.0" }

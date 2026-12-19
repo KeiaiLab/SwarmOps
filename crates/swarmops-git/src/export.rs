@@ -77,6 +77,7 @@
 //! [`Repo::snapshot_committed`]: swarmops_repo::Repo::snapshot_committed
 
 use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::fmt;
 #[cfg(feature = "test-hooks")]
 use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(feature = "test-hooks")]
@@ -346,24 +347,18 @@ impl ExportReport {
 }
 
 /// Why an export failed. Nothing is written but where a variant says otherwise.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 #[non_exhaustive]
 pub enum ExportError {
     /// The source ref does not exist. Nothing was read but the ref.
-    #[error("the store has no ref {0}")]
     SourceRef(String),
     /// The source ref's name is no ref name the store takes, or a remote-tracking one, which is
     /// no history of the store's own. A name only a later format takes is
     /// [`ExportError::Repo`] ([`StoreError::FormatRequired`]). Nothing was read.
-    #[error("invalid source ref name {0:?}: not a ref of the store's own")]
     RefName(String),
     /// The branch is checked out in the repository's work tree: moving it would leave the work
     /// tree behind its `HEAD`, which `git push` refuses by default (`receive.denyCurrentBranch`).
     /// Refused before the store or the branch is read, `force` or not.
-    #[error(
-        "the branch {branch} is checked out in the repository's work tree, which an export does \
-         not move"
-    )]
     CheckedOut {
         /// The branch.
         branch: String,
@@ -373,10 +368,6 @@ pub enum ExportError {
     /// ([`DivergedReason::MovedDuringExport`]).
     ///
     /// [`reason`]: ExportError::Diverged::reason
-    #[error(
-        "the branch {branch} has diverged from {head} ({}): it names {git_head}",
-        reason.as_str()
-    )]
     Diverged {
         /// The branch.
         branch: String,
@@ -391,20 +382,13 @@ pub enum ExportError {
     },
     /// The repository could not be read or written: its objects, its branch, its lock. Objects
     /// written before the failure stay, loose, and the branch is as it was.
-    #[error(transparent)]
-    Sink(#[from] SinkError),
+    Sink(SinkError),
     /// The store failed: its snapshot, an object, a derived value, the external id index.
     /// Objects written before the failure stay, loose, and the branch is as it was.
-    #[error(transparent)]
-    Repo(#[from] RepoError),
+    Repo(RepoError),
     /// An object of the source's history whose bytes git's collision detection flags as a SHA-1
     /// collision attack: git refuses to read such an object, so no history that holds it can be
     /// exported. Found in step 2, before anything is written.
-    #[error(
-        "git's collision detection flags the {kind}{} of changeset {changeset} as a SHA-1 \
-         collision attack, an object git refuses to read",
-        place(path.as_deref())
-    )]
     Flagged {
         /// The changeset whose tree or commit is the first, parents first, to hold it.
         changeset: ChangesetId,
@@ -418,11 +402,72 @@ pub enum ExportError {
     /// object the repository wrote under another oid, an external id entry naming another
     /// changeset for a commit the export wrote, a variant of another crate's enum newer than this
     /// build. Nothing more is written, and the branch is not moved.
-    #[error("an export bug: {reason}; the branch was not moved")]
     Bug {
         /// What was found.
         reason: String,
     },
+}
+
+impl fmt::Display for ExportError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::SourceRef(field0) => write!(f, "the store has no ref {field0}"),
+            Self::RefName(field0) => write!(
+                f,
+                "invalid source ref name {field0:?}: not a ref of the store's own"
+            ),
+            Self::CheckedOut { branch } => write!(
+                f,
+                "the branch {branch} is checked out in the repository's work tree, which an export does \
+                 not move"
+            ),
+            Self::Diverged {
+                branch,
+                git_head,
+                head,
+                reason,
+            } => write!(
+                f,
+                "the branch {branch} has diverged from {head} ({}): it names {git_head}",
+                reason.as_str()
+            ),
+            Self::Sink(field0) => fmt::Display::fmt(field0, f),
+            Self::Repo(field0) => fmt::Display::fmt(field0, f),
+            Self::Flagged {
+                changeset,
+                kind,
+                path,
+            } => write!(
+                f,
+                "git's collision detection flags the {kind}{} of changeset {changeset} as a SHA-1 \
+                 collision attack, an object git refuses to read",
+                place(path.as_deref())
+            ),
+            Self::Bug { reason } => write!(f, "an export bug: {reason}; the branch was not moved"),
+        }
+    }
+}
+
+impl std::error::Error for ExportError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Sink(source) => std::error::Error::source(source),
+            Self::Repo(source) => std::error::Error::source(source),
+            _ => None,
+        }
+    }
+}
+
+impl From<SinkError> for ExportError {
+    fn from(source: SinkError) -> Self {
+        Self::Sink(source)
+    }
+}
+
+impl From<RepoError> for ExportError {
+    fn from(source: RepoError) -> Self {
+        Self::Repo(source)
+    }
 }
 
 /// Where [`ExportError::Flagged`]'s object is, for its message: `" at <path>"`, `" at the root"`,

@@ -20,9 +20,10 @@
 //! [`Frame::records`]. Decoding checks every length against the bytes at hand before it slices,
 //! so garbage gives an error, never a panic.
 
+use std::fmt;
+
 use swarmops_core::bytes::{self, Reader};
 use swarmops_core::{ChangesetId, ObjectId};
-use thiserror::Error;
 
 use crate::error::{LimitKind, StoreError};
 use crate::format::{JournalFamily, StoreFormat};
@@ -156,14 +157,22 @@ pub struct Fact {
 /// Bytes that are not a journal record: where [`Record::decode`] stopped in them. A position in
 /// the bytes it was given, not in `journal.log`: a reader of the journal reports a frame whose
 /// records do not decode as [`StoreError::JournalCorrupt`] at the frame's own offset there.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-#[error("not a journal record: it does not decode at byte {at}")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct BadRecord {
     /// Where in the bytes decoding stopped: the start of the field it could not read, or of
     /// the record for a kind it does not know.
     pub at: usize,
 }
+
+impl fmt::Display for BadRecord {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { at } = self;
+        write!(f, "not a journal record: it does not decode at byte {at}")
+    }
+}
+
+impl std::error::Error for BadRecord {}
 
 /// One transaction as the journal holds it.
 #[derive(Debug, Clone, PartialEq, Eq)]

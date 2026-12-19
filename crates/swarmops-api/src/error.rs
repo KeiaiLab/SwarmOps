@@ -4,10 +4,11 @@
 //! exit code and whether retrying can help; [`OpError`] is what an operation returns and what
 //! the CLI prints under `error`.
 
+use std::fmt;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
-use thiserror::Error;
 
 /// Exit code 1: the operation failed.
 const EXIT_ERROR: i32 = 1;
@@ -377,8 +378,7 @@ impl ErrorCode {
 ///
 /// `code`, `exit` and `retryable` come from one `ErrorCode`. `code` stays a string so a client
 /// can read codes newer than its own table.
-#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq, Error)]
-#[error("{code}: {message}")]
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
 #[schemars(transform = require_always_written)]
 #[non_exhaustive]
 pub struct OpError {
@@ -398,6 +398,15 @@ pub struct OpError {
     /// The next command to run when there is an obvious one, else null.
     pub hint: Option<String>,
 }
+
+impl fmt::Display for OpError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { code, message, .. } = self;
+        write!(f, "{code}: {message}")
+    }
+}
+
+impl std::error::Error for OpError {}
 
 /// Reads `details`, taking an explicit `null` as `{}`.
 fn null_as_empty<'de, D: Deserializer<'de>>(

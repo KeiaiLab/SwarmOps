@@ -29,7 +29,6 @@ blake3.workspace = true
 camino.workspace = true
 postcard.workspace = true
 serde.workspace = true
-thiserror.workspace = true
 
 [dev-dependencies]
 swarmops-testkit = { path = "../swarmops-testkit", version = "0.13.0" }

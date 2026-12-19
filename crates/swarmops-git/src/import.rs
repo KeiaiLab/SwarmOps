@@ -101,6 +101,7 @@
 //! [`Repo::cas_ref`]: swarmops_repo::Repo::cas_ref
 
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 use std::time::{Duration, Instant};
 
 use swarmops_core::bytes;
@@ -326,24 +327,21 @@ impl LossyCommit {
 /// of the conversion after a frame committed say how far it got ([`ImportError::Store`],
 /// [`ImportError::PostCommit`], [`ImportError::Refused`]); a refusal before any frame committed
 /// recorded nothing ([`ImportError::Convert`]).
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 #[non_exhaustive]
 pub enum ImportError {
     /// The source could not open, resolve or read what the import needs: the ref names nothing,
     /// the repository is one the import does not read, an object is missing or damaged. Raised
     /// before any frame: no changeset was recorded. A read the conversion makes fails as
     /// [`ImportError::Convert`] or [`ImportError::Refused`] ([`ConvertError::Source`]).
-    #[error(transparent)]
-    Source(#[from] SourceError),
+    Source(SourceError),
     /// The conversion refused a commit: content of a class the request does not allow, content
     /// no class covers, or an object it could not read. No frame of this run committed: nothing
     /// was recorded. A refusal after one did is [`ImportError::Refused`].
-    #[error(transparent)]
-    Convert(#[from] ConvertError),
+    Convert(ConvertError),
     /// The conversion refused a commit, as [`ImportError::Convert`], after frames of this run
     /// had committed: they stay recorded, with their external ids, and the same import run
     /// again, once the refusal is dealt with, continues after them.
-    #[error("{source}; {imported} commits were recorded before it, the last {last}")]
     Refused {
         /// The refusal, boxed: it would make every result of the import larger.
         source: Box<ConvertError>,
@@ -355,19 +353,12 @@ pub enum ImportError {
     /// The target is no ref name the store takes, or a remote-tracking one, which only a fetch
     /// moves. A name only a later format takes is [`ImportError::Store`]
     /// ([`StoreError::FormatRequired`]), with nothing recorded. Nothing was read or written.
-    #[error("invalid target ref name {0:?}: not a ref an import moves")]
     RefName(String),
     /// The target does not lead to the tip: the git commit its head stands for, the one it holds
     /// or for a native head the one it exports to, is not an ancestor of the tip (the source was
     /// rewritten, or is behind, or a native changeset nobody exported is on the target), nor is
     /// the head's export, where it exports to another commit than the one it holds. Nothing was
     /// written.
-    #[error(
-        "{target_ref} has diverged from the git history: its head {target_head} {}, which the \
-         tip {git_head} does not reach{}",
-        holding(*.base),
-        passed_over(.external_id.as_deref())
-    )]
     Diverged {
         /// The target ref.
         target_ref: String,
@@ -389,7 +380,6 @@ pub enum ImportError {
     /// The source names an annotated tag the `tags/` target cannot hold as git has it (the
     /// annotated tags design §2.3): a tag of a tag, of a tree or a blob, of a lossy commit, or a
     /// malformed one. The tag's commit may be recorded; the target is not written.
-    #[error("{target_ref}: {refusal}")]
     Tag {
         /// The target ref.
         target_ref: String,
@@ -399,10 +389,6 @@ pub enum ImportError {
     /// The target moved while the import ran: the compare-and-swap found it naming another
     /// changeset. Every changeset and external id is recorded; the same import run again moves
     /// the target if the move leaves it a descendant.
-    #[error(
-        "{target_ref} moved during the import: it names {}",
-        .actual.map_or_else(|| "nothing".to_owned(), |id| id.to_string())
-    )]
     CasMismatch {
         /// The target ref.
         target_ref: String,
@@ -411,10 +397,6 @@ pub enum ImportError {
     },
     /// The store failed, and the import stopped: the frames before the failure are recorded,
     /// and the same import run again continues after them.
-    #[error(
-        "the store failed after {imported} commits were recorded{}: {source}",
-        .last.map_or_else(String::new, |last| format!(", the last {last}"))
-    )]
     Store {
         /// The failure, boxed: a [`RepoError`] beside the import's progress would make every
         /// result of the import as large as both.
@@ -428,11 +410,6 @@ pub enum ImportError {
     /// and the frame), and the import stopped after it, before its external ids: it never
     /// writes again after a failed sync. The next write repairs the store, and the same import
     /// run again continues.
-    #[error(
-        "the import stopped after {imported} commits were recorded{}: {}",
-        .last.map_or_else(String::new, |last| format!(", the last {last}")),
-        .warnings.join("; ")
-    )]
     PostCommit {
         /// The steps that failed, one line each, each naming the frame.
         warnings: Vec<String>,
@@ -441,6 +418,92 @@ pub enum ImportError {
         /// The last commit of that frame.
         last: Option<GitOid>,
     },
+}
+
+impl fmt::Display for ImportError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Source(field0) => fmt::Display::fmt(field0, f),
+            Self::Convert(field0) => fmt::Display::fmt(field0, f),
+            Self::Refused {
+                source,
+                imported,
+                last,
+            } => write!(
+                f,
+                "{source}; {imported} commits were recorded before it, the last {last}"
+            ),
+            Self::RefName(field0) => write!(
+                f,
+                "invalid target ref name {field0:?}: not a ref an import moves"
+            ),
+            Self::Diverged {
+                target_ref,
+                target_head,
+                base,
+                git_head,
+                external_id,
+            } => write!(
+                f,
+                "{target_ref} has diverged from the git history: its head {target_head} {}, which the \
+                 tip {git_head} does not reach{}",
+                holding(*base),
+                passed_over(external_id.as_deref())
+            ),
+            Self::Tag {
+                target_ref,
+                refusal,
+            } => write!(f, "{target_ref}: {refusal}"),
+            Self::CasMismatch { target_ref, actual } => write!(
+                f,
+                "{target_ref} moved during the import: it names {}",
+                actual.map_or_else(|| "nothing".to_owned(), |id| id.to_string())
+            ),
+            Self::Store {
+                source,
+                imported,
+                last,
+            } => write!(
+                f,
+                "the store failed after {imported} commits were recorded{}: {source}",
+                last.map_or_else(String::new, |last| format!(", the last {last}"))
+            ),
+            Self::PostCommit {
+                warnings,
+                imported,
+                last,
+            } => write!(
+                f,
+                "the import stopped after {imported} commits were recorded{}: {}",
+                last.map_or_else(String::new, |last| format!(", the last {last}")),
+                warnings.join("; ")
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ImportError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Source(source) => std::error::Error::source(source),
+            Self::Convert(source) => std::error::Error::source(source),
+            Self::Refused { source, .. } => Some(source),
+            Self::Store { source, .. } => Some(source),
+            _ => None,
+        }
+    }
+}
+
+impl From<SourceError> for ImportError {
+    fn from(source: SourceError) -> Self {
+        Self::Source(source)
+    }
+}
+
+impl From<ConvertError> for ImportError {
+    fn from(source: ConvertError) -> Self {
+        Self::Convert(source)
+    }
 }
 
 /// What [`ImportError::Diverged`] says the target's head stands for: the git commit it holds, or

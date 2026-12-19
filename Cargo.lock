@@ -2174,7 +2174,6 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
- "thiserror",
 ]
 
 [[package]]
@@ -2229,7 +2228,6 @@ dependencies = [
  "swarmops-store",
  "swarmops-testkit",
  "tempfile",
- "thiserror",
 ]
 
 [[package]]
@@ -2285,7 +2283,6 @@ dependencies = [
  "swarmops-store",
  "swarmops-testkit",
  "tempfile",
- "thiserror",
 ]
 
 [[package]]
@@ -2304,7 +2301,6 @@ dependencies = [
  "swarmops-core",
  "swarmops-testkit",
  "tempfile",
- "thiserror",
  "zstd",
 ]
 

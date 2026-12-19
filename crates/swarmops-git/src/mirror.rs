@@ -29,6 +29,7 @@
 //! never waited for.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -36,7 +37,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_store::Layout;
-use thiserror::Error;
 
 use crate::gix_sink::{self, GixSink};
 use crate::oid::GitOid;
@@ -121,28 +121,66 @@ pub enum Rebuilt {
 }
 
 /// Why the mirror failed.
-#[derive(Debug, Error)]
+#[derive(Debug)]
 #[non_exhaustive]
 pub enum MirrorError {
     /// Another command holds the mirror's lock (`E_BUSY`, `lock: "git_mirror"`).
-    #[error("another command holds the mirror's lock")]
     Busy,
     /// A git lock file younger than [`STALE_LOCK_AGE`] is in the mirror (`E_BUSY`, `lock:
     /// "git_mirror_file"`).
-    #[error("{file} is held: a git process may still be writing it")]
     GitLockBusy {
         /// The lock file, relative to `mirror.git`.
         file: String,
     },
     /// The filesystem refused an operation on the mirror.
-    #[error("the mirror: {0}")]
-    Io(#[from] io::Error),
+    Io(io::Error),
     /// Writing the mirror failed.
-    #[error(transparent)]
-    Sink(#[from] SinkError),
+    Sink(SinkError),
     /// Reading the mirror failed.
-    #[error(transparent)]
-    Source(#[from] SourceError),
+    Source(SourceError),
+}
+
+impl fmt::Display for MirrorError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Busy => f.write_str("another command holds the mirror's lock"),
+            Self::GitLockBusy { file } => {
+                write!(f, "{file} is held: a git process may still be writing it")
+            }
+            Self::Io(field0) => write!(f, "the mirror: {field0}"),
+            Self::Sink(field0) => fmt::Display::fmt(field0, f),
+            Self::Source(field0) => fmt::Display::fmt(field0, f),
+        }
+    }
+}
+
+impl std::error::Error for MirrorError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Io(source) => Some(source),
+            Self::Sink(source) => std::error::Error::source(source),
+            Self::Source(source) => std::error::Error::source(source),
+            _ => None,
+        }
+    }
+}
+
+impl From<io::Error> for MirrorError {
+    fn from(source: io::Error) -> Self {
+        Self::Io(source)
+    }
+}
+
+impl From<SinkError> for MirrorError {
+    fn from(source: SinkError) -> Self {
+        Self::Sink(source)
+    }
+}
+
+impl From<SourceError> for MirrorError {
+    fn from(source: SourceError) -> Self {
+        Self::Source(source)
+    }
 }
 
 impl Mirror {

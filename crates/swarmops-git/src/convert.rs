@@ -42,6 +42,7 @@
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 
 use swarmops_core::bytes;
 use swarmops_core::{BlobId, LeafKind, ObjectKind, Signature, Tree, TreeEntry, TreeId};
@@ -103,18 +104,16 @@ pub struct Converted {
 }
 
 /// Why a commit was not converted.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ConvertError {
     /// The source could not read an object the commit needs: it lacks it, its bytes are damaged,
     /// or reading failed; or the commit, or a tree it needs, is longer than an object holds
     /// ([`SourceError::TooLarge`]), and was not read.
-    #[error(transparent)]
-    Source(#[from] SourceError),
+    Source(SourceError),
     /// An object is no commit or tree the conversion can read, or is of another kind than its
     /// name says: a file's entry naming a tree, a commit's id a blob. Or a tree or a commit
     /// converted with loss renders back to bytes git's collision detection flags.
-    #[error("git object {oid} is malformed: {what}")]
     Malformed {
         /// The object.
         oid: GitOid,
@@ -123,11 +122,6 @@ pub enum ConvertError {
     },
     /// The commit holds what a changeset cannot hold as git has it, of a class the converter
     /// does not allow.
-    #[error(
-        "commit {commit} holds {class} content{}: {detail}; allowing the class drops or \
-         normalizes it",
-        at_path(.path)
-    )]
     Lossy {
         /// The commit.
         commit: GitOid,
@@ -140,7 +134,6 @@ pub enum ConvertError {
         detail: String,
     },
     /// The commit has more parents than a changeset holds (255).
-    #[error("commit {commit} has {parents} parents, and a changeset holds at most 255")]
     Parents {
         /// The commit.
         commit: GitOid,
@@ -148,11 +141,6 @@ pub enum ConvertError {
         parents: usize,
     },
     /// A tree entry's mode is of no file, directory, symlink or gitlink.
-    #[error(
-        "commit {commit}: {} has the mode {}, of no file, directory, symlink or gitlink",
-        .path.escape_ascii(),
-        .mode.escape_ascii()
-    )]
     Mode {
         /// The commit.
         commit: GitOid,
@@ -163,11 +151,6 @@ pub enum ConvertError {
     },
     /// A blob is longer than an object holds ([`MAX_OBJECT_LEN`]), as its header says before
     /// it is read.
-    #[error(
-        "commit {commit}: the blob at {} is {size} bytes, and an object holds at most {max}",
-        .path.escape_ascii(),
-        max = MAX_OBJECT_LEN
-    )]
     TooLarge {
         /// The commit.
         commit: GitOid,
@@ -178,14 +161,66 @@ pub enum ConvertError {
     },
     /// The commit lost nothing and yet does not render back to its own id, or lost something
     /// and does: a bug in the conversion, never a property of the commit.
-    #[error(
-        "commit {commit} does not render back as the conversion found it would: a bug in the \
-         conversion"
-    )]
     Bug {
         /// The commit.
         commit: GitOid,
     },
+}
+
+impl fmt::Display for ConvertError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Source(field0) => fmt::Display::fmt(field0, f),
+            Self::Malformed { oid, what } => write!(f, "git object {oid} is malformed: {what}"),
+            Self::Lossy {
+                commit,
+                class,
+                path,
+                detail,
+            } => write!(
+                f,
+                "commit {commit} holds {class} content{}: {detail}; allowing the class drops or \
+                 normalizes it",
+                at_path(path)
+            ),
+            Self::Parents { commit, parents } => write!(
+                f,
+                "commit {commit} has {parents} parents, and a changeset holds at most 255"
+            ),
+            Self::Mode { commit, path, mode } => write!(
+                f,
+                "commit {commit}: {} has the mode {}, of no file, directory, symlink or gitlink",
+                path.escape_ascii(),
+                mode.escape_ascii()
+            ),
+            Self::TooLarge { commit, path, size } => write!(
+                f,
+                "commit {commit}: the blob at {} is {size} bytes, and an object holds at most {max}",
+                path.escape_ascii(),
+                max = MAX_OBJECT_LEN
+            ),
+            Self::Bug { commit } => write!(
+                f,
+                "commit {commit} does not render back as the conversion found it would: a bug in the \
+                 conversion"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ConvertError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Source(source) => std::error::Error::source(source),
+            _ => None,
+        }
+    }
+}
+
+impl From<SourceError> for ConvertError {
+    fn from(source: SourceError) -> Self {
+        Self::Source(source)
+    }
 }
 
 /// Converts the commits of a [`GitSource`], one call each, into the fields of changesets and the

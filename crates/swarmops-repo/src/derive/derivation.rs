@@ -8,7 +8,6 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use swarmops_core::{BlobId, Changeset, ChangesetId, ObjectId, ObjectKind, Tree, TreeId};
 use swarmops_store::{DerivedSlot, DerivedStore, JournalEntry, ObjectStore, StoreError};
-use thiserror::Error;
 
 use super::engine::{self, Memo, Node};
 use super::{FirstParentSkipList, LastModified};
@@ -152,17 +151,39 @@ impl DeriveCtx<'_> {
 }
 
 /// Why [`Derivation::canonical`] or [`Derivation::derive`] gave no value.
-#[derive(Debug, Error)]
+#[derive(Debug)]
 #[non_exhaustive]
 pub enum DeriveError {
     /// A value it reads is not derived yet ([`DeriveCtx::value`]). Returned as it is, it has the
     /// engine derive that value, then call again.
-    #[error("{0}")]
     Missing(Need),
     /// Anything else, which ends the run with this error: the store failed, an object is missing or
     /// damaged, or a value cannot be made ([`RepoError::Derived`], a bug of a derivation).
-    #[error(transparent)]
-    Repo(#[from] RepoError),
+    Repo(RepoError),
+}
+
+impl fmt::Display for DeriveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Missing(field0) => write!(f, "{field0}"),
+            Self::Repo(field0) => fmt::Display::fmt(field0, f),
+        }
+    }
+}
+
+impl std::error::Error for DeriveError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Repo(source) => std::error::Error::source(source),
+            Self::Missing(..) => None,
+        }
+    }
+}
+
+impl From<RepoError> for DeriveError {
+    fn from(source: RepoError) -> Self {
+        Self::Repo(source)
+    }
 }
 
 /// A store failure, as [`DeriveError::Repo`].

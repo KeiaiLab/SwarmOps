@@ -4,43 +4,36 @@ use std::{fmt, io};
 
 use camino::Utf8PathBuf;
 use swarmops_core::{ChangesetId, CodecError, ObjectId};
-use thiserror::Error;
 
 use crate::fs_ops::FsMethod;
 
 /// Why a store operation failed.
-#[derive(Debug, Error)]
+#[derive(Debug)]
 #[non_exhaustive]
 pub enum StoreError {
     /// The filesystem refused an operation of the store's, as the [`IoFailure`] says: which
     /// operation, on which file of the store, and the operating system's error as it came. Only
     /// what the filesystem refused (an OS `EINVAL` among it); a metadata file that does not read
     /// as one (a `journal.ckpt` or a ref file) is one of kind `InvalidData`.
-    #[error("i/o error: {0}")]
-    Io(#[from] IoFailure),
+    Io(IoFailure),
     /// An object file's content does not hash to its id (or its zstd stream is damaged).
-    #[error("object {id} is corrupt: its content does not match its id")]
     Corrupt {
         /// The id that was requested.
         id: ObjectId,
     },
     /// An object file's header is malformed: magic, kind, encoding, reserved bytes, or a
     /// `ulen` that disagrees with the payload.
-    #[error("object {id} has a malformed header")]
     BadHeader {
         /// The id that was requested.
         id: ObjectId,
     },
     /// Stored bytes are not a canonical object encoding.
-    #[error("codec error: {0}")]
-    Codec(#[from] CodecError),
+    Codec(CodecError),
     /// The store's `FORMAT` file is missing or names an unsupported version.
-    #[error("unsupported store format: {0}")]
     Format(String),
     /// The store is of a format later than this build's, or lists features this build does not
     /// have (the FORMAT 3 design §2.1, §2.6): a newer build reads it. Nothing was written; it is
     /// not damage.
-    #[error("the store is format {format}, features {features:?}: a newer swarmops reads it")]
     TooNew {
         /// The format version the store names.
         format: u32,
@@ -48,16 +41,13 @@ pub enum StoreError {
         features: Vec<String>,
     },
     /// The store root is not on a native Linux filesystem (for example WSL's `/mnt/*` drvfs).
-    #[error("store path {0} is not on a native Linux filesystem")]
     UnsupportedFs(Utf8PathBuf),
     /// Another writer held `meta/lock` for the whole wait. Retryable.
-    #[error("the metadata store is busy: another writer holds meta/lock")]
     Busy,
     /// A snapshot ([`crate::MetaStore::read`]) found the metadata changing in every one of its
     /// rounds: in each, a commit landed while it read the ref files (the frames past the
     /// checkpoint were no longer the ones it had read), or a writer cut an entry of `journal.off`
     /// as it read them. It took no lock and wrote nothing. Retryable.
-    #[error("the metadata changed during each of {rounds} attempts to take a snapshot")]
     SnapshotContended {
         /// How many rounds it made: [`crate::MetaStore::SNAPSHOT_ROUNDS`].
         rounds: u32,
@@ -65,7 +55,6 @@ pub enum StoreError {
     /// A journal frame failed its checks where a torn write cannot explain it: a frame that
     /// `journal.off` lists fails its CRC, a frame's records do not decode, or a frame or an
     /// offset entry is malformed.
-    #[error("the metadata journal is corrupt at offset {offset}")]
     JournalCorrupt {
         /// Where in `journal.log` the bad frame starts (for a bad `journal.off` entry, the
         /// offset the entry holds): always a position in `journal.log`. A record's own bytes
@@ -74,20 +63,16 @@ pub enum StoreError {
         offset: u64,
     },
     /// A changeset names a parent that is not in the index.
-    #[error("parent changeset {0} is not in the store")]
     MissingParent(ChangesetId),
     /// A changeset names the same parent twice.
-    #[error("parent changeset {0} is listed twice")]
     DuplicateParent(ChangesetId),
     /// A ref name the store's format does not take, nor any later one (FORMAT 1: not `main`
     /// or `release/<name>`).
-    #[error("invalid ref name {0:?}")]
     RefName(String),
     /// A ref name that differs only in case from the name of another ref of a FORMAT 1 store,
     /// whose ref files are named by the names themselves: on a volume that folds case the two
     /// are one file, and a write to one would change what the other names. Refused before
     /// anything is queued; `other` is the ref that holds it.
-    #[error("ref name {name:?} differs only in case from the ref {other:?}")]
     RefNameCase {
         /// The name asked for.
         name: String,
@@ -96,7 +81,6 @@ pub enum StoreError {
     },
     /// A ref name the store's format does not take, but a later format does: `needs` is the
     /// first format version that takes it, `store` the store's. An upgrade makes it valid.
-    #[error("ref name {name:?} needs store format {needs}; this store is format {store}")]
     FormatRequired {
         /// The name.
         name: String,
@@ -107,22 +91,17 @@ pub enum StoreError {
     },
     /// A move of a tag from one target to another: a tag is created and deleted, never moved.
     /// Refused before anything is queued or written.
-    #[error("tag {0:?} cannot move: delete it and create it again")]
     TagImmutable(String),
     /// A deletion of `main`: `main` is never deleted, in every format. Refused before anything
     /// is queued or written.
-    #[error("ref {0:?} is protected: it is never deleted")]
     RefProtected(String),
     /// Another gc, repair or upgrade holds the store's maintenance lease (`meta/maint.lock`).
     /// Nothing was done. Retryable.
-    #[error("the store is under maintenance: another gc, repair or upgrade holds the lease")]
     MaintenanceBusy,
     /// A ref would point at a changeset that is not in the index.
-    #[error("ref target {0} is not a changeset in the store")]
     UnknownRefTarget(ChangesetId),
     /// A request past a limit of the store's layout, refused before anything of it is queued
     /// or written: a definite failure, before any commit point.
-    #[error("{what}: at most {max}, not {got}")]
     Limit {
         /// Which limit.
         what: LimitKind,
@@ -132,12 +111,10 @@ pub enum StoreError {
         got: u64,
     },
     /// An id prefix that is not 1 to 64 hex digits; carries the prefix as given.
-    #[error("id prefix {0:?} is not 1 to 64 hex digits")]
     BadPrefix(String),
     /// A call the store's API does not take, and that no request leads to: a frame of no
     /// records, a rec the index handle does not count, entries past a sorted view's end. A bug
     /// in the caller; carries what the call asked for.
-    #[error("a call the store does not take: {0}")]
     BadCall(String),
     /// The changeset index files hold what no crash leaves behind, as `what` says:
     ///
@@ -156,7 +133,6 @@ pub enum StoreError {
     ///   removes one).
     ///
     /// The journal can rebuild the index.
-    #[error("the changeset index is corrupt: {what}")]
     IndexCorrupt {
         /// What is wrong.
         what: &'static str,
@@ -165,7 +141,6 @@ pub enum StoreError {
     /// magic `SXID`, version 1, flags of no bit but `faithful`'s, reserved 0 and a CRC that
     /// matches. The index is a cache: once the file is removed, whatever wrote the entry writes
     /// it again (a put never replaces a file).
-    #[error("the entry of external id {key} of system {system} is corrupt")]
     ExternalIdCorrupt {
         /// The system.
         system: String,
@@ -173,7 +148,6 @@ pub enum StoreError {
         key: String,
     },
     /// The changeset index disagrees with the journal about record `seq` (found by verify).
-    #[error("the changeset index disagrees with the journal at seq {seq}")]
     IndexMismatch {
         /// The record that disagrees.
         seq: u64,
@@ -185,10 +159,6 @@ pub enum StoreError {
     /// Retrying the same transaction is safe: an insert finds the changeset
     /// ([`crate::InsertOutcome::AlreadyPresent`]), and a ref move finds the ref at the caller's
     /// own target ([`crate::CasResult::Mismatch`], with that target as `actual`).
-    #[error(
-        "the transaction committed at frame {frame_seq} (crc {frame_crc:08x}), but a step after it \
-         failed: {source}"
-    )]
     PostCommit {
         /// The seq of the transaction's frame.
         frame_seq: u64,
@@ -213,10 +183,6 @@ pub enum StoreError {
     /// A committed read ([`crate::MetaStore::read_committed`]) gets it from its own tail check:
     /// it began no transaction, so "did not commit" means it took no snapshot, and reading again
     /// lists the frame.
-    #[error(
-        "the transaction did not commit: a journal append failed, and what it wrote was cut \
-         back off the journal: {source}"
-    )]
     NotCommitted {
         /// The append's failure: of the write, or of the fdatasync after it.
         source: IoFailure,
@@ -226,8 +192,113 @@ pub enum StoreError {
     /// `#[non_exhaustive]`, when it meets a variant this build does not know. The store itself
     /// never returns it. The text names the enum and what the caller was doing; the API layer
     /// reports it as `E_INTERNAL`.
-    #[error("internal error: {0}")]
     Internal(String),
+}
+
+impl fmt::Display for StoreError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io(field0) => write!(f, "i/o error: {field0}"),
+            Self::Corrupt { id } => write!(
+                f,
+                "object {id} is corrupt: its content does not match its id"
+            ),
+            Self::BadHeader { id } => write!(f, "object {id} has a malformed header"),
+            Self::Codec(field0) => write!(f, "codec error: {field0}"),
+            Self::Format(field0) => write!(f, "unsupported store format: {field0}"),
+            Self::TooNew { format, features } => write!(
+                f,
+                "the store is format {format}, features {features:?}: a newer swarmops reads it"
+            ),
+            Self::UnsupportedFs(field0) => {
+                write!(f, "store path {field0} is not on a native Linux filesystem")
+            }
+            Self::Busy => f.write_str("the metadata store is busy: another writer holds meta/lock"),
+            Self::SnapshotContended { rounds } => write!(
+                f,
+                "the metadata changed during each of {rounds} attempts to take a snapshot"
+            ),
+            Self::JournalCorrupt { offset } => {
+                write!(f, "the metadata journal is corrupt at offset {offset}")
+            }
+            Self::MissingParent(field0) => {
+                write!(f, "parent changeset {field0} is not in the store")
+            }
+            Self::DuplicateParent(field0) => write!(f, "parent changeset {field0} is listed twice"),
+            Self::RefName(field0) => write!(f, "invalid ref name {field0:?}"),
+            Self::RefNameCase { name, other } => write!(
+                f,
+                "ref name {name:?} differs only in case from the ref {other:?}"
+            ),
+            Self::FormatRequired { name, needs, store } => write!(
+                f,
+                "ref name {name:?} needs store format {needs}; this store is format {store}"
+            ),
+            Self::TagImmutable(field0) => write!(
+                f,
+                "tag {field0:?} cannot move: delete it and create it again"
+            ),
+            Self::RefProtected(field0) => {
+                write!(f, "ref {field0:?} is protected: it is never deleted")
+            }
+            Self::MaintenanceBusy => f.write_str(
+                "the store is under maintenance: another gc, repair or upgrade holds the lease",
+            ),
+            Self::UnknownRefTarget(field0) => {
+                write!(f, "ref target {field0} is not a changeset in the store")
+            }
+            Self::Limit { what, max, got } => write!(f, "{what}: at most {max}, not {got}"),
+            Self::BadPrefix(field0) => write!(f, "id prefix {field0:?} is not 1 to 64 hex digits"),
+            Self::BadCall(field0) => write!(f, "a call the store does not take: {field0}"),
+            Self::IndexCorrupt { what } => write!(f, "the changeset index is corrupt: {what}"),
+            Self::ExternalIdCorrupt { system, key } => write!(
+                f,
+                "the entry of external id {key} of system {system} is corrupt"
+            ),
+            Self::IndexMismatch { seq } => write!(
+                f,
+                "the changeset index disagrees with the journal at seq {seq}"
+            ),
+            Self::PostCommit {
+                frame_seq,
+                frame_crc,
+                source,
+            } => write!(
+                f,
+                "the transaction committed at frame {frame_seq} (crc {frame_crc:08x}), but a step after it \
+                 failed: {source}"
+            ),
+            Self::NotCommitted { source } => write!(
+                f,
+                "the transaction did not commit: a journal append failed, and what it wrote was cut \
+                 back off the journal: {source}"
+            ),
+            Self::Internal(field0) => write!(f, "internal error: {field0}"),
+        }
+    }
+}
+
+impl std::error::Error for StoreError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Io(source) | Self::NotCommitted { source } => Some(source),
+            Self::Codec(source) => Some(source),
+            Self::PostCommit { source, .. } => Some(source),
+            _ => None,
+        }
+    }
+}
+
+impl From<IoFailure> for StoreError {
+    fn from(source: IoFailure) -> Self {
+        Self::Io(source)
+    }
+}
+
+impl From<CodecError> for StoreError {
+    fn from(source: CodecError) -> Self {
+        Self::Codec(source)
+    }
 }
 
 /// Which limit of the store's layout a request went past ([`StoreError::Limit`]; storage spec

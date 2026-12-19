@@ -1625,7 +1625,6 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
- "thiserror",
 ]
 
 [[package]]
@@ -1667,7 +1666,6 @@ dependencies = [
  "swarmops-core",
  "swarmops-repo",
  "swarmops-store",
- "thiserror",
 ]
 
 [[package]]
@@ -1712,7 +1710,6 @@ dependencies = [
  "swarmops-core",
  "swarmops-merge",
  "swarmops-store",
- "thiserror",
 ]
 
 [[package]]
@@ -1728,7 +1725,6 @@ dependencies = [
  "rustix",
  "swarmops-core",
  "tempfile",
- "thiserror",
  "zstd",
 ]
 
