@@ -8,10 +8,10 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Stdio};
 use std::time::Duration;
 
 use serde_json::Value;
+use swarmops_process::{Child, Stdio};
 use swarmops_testkit::ws::Rng;
 
 use crate::support;

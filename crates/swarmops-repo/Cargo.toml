@@ -30,6 +30,8 @@ postcard.workspace = true
 serde.workspace = true
 
 [dev-dependencies]
+# The child processes its tests start.
+swarmops-process = { path = "../swarmops-process", version = "0.13.0" }
 swarmops-testkit = { path = "../swarmops-testkit", version = "0.13.0" }
 criterion.workspace = true
 proptest.workspace = true

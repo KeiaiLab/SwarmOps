@@ -840,11 +840,11 @@ impl Git {
     }
 
     /// A command that runs the git in its environment.
-    fn command(&self) -> std::process::Command {
+    fn command(&self) -> swarmops_process::Command {
         let inherited = std::env::var_os("PATH").unwrap_or_default();
         let first = (self.program.parent()).map(Path::to_path_buf);
         let dirs = first.into_iter().chain(std::env::split_paths(&inherited));
-        let mut command = std::process::Command::new(&self.program);
+        let mut command = swarmops_process::Command::new(&self.program);
         command
             .env_clear()
             .env("PATH", std::env::join_paths(dirs).expect("join PATH"))
@@ -860,7 +860,12 @@ impl Git {
     }
 
     /// `git --git-dir=<git_dir> [--work-tree=<work_tree>] <args>`, run to its end.
-    fn run(&self, git_dir: &Path, work_tree: Option<&Path>, args: &[&str]) -> std::process::Output {
+    fn run(
+        &self,
+        git_dir: &Path,
+        work_tree: Option<&Path>,
+        args: &[&str],
+    ) -> swarmops_process::Output {
         let mut command = self.command();
         let mut dir = std::ffi::OsString::from("--git-dir=");
         dir.push(git_dir);
@@ -874,13 +879,13 @@ impl Git {
     }
 
     /// `git fsck --strict --no-dangling` on the repository at `git_dir`.
-    fn fsck(&self, git_dir: &Path) -> std::process::Output {
+    fn fsck(&self, git_dir: &Path) -> swarmops_process::Output {
         self.run(git_dir, None, &["fsck", "--strict", "--no-dangling"])
     }
 }
 
 /// How a run ended and what it printed, for a failure's message.
-fn said(output: &std::process::Output) -> String {
+fn said(output: &swarmops_process::Output) -> String {
     format!(
         "{}\n--- stdout ---\n{}\n--- stderr ---\n{}",
         output.status,
@@ -893,7 +898,7 @@ fn said(output: &std::process::Output) -> String {
 /// printed on stdout and stderr, sorted, since the findings do not depend on the order git walked
 /// the objects in. Not the exit status itself: git numbers an error found in a pack and one found
 /// in a loose object differently (4 and 1), and the fixtures are packed and the exports loose.
-fn findings(output: &std::process::Output) -> (bool, Vec<String>) {
+fn findings(output: &swarmops_process::Output) -> (bool, Vec<String>) {
     let mut lines: Vec<String> = [&output.stdout, &output.stderr]
         .into_iter()
         .flat_map(|bytes| {

@@ -180,7 +180,7 @@ impl FakeGpg {
     /// would get it.
     pub fn sign(&self, fingerprint: &str, payload: &[u8]) -> Vec<u8> {
         use std::io::Write as _;
-        use std::process::{Command, Stdio};
+        use swarmops_process::{Command, Stdio};
         let mut child = Command::new(self.path())
             .args(["--batch", "-bsau", fingerprint])
             .env_clear()
@@ -231,7 +231,7 @@ mod tests {
     /// Runs the stand-in's verify over `payload` with `armor`: its stdout and exit code.
     fn verify(gpg: &FakeGpg, armor: &[u8], payload: &[u8]) -> (String, Option<i32>) {
         use std::io::Write as _;
-        use std::process::{Command, Stdio};
+        use swarmops_process::{Command, Stdio};
         let sig = gpg.dir_path().join("work").join("sig");
         fs::write(&sig, armor).expect("write a signature");
         let mut child = Command::new(gpg.path())
@@ -335,10 +335,10 @@ mod tests {
     #[test]
     fn a_sign_by_a_key_not_in_the_keyring_prints_nothing() {
         let gpg = FakeGpg::new();
-        let output = std::process::Command::new(gpg.path())
+        let output = swarmops_process::Command::new(gpg.path())
             .args(["--batch", "-bsau", &fingerprint("nobody")])
             .env_clear()
-            .stdin(std::process::Stdio::null())
+            .stdin(swarmops_process::Stdio::null())
             .output()
             .expect("run the stand-in");
         assert_eq!(output.status.code(), Some(2));

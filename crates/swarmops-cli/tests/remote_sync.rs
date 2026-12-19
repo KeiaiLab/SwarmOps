@@ -1184,8 +1184,8 @@ fn set_mode(path: &Path, mode: u32) {
 #[test]
 fn sync_holds_one_mirror_lock() {
     use std::fs::{File, TryLockError};
-    use std::process::Stdio;
     use std::time::{Duration, Instant};
+    use swarmops_process::Stdio;
 
     let remote = Remote::new();
     let store = remote.cloned();

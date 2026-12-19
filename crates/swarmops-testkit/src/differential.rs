@@ -19,8 +19,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
 
+use swarmops_process::{Command, Output};
 use tempfile::TempDir;
 
 use crate::child;

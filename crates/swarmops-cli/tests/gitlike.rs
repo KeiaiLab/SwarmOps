@@ -9,9 +9,9 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 use serde_json::Value;
+use swarmops_process::{Command, Stdio};
 
 use crate::support::{self, BIN, SO};
 use crate::ws::{AGENT, Lab, write};

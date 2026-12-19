@@ -234,7 +234,7 @@ fn a_failed_append_warns_once() {
 fn a_file_that_is_not_regular_is_not_written() {
     let line = CheckRunLine::new(1, RUN, "unit", CheckStage::BeforeLand, CheckOutcome::Passed);
     let fifo = |path: &Path| {
-        let made = std::process::Command::new("mkfifo").arg(path).status();
+        let made = swarmops_process::Command::new("mkfifo").arg(path).status();
         assert!(made.unwrap().success());
     };
 

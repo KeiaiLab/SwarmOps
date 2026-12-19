@@ -291,7 +291,7 @@ fn the_isolation_removes_the_run_lines_directory_the_program_reads() {
         support::removed().contains(&RUN_LINES_DIR_ENV),
         "by the program's name"
     );
-    let mut command = std::process::Command::new("true");
+    let mut command = swarmops_process::Command::new("true");
     command.env(RUN_LINES_DIR_ENV, "/host/lines");
     support::isolate(&mut command);
     let left = command
@@ -320,7 +320,7 @@ fn factory_m30_11() {
          [check.rust]\nargv = [\"true\"]\ninputs = [\"src/**\"]\n",
     );
     let plan = |extra: &[&str]| {
-        let output = std::process::Command::new(env!("CARGO_BIN_EXE_so"))
+        let output = swarmops_process::Command::new(env!("CARGO_BIN_EXE_so"))
             .current_dir(tree.tmp())
             .args(["check", "plan", "--dir"])
             .arg(tree.dir())

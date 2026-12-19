@@ -49,6 +49,7 @@ name = "test_hooks"
 [dependencies]
 swarmops-api = { path = "../swarmops-api", version = "0.13.0" }
 swarmops-ops = { path = "../swarmops-ops", version = "0.13.0" }
+swarmops-process = { path = "../swarmops-process", version = "0.13.0" }
 # The workspaces (M5): `so ws`, its hooks and the MCP server's workspace tools.
 swarmops-ws = { path = "../swarmops-ws", version = "0.13.0" }
 # `blob put -` sends stdin's bytes that are not UTF-8 as base64 content.

@@ -973,7 +973,7 @@ fn verify_reports_a_lock_file_that_is_not_a_regular_file() {
     // opening it or following a symlink, and checks the rest as before. A lock file that is
     // missing is no damage: the next write makes it.
     use std::os::unix::fs::symlink;
-    use std::process::Command;
+    use swarmops_process::Command;
 
     let lock_text = "meta/lock is not a regular file: every write fails on it until it is \
                      removed, and the next write makes a new one";

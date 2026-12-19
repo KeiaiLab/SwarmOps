@@ -34,6 +34,7 @@ test-hooks = [
 # export writes in parallel.
 [dependencies]
 swarmops-core = { path = "../swarmops-core", version = "0.13.0" }
+swarmops-process = { path = "../swarmops-process", version = "0.13.0" }
 # The repository the import writes into (objects, raw changesets, external ids and refs) and
 # export oids are derived in (its derivation framework, and the derived store that memoizes the
 # git oids of its trees and blobs).

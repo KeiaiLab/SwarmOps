@@ -2,11 +2,10 @@
 //! takeover): one runner per target, and a new holder kills only the check process groups its
 //! dead predecessor left behind.
 
-use std::os::unix::process::{CommandExt, ExitStatusExt};
-use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use swarmops_process::{Child, Command, CommandExt, ExitStatusExt, Stdio};
 use swarmops_store::meta::lanes::LaneGroup;
 use swarmops_store::{LaneLock, Layout, MetaStore};
 use swarmops_testkit::store::new_root;

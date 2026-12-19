@@ -503,11 +503,11 @@ mod tests {
     #[cfg(target_os = "linux")]
     use std::fs;
     use std::path::Path;
-    use std::process::Command;
     #[cfg(target_os = "linux")]
     use std::thread;
     #[cfg(target_os = "linux")]
     use std::time::{Duration, Instant};
+    use swarmops_process::Command;
 
     #[cfg(target_os = "linux")]
     use super::LockHolders;

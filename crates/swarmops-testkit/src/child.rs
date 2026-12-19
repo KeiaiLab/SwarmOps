@@ -9,10 +9,12 @@
 //! children themselves, each with a deadline and a kill and reap on drop of its own.
 
 use std::io::Read;
-use std::process::{self, Command, Output, Stdio};
+use std::process;
 use std::sync::Once;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+
+use swarmops_process::{Command, Output, Stdio};
 
 /// How long a child may run.
 pub const CHILD_TIMEOUT: Duration = Duration::from_secs(120);
@@ -105,7 +107,7 @@ type Readers = (JoinHandle<Vec<u8>>, JoinHandle<Vec<u8>>);
 /// runs, and reaped either way.
 pub struct Child {
     /// The process.
-    child: process::Child,
+    child: swarmops_process::Child,
     /// Its stdout's and stderr's readers, until it is waited for.
     output: Option<Readers>,
 }
@@ -126,7 +128,7 @@ impl Child {
 
     /// `child`, spawned with its stdout and stderr piped: from now on threads of their own read
     /// them, and it is killed and reaped when dropped.
-    pub fn adopt(mut child: process::Child) -> Child {
+    pub fn adopt(mut child: swarmops_process::Child) -> Child {
         let stdout = drain(child.stdout.take());
         let stderr = drain(child.stderr.take());
         Child {
@@ -203,7 +205,7 @@ fn drain(pipe: Option<impl Read + Send + 'static>) -> JoinHandle<Vec<u8>> {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use std::os::unix::process::ExitStatusExt;
+    use swarmops_process::ExitStatusExt;
 
     use super::*;
 

@@ -518,7 +518,7 @@ fn start_temp(path: &Path) -> io::Result<File> {
 /// Copies `pack` to `out` and to `file`, a chunk at a time; the digest of what it copied. A
 /// write to `file` that fails drops it, and the copy to `out` goes on.
 fn tee(
-    pack: Option<std::process::ChildStdout>,
+    pack: Option<swarmops_process::ChildStdout>,
     out: &mut dyn Write,
     file: &mut Option<File>,
 ) -> io::Result<PackDigest> {

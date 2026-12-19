@@ -224,7 +224,7 @@ fn a_log_that_is_not_a_regular_file_is_refused() {
     let linked = Follower::start(&runs, "--dir .", "a", None, 5, false).unwrap_err();
     assert_eq!(linked.code, "E_IO", "{linked:?}");
     std::fs::remove_file(&log).unwrap();
-    let made = std::process::Command::new("mkfifo")
+    let made = swarmops_process::Command::new("mkfifo")
         .arg(&log)
         .status()
         .unwrap();
@@ -251,7 +251,7 @@ fn a_record_that_no_run_wrote_is_not_read() {
     let linked = read().unwrap_err();
     assert_eq!(linked.code, "E_IO", "{linked:?}");
     std::fs::remove_file(&record).unwrap();
-    let made = std::process::Command::new("mkfifo")
+    let made = swarmops_process::Command::new("mkfifo")
         .arg(&record)
         .status()
         .unwrap();

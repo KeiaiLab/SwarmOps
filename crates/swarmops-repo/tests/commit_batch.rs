@@ -21,15 +21,15 @@
 
 use std::fs;
 use std::io;
-#[cfg(feature = "test-hooks")]
-use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-#[cfg(feature = "test-hooks")]
-use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
+#[cfg(feature = "test-hooks")]
+use swarmops_process::Command;
+#[cfg(feature = "test-hooks")]
+use swarmops_process::ExitStatusExt;
 
 use swarmops_core::{ChangesetId, Signature};
 use swarmops_repo::land::{LandOutcome, LandRequest, LandStatus};

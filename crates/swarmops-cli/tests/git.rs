@@ -273,7 +273,7 @@ fn git_import_moves_the_target_as_its_caller() {
 #[test]
 #[cfg(target_os = "linux")]
 fn git_import_whose_target_moved_meanwhile_is_e_cas_mismatch() {
-    use std::process::Command;
+    use swarmops_process::Command;
 
     use swarmops_store::MetaLock;
 
@@ -564,7 +564,9 @@ fn git_import_of_a_repository_holding_a_fifo_is_e_git_unsupported() {
     let linear = Source::new("linear");
     let config = std::path::Path::new(&linear.path).join("config");
     std::fs::remove_file(&config).expect("remove config");
-    let made = std::process::Command::new("mkfifo").arg(&config).status();
+    let made = swarmops_process::Command::new("mkfifo")
+        .arg(&config)
+        .status();
     assert!(made.expect("run mkfifo").success(), "mkfifo");
     let deadline = Duration::from_secs(30);
     let import = store.args(AGENT, &["git", "import", &linear.path]);

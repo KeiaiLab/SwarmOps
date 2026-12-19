@@ -40,6 +40,7 @@ swarmops-api = { path = "../swarmops-api", version = "0.13.0" }
 swarmops-core = { path = "../swarmops-core", version = "0.13.0" }
 # `git import`: the import, which reads a git repository on the caller's host through gix.
 swarmops-git = { path = "../swarmops-git", version = "0.13.0" }
+swarmops-process = { path = "../swarmops-process", version = "0.13.0" }
 swarmops-repo = { path = "../swarmops-repo", version = "0.13.0" }
 swarmops-store = { path = "../swarmops-store", version = "0.13.0" }
 # `check run` (M31): each check run through the workspaces' process runner, and a workspace held

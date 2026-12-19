@@ -12,11 +12,12 @@ use std::any::Any;
 use std::collections::HashSet;
 use std::hint::black_box;
 use std::panic::{catch_unwind, panic_any};
-use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
+
+use swarmops_process::Command;
 
 /// The input lengths every chain is tried on.
 const SIZES: [usize; 6] = [0, 1, 2, 7, 1000, 100_000];

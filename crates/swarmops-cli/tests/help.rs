@@ -6,9 +6,9 @@
 use std::fmt::Write as _;
 use std::fs;
 use std::path::PathBuf;
-use std::process::Command;
 
 use serde_json::Value;
+use swarmops_process::Command;
 
 use crate::support::{self, BIN, SO};
 
@@ -120,7 +120,7 @@ impl Scratch {
             .env("PATH", path)
             .env("SWARMOPS_AUTH_FILE", self.dir.path().join("auth.toml"))
             .current_dir(self.path())
-            .stdin(std::process::Stdio::null());
+            .stdin(swarmops_process::Stdio::null());
         let done = command.output().expect("run sh");
         let stdout = String::from_utf8_lossy(&done.stdout);
         let stderr = String::from_utf8_lossy(&done.stderr);

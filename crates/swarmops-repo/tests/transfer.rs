@@ -438,10 +438,9 @@ fn ancestry_answers_are_unchanged() {
 mod hooks {
     //! What needs the test hooks: the crash sweep of an adopt, and its power-loss images.
 
-    use std::os::unix::process::ExitStatusExt;
-    use std::process::Output;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::thread;
+    use swarmops_process::{ExitStatusExt, Output};
 
     use swarmops_store::utf8_path;
     use swarmops_store::{CRASH_AT_ENV, FsOps, ORDER_CHECK_ENV};

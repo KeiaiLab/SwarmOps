@@ -706,7 +706,7 @@ fn a_ref_file_no_move_names_is_removed() {
 #[cfg(feature = "test-hooks")]
 mod hooked {
     use std::ffi::OsString;
-    use std::os::unix::process::ExitStatusExt;
+    use swarmops_process::ExitStatusExt;
 
     use swarmops_store::{CRASH_AT_ENV, CrashAtFs};
     use swarmops_testkit::child::{SIGABRT, run, this_test};

@@ -28,7 +28,6 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::Path;
-use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -37,6 +36,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
 use swarmops_api::{ErrorCode, OpError};
+use swarmops_process::{Child, Command, ExitStatus, Stdio};
 use swarmops_store::utf8_path;
 
 /// How many bytes of each stream a [`Run`] keeps: its last 8 KiB.
@@ -511,7 +511,7 @@ fn new_log(path: &Path) -> Result<File, OpError> {
 /// The signal that ended a command with `status`, if one did.
 #[cfg(unix)]
 fn signal_of(status: ExitStatus) -> Option<i32> {
-    use std::os::unix::process::ExitStatusExt;
+    use swarmops_process::ExitStatusExt;
     status.signal()
 }
 
@@ -524,7 +524,7 @@ fn signal_of(_status: ExitStatus) -> Option<i32> {
 /// Starts the command in a process group of its own, so that a timeout kills what it started.
 #[cfg(unix)]
 fn own_group(command: &mut Command) {
-    use std::os::unix::process::CommandExt;
+    use swarmops_process::CommandExt;
     command.process_group(0);
 }
 

@@ -1,5 +1,5 @@
 //! The literal SIGKILL test (the M6 design, §9 crash tests): the binary commits on a store in a
-//! temp dir on the real disk, and a real `kill -9` (`std::process::Child::kill`) ends it at a
+//! temp dir on the real disk, and a real `kill -9` (`swarmops_process::Child::kill`) ends it at a
 //! random point. `crash.rs` aborts a run at a chosen filesystem call; this test picks no call,
 //! only a moment, so it also covers what no hook marks (process start, parsing, output).
 //!
@@ -46,10 +46,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::os::unix::process::ExitStatusExt;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
-use std::process::{ExitStatus, Output};
 use std::str::FromStr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -58,6 +56,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use swarmops_core::ObjectId;
+use swarmops_process::{ExitStatus, ExitStatusExt, Output};
 use swarmops_store::{DEFAULT_INIT_FORMAT, LEAD_WAIT_ENV, MetaLock, StoreFormat};
 use swarmops_testkit::child::{Child, SIGKILL};
 use swarmops_testkit::per_format;
@@ -1965,7 +1964,7 @@ impl Drop for Leftover {
             return;
         }
         let group = format!("-{}", self.0);
-        let _ = std::process::Command::new("kill")
+        let _ = swarmops_process::Command::new("kill")
             .args(["-KILL", "--", &group])
             .status();
     }

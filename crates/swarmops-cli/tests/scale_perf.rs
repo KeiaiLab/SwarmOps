@@ -21,10 +21,10 @@
 //! ```
 
 use std::path::Path;
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 use swarmops_core::{ObjectKind, RepoPath, hash_object};
+use swarmops_process::Command;
 use swarmops_repo::LocalRepo;
 use swarmops_testkit::accounting::PeakWatch;
 use swarmops_testkit::bulk::{self, Fixture, Objects, Progress, Scale, Size, Spec};

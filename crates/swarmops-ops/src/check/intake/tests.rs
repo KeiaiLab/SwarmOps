@@ -181,7 +181,7 @@ fn a_fifo_or_a_directory_is_refused_without_blocking() {
     let (_tmp, cwd) = cwd();
     let reports = [junit("fifo.xml"), junit("dir.xml")];
     let intake = after(&cwd, &reports, || {
-        let made = std::process::Command::new("mkfifo")
+        let made = swarmops_process::Command::new("mkfifo")
             .arg(cwd.join("fifo.xml"))
             .status()
             .unwrap();

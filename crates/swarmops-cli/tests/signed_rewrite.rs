@@ -13,11 +13,11 @@
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use swarmops_core::{Changeset, ChangesetId, ObjectId};
+use swarmops_process::{Command, Stdio};
 use swarmops_repo::LocalRepo;
 use swarmops_testkit::remote::{GitServer, HttpAuth, HttpServer};
 use swarmops_testkit::serve::ServeSite;

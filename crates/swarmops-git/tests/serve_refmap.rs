@@ -2,7 +2,7 @@
 //! the design's table in both directions and both formats, and the store names git refuses,
 //! checked against `git check-ref-format` itself. Written by the M14 plan's task S1.
 
-use std::process::Command;
+use swarmops_process::Command;
 
 use swarmops_git::serve::refmap::{Mapped, Refusal, from_git, to_git};
 use swarmops_store::{RefKind, StoreFormat, ref_kind};

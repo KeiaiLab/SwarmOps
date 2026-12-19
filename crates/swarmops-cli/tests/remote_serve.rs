@@ -27,11 +27,11 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Output;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
+use swarmops_process::Output;
 use swarmops_testkit::child::{self, CHILD_TIMEOUT, Child};
 use swarmops_testkit::git::fixture;
 use swarmops_testkit::remote::{GitLedger, GitServer, HttpAuth, HttpServer, SshFault};
@@ -910,7 +910,7 @@ fn a_cut_clone_of_a_served_store_resumes() {
 #[test]
 fn a_killed_push_replays_on_a_served_store() {
     use std::os::unix::fs::PermissionsExt as _;
-    use std::os::unix::process::ExitStatusExt as _;
+    use swarmops_process::ExitStatusExt as _;
 
     let site = Site::new();
     let link = site.ssh(ADA);
@@ -946,7 +946,7 @@ fn a_killed_push_replays_on_a_served_store() {
         assert!(Instant::now() < deadline, "the push never arrived");
         std::thread::sleep(HOLD_POLL);
     }
-    let kill = std::process::Command::new("kill")
+    let kill = swarmops_process::Command::new("kill")
         .args(["-KILL", &push.id().to_string()])
         .status()
         .expect("run kill");

@@ -10,9 +10,9 @@
 
 use std::io::Write as _;
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 use serde_json::Value;
+use swarmops_process::{Command, Stdio};
 use swarmops_testkit::git::{EmptyRepository, empty_repository};
 use swarmops_testkit::signer::{FakeSigner, SignerCall, public_key};
 

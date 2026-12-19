@@ -23,9 +23,9 @@
 use std::fs::{self, File};
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use swarmops_process::Command;
 use tempfile::TempDir;
 
 use crate::remote;

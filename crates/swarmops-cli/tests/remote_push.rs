@@ -667,7 +667,7 @@ fn with_large_file(remote: &Remote, size: u64) -> PathBuf {
 /// `git mktree` of `entries` in `bare`: the tree's id.
 fn mktree(remote: &Remote, bare: &Path, entries: &str) -> String {
     use std::io::Write as _;
-    use std::process::Stdio;
+    use swarmops_process::Stdio;
 
     let mut child = remote
         .server

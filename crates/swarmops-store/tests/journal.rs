@@ -14,14 +14,14 @@ use std::ffi::OsString;
 use std::fmt::Debug;
 use std::fs;
 use std::io;
-#[cfg(feature = "test-hooks")]
-use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::slice;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
+#[cfg(feature = "test-hooks")]
+use swarmops_process::ExitStatusExt;
 
 use proptest::prelude::*;
 use swarmops_core::{ChangesetId, ObjectId};

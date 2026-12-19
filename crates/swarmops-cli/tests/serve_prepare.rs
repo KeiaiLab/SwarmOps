@@ -10,7 +10,6 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::process::Output;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -18,6 +17,7 @@ use serde_json::{Value, json};
 use swarmops_git::serve::repo::{ServeLock, ServeRepo};
 use swarmops_ops::LocalOps;
 use swarmops_ops::serve::refresh::{Freshness, SERVE_REFRESH_ATTEMPTS, freshness};
+use swarmops_process::Output;
 use swarmops_store::MetaLock;
 use swarmops_testkit::cli::retry_busy;
 use swarmops_testkit::git::{GitFixture, fixture};
@@ -135,7 +135,7 @@ impl Stand {
             git = real_git(site).display(),
         );
         let program = path("git");
-        let written = std::process::Command::new("sh")
+        let written = swarmops_process::Command::new("sh")
             .args(["-c", r#"printf '%s' "$2" > "$1" && chmod 755 "$1""#, "sh"])
             .args([&program, &script])
             .status()

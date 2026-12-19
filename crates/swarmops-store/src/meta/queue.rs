@@ -3432,8 +3432,12 @@ mod tests {
     fn a_batch_passes_its_crash_points() {
         let direct = batch_points(|spy| spy);
         assert_eq!(direct, 6);
-        let boxed = batch_points(|spy| Arc::new(Box::new(spy) as Box<dyn FsOps>));
-        assert_eq!(boxed, 6, "Box forwards");
+        // Rattle takes no `dyn` type as a type parameter, so it has no `Box<dyn FsOps>`.
+        #[cfg(panic = "unwind")]
+        {
+            let boxed = batch_points(|spy| Arc::new(Box::new(spy) as Box<dyn FsOps>));
+            assert_eq!(boxed, 6, "Box forwards");
+        }
         #[cfg(feature = "test-hooks")]
         {
             use crate::fs_ops::{FailAt, FailAtFs, FailMode, InjectedError};
@@ -3467,8 +3471,7 @@ mod tests {
         //! What needs the test hooks: the crash sweep of a lead, and the lead-wait hook, each in a
         //! child process of this test binary.
 
-        use std::os::unix::process::ExitStatusExt;
-        use std::process::{Command, Output};
+        use swarmops_process::{Command, ExitStatusExt, Output};
 
         use super::*;
         use crate::fs_ops::{CRASH_AT_ENV, CrashAtFs, LEAD_WAIT_ENV};

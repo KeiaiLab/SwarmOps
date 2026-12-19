@@ -8,12 +8,12 @@
 //! reads a signature back through SwarmOps.
 
 use std::path::Path;
-use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use swarmops_core::{Changeset, ChangesetId, ObjectId};
+use swarmops_process::Command;
 use swarmops_repo::LocalRepo;
 use swarmops_testkit::signer::{FakeSigner, public_key};
 
@@ -530,8 +530,8 @@ fn the_entry_lost_after_the_frame_is_recorded_by_the_export() {
 /// `FakeGpg`) in place of the one for `ssh-keygen`.
 mod openpgp {
     use std::path::Path;
-    use std::process::Command;
     use std::thread;
+    use swarmops_process::Command;
 
     use swarmops_core::Changeset;
     use swarmops_repo::LocalRepo;

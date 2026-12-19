@@ -8,16 +8,16 @@
 //! binary again as their children (selected by [`CHILD_ROOT`]), on the real filesystem.
 
 use std::fs;
-#[cfg(feature = "test-hooks")]
-use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-#[cfg(feature = "test-hooks")]
-use std::process::Output;
 use std::sync::Arc;
 #[cfg(feature = "test-hooks")]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
+#[cfg(feature = "test-hooks")]
+use swarmops_process::ExitStatusExt;
+#[cfg(feature = "test-hooks")]
+use swarmops_process::Output;
 
 use swarmops_core::{
     Changeset, ChangesetId, CodecError, DeltaEntry, DeltaOp, EntryKind, LeafKind, ObjectId,

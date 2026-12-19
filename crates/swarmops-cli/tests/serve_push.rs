@@ -13,10 +13,10 @@ use std::fs;
 use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Output, Stdio};
 use std::time::Instant;
 
 use serde_json::Value;
+use swarmops_process::{Output, Stdio};
 use swarmops_testkit::child::{CHILD_TIMEOUT, Child};
 use swarmops_testkit::git::fixture;
 use swarmops_testkit::serve::ServeSite;
@@ -989,7 +989,7 @@ impl Site {
         //    enough for the pipe, so the input goes in whole before any of it is read.
         let ssh = self.served.ssh_command(AGENT);
         let line = format!("{ssh} git@remote.invalid \"git-receive-pack '/{STORE}.git'\"");
-        let mut child = std::process::Command::new("sh")
+        let mut child = swarmops_process::Command::new("sh")
             .args(["-c", &line])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

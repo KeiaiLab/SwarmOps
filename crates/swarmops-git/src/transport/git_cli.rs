@@ -7,11 +7,11 @@ use std::fmt;
 use std::io::{Read, Write as _};
 use std::net::{IpAddr, Ipv6Addr};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Stdio};
 use std::sync::{Mutex, PoisonError};
 use std::thread;
 
 use base64::Engine as _;
+use swarmops_process::{Command, ExitStatus, Stdio};
 
 use super::classify;
 use crate::oid::GitOid;

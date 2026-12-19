@@ -1,0 +1,20 @@
+[package]
+name = "swarmops-process"
+description = "SwarmOps child processes: the standard library's process types under one name, which the Rattle build gives to a shim"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+# The integration tests are one test binary, `tests/all.rs` (see `[[test]]`).
+autotests = false
+
+[lints]
+workspace = true
+
+# One integration-test binary: each file of `tests/` is a module of `tests/all.rs`. Cargo
+# builds no other test target from `tests/` (`autotests = false`), so a new test file is a
+# `mod` line there.
+[[test]]
+name = "all"

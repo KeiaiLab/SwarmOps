@@ -564,7 +564,7 @@ fn plain_git_uses_the_helper() {
         git.args(["ls-remote", url.as_str()]);
         git.output().expect("run git")
     };
-    let said = |output: &std::process::Output| {
+    let said = |output: &swarmops_process::Output| {
         let out = String::from_utf8_lossy(&output.stdout);
         format!("{out}{}", String::from_utf8_lossy(&output.stderr))
     };

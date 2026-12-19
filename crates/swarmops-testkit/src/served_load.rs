@@ -27,8 +27,9 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
 use std::time::{Duration, Instant};
+
+use swarmops_process::{Command, Output};
 
 use crate::landing::{LAND_RERUNS, LandRecord, Outcome, open_loop_lands, slot};
 use crate::remote::GitServer;
@@ -374,8 +375,7 @@ fn micros(elapsed: Duration) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::process::ExitStatusExt as _;
-    use std::process::{ExitStatus, Output};
+    use swarmops_process::{ExitStatus, ExitStatusExt as _, Output};
 
     use super::{Counts, first_attempt, outcome_counts, outcome_of};
     use crate::landing::{LAND_RERUNS, LandRecord, Outcome};

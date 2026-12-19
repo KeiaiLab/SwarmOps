@@ -30,7 +30,6 @@ use std::fmt::Write as _;
 use std::fs;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Barrier, Mutex, PoisonError, mpsc};
 use std::thread;
@@ -40,6 +39,7 @@ use swarmops_core::{ChangesetId, ObjectId};
 use swarmops_git::serve::repo::ServeRepo;
 use swarmops_ops::LocalOps;
 use swarmops_ops::serve::refresh::{Freshness, freshness};
+use swarmops_process::Command;
 use swarmops_store::utf8_path;
 use swarmops_testkit::landing::{
     Change, CliLander, LandRecord, Outcome, Stats, Workload, base_files, check_invariants, flagged,

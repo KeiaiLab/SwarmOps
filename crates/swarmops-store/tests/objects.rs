@@ -7,14 +7,14 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::io;
-#[cfg(feature = "test-hooks")]
-use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Barrier, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
+#[cfg(feature = "test-hooks")]
+use swarmops_process::ExitStatusExt;
 
 use proptest::prelude::Rng;
 use proptest::test_runner::{RngAlgorithm, TestRng};

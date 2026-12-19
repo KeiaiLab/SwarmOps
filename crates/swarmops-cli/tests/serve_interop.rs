@@ -15,13 +15,12 @@
 use std::fs;
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt as _;
-use std::os::unix::process::ExitStatusExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{self, Command, Output, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
+use swarmops_process::{Command, ExitStatusExt as _, Output, Stdio};
 use swarmops_testkit::child::{self, CHILD_TIMEOUT, Child, SIGKILL};
 use swarmops_testkit::git::fixture;
 use swarmops_testkit::remote::SshFault;
@@ -878,7 +877,7 @@ struct RealSshd {
     /// The keys, the configuration, the forced command and the daemon's log.
     dir: TempDir,
     /// The daemon, in the foreground; killed when dropped.
-    daemon: process::Child,
+    daemon: swarmops_process::Child,
     /// The `GIT_SSH_COMMAND` value of the client key.
     ssh: String,
     /// The account sshd runs the forced command as: the test's own.
@@ -955,7 +954,10 @@ impl RealSshd {
 
     /// sshd started on a port that was free; it and the port once it accepts a connection,
     /// none when it ended because the port was taken. Fails the test on any other end.
-    fn listen(openssh: &OpenSsh, at: &dyn Fn(&str) -> String) -> Option<(process::Child, u16)> {
+    fn listen(
+        openssh: &OpenSsh,
+        at: &dyn Fn(&str) -> String,
+    ) -> Option<(swarmops_process::Child, u16)> {
         // 1. A port the kernel gave out a moment ago, and the configuration naming it.
         let port = TcpListener::bind((LOOPBACK, 0))
             .unwrap()

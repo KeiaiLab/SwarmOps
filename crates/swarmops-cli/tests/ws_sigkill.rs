@@ -21,7 +21,6 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,6 +29,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use swarmops_core::{ObjectKind, hash_object};
+use swarmops_process::ExitStatusExt;
 use swarmops_store::StoreFormat;
 use swarmops_testkit::child::Child;
 use swarmops_testkit::per_format;

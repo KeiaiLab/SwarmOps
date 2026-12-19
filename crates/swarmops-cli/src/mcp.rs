@@ -167,7 +167,6 @@ use std::fs;
 use std::io::{self, BufRead, Write};
 use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
-use std::process::Child;
 use std::str;
 use std::time::Instant;
 
@@ -196,6 +195,7 @@ use swarmops_api::{
 };
 use swarmops_ops::Recording;
 use swarmops_ops::content::MAX_REQUEST_BYTES;
+use swarmops_process::Child;
 
 use crate::cli::Global;
 use crate::commands::prepare::{self, Advance, After};
@@ -3629,7 +3629,7 @@ mod tests {
     fn a_client_file_must_be_a_regular_file() {
         let dir = tempfile::tempdir().unwrap();
         let fifo = dir.path().join("pipe");
-        let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+        let made = swarmops_process::Command::new("mkfifo").arg(&fifo).status();
         assert!(made.unwrap().success(), "mkfifo");
         let to_fifo = dir.path().join("to-pipe");
         std::os::unix::fs::symlink(&fifo, &to_fifo).unwrap();

@@ -45,12 +45,12 @@ use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use swarmops_process::{Command, Output, Stdio};
 use tempfile::TempDir;
 
 use crate::child;
@@ -1851,12 +1851,11 @@ mod tests {
     use std::fmt::Write as _;
     use std::net::TcpStream;
     use std::path::Path;
-    use std::process::Output;
+    use swarmops_process::Output;
 
-    use std::os::unix::process::ExitStatusExt as _;
     use std::path::PathBuf;
-    use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
+    use swarmops_process::{Command, ExitStatusExt as _, Stdio};
 
     use tempfile::TempDir;
 
@@ -2475,7 +2474,7 @@ mod tests {
                     for n in 0..SCRIPTS_PER_THREAD {
                         let script = dir.join(format!("script-{t}-{n}"));
                         write_script(&script, "#!/bin/sh\nexit 0\n");
-                        let status = std::process::Command::new(&script)
+                        let status = swarmops_process::Command::new(&script)
                             .status()
                             .unwrap_or_else(|error| panic!("run {}: {error}", script.display()));
                         assert!(status.success(), "{}: {status}", script.display());
@@ -2831,7 +2830,7 @@ mod tests {
         let ledger = super::GitLedger::new(&server);
         let dir = tempfile::tempdir().expect("a temporary directory");
         let git = |args: &[&str]| {
-            std::process::Command::new(ledger.program())
+            swarmops_process::Command::new(ledger.program())
                 .args(args)
                 .current_dir(dir.path())
                 .env("GIT_CONFIG_NOSYSTEM", "1")

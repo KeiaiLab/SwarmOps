@@ -13,12 +13,12 @@
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use swarmops_core::{ChangesetId, ObjectId};
+use swarmops_process::{Command, Output, Stdio};
 use swarmops_repo::LocalRepo;
 use swarmops_testkit::git::{EmptyRepository, empty_repository};
 use swarmops_testkit::remote::{GitServer, HttpAuth, HttpServer};

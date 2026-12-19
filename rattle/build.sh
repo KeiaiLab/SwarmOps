@@ -15,7 +15,7 @@
 # registry (~/.cargo/registry/src/*) is such a folder, and so is what `cargo vendor
 # --versioned-dirs` writes. The build copies them and applies rattle/patches to the copy.
 #
-# Two shims call foreign code (`foreign` below), so the build also needs the system's C compiler
+# Three shims call foreign code (`foreign` below), so the build also needs the system's C compiler
 # (`cc`) and `libzstd.so.1`, and a program that holds one of them needs that library to run.
 set -euo pipefail
 # A function that fails inside `$( )` stops the build too.
@@ -56,6 +56,7 @@ rayon rattle/shims/rayon/src/lib.rs
 tempfile rattle/shims/tempfile/src/lib.rs
 proptest rattle/shims/proptest/src/lib.rs
 rustix rattle/shims/rustix/src/lib.rs
+swarmops_process rattle/shims/process/src/lib.rs
 zstd rattle/shims/zstd/src/lib.rs
 swarmops_expand rattle/expand/src/lib.rs
 swarmops_core crates/swarmops-core/src/lib.rs blake3 hex
@@ -104,6 +105,7 @@ EOF
 foreign() {
   cat <<'EOF'
 rustix
+swarmops_process
 zstd -l:libzstd.so.1
 EOF
 }
@@ -119,7 +121,10 @@ core_tests crates/swarmops-core/tests/all.rs crates/swarmops-core swarmops_core 
 proptest_tests rattle/shims/proptest/tests/invariants.rs - proptest
 rustix_tests rattle/shims/rustix/tests/behaviour.rs - rustix
 zstd_tests rattle/shims/zstd/tests/behaviour.rs - zstd
+process_tests rattle/shims/process/tests/behaviour.rs - swarmops_process
+process_signal_tests rattle/shims/process/tests/signals.rs - swarmops_process
 swarmops_expand rattle/expand/src/lib.rs -
+swarmops_store crates/swarmops-store/src/lib.rs crates/swarmops-store swarmops_core blake3 crc32fast getrandom libc rayon tempfile zstd rustix proptest swarmops_process
 EOF
 }
 
@@ -279,5 +284,5 @@ while read -r name root manifest dependencies; do
   run_tests "$name" "$root" "$manifest" $dependencies
 done < <(tests)
 echo "  not run: crates/swarmops-merge/tests/all.rs, which needs serde_json and diffy"
-echo "  not run: the tests of swarmops-store, which start processes"
+echo "  not run: crates/swarmops-store/tests/all.rs, which needs swarmops-testkit"
 echo "built with Rattle, with no proofs: $(crates | wc -l) crates, $(tests | wc -l) sets of tests"

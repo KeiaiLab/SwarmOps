@@ -24,9 +24,9 @@
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use swarmops_process::Command;
 use tempfile::TempDir;
 
 use crate::accounting::{self, Accounting};
@@ -454,7 +454,7 @@ mod tests {
         let cut = site.ssh_command_with("person/ada", SshFault::CutReceive(4));
 
         // Run as git runs ssh: the forced command's answer arrives cut.
-        let mut direct = std::process::Command::new(cut.trim_matches('\''));
+        let mut direct = swarmops_process::Command::new(cut.trim_matches('\''));
         direct
             .arg(format!("git@{SSH_HOST}"))
             .arg(format!("git-upload-pack '/{STORE}.git'"));

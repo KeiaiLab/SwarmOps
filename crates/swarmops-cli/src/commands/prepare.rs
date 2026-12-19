@@ -18,11 +18,10 @@
 //! A spawn that fails is ignored, and so is the run's own failure: the next connection refreshes
 //! as before. Neither changes the operation's envelope or exit code.
 
-use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command as Process, Stdio};
 
 use swarmops_ops::serve::prepare::{Claim, claim};
+use swarmops_process::{Child, Command as Process, CommandExt as _, Stdio};
 
 use crate::cli::{Command, GitCommand};
 

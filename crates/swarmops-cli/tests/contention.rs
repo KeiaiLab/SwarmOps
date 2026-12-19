@@ -66,9 +66,7 @@
 //! deadline with a child told ([`HANG`]) to sleep past it.
 
 use std::fs::{self, File};
-use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
@@ -76,6 +74,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use swarmops_process::{Child, Command, ExitStatus, ExitStatusExt};
 use swarmops_store::{Journal, Layout, MetaLock, MetaStore, RealFs, StoreError};
 use swarmops_testkit::test_name;
 

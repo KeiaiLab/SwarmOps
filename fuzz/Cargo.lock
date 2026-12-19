@@ -1657,6 +1657,7 @@ dependencies = [
  "rayon",
  "serde",
  "swarmops-core",
+ "swarmops-process",
  "swarmops-repo",
  "swarmops-store",
 ]
@@ -1683,6 +1684,7 @@ dependencies = [
  "swarmops-api",
  "swarmops-core",
  "swarmops-git",
+ "swarmops-process",
  "swarmops-repo",
  "swarmops-store",
  "swarmops-ws",
@@ -1690,6 +1692,10 @@ dependencies = [
  "toml",
  "uuid",
 ]
+
+[[package]]
+name = "swarmops-process"
+version = "0.13.0"
 
 [[package]]
 name = "swarmops-repo"
@@ -1723,6 +1729,7 @@ name = "swarmops-testkit"
 version = "0.13.0"
 dependencies = [
  "swarmops-core",
+ "swarmops-process",
  "swarmops-store",
  "tempfile",
 ]
@@ -1741,6 +1748,7 @@ dependencies = [
  "swarmops-api",
  "swarmops-core",
  "swarmops-merge",
+ "swarmops-process",
  "swarmops-store",
  "tempfile",
  "uuid",

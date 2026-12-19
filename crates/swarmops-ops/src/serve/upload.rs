@@ -16,10 +16,9 @@
 
 use std::ffi::OsString;
 use std::io::Write as _;
-use std::os::unix::process::ExitStatusExt as _;
 use std::path::Path;
-use std::process::ExitStatus;
 
+use swarmops_process::{ExitStatus, ExitStatusExt as _};
 use swarmops_store::utf8_path;
 
 use swarmops_api::{Identity, OpError};

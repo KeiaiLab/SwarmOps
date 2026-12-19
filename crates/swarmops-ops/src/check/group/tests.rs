@@ -154,7 +154,7 @@ fn a_lock_file_that_is_no_file_is_refused() {
     assert!(!missing.exists());
 
     let fifo = dir.join("fifo.lock");
-    let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+    let made = swarmops_process::Command::new("mkfifo").arg(&fifo).status();
     assert!(made.unwrap().success(), "mkfifo");
     refused("fifo");
 }

@@ -13,7 +13,6 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
@@ -21,6 +20,7 @@ use std::time::Duration;
 use swarmops_git::{
     GitOid, GitSink, GitSource, GixSink, GixSource, RawKind, SinkError, SourceError, Unsupported,
 };
+use swarmops_process::Command;
 use swarmops_testkit::git::{self, GitFixture};
 
 /// How long an open and a lookup may take: they read a few small files. A regression that

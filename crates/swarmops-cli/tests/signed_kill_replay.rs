@@ -1,10 +1,10 @@
 //! Verify keyed signed land recovery through the real binary and a temporary signing tool.
 use crate::support::{Store, agent, swarmops};
-use std::os::unix::process::ExitStatusExt;
+use swarmops_process::ExitStatusExt;
 use swarmops_testkit::signer::{FakeSigner, public_key};
 
 /// Apply one interruption to a child and collect its exit status.
-fn interrupt(command: &mut std::process::Command, cut: u64) -> std::process::ExitStatus {
+fn interrupt(command: &mut swarmops_process::Command, cut: u64) -> swarmops_process::ExitStatus {
     let mut child = command.spawn().expect("failed to spawn command");
     std::thread::sleep(std::time::Duration::from_millis(cut));
     let _ = child.kill();

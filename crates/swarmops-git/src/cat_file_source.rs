@@ -20,9 +20,10 @@ use std::ffi::OsStr;
 use std::fmt;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 use std::sync::{Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
+
+use swarmops_process::{Child, ChildStdin, ChildStdout, Stdio};
 
 use crate::gix_source::not_the_object;
 use crate::transport::GitCli;
@@ -388,7 +389,7 @@ mod tests {
     use std::io::Write as _;
     use std::os::unix::fs::PermissionsExt as _;
     use std::path::{Path, PathBuf};
-    use std::process::Stdio;
+    use swarmops_process::Stdio;
 
     use super::{Answer, CatFileSource, answer};
     use crate::serve::repo::ServeRepo;

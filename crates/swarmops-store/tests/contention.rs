@@ -56,13 +56,13 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use swarmops_core::bytes::to_u64;
 use swarmops_core::{ChangesetId, ObjectId, ObjectKind, hash_object};
+use swarmops_process::{Child, Command};
 use swarmops_store::utf8_path;
 use swarmops_store::{
     ChangesetMeta, Frame, FsObjectStore, InsertOutcome, Journal, Layout, MetaStore, ObjectStore,

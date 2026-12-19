@@ -8,14 +8,14 @@
 //! the real filesystem.
 
 use std::io;
-#[cfg(feature = "test-hooks")]
-use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-#[cfg(feature = "test-hooks")]
-use std::process::Output;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
+#[cfg(feature = "test-hooks")]
+use swarmops_process::ExitStatusExt;
+#[cfg(feature = "test-hooks")]
+use swarmops_process::Output;
 
 #[cfg(feature = "test-hooks")]
 use swarmops_core::ObjectId;

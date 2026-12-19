@@ -31,8 +31,8 @@
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
+use swarmops_process::{Command, Stdio};
 use tempfile::TempDir;
 
 use crate::remote;
@@ -298,7 +298,7 @@ impl FakeSigner {
     }
 
     /// One run of the stand-in with `args`, `stdin` and no variable.
-    fn run(&self, args: &[&std::ffi::OsStr], stdin: &[u8]) -> std::process::Output {
+    fn run(&self, args: &[&std::ffi::OsStr], stdin: &[u8]) -> swarmops_process::Output {
         let mut child = Command::new(self.path())
             .args(args)
             .env_clear()

@@ -7,13 +7,13 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Output;
 use std::thread;
 
 use serde_json::Value;
 use swarmops_git::oid::GitOid;
 use swarmops_git::serve::land_key::land_key;
 use swarmops_ops::serve::land::MAX_CONFLICT_LINES;
+use swarmops_process::Output;
 use swarmops_testkit::git::fixture;
 use swarmops_testkit::serve::ServeSite;
 use swarmops_testkit::store::layout_of;

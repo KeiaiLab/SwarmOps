@@ -7,7 +7,6 @@ use std::fs;
 use std::io::{BufRead as _, BufReader, Read as _};
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdout, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -16,6 +15,7 @@ use swarmops_git::serve::repo::{
     SERVE_MARKER, ServeError, ServeRepo,
 };
 use swarmops_git::{BranchUpdate, GitSink, GixSink, GixSource, RawKind, Stored};
+use swarmops_process::{Child, ChildStdout, Command, Stdio};
 use swarmops_store::flock_wait::{self, LockKey};
 use swarmops_store::utf8_path;
 use swarmops_testkit::child::this_test;

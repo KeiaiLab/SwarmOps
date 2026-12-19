@@ -34,12 +34,12 @@ use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use swarmops_api::{ErrorCode, OpError};
+use swarmops_process::{Child, Command, ExitStatus, Stdio};
 
 use super::gpgstatus::{self, Verdict};
 use super::sshsig::{Armor, PublicKey};
@@ -562,7 +562,7 @@ fn exited(child: &mut Child) -> io::Result<bool> {
 /// Starts the command in a process group of its own, so that a kill takes what it started.
 #[cfg(unix)]
 fn own_group(command: &mut Command) {
-    use std::os::unix::process::CommandExt;
+    use swarmops_process::CommandExt;
     command.process_group(0);
 }
 

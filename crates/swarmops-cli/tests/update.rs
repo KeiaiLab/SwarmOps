@@ -152,7 +152,7 @@ impl Site {
     /// after the command has ended no run it started can be missed. A run that has ended and
     /// is not yet reaped lists no arguments (`/proc`) or none of these (`ps`).
     ///
-    /// [`Command::spawn`]: std::process::Command::spawn
+    /// [`Command::spawn`]: swarmops_process::Command::spawn
     fn a_run_is_alive(&self) -> bool {
         let dir = self.install.dir_text();
         let is_run = |args: &str| args.contains("--background") && args.contains(&dir);

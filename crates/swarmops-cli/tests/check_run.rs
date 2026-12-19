@@ -359,7 +359,7 @@ fn a_log_that_cannot_be_written_fails_its_check_and_the_run_goes_on() {
 
     // 2. The binary under a limit of 128 blocks of 512 bytes a file, SIGXFSZ ignored, so that a
     //    write past it fails with EFBIG.
-    let mut command = std::process::Command::new("sh");
+    let mut command = swarmops_process::Command::new("sh");
     command
         .arg("-c")
         .arg("trap '' XFSZ; ulimit -f 128 && exec \"$0\" \"$@\"")
@@ -1108,7 +1108,7 @@ fn the_workspace_form_runs_on_the_tree_and_holds_the_workspace() {
 /// A child whose stdout this test reads a line at a time; killed and reaped when dropped.
 struct Streamed {
     /// The process.
-    child: std::process::Child,
+    child: swarmops_process::Child,
     /// Its stdout's lines, as a thread of their own reads them.
     lines: std::sync::mpsc::Receiver<String>,
 }
@@ -1120,9 +1120,9 @@ impl Streamed {
         let mut command = support::swarmops(args, env);
         command
             .current_dir(cwd)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null());
+            .stdin(swarmops_process::Stdio::null())
+            .stdout(swarmops_process::Stdio::piped())
+            .stderr(swarmops_process::Stdio::null());
         let mut child = command.spawn().unwrap();
         let stdout = std::io::BufReader::new(child.stdout.take().unwrap());
         let (send, lines) = std::sync::mpsc::channel();
@@ -1348,7 +1348,7 @@ fn a_signal_to_the_mcp_server_stops_its_check_run() {
     std::thread::sleep(Duration::from_millis(500));
     let (status, _) = idle.finish();
     assert_eq!(
-        std::os::unix::process::ExitStatusExt::signal(&status),
+        swarmops_process::ExitStatusExt::signal(&status),
         Some(15),
         "{status}"
     );
@@ -1636,7 +1636,7 @@ fn a_group_lock_made_under_umask_077_is_open_to_other_accounts() {
     ];
     let env = [("SWARMOPS_CHECK_RUNS_DIR", runs.to_str().unwrap())];
     let inner = support::swarmops(&line, &env);
-    let mut command = std::process::Command::new("/bin/sh");
+    let mut command = swarmops_process::Command::new("/bin/sh");
     command
         .arg("-c")
         .arg("umask 077; exec \"$0\" \"$@\"")

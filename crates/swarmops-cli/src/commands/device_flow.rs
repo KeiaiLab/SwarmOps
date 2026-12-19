@@ -34,11 +34,11 @@ use std::ffi::OsString;
 use std::fmt;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
-use std::process::{Command, ExitStatus, Stdio};
 
 use serde_json::{Map, Value};
 use swarmops_api::{ErrorCode, OpError};
 use swarmops_ops::auth::Provider;
+use swarmops_process::{Command, ExitStatus, Stdio};
 
 use crate::context::{self, Env};
 

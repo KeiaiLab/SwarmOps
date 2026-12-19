@@ -18,9 +18,9 @@ use std::io::{Read as _, Write as _};
 use std::net::TcpStream;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::process::Output;
 
 use serde_json::{Value, json};
+use swarmops_process::Output;
 use swarmops_testkit::child::CHILD_TIMEOUT;
 use swarmops_testkit::cli::Program;
 use swarmops_testkit::git::fixture;

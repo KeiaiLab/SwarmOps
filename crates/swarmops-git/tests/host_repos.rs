@@ -16,11 +16,11 @@
 //! export writes into a temporary one.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
 use std::sync::Arc;
 use std::time::Instant;
 
 use swarmops_git::{ExportRequest, GixSink, GixSource, ImportRequest, export, import, register};
+use swarmops_process::{Command, Output};
 use swarmops_repo::{Depth, LocalRepo};
 use swarmops_store::utf8_path;
 use swarmops_testkit::fs::NoSyncFs;

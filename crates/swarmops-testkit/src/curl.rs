@@ -151,7 +151,7 @@ fn numbered(dir: &Path, extension: Option<&str>) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use std::io::Write as _;
-    use std::process::{Command, Output, Stdio};
+    use swarmops_process::{Command, Output, Stdio};
 
     use super::*;
 

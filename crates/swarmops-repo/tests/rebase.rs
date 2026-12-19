@@ -368,7 +368,7 @@ fn copy_of(template: &Path) -> (TempDir, PathBuf) {
 /// and whether the crash left `H'` recorded.
 #[cfg(feature = "test-hooks")]
 fn rebase_crashing_at(template: &Path, swept: &Swept, k: u64) -> (bool, bool) {
-    use std::os::unix::process::ExitStatusExt;
+    use swarmops_process::ExitStatusExt;
 
     use swarmops_store::{CRASH_AT_ENV, ORDER_CHECK_ENV};
     use swarmops_testkit::child::{SIGABRT, run, this_test};

@@ -13,9 +13,7 @@
 //! work with no runner starts one (I-6): a runner killed mid-round leaves its queue to the next
 //! command, with no daemon.
 
-use std::os::unix::process::CommandExt as _;
 use std::path::Path;
-use std::process::{Command as Process, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -27,6 +25,7 @@ use swarmops_api::{
 };
 use swarmops_ops::LocalOps;
 use swarmops_ops::identity::require_identity;
+use swarmops_process::{Command as Process, CommandExt as _, Stdio};
 use swarmops_ws::QueueDriver;
 use swarmops_ws::queue::RunReq;
 

@@ -7,12 +7,12 @@
 //! Every test owns a fresh FORMAT 3 store (`tempfile::tempdir()`), the feature `queue` enabled
 //! with the test hooks' `supported_for_tests`.
 
-use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
 use swarmops_core::{ChangesetId, Signature};
+use swarmops_process::ExitStatusExt;
 use swarmops_repo::land::{ExactPublish, ExactPublished};
 use swarmops_repo::queue::{
     EnqueueRequest, EntryId, EntryState, QueueFold, RoundItem, RoundRequest, VerdictRequest,

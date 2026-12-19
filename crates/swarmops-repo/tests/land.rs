@@ -13,16 +13,16 @@
 use std::collections::HashSet;
 use std::convert::Infallible;
 use std::io;
-#[cfg(feature = "test-hooks")]
-use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-#[cfg(feature = "test-hooks")]
-use std::process::Output;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 #[cfg(feature = "test-hooks")]
 use std::thread;
 use std::time::Duration;
+#[cfg(feature = "test-hooks")]
+use swarmops_process::ExitStatusExt;
+#[cfg(feature = "test-hooks")]
+use swarmops_process::Output;
 
 use swarmops_core::{Changeset, ChangesetId, CodecError, ObjectId, RepoPath, Signature, Tree};
 use swarmops_repo::land::{

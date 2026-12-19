@@ -7,12 +7,12 @@
 //! binary again as its children (selected by [`CHILD_ROOT`]).
 
 use std::fs;
-#[cfg(feature = "test-hooks")]
-use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 #[cfg(feature = "test-hooks")]
 use std::thread;
+#[cfg(feature = "test-hooks")]
+use swarmops_process::ExitStatusExt;
 
 use swarmops_core::{ChangesetId, EntryKind, LeafKind, ObjectId, ObjectKind, hash_object};
 use swarmops_repo::{CasOutcome, CasResult, Depth, LocalRepo, RefState, RepoError, RepoInfo};

@@ -14,8 +14,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::io::{self, BufRead as _, BufReader, Read, Write};
-use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::thread;
+
+use swarmops_process::{Child, Command, ExitStatus, Output, Stdio};
 
 use super::repo::{PACK_OBJECTS_HOOK, ServeError, ServeRepo};
 use crate::GixSource;

@@ -8,11 +8,11 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::process::Output;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 use swarmops_api::ErrorCode;
+use swarmops_process::Output;
 use swarmops_testkit::git::fixture;
 use swarmops_testkit::serve::ServeSite;
 use tempfile::TempDir;

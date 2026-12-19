@@ -12,10 +12,10 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Output;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use swarmops_process::Output;
 use swarmops_store::MetaLock;
 use swarmops_testkit::git::fixture;
 use swarmops_testkit::remote::{GIT_ENV, GitServer, HttpAuth};
@@ -174,7 +174,7 @@ fn a_refusal_s_envelope_is_written_before_the_client_s_text() {
         let path = root.path().join("both");
         let both = fs::File::create(&path).unwrap();
         let status = support::swarmops(args, &[(SSH_ORIGINAL_COMMAND, UPLOAD_X)])
-            .stdin(std::process::Stdio::null())
+            .stdin(swarmops_process::Stdio::null())
             .stdout(both.try_clone().unwrap())
             .stderr(both)
             .status()

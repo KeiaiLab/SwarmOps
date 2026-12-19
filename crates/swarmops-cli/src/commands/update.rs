@@ -56,9 +56,7 @@ use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Read, Seek as _, SeekFrom, Write};
 use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _};
-use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -70,6 +68,7 @@ use swarmops_ops::update::{
     self, CONTAINER_MARKERS, Facts, Ineligible, LOCK_FILE, NOTE_FILE, Note, RECEIPT_FILE,
     RELEASES_URL, Receipt, STAGING_DIR, State, Switch, Version,
 };
+use swarmops_process::{Child, Command, CommandExt as _, ExitStatus, Stdio};
 
 use super::Ctx;
 use super::device_flow::{self, CURL_ENV_KEPT, Caller, Curl, Failed, Redirect};

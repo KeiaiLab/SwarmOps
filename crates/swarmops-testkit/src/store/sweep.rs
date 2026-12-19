@@ -7,12 +7,11 @@
 //! A sweep too long for one test runs as several, each over a part of its calls ([`part_of`]).
 
 use std::ops::RangeInclusive;
-use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-use std::process::Output;
 use std::sync::Arc;
 
 use swarmops_core::{ChangesetId, ObjectKind};
+use swarmops_process::{ExitStatusExt, Output};
 use swarmops_store::{
     ChangesetMeta, CommitInfo, CrashAtFs, FailAt, FailAtFs, FailMode, FsOps, Index, InjectedError,
     InsertOutcome, Journal, Layout, MetaStore, MetaWrite, RealFs, StoreError, StoreFormat,

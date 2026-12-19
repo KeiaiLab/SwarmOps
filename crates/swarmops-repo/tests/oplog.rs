@@ -7,17 +7,17 @@
 //! (selected by [`CHILD_ROOT`]), on the real filesystem.
 
 use std::collections::HashSet;
-#[cfg(feature = "test-hooks")]
-use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-#[cfg(feature = "test-hooks")]
-use std::process::Output;
 use std::sync::Arc;
 #[cfg(feature = "test-hooks")]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+#[cfg(feature = "test-hooks")]
+use swarmops_process::ExitStatusExt;
+#[cfg(feature = "test-hooks")]
+use swarmops_process::Output;
 
 use swarmops_core::{ChangesetId, ObjectKind, hash_object};
 use swarmops_repo::{

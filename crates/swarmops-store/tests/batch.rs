@@ -606,8 +606,8 @@ mod hooks {
     //! crash and power-loss sweeps of a batch.
 
     use std::ffi::OsString;
-    use std::os::unix::process::ExitStatusExt;
     use std::path::PathBuf;
+    use swarmops_process::ExitStatusExt;
 
     use swarmops_store::utf8_path;
     use swarmops_store::{CRASH_AT_ENV, CrashAtFs, OrderCheckFs};

@@ -6,7 +6,6 @@
 
 use std::io::Write as _;
 use std::path::PathBuf;
-use std::process::Stdio;
 
 use serde_json::{Value, json};
 use swarmops_api::{
@@ -16,6 +15,7 @@ use swarmops_api::{
 use swarmops_core::{Changeset, DeltaOp, ObjectId, ObjectKind};
 use swarmops_ops::LocalOps;
 use swarmops_ops::serve::receive::MAX_PUSH_BYTES;
+use swarmops_process::Stdio;
 use swarmops_repo::LocalRepo;
 use swarmops_store::utf8_path;
 use tempfile::TempDir;

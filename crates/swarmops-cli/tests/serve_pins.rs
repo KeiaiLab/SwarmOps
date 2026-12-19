@@ -11,10 +11,10 @@
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
 use std::time::Instant;
 
 use serde_json::Value;
+use swarmops_process::{Command, Output, Stdio};
 use swarmops_testkit::child::{CHILD_TIMEOUT, Child};
 use swarmops_testkit::git::fixture;
 use swarmops_testkit::serve::ServeSite;

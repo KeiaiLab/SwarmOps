@@ -14,10 +14,10 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
-#[cfg(not(target_os = "linux"))]
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
+#[cfg(not(target_os = "linux"))]
+use swarmops_process::{Command, Stdio};
 
 use crate::landing::{self, LandRecord};
 
@@ -322,9 +322,9 @@ pub fn mem_available_mib() -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
-    use std::process::Command;
     use std::sync::{Arc, Barrier};
     use std::thread;
+    use swarmops_process::Command;
 
     use super::*;
 

@@ -779,9 +779,9 @@ mod hooks {
     //! crash and power-loss sweeps on a FORMAT 2 store.
 
     use std::ffi::OsString;
-    use std::os::unix::process::ExitStatusExt;
     use std::panic::{self, AssertUnwindSafe};
     use std::path::Path;
+    use swarmops_process::ExitStatusExt;
 
     use swarmops_store::{CRASH_AT_ENV, CrashAtFs, OrderCheckFs, RealFs};
     use swarmops_testkit::child::{SIGABRT, run, this_test};

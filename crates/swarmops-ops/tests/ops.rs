@@ -3568,10 +3568,10 @@ fn commit_errors_map_to_codes() {
 /// regression fails instead of hanging the test.
 #[test]
 fn a_fifo_at_meta_lock_fails_a_commit_as_corrupt_and_verify_names_it() {
-    use std::process::Command;
     use std::sync::mpsc;
     use std::thread;
     use std::time::Duration;
+    use swarmops_process::Command;
 
     let (_dir, root, ops) = new_store();
     let c1 = commit(&ops, None, vec![text("f", "1")]);

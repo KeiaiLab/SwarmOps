@@ -2297,7 +2297,7 @@ fn push_help_takes_a_branch() {
 #[test]
 fn mcp_help_names_every_tool() {
     use std::io::Write as _;
-    use std::process::Stdio;
+    use swarmops_process::Stdio;
 
     // 1. The tools the server lists.
     let store = support::Store::init();
@@ -5129,7 +5129,7 @@ fn blob_put_reads_a_socket_stdin() {
     use std::io::Write as _;
     use std::os::fd::OwnedFd;
     use std::os::unix::net::UnixStream;
-    use std::process::Stdio;
+    use swarmops_process::Stdio;
 
     let s = Session::new();
     let store = s.store();
@@ -5160,7 +5160,7 @@ fn blob_put_reads_a_socket_stdin() {
 #[test]
 fn blob_put_stats_a_regular_file_stdin() {
     use std::io::{Seek as _, SeekFrom};
-    use std::process::Stdio;
+    use swarmops_process::Stdio;
 
     /// A sparse stdin twice what a put holds (512 MiB).
     const SPARSE: u64 = 1 << 30;
@@ -6513,10 +6513,10 @@ impl Serialize for Json {
 mod derive {
     use std::io::{BufRead as _, BufReader};
     use std::path::Path;
-    use std::process::{self, Stdio};
     use std::sync::mpsc;
     use std::thread;
     use std::time::{Duration, Instant};
+    use swarmops_process::Stdio;
 
     use serde_json::{Value, json};
     use swarmops_testkit::child::Child;
@@ -6548,7 +6548,7 @@ mod derive {
 
     /// A child that is killed, if it still runs, and reaped when dropped: a follower whose
     /// stdout the test reads as it comes, which [`Child`]'s readers would keep to the end.
-    struct Reaped(process::Child);
+    struct Reaped(swarmops_process::Child);
 
     impl Drop for Reaped {
         fn drop(&mut self) {

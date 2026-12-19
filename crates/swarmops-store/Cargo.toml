@@ -38,6 +38,8 @@ zstd.workspace = true
 rustix.workspace = true
 
 [dev-dependencies]
+# The child processes its tests start.
+swarmops-process = { path = "../swarmops-process", version = "0.13.0" }
 # The integration tests' and benches' support; no unit test uses it (it depends on this crate).
 swarmops-testkit = { path = "../swarmops-testkit", version = "0.13.0" }
 criterion.workspace = true

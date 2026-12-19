@@ -17,10 +17,10 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::Output;
 use std::time::Duration;
 
 use swarmops_core::{ChangesetId, ObjectId};
+use swarmops_process::Output;
 use swarmops_testkit::landing::{LandRecord, Stats, Workload, base_files, check_invariants, load1};
 use swarmops_testkit::remote::{GitServer, HttpAuth, HttpServer};
 use swarmops_testkit::sync_load::{LagSample, RATIO_WINDOW, SyncLane, lag_ratio};

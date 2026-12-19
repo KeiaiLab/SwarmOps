@@ -14,7 +14,6 @@ use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::thread;
 
 use swarmops_git::oid::GitOid;
@@ -22,6 +21,7 @@ use swarmops_git::transport::{
     Cause, Credential, GitCli, PushOutcome, PushUpdate, RefSpec, RejectReason, RemoteUrl,
     StoredToken, Transport, TransportError, UrlRefused,
 };
+use swarmops_process::{Command, Stdio};
 use swarmops_testkit::remote::{GitServer, HttpAuth, SshMode};
 use tempfile::TempDir;
 

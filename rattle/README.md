@@ -69,7 +69,7 @@ RATTLE=<a bootstrapped checkout>/rattle rattle/build.sh
 | the fourteen shims below | yes | `proptest`'s own 32, `rustix`'s 23 and `zstd`'s 16 pass; Cargo's tests compare the others with the crates |
 | `swarmops-core` | yes | its unit test and the 63 of `tests/` pass |
 | `swarmops-merge` | yes | its 3 unit tests pass; `tests/` needs `serde_json` and `diffy` |
-| `swarmops-store` | yes | not run: they start processes, which Rattle's library cannot yet |
+| `swarmops-store` | yes | its unit tests pass; `tests/` needs `swarmops-testkit`, and the `test-hooks` feature does not compile yet |
 | the other seven | not tried | |
 
 Nothing is proved yet, and no contract is written. The shims are known to behave as the crates
@@ -92,6 +92,7 @@ the crates give.
 | `proptest` | proptest 1.12 | its own package's tests (`shims/proptest/tests`) | draws values and does not shrink a failure; its own distributions and seeds; the forms SwarmOps' tests use |
 | `rustix` | rustix 1 | `swarmops-store` runs the shim's own tests (`shims/rustix/tests`) over the crate; the Rattle build runs them over the shim | Rattle only: it calls Linux through Rattle's library, and libc's `kill` and `waitid`; no `Pid::from_child` |
 | `rayon` | rayon 1.12 | `swarmops-store` | no standing workers: a call starts its threads, and a call made inside one runs in line |
+| `process` | `swarmops-process`, which under Cargo is `std::process` itself | its own tests (`shims/process/tests`), which `swarmops-process` runs over the standard library and the Rattle build over the shim | Rattle only: it starts a child through libc's `posix_spawnp`, and is `unsafe` code as `rustix` and `zstd` are; of `CommandExt`, `process_group` alone; a name is looked for in the child's `PATH` only when the command changes it |
 
 Still to come from outside: `ignore`, `gix`, `quick-xml`, `schemars`, `clap`, `tar` and
 `signal-hook`, and for the tests `insta`, `assert_cmd`, `diffy` and `criterion`.
@@ -99,5 +100,7 @@ Still to come from outside: `ignore`, `gix`, `quick-xml`, `schemars`, `clap`, `t
 The BLAKE3 shim has no SIMD and no threads. On the same input it gives the same digest as the
 `blake3` crate, and is slower.
 
-Rattle builds for x86-64 Linux alone, and its standard library cannot start a process. What
-SwarmOps does about `check run` and the `git` it calls is not decided here yet.
+Rattle builds for x86-64 Linux alone, and its standard library cannot start a process. So no
+crate of the workspace names `std::process::Command` or its kin: each names `swarmops-process`
+(`crates/swarmops-process`), which under Cargo is the standard library's own types and under
+Rattle the `process` shim, where a child starts through libc's `posix_spawnp`.

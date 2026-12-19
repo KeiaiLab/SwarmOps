@@ -11,12 +11,12 @@ use std::fmt::Debug;
 use std::fs;
 use std::io;
 use std::num::NonZero;
-#[cfg(feature = "test-hooks")]
-use std::os::unix::process::ExitStatusExt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
+#[cfg(feature = "test-hooks")]
+use swarmops_process::ExitStatusExt;
 
 use proptest::prelude::*;
 use swarmops_core::bytes::to_u64;

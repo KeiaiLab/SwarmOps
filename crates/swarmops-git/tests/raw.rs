@@ -4,7 +4,6 @@
 //! and a native tag is one `git mktag` takes.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
 use std::time::Instant;
 
 use proptest::prelude::*;
@@ -12,6 +11,7 @@ use swarmops_git::{
     GitOid, GitSource, GixSource, RawCommit, RawError, RawIdent, RawKind, RawTag, RawTree,
     RawTreeEntry, SignatureKind, SourceError, git_hash, render_tag,
 };
+use swarmops_process::{Command, Stdio};
 use swarmops_testkit::{child, git};
 
 /// The fixtures whose commits git's own bytes do not reproduce, on purpose: their scripts craft

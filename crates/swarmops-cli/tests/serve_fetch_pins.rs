@@ -11,8 +11,8 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Output;
 
+use swarmops_process::Output;
 use swarmops_testkit::git::fixture;
 use swarmops_testkit::remote::{HttpAuth, HttpServer};
 use swarmops_testkit::serve::{HttpIdentity, ServeSite};

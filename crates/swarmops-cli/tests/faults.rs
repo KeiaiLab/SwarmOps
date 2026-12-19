@@ -32,13 +32,12 @@
 //! Each test owns its temp dirs, and the tests share nothing.
 
 use std::io;
-use std::os::unix::process::ExitStatusExt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::process::ExitStatus;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use swarmops_process::{ExitStatus, ExitStatusExt};
 use swarmops_store::{FAIL_AT_ENV, StoreFormat};
 use swarmops_testkit::child::SIGABRT;
 use swarmops_testkit::per_format;

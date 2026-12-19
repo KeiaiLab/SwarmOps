@@ -4,14 +4,13 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::Write;
 use std::marker::PhantomData;
-use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
-use std::process::{self, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use swarmops_process::{ChildStdin, Command, ExitStatus, ExitStatusExt, Stdio};
 use swarmops_store::{Layout, ORDER_CHECK_ENV, StoreFormat};
 use tempfile::TempDir;
 
@@ -251,7 +250,7 @@ struct Running {
 
 impl Running {
     /// The run of `child`, the binary with `args`, spawned with its stdout and stderr piped.
-    fn start<S: AsRef<str>>(args: &[S], child: process::Child) -> Running {
+    fn start<S: AsRef<str>>(args: &[S], child: swarmops_process::Child) -> Running {
         Running {
             args: args.iter().map(|arg| arg.as_ref().to_owned()).collect(),
             child: Child::adopt(child),

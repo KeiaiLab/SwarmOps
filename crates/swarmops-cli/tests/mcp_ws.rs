@@ -7,9 +7,9 @@
 
 use std::io::{BufRead, BufReader, Write as _};
 use std::path::Path;
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use serde_json::{Value, json};
+use swarmops_process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use crate::ws::{AGENT, Lab, MARKER, bootstrap_config, write};
 use crate::{mcp, support};

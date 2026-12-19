@@ -39,9 +39,7 @@
 //!
 //! Each run owns its temp dirs, and the tests share nothing.
 
-use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-use std::process::Output;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
@@ -51,6 +49,7 @@ use swarmops_core::ChangesetId;
 use swarmops_core::bytes::to_u64;
 use swarmops_git::import::DEFAULT_FRAME_CHANGESETS;
 use swarmops_git::{GitOid, GixSource, ImportError, ImportReport, ImportRequest, import};
+use swarmops_process::{ExitStatusExt, Output};
 use swarmops_repo::{Depth, LocalRepo};
 use swarmops_store::external_ids::lower_hex;
 use swarmops_store::utf8_path;
@@ -1005,9 +1004,8 @@ mod export {
     use std::collections::{BTreeMap, BTreeSet};
     use std::fs::{self, OpenOptions};
     use std::io::Write as _;
-    use std::os::unix::process::ExitStatusExt;
     use std::path::{Path, PathBuf};
-    use std::process::Output;
+    use swarmops_process::{ExitStatusExt, Output};
 
     use swarmops_core::{ChangesetId, LeafKind};
     use swarmops_git::{

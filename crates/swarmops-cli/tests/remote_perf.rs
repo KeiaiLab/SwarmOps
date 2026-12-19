@@ -10,9 +10,9 @@
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::Path;
-use std::process::Stdio;
 use std::time::{Duration, Instant};
 
+use swarmops_process::Stdio;
 use swarmops_testkit::git;
 use swarmops_testkit::remote::{GitServer, HttpAuth, HttpServer};
 use tempfile::TempDir;
@@ -189,7 +189,7 @@ fn fast_import(server: &GitServer, bare: &Path, commits: usize) {
 }
 
 /// `command` run to its end; a failure fails the case.
-fn succeed(command: &mut std::process::Command) {
+fn succeed(command: &mut swarmops_process::Command) {
     let output = command.output().expect("run git");
     assert!(output.status.success(), "{command:?}: {output:?}");
 }
@@ -591,7 +591,7 @@ impl Phases {
 
 /// `args` run as the product runs git: the server's binary and pinned environment, with
 /// [`GIT_CONFIG`], on the git directory `dir`.
-fn git_on(remote: &Remote, dir: &Path, args: &[&str]) -> std::process::Command {
+fn git_on(remote: &Remote, dir: &Path, args: &[&str]) -> swarmops_process::Command {
     let mut command = remote.server.command();
     for pair in GIT_CONFIG {
         command.args(["-c", pair]);
@@ -601,7 +601,7 @@ fn git_on(remote: &Remote, dir: &Path, args: &[&str]) -> std::process::Command {
 }
 
 /// Times `command` to its end, in ms; a failure fails the case.
-fn timed_ms(command: &mut std::process::Command) -> u32 {
+fn timed_ms(command: &mut swarmops_process::Command) -> u32 {
     let took = timed(|| succeed(command));
     u32::try_from(took.as_millis()).expect("a small time")
 }
@@ -648,7 +648,7 @@ fn phases(remote: &Remote, store: &Store, first: usize) -> Phases {
         // 1. The copy holds what the mirror held before the binary's fetch.
         let dir = tempfile::tempdir().expect("a temp dir");
         let copy = dir.path().join("copy.git");
-        let mut cp = std::process::Command::new("cp");
+        let mut cp = swarmops_process::Command::new("cp");
         cp.arg("-a").arg(&mirror).arg(&copy);
         succeed(&mut cp);
 

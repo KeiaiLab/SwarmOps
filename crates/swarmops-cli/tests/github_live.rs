@@ -18,10 +18,10 @@
 //!   every so-live branch deleted, never the default branch
 //! ```
 
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
+use swarmops_process::Command;
 
 use crate::support::{Racers, Run, Store};
 

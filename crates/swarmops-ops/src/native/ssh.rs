@@ -12,13 +12,13 @@
 //! waits a short while for it to end, then kills it.
 
 use std::io::{self, Read};
-use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use swarmops_api::OpError;
 use swarmops_git::transport::GitCli;
+use swarmops_process::{Child, Command, Stdio};
 
 use super::link::{Answer, Link, StreamLink};
 use super::url::NativeUrl;

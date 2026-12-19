@@ -8,9 +8,9 @@
 
 use std::fmt::Write as _;
 use std::fs;
-#[cfg(feature = "test-hooks")]
-use std::os::unix::process::ExitStatusExt;
 use std::sync::Arc;
+#[cfg(feature = "test-hooks")]
+use swarmops_process::ExitStatusExt;
 
 #[cfg(feature = "test-hooks")]
 use std::path::{Path, PathBuf};

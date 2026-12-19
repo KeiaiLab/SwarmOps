@@ -329,10 +329,10 @@ mod tests {
     use std::io;
     use std::os::unix::fs::{OpenOptionsExt, symlink};
     use std::path::{Path, PathBuf};
-    use std::process::Command;
     use std::sync::mpsc;
     use std::thread;
     use std::time::Duration;
+    use swarmops_process::Command;
 
     use crate::flock_wait::{self, LockKey};
     use crate::layout::Layout;

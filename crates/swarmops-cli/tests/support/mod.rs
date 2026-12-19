@@ -6,9 +6,9 @@
 #![allow(dead_code, unused_imports)] // Each test binary uses the part it needs.
 
 use std::path::Path;
-use std::process::Command;
 use std::time::Duration;
 
+use swarmops_process::Command;
 use swarmops_testkit::cli::{self, Program};
 pub use swarmops_testkit::cli::{
     RUN_TIMEOUT, Run, agent, isolate, isolation, removed, retry_busy, run_bin, run_bin_within,

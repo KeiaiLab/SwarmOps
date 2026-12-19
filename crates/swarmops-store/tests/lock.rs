@@ -200,7 +200,7 @@ fn a_lock_file_that_is_not_a_regular_file_is_refused_before_it_is_opened() {
     use std::io;
     use std::os::unix::fs::symlink;
     use std::os::unix::net::UnixListener;
-    use std::process::Command;
+    use swarmops_process::Command;
 
     use swarmops_store::FileOp;
 

@@ -8,9 +8,9 @@
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 
 use serde_json::{Value, json};
+use swarmops_process::Stdio;
 
 use crate::support::{self, Store};
 
