@@ -2286,6 +2286,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "swarmops-shim-proptest"
+version = "0.13.0"
+dependencies = [
+ "proptest",
+ "regex",
+]
+
+[[package]]
 name = "swarmops-store"
 version = "0.13.0"
 dependencies = [

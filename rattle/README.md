@@ -11,7 +11,8 @@ crates.io:
 
 - **`shims/<name>/`** is the part of the crate `<name>` that SwarmOps calls, written here in
   plain safe Rust with no dependency. The Rattle build gives it to a crate under the name
-  `<name>`, where Cargo gives the crate itself. A shim is not a Cargo package. A test of the
+  `<name>`, where Cargo gives the crate itself. A shim is not a Cargo package (but
+  `proptest`, whose macros name their own crate and so need one). A test of the
   crate that first needs it reads it with `#[path]` and compares it with the real crate
   (`crates/swarmops-core/tests/shim_blake3.rs`, for one), so `just check` holds the two
   together for as long as both builds exist. A comparison too long for `just check` is an
@@ -31,9 +32,9 @@ RATTLE=<a bootstrapped checkout>/rattle rattle/build.sh
 
 | Crate | Compiles with Rattle | Its tests under Rattle |
 |---|---|---|
-| the ten shims below | yes | none of their own: Cargo's tests compare them with the crates |
-| `swarmops-core` | yes | the unit test passes; `tests/` needs `proptest` |
-| `swarmops-merge` | yes | none run yet: they need `proptest` |
+| the eleven shims below | yes | `proptest`'s own 32 pass; Cargo's tests compare the others with the crates |
+| `swarmops-core` | yes | its unit test and the 63 of `tests/` pass |
+| `swarmops-merge` | yes | its 3 unit tests pass; `tests/` needs `serde_json` and `diffy` |
 | the other eight | not tried | |
 
 Nothing is proved yet, and no contract is written. The shims are known to behave as the crates
@@ -51,12 +52,13 @@ the crates give.
 | `libc` | libc 0.2 | `swarmops-store` | five constants, for x86-64 Linux |
 | `uuid` | uuid 1 | `swarmops-ws` | parsing, the hyphenated form and version 7 alone |
 | `tempfile` | tempfile 3 | `swarmops-store` | the calls SwarmOps makes; an unnamed file has a name for an instant, where the crate asks for `O_TMPFILE` |
+| `proptest` | proptest 1.12 | its own package's tests (`shims/proptest/tests`) | draws values and does not shrink a failure; its own distributions and seeds; the forms SwarmOps' tests use |
 | `rayon` | rayon 1.12 | `swarmops-store` | no standing workers: a call starts its threads, and a call made inside one runs in line |
 
 Still to come from outside: `camino`, `zstd`, `rustix`, `postcard`,
 `serde` and `serde_json`, `ignore`, `gix`, `toml`, `quick-xml`, `schemars`, `clap` and
-`signal-hook`, the derives of `serde`, `schemars` and `clap`, and for the tests `proptest`,
-`insta`, `assert_cmd`, `diffy` and `criterion`.
+`signal-hook`, the derives of `serde`, `schemars` and `clap`, and for the tests `insta`,
+`assert_cmd`, `diffy` and `criterion`.
 
 The BLAKE3 shim has no SIMD and no threads. On the same input it gives the same digest as the
 `blake3` crate, and is slower.
