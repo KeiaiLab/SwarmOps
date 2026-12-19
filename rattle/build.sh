@@ -96,6 +96,7 @@ clap_builder outside:clap_builder-4.6.7 anstyle anstream clap_lex strsim anstyle
 clap outside:clap-4.6.7 clap_builder anstyle anstream clap_lex strsim anstyle_parse anstyle_query colorchoice is_terminal_polyfill utf8parse
 swarmops_api expanded:crates/swarmops-api/src/lib.rs serde serde_json serde_core schemars
 swarmops_repo expanded:crates/swarmops-repo/src/lib.rs swarmops_core swarmops_merge swarmops_store blake3 postcard serde
+swarmops_testkit expanded:crates/swarmops-testkit/src/lib.rs swarmops_core swarmops_process swarmops_repo swarmops_store base64 serde serde_json tar tempfile
 EOF
 }
 

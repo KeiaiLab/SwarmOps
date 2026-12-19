@@ -492,7 +492,7 @@ impl GitServer {
         // 2. Each file's blob, entered into it.
         for (path, contents) in files {
             let file = scratch.path().join("blob");
-            fs::write(&file, contents).expect("write a blob's contents");
+            fs::write(&file, contents.as_bytes()).expect("write a blob's contents");
             let blob = self.out(name, &["hash-object", "-w", path_str(&file)]);
             let entry = format!("100644,{blob},{path}");
             succeed(self.at(name).env("GIT_INDEX_FILE", &index).args([

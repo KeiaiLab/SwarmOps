@@ -652,7 +652,8 @@ impl Timeline {
         }
         walk(&tree, 0, Path::new(""), &mut |path, node| {
             if let Node::Dir(dir) = node {
-                path.clone_into(&mut paths[dir]);
+                paths[dir].clear();
+                paths[dir].push(path);
             }
         });
         paths

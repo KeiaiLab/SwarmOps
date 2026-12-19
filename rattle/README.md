@@ -26,9 +26,10 @@ crates.io in one of two ways, and never as Cargo built it:
   where it changes what the crate does (a few impls over `str` and slices that Rattle cannot
   state are gone or moved to the reference). The crates keep their own licences: MIT OR
   Apache-2.0, and MIT for zmij and winnow.
-- **Two shims call foreign code**, `rustix` and `zstd`: the first reaches Linux through
-  Rattle's own library and libc, the second calls the system's `libzstd`. They are the
-  only code of the build that is `unsafe`, and Cargo, where no code of the workspace may be,
+- **Four shims call foreign code**: `rustix` reaches Linux through Rattle's own library and
+  libc, `zstd` calls the system's `libzstd`, `process` starts a child through libc's
+  `posix_spawnp`, and `signal-hook` calls libc's `pthread_sigmask` and `raise`. With the two
+  casts in the patch of schemars, they are the only code of the build that is `unsafe`, and Cargo, where no code of the workspace may be,
   cannot build them. Their tests name the crate alone, so the same file runs over the shim
   under Rattle and over the real crate under Cargo (`crates/swarmops-store/tests/shim_rustix.rs`).
   A program that holds `zstd` needs `libzstd.so.1` to run. No proof covers what they call.
@@ -73,7 +74,8 @@ RATTLE=<a bootstrapped checkout>/rattle rattle/build.sh
 | `swarmops-store` | yes | its unit tests pass; `tests/` needs `swarmops-testkit`, and the `test-hooks` feature does not compile yet |
 | `swarmops-api` | yes | its 5 unit tests and the 91 of `tests/` pass |
 | `swarmops-repo` | yes | 24 of its 25 unit tests pass (the other needs `test-hooks`); `tests/` needs `swarmops-testkit` |
-| the other five | not tried | |
+| `swarmops-testkit` | yes | it has none of its own under Rattle |
+| the other four (`ws`, `git`, `ops`, `cli`) | not yet | |
 
 Nothing is proved yet, and no contract is written. The shims are known to behave as the crates
 do under Cargo; under Rattle they compile, and a program that calls seven of them printed what
