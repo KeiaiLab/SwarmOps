@@ -31,10 +31,9 @@
 //! FORMAT 3 store past `RUN_BACKLOG_MAX` would step its views after a commit on one side only.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_api::{
     ChangeInput, ChangeOp, CommitReq, ContentInput, Identity, InfoReq, LandReq, ModeInput,
     ReadTreeReq, RebaseReq, StoreOps, WsCreateReq, WsStatusReq,
@@ -47,6 +46,7 @@ use swarmops_ops::signing::tool::SignerEnv;
 use swarmops_ops::{LocalOps, MEMO_KEY_LEN, MemoKey};
 use swarmops_repo::{LocalRepo, RawChangeset};
 use swarmops_store::fs_ops::counters::{Counters, Counts};
+use swarmops_store::utf8_path;
 use swarmops_store::{DEFAULT_INIT_FORMAT, RealFs};
 use swarmops_testkit::bulk::{self, Scale, Size};
 use swarmops_testkit::measure::base_dir;
@@ -113,7 +113,7 @@ enum Work {
 struct Store {
     /// The directory the store and its workspaces are in, removed at the end.
     dir: TempDir,
-    root: Utf8PathBuf,
+    root: PathBuf,
     ops: LocalOps,
     /// A directory three levels down: `data/d000` or `bulk`'s `g000/d000`.
     deep: &'static str,
@@ -204,8 +204,8 @@ impl Store {
     /// (the whole tree when empty).
     fn workspace(&self, name: &str, prefixes: &[&str]) -> WsCreateReq {
         let mut req = WsCreateReq::new(name);
-        let path = Utf8Path::from_path(self.dir.path()).expect("a UTF-8 temp path");
-        req.path = Some(path.join(name).to_string());
+        let path = utf8_path::from_path(self.dir.path()).expect("a UTF-8 temp path");
+        req.path = Some(path.join(name).display().to_string());
         req.prefixes = prefixes.iter().map(|p| (*p).to_owned()).collect();
         req.all = prefixes.is_empty();
         req
@@ -578,7 +578,7 @@ fn history(changesets: usize) -> Store {
 /// test works on a clone ([`clone_of`]). Two tests that need it build it one after the other,
 /// under a lock beside it. Its directory names the format: a checkout whose `init` makes another
 /// format builds its own, and does not remove this one under a clone being made.
-fn built(changesets: usize) -> Utf8PathBuf {
+fn built(changesets: usize) -> PathBuf {
     let base = base_dir();
     let name = format!(
         "counted-{changesets}-format-{}",
@@ -588,7 +588,7 @@ fn built(changesets: usize) -> Utf8PathBuf {
     let lock =
         fs::File::create(base.join(format!("{name}.lock"))).expect("create the store's lock file");
     lock.lock().expect("lock the store");
-    let store = Utf8PathBuf::from_path_buf(dir.join("store")).expect("a UTF-8 bench path");
+    let store = utf8_path::from_path_buf(dir.join("store")).expect("a UTF-8 bench path");
 
     // 1. Whole, by this generator in this format: reused as it is.
     let record = format!(
@@ -614,7 +614,7 @@ fn built(changesets: usize) -> Utf8PathBuf {
 
 /// Makes at `root` a store of `changesets` changesets and files, `main` on its head: the tree
 /// `data/dNNN/fNNN.txt`, and a history that alternates `hist.txt` beside it.
-fn generate(root: &Utf8Path, changesets: usize) {
+fn generate(root: &Path, changesets: usize) {
     let repo = create(root);
 
     // 1. The tree, and two roots that differ in `hist.txt` alone.
@@ -669,7 +669,7 @@ fn generate(root: &Utf8Path, changesets: usize) {
 /// The new store at `root` that [`generate`] fills, every object and journal frame of it durable
 /// as the product writes them.
 #[cfg(not(target_os = "macos"))]
-fn create(root: &Utf8Path) -> LocalRepo {
+fn create(root: &Path) -> LocalRepo {
     LocalRepo::create(root, "counted").expect("create the store")
 }
 
@@ -684,7 +684,7 @@ fn create(root: &Utf8Path) -> LocalRepo {
 /// `meta/journal2.log` and `.off`). What the build no longer has is its own durability:
 /// [`flushed`] asks for it once, before the record is written.
 #[cfg(target_os = "macos")]
-fn create(root: &Utf8Path) -> LocalRepo {
+fn create(root: &Path) -> LocalRepo {
     let fs = Arc::new(swarmops_testkit::fs::NoSyncFs);
     LocalRepo::create_with_fs(root, "counted", fs).expect("create the store")
 }
@@ -707,16 +707,13 @@ fn flushed() {
 /// A copy of the store at `from` in a directory of its own beside it, its tree's deep directory
 /// `deep`: the object files hard-linked, or on macOS cloned ([`link_objects`]; a store never
 /// writes into one), the rest copied.
-fn clone_of(from: &Utf8Path, deep: &'static str) -> Store {
-    let parent = from
-        .parent()
-        .and_then(Utf8Path::parent)
-        .expect("a bench path");
+fn clone_of(from: &Path, deep: &'static str) -> Store {
+    let parent = from.parent().and_then(Path::parent).expect("a bench path");
     let dir = TempDir::new_in(parent).expect("a directory beside the store");
-    let root = Utf8Path::from_path(dir.path())
+    let root = utf8_path::from_path(dir.path())
         .expect("a UTF-8 bench path")
         .join("store");
-    copy_tree(from.as_std_path(), root.as_std_path(), Link::Copy);
+    copy_tree(from, &root, Link::Copy);
     let ops = LocalOps::open(&root).expect("open the copy");
     Store {
         dir,

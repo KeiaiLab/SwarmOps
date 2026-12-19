@@ -713,9 +713,9 @@ fn changed_meanwhile(path: &str) -> OpError {
 
 #[cfg(test)]
 mod tests {
+
     use std::sync::Arc;
 
-    use camino::Utf8Path;
     use swarmops_api::{Identity, StatusAfter, StoreOps, WsCreateReq};
     use swarmops_ops::LocalOps;
 
@@ -732,7 +732,9 @@ mod tests {
     fn a_blob_past_the_inline_budget_is_put_alone() {
         // 1. A store, a workspace of it, two small new files and one of 2 KiB.
         let tmp = tempfile::tempdir().unwrap();
-        let root = Utf8Path::from_path(tmp.path()).unwrap().join("store");
+        let root = swarmops_store::utf8_path::from_path(tmp.path())
+            .unwrap()
+            .join("store");
         let (ops, _) = LocalOps::init(&root, "acme").unwrap();
         let who = Identity::parse("agent/tester").unwrap();
         let mut seed = ChangeInput::new("src/a.txt".to_owned(), ChangeOp::Put);
@@ -749,7 +751,7 @@ mod tests {
         );
         let dir = root.parent().unwrap().join("w");
         let mut req = WsCreateReq::new("w".to_owned());
-        req.path = Some(dir.to_string());
+        req.path = Some(dir.display().to_string());
         req.base = base.changeset.as_str().into();
         req.prefixes = vec!["src".to_owned()];
         req.status_after = StatusAfter::None;

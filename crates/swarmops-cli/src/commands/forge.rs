@@ -142,9 +142,9 @@ mod tests {
     use std::ffi::OsString;
     use std::io::{ErrorKind, Read as _, Write as _};
     use std::net::{SocketAddr, TcpListener, TcpStream};
+
     use std::thread::{self, JoinHandle};
 
-    use camino::Utf8PathBuf;
     use serde_json::{Value, json};
     use swarmops_api::{ForgeKind, RemoteAddReq};
     use swarmops_ops::LocalOps;
@@ -180,7 +180,8 @@ mod tests {
     /// that remote as a bridge command opens it.
     fn forge_remote(api: &str) -> (TempDir, ForgeRemote) {
         let dir = tempfile::tempdir().expect("a temp dir");
-        let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).expect("UTF-8 paths");
+        let root =
+            swarmops_ops::utf8_path::from_path_buf(dir.path().join("store")).expect("UTF-8 paths");
         let (ops, _) = LocalOps::init(&root, "acme").expect("a store");
         let mut req = RemoteAddReq::new("origin", "https://forge.example/acme/acme.git");
         req.branch = Some("main".to_owned());

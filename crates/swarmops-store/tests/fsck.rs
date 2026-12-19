@@ -8,11 +8,12 @@
 
 use std::fs;
 use std::os::unix::fs::FileExt;
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use camino::Utf8PathBuf;
 use swarmops_core::{ChangesetId, ObjectId};
 use swarmops_store::meta::fsck;
+use swarmops_store::utf8_path;
 use swarmops_store::{
     CasResult, ChangesetMeta, FsOps, Journal, Layout, MetaStore, RealFs, RefMoveEntry, RefState,
     StoreError, StoreFormat,
@@ -556,10 +557,15 @@ fn nonce_less_journal_is_refused_with_its_finding() {
 
     // 3. The rebuild refused at 0, nothing written.
     let files = |layout: &Layout| {
-        let mut files: Vec<(String, Vec<u8>)> = (layout.meta_dir().read_dir_utf8().unwrap())
+        let mut files: Vec<(String, Vec<u8>)> = (utf8_path::read_dir(&layout.meta_dir()).unwrap())
             .map(|entry| entry.unwrap().into_path())
-            .filter(|path| path.is_file() && path.file_name() != Some("lock"))
-            .map(|path| (path.file_name().unwrap().to_owned(), bytes(&path)))
+            .filter(|path| path.is_file() && utf8_path::file_name(path) != Some("lock"))
+            .map(|path| {
+                (
+                    utf8_path::file_name(&path).unwrap().to_owned(),
+                    bytes(&path),
+                )
+            })
             .collect();
         files.sort();
         files
@@ -575,13 +581,9 @@ fn nonce_less_journal_is_refused_with_its_finding() {
 }
 
 /// Every ref file under `layout`'s refs directory, by its path there.
-fn ref_files(layout: &Layout) -> Vec<(Utf8PathBuf, Vec<u8>)> {
-    fn walk(
-        dir: &camino::Utf8Path,
-        base: &camino::Utf8Path,
-        out: &mut Vec<(Utf8PathBuf, Vec<u8>)>,
-    ) {
-        for entry in dir.read_dir_utf8().unwrap() {
+fn ref_files(layout: &Layout) -> Vec<(PathBuf, Vec<u8>)> {
+    fn walk(dir: &std::path::Path, base: &std::path::Path, out: &mut Vec<(PathBuf, Vec<u8>)>) {
+        for entry in utf8_path::read_dir(dir).unwrap() {
             let path = entry.unwrap().into_path();
             if path.is_dir() {
                 walk(&path, base, out);
@@ -597,7 +599,7 @@ fn ref_files(layout: &Layout) -> Vec<(Utf8PathBuf, Vec<u8>)> {
 }
 
 /// The file of ref `main`: the one whose bytes name `main`'s target.
-fn main_file(layout: &Layout) -> Utf8PathBuf {
+fn main_file(layout: &Layout) -> PathBuf {
     let target = id(FRAMES - 1).to_string();
     let files = ref_files(layout);
     let (path, _) = (files.iter())
@@ -743,7 +745,7 @@ mod hooked {
             "3" => StoreFormat::V3,
             other => panic!("no store format {other}"),
         };
-        let root = Utf8PathBuf::from_path_buf(root.into()).unwrap();
+        let root = utf8_path::from_path_buf(root.into()).unwrap();
         let layout = Layout::with_format(root, format);
         fsck::rebuild_index(&layout, checked(CrashAtFs::new(RealFs::new(), k))).unwrap();
     }

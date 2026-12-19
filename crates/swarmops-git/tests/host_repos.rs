@@ -20,9 +20,9 @@ use std::process::{Command, Output};
 use std::sync::Arc;
 use std::time::Instant;
 
-use camino::Utf8PathBuf;
 use swarmops_git::{ExportRequest, GixSink, GixSource, ImportRequest, export, import, register};
 use swarmops_repo::{Depth, LocalRepo};
+use swarmops_store::utf8_path;
 use swarmops_testkit::fs::NoSyncFs;
 use swarmops_testkit::git;
 use tempfile::TempDir;
@@ -93,7 +93,7 @@ struct Store {
 
 fn store() -> Store {
     let dir = tempfile::tempdir().expect("a temp dir");
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).expect("a UTF-8 temp dir");
+    let root = utf8_path::from_path_buf(dir.path().join("store")).expect("a UTF-8 temp dir");
     let mut repo = LocalRepo::create_with_fs(&root, "host", Arc::new(NoSyncFs)).expect("create");
     register(&mut repo).expect("register ExportOid");
     Store { _dir: dir, repo }

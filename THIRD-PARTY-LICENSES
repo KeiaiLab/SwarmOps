@@ -2,7 +2,7 @@ Third-party licenses of the SwarmOps release binaries
 =====================================================
 
 `swarmops` and `so` in each SwarmOps release archive are built from SwarmOps' own crates, under the
-MIT License in LICENSE, and from the 158 third-party crates below, at the versions Cargo.lock pins:
+MIT License in LICENSE, and from the 157 third-party crates below, at the versions Cargo.lock pins:
 every crate that the release build compiles for aarch64-apple-darwin or aarch64-unknown-linux-gnu or
 x86_64-unknown-linux-gnu, without the `test-hooks` feature:
 
@@ -27,7 +27,7 @@ scripts/third-party-licenses.py writes this file from Cargo.lock, and `just chec
 file no longer matches it.
 
 
-Crates (158)
+Crates (157)
 ------------
 
 aho-corasick 1.1.5: Unlicense OR MIT; used under MIT [1], [2]
@@ -44,7 +44,6 @@ bitflags 2.13.2: MIT OR Apache-2.0; used under MIT [9]
 blake3 1.8.7: CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception; used under Apache-2.0 [10]
 bstr 1.13.1: MIT OR Apache-2.0; used under MIT [11], [12]
 byteorder 1.5.0: Unlicense OR MIT; used under MIT [1], [2]
-camino 1.2.6: MIT OR Apache-2.0; used under MIT [3]
 cc 1.8.0 (build): MIT OR Apache-2.0; used under MIT [13]
 cfg-if 1.0.5: MIT OR Apache-2.0; used under MIT [13]
 clap 4.6.7: MIT OR Apache-2.0; used under MIT [4]
@@ -232,11 +231,11 @@ THE SOFTWARE.
 
 
 ====================================================================================================
-[3] MIT, from allocator-api2 0.2.21, camino 1.2.6, dyn-clone 1.0.20, fastrand 2.5.0, itoa 1.0.18,
-    linux-raw-sys 0.12.1, once_cell 1.21.4, proc-macro2 1.0.107, quote 1.0.47, ref-cast 1.0.27,
-    ref-cast-impl 1.0.27, rustix 1.1.6, rustversion 1.0.23, serde 1.0.229, serde_core 1.0.229,
-    serde_derive 1.0.229, serde_derive_internals 0.30.0, serde_json 1.0.154, syn 2.0.119, syn 3.0.9,
-    thiserror 2.0.21, thiserror-impl 2.0.21, unicode-ident 1.0.27, zmij 1.0.23 (LICENSE-MIT)
+[3] MIT, from allocator-api2 0.2.21, dyn-clone 1.0.20, fastrand 2.5.0, itoa 1.0.18, linux-raw-sys
+    0.12.1, once_cell 1.21.4, proc-macro2 1.0.107, quote 1.0.47, ref-cast 1.0.27, ref-cast-impl
+    1.0.27, rustix 1.1.6, rustversion 1.0.23, serde 1.0.229, serde_core 1.0.229, serde_derive
+    1.0.229, serde_derive_internals 0.30.0, serde_json 1.0.154, syn 2.0.119, syn 3.0.9, thiserror
+    2.0.21, thiserror-impl 2.0.21, unicode-ident 1.0.27, zmij 1.0.23 (LICENSE-MIT)
 ====================================================================================================
 
 Permission is hereby granted, free of charge, to any

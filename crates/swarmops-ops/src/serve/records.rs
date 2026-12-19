@@ -25,7 +25,6 @@ use std::io::{self, Write as _};
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use camino::Utf8Path;
 use serde::{Deserialize, Serialize};
 use swarmops_api::{ErrorCode, Identity, OpError, ServeRecord, ServeService};
 use swarmops_git::serve::pack_key::PackDigest;
@@ -157,14 +156,14 @@ impl Connection {
     /// A path that holds no store's git directory gets none.
     pub(crate) fn finish(
         &self,
-        store: &Utf8Path,
+        store: &Path,
         who: &Identity,
         side: Side,
         outcome: &Result<Served, OpError>,
         redactor: &Redactor,
     ) {
         // 1. The store's git directory, which a refusal before the store never made.
-        let git = store.as_std_path().join(GIT);
+        let git = store.join(GIT);
         if !git.is_dir() {
             return;
         }

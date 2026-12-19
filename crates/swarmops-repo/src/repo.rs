@@ -66,14 +66,14 @@ use std::fmt::Display;
 use std::fs::File;
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use camino::{Utf8Component, Utf8Path, Utf8PathBuf};
 use swarmops_core::bytes;
 use swarmops_core::{Changeset, ChangesetId, ObjectId, ObjectKind, Tree, TreeId};
 use swarmops_store::format::{self, MAX_MARKER_LEN};
+use swarmops_store::utf8_path;
 use swarmops_store::{
     CasResult, DerivedStore, ExternalEntry, ExternalIds, ExternalPut, FileOp, FsObjectStore, FsOps,
     HookedFs, IoFailure, Layout, LinkOutcome, MetaStore, ObjectStore, RealFs, Recovered, RefState,
@@ -213,14 +213,14 @@ impl LocalRepo {
     /// injected I/O error instead, and `SWARMOPS_TEST_ORDER_CHECK=1` checks the order of the
     /// stores' writes ([`HookedFs::from_env`]). A build without the feature ignores the
     /// variables.
-    pub fn create(store: &Utf8Path, name: &str) -> Result<LocalRepo, RepoError> {
+    pub fn create(store: &Path, name: &str) -> Result<LocalRepo, RepoError> {
         Self::create_as(store, name, format::DEFAULT_INIT_FORMAT)
     }
 
     /// [`LocalRepo::create`] of a store of `format`, one of [`format::INIT_FORMATS`]; another
     /// is refused with [`StoreError::Format`] before anything is created.
     pub fn create_as(
-        store: &Utf8Path,
+        store: &Path,
         name: &str,
         format: StoreFormat,
     ) -> Result<LocalRepo, RepoError> {
@@ -231,7 +231,7 @@ impl LocalRepo {
     /// [`LocalRepo::create`] with every filesystem change going through `fs` (fault injection in
     /// tests); objects are written in parallel as usual.
     pub fn create_with_fs(
-        store: &Utf8Path,
+        store: &Path,
         name: &str,
         fs: Arc<dyn FsOps>,
     ) -> Result<LocalRepo, RepoError> {
@@ -241,7 +241,7 @@ impl LocalRepo {
     /// [`LocalRepo::create_with_fs`] of a store of `format`, as [`LocalRepo::create_as`] makes
     /// one.
     pub fn create_with_fs_as(
-        store: &Utf8Path,
+        store: &Path,
         name: &str,
         format: StoreFormat,
         fs: Arc<dyn FsOps>,
@@ -255,13 +255,13 @@ impl LocalRepo {
     /// or if `meta/` is missing; and, before any of that, [`StoreError::UnsupportedFs`] if the
     /// path leads under `/mnt/`, as `create` refuses it. Honors `SWARMOPS_TEST_CRASH_AT` and
     /// `SWARMOPS_TEST_FS_CALLS` as [`LocalRepo::create`] does.
-    pub fn open(store: &Utf8Path) -> Result<LocalRepo, RepoError> {
+    pub fn open(store: &Path) -> Result<LocalRepo, RepoError> {
         let (fs, threads) = default_fs();
         Self::open_on(store, fs, threads)
     }
 
     /// [`LocalRepo::open`] with every filesystem access of both stores going through `fs`.
-    pub fn open_with_fs(store: &Utf8Path, fs: Arc<dyn FsOps>) -> Result<LocalRepo, RepoError> {
+    pub fn open_with_fs(store: &Path, fs: Arc<dyn FsOps>) -> Result<LocalRepo, RepoError> {
         Self::open_on(store, fs, Threads::Pool)
     }
 
@@ -271,7 +271,7 @@ impl LocalRepo {
     }
 
     fn create_on(
-        store: &Utf8Path,
+        store: &Path,
         name: &str,
         format: StoreFormat,
         fs: Arc<dyn FsOps>,
@@ -299,16 +299,16 @@ impl LocalRepo {
         let layout = Layout::with_format(root.clone(), format);
         // Each call below names the file of the store it failed on.
         let fs = StoreFs::new(fs, &root);
-        if fs.exists(layout.format_file().as_std_path())? {
+        if fs.exists(layout.format_file())? {
             return Err(RepoError::Exists);
         }
         let objects = layout.objects_dir();
         for byte in 0..=u8::MAX {
             let fanout = objects.join(format!("{byte:02x}"));
-            fs.create_dir_all(fanout.as_std_path())?;
+            fs.create_dir_all(fanout)?;
         }
-        fs.create_dir_all(layout.objects_tmp().as_std_path())?;
-        fs.fsync_dir(objects.as_std_path())?;
+        fs.create_dir_all(layout.objects_tmp())?;
+        fs.fsync_dir(objects)?;
 
         // 1. REPO, linked never replacing one there: the root's sync makes it and objects/
         //    durable together.
@@ -317,10 +317,9 @@ impl LocalRepo {
             name: name.to_owned(),
         };
         let repo_file = format!("{}\n{}", identity.repo_id, identity.name);
-        let temp =
-            fs.write_durable_temp(layout.objects_tmp().as_std_path(), repo_file.as_bytes())?;
-        let claimed = fs.link_noclobber(&temp, layout.repo_file().as_std_path())?;
-        fs.fsync_dir(root.as_std_path())?;
+        let temp = fs.write_durable_temp(layout.objects_tmp(), repo_file.as_bytes())?;
+        let claimed = fs.link_noclobber(&temp, layout.repo_file())?;
+        fs.fsync_dir(&root)?;
 
         // 2. One there already is a create's racing this one, or a crashed one's: its identity
         //    is the store's, read before the lock (a Windows lock bars reads).
@@ -333,13 +332,13 @@ impl LocalRepo {
         // 3. One create at a time from here; one that waited finds FORMAT, linked by the
         //    create it waited for.
         let _held = lock_repo(&layout, &fs)?;
-        if fs.exists(layout.format_file().as_std_path())? {
+        if fs.exists(layout.format_file())? {
             return Err(RepoError::Exists);
         }
 
         // 4. MetaStore::create renames a whole meta/ into place, so one that exists is whole: a
         //    crashed create's. One of the other format is set aside, and made anew.
-        let mut leftover = fs.exists(layout.meta_dir().as_std_path())?;
+        let mut leftover = fs.exists(layout.meta_dir())?;
         if leftover && of_another_format(&layout, &fs)? {
             set_aside(&layout, &fs)?;
             leftover = false;
@@ -351,13 +350,13 @@ impl LocalRepo {
         };
 
         // 5. FORMAT, last: the store is complete.
-        let temp = fs.write_durable_temp(layout.objects_tmp().as_std_path(), format.marker())?;
+        let temp = fs.write_durable_temp(layout.objects_tmp(), format.marker())?;
         let format_file = layout.format_file();
         // Another create that finished first.
-        if fs.link_noclobber(&temp, format_file.as_std_path())? == LinkOutcome::AlreadyExists {
+        if fs.link_noclobber(&temp, format_file)? == LinkOutcome::AlreadyExists {
             return Err(RepoError::Exists);
         }
-        if let Err(e) = fs.fsync_dir(root.as_std_path()) {
+        if let Err(e) = fs.fsync_dir(&root) {
             take_format_back(&fs, &root, &e);
             return Err(e.into());
         }
@@ -370,11 +369,7 @@ impl LocalRepo {
         ))
     }
 
-    fn open_on(
-        store: &Utf8Path,
-        fs: Arc<dyn FsOps>,
-        threads: Threads,
-    ) -> Result<LocalRepo, RepoError> {
+    fn open_on(store: &Path, fs: Arc<dyn FsOps>, threads: Threads) -> Result<LocalRepo, RepoError> {
         let root = absolute(store)?;
         // Where the path leads (symlinks followed whether or not their target exists, `..` as
         // the kernel takes it), as `create` resolves it: a store that leads under /mnt/ is
@@ -390,24 +385,27 @@ impl LocalRepo {
         // crafted file of huge length is never read into memory. A missing one, and one that is
         // no regular file (whose size says nothing of its content), reach the read, which
         // refuses the latter as such.
-        if let Ok(meta) = std::fs::metadata(unread.format_file().as_std_path())
+        if let Ok(meta) = std::fs::metadata(unread.format_file())
             && meta.is_file()
             && meta.len() > bytes::to_u64(MAX_MARKER_LEN)
         {
             return Err(StoreError::Format(format!(
                 "{root}/FORMAT is {} bytes long, not a store layout this build reads",
-                meta.len()
+                meta.len(),
+                root = root.display()
             ))
             .into());
         }
         // Each call below names the file of the store it failed on.
         let store_fs = StoreFs::new(Arc::clone(&fs), &root);
-        let format = match store_fs.read(unread.format_file().as_std_path())? {
+        let format = match store_fs.read(unread.format_file())? {
             Some(marker) => StoreFormat::from_marker(&marker),
             None => {
-                return Err(
-                    StoreError::Format(format!("{root} is not a store: no FORMAT file")).into(),
-                );
+                return Err(StoreError::Format(format!(
+                    "{root} is not a store: no FORMAT file",
+                    root = root.display()
+                ))
+                .into());
             }
         };
         let Some(format) = format else {
@@ -418,7 +416,8 @@ impl LocalRepo {
                 return Err(too_new.into());
             }
             return Err(StoreError::Format(format!(
-                "{root}/FORMAT names a store layout this build does not read"
+                "{root}/FORMAT names a store layout this build does not read",
+                root = root.display()
             ))
             .into());
         };
@@ -758,8 +757,7 @@ fn of_another_format(layout: &Layout, fs: &StoreFs) -> Result<bool, IoFailure> {
 /// checkpoint are there. FORMAT 2 and 3 share `journal2.log` and differ in their checkpoint,
 /// `journal2.ckpt` and `journal3.ckpt` (the FORMAT 3 design §2.1).
 fn made_in(layout: &Layout, fs: &StoreFs) -> Result<bool, IoFailure> {
-    Ok(fs.exists(layout.journal_log().as_std_path())?
-        && fs.exists(layout.journal_ckpt().as_std_path())?)
+    Ok(fs.exists(layout.journal_log())? && fs.exists(layout.journal_ckpt())?)
 }
 
 /// Sets the `meta/` of a crashed create of another format aside as `meta.tmp/` (renamed whole,
@@ -770,9 +768,9 @@ fn made_in(layout: &Layout, fs: &StoreFs) -> Result<bool, IoFailure> {
 fn set_aside(layout: &Layout, fs: &StoreFs) -> Result<(), IoFailure> {
     let staging = layout.root().join(META_STAGING);
     if std::fs::exists(&staging).map_err(|e| fs.locate(FileOp::Stat, &staging, e))? {
-        fs.remove_dir_all(staging.as_std_path())?;
+        fs.remove_dir_all(&staging)?;
     }
-    fs.rename_durable(layout.meta_dir().as_std_path(), staging.as_std_path())
+    fs.rename_durable(layout.meta_dir(), staging)
 }
 
 /// What a create does when the sync of the store root that makes `FORMAT`'s name durable fails
@@ -782,17 +780,17 @@ fn set_aside(layout: &Layout, fs: &StoreFs) -> Result<(), IoFailure> {
 /// the next create makes it so (storage spec §2). If that fails too, the process aborts
 /// ([`std::process::abort`]), saying why on stderr, as a crash between the link and the sync
 /// would leave it: the next `open` finds a store or none, and `create` finishes it.
-fn take_format_back(fs: &StoreFs, root: &Utf8Path, e: &IoFailure) {
+fn take_format_back(fs: &StoreFs, root: &Path, e: &IoFailure) {
     let format = Layout::new(root).format_file();
-    let undone = fs
-        .remove(format.as_std_path())
-        .and_then(|()| fs.fsync_dir(root.as_std_path()));
+    let undone = fs.remove(&format).and_then(|()| fs.fsync_dir(root));
     if let Err(undo) = undone {
         // A write that fails (a closed pipe, a full log) must not panic: the abort is the point.
         let _ = writeln!(
             io::stderr(),
             "swarmops: fatal: syncing {root} after linking {format} failed ({e}), and \
-             {format} could not be taken back ({undo}): aborting, as a crash there would"
+             {format} could not be taken back ({undo}): aborting, as a crash there would",
+            format = format.display(),
+            root = root.display()
         );
         std::process::abort();
     }
@@ -846,14 +844,14 @@ enum Threads {
 ///
 /// A failure names the store directory as `.` and the directories above it as no file of the
 /// store; one of working out where the path leads is [`FileOp::Resolve`], with no file.
-fn native_root(store: &Utf8Path, fs: &Arc<dyn FsOps>) -> Result<Utf8PathBuf, RepoError> {
+fn native_root(store: &Path, fs: &Arc<dyn FsOps>) -> Result<PathBuf, RepoError> {
     let (target, missing) = resolve(&absolute(store)?)?;
     if !swarmops_store::is_native_linux_fs(&target) {
         return Err(StoreError::UnsupportedFs(target).into());
     }
     swarmops_store::check_supported_fs(&target)?;
     let fs = StoreFs::new(Arc::clone(fs), &target);
-    fs.create_dir_all(target.as_std_path())?;
+    fs.create_dir_all(&target)?;
     // A directory's entry lives in its parent: sync the parent of each directory just made,
     // outermost first, or of the root alone if it was there (a crashed create may have made it).
     let made = if missing.is_empty() {
@@ -863,10 +861,10 @@ fn native_root(store: &Utf8Path, fs: &Arc<dyn FsOps>) -> Result<Utf8PathBuf, Rep
     };
     for dir in made {
         if let Some(parent) = dir.parent() {
-            fs.fsync_dir(parent.as_std_path())?;
+            fs.fsync_dir(parent)?;
         }
     }
-    let canonical = utf8(target.as_std_path().canonicalize().map_err(resolving)?)?;
+    let canonical = utf8(target.canonicalize().map_err(resolving)?)?;
     if !swarmops_store::is_native_linux_fs(&canonical) {
         return Err(StoreError::UnsupportedFs(canonical).into());
     }
@@ -876,15 +874,15 @@ fn native_root(store: &Utf8Path, fs: &Arc<dyn FsOps>) -> Result<Utf8PathBuf, Rep
 
 /// `path` made absolute, against the working directory if it is relative; a failure is one of
 /// working out where the path leads ([`FileOp::Resolve`], no file).
-fn absolute(path: &Utf8Path) -> Result<Utf8PathBuf, IoFailure> {
+fn absolute(path: &Path) -> Result<PathBuf, IoFailure> {
     utf8(std::path::absolute(path).map_err(resolving)?)
 }
 
 /// `path`, a step of working out where a store's path leads, as UTF-8. A failure is
-/// [`FileOp::Resolve`]'s, with no file, and its text names no path: camino's own error would
-/// carry the host path (a working directory or a symlink's target that is not UTF-8).
-fn utf8(path: PathBuf) -> Result<Utf8PathBuf, IoFailure> {
-    Utf8PathBuf::from_path_buf(path).map_err(|_| {
+/// [`FileOp::Resolve`]'s, with no file, and its text names no path: it would be
+/// the host path (a working directory or a symlink's target that is not UTF-8).
+fn utf8(path: PathBuf) -> Result<PathBuf, IoFailure> {
+    utf8_path::from_path_buf(path).map_err(|_| {
         resolving(io::Error::new(
             io::ErrorKind::InvalidInput,
             "the store's path leads through a name that is not UTF-8",
@@ -904,10 +902,10 @@ fn resolving(e: io::Error) -> IoFailure {
 /// through it lands where it points); a name that does not exist is kept as it is. A failure is
 /// [`FileOp::Resolve`]'s, with no file; a symlink loop names `path` in its text: the store's path
 /// made absolute (against the working directory, if the caller gave it relative).
-fn resolve(path: &Utf8Path) -> Result<(Utf8PathBuf, Vec<Utf8PathBuf>), IoFailure> {
+fn resolve(path: &Path) -> Result<(PathBuf, Vec<PathBuf>), IoFailure> {
     // Linux's MAXSYMLINKS: more symlinks than that on one path is a loop.
     const MAX_LINKS: usize = 40;
-    let mut target = Utf8PathBuf::from("/");
+    let mut target = PathBuf::from("/");
     let mut pending = components(path);
     let mut links = 0;
     while let Some(name) = pending.pop() {
@@ -921,12 +919,13 @@ fn resolve(path: &Utf8Path) -> Result<(Utf8PathBuf, Vec<Utf8PathBuf>), IoFailure
                 links += 1;
                 if links > MAX_LINKS {
                     return Err(resolving(io::Error::other(format!(
-                        "{path}: too many levels of symbolic links"
+                        "{path}: too many levels of symbolic links",
+                        path = path.display()
                     ))));
                 }
                 let link = utf8(std::fs::read_link(&next).map_err(resolving)?)?;
                 if link.is_absolute() {
-                    target = Utf8PathBuf::from("/");
+                    target = PathBuf::from("/");
                 }
                 pending.extend(components(&link));
             }
@@ -936,23 +935,23 @@ fn resolve(path: &Utf8Path) -> Result<(Utf8PathBuf, Vec<Utf8PathBuf>), IoFailure
         }
     }
     // No symlink is left in it, so the directories it lacks are its last ones.
-    let mut missing: Vec<Utf8PathBuf> = target
+    let mut missing: Vec<PathBuf> = target
         .ancestors()
         .take_while(|dir| std::fs::symlink_metadata(dir).is_err())
-        .map(Utf8Path::to_path_buf)
+        .map(Path::to_path_buf)
         .collect();
     missing.reverse();
     Ok((target, missing))
 }
 
 /// The names and `..`s of `path`, the last one first: a stack whose top is the next.
-fn components(path: &Utf8Path) -> Vec<String> {
+fn components(path: &Path) -> Vec<String> {
     path.components()
         .rev()
         .filter_map(|component| match component {
-            Utf8Component::Normal(name) => Some(name.to_owned()),
-            Utf8Component::ParentDir => Some("..".to_owned()),
-            Utf8Component::RootDir | Utf8Component::CurDir | Utf8Component::Prefix(_) => None,
+            Component::Normal(name) => Some(utf8_path::part(name).to_owned()),
+            Component::ParentDir => Some("..".to_owned()),
+            Component::RootDir | Component::CurDir | Component::Prefix(_) => None,
         })
         .collect()
 }
@@ -960,13 +959,18 @@ fn components(path: &Utf8Path) -> Vec<String> {
 /// The identity `REPO` holds: a line with the id, then the name to the end of the file.
 fn read_identity(layout: &Layout, fs: &StoreFs) -> Result<Identity, RepoError> {
     let path = layout.repo_file();
-    let bad = |what: &str| RepoError::from(StoreError::Format(format!("{path} {what}")));
+    let bad = |what: &str| {
+        RepoError::from(StoreError::Format(format!(
+            "{path} {what}",
+            path = path.display()
+        )))
+    };
     // A REPO longer than an id line and the longest name create writes holds no identity this
     // build reads, however long it is: measured before it is read (through `std::fs`, no
     // `FsOps` call), so that a crafted file of huge length is never read into memory. A missing
     // one, and one that is no regular file (whose size says nothing of its content), reach the
     // read, which refuses the latter as such.
-    if let Ok(meta) = std::fs::metadata(path.as_std_path())
+    if let Ok(meta) = std::fs::metadata(&path)
         && meta.is_file()
         && meta.len() > MAX_REPO_LEN
     {
@@ -976,9 +980,7 @@ fn read_identity(layout: &Layout, fs: &StoreFs) -> Result<Identity, RepoError> {
             meta.len()
         )));
     }
-    let bytes = fs
-        .read(path.as_std_path())?
-        .ok_or_else(|| bad("is missing"))?;
+    let bytes = fs.read(&path)?.ok_or_else(|| bad("is missing"))?;
     let text = String::from_utf8(bytes).map_err(|_| bad("is not UTF-8"))?;
     let (repo_id, name) = text
         .split_once('\n')
@@ -1026,9 +1028,9 @@ mod tests {
     fn set_aside_removes_old_staging_through_the_seam() {
         // 1. A FORMAT 2 create that crashed before FORMAT, and an older create's staging.
         let dir = tempfile::tempdir().unwrap();
-        let store = Utf8Path::from_path(dir.path()).unwrap().join("store");
+        let store = utf8_path::from_path(dir.path()).unwrap().join("store");
         LocalRepo::create_as(&store, "r", StoreFormat::V2).unwrap();
-        let root = store.canonicalize_utf8().unwrap();
+        let root = utf8_path::canonicalize(&store).unwrap();
         let theirs = Layout::with_format(root.clone(), StoreFormat::V2);
         std::fs::remove_file(theirs.format_file()).unwrap();
         let staging = root.join(META_STAGING);
@@ -1043,7 +1045,7 @@ mod tests {
             let failing = Arc::new(FailAtFs::new(RealFs::new(), fail));
             let fs = Arc::clone(&failing) as Arc<dyn FsOps>;
             let failed = LocalRepo::create_with_fs_as(&store, "r", StoreFormat::V1, fs);
-            let wanted = (FsMethod::Remove, staging.clone().into_std_path_buf());
+            let wanted = (FsMethod::Remove, staging.clone());
             if failing.failed_calls() == [wanted] {
                 removal = Some(failed.err().expect("its removal failed"));
                 break;
@@ -1060,7 +1062,7 @@ mod tests {
             (failure.op, failure.file.as_deref(), failure.raw_os_error()),
             (
                 FileOp::RemoveDirAll,
-                Some(Utf8Path::new(META_STAGING)),
+                Some(Path::new(META_STAGING)),
                 Some(28)
             )
         );

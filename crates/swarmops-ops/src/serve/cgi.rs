@@ -20,8 +20,9 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
+use std::path::Path;
 
-use camino::Utf8Path;
+use swarmops_store::utf8_path;
 
 use swarmops_api::{ErrorCode, Identity, OpError};
 use swarmops_git::serve::child::{self, ChildEnv, Service};
@@ -81,7 +82,7 @@ struct CgiRequest {
 
 /// Serves the CGI request of `invocation` to `who`.
 pub fn run(invocation: &ServeInvocation, who: &Identity) -> Result<Served, OpError> {
-    let redactor = Redactor::new(&[invocation.root.as_std_path()]);
+    let redactor = Redactor::new(&[&invocation.root]);
     let Entry::Cgi { vars } = &invocation.entry else {
         return Err(OpError::new(
             ErrorCode::InvalidArg,
@@ -115,7 +116,7 @@ fn serve(
     who: &Identity,
     vars: &BTreeMap<String, String>,
     request: &CgiRequest,
-    store: &Utf8Path,
+    store: &Path,
     connection: &Connection,
     redactor: &Redactor,
 ) -> Result<Served, OpError> {
@@ -214,7 +215,7 @@ fn child_env(
     vars: &BTreeMap<String, String>,
     repo: &ServeRepo,
     request: &CgiRequest,
-    store: &Utf8Path,
+    store: &Path,
 ) -> ChildEnv {
     // 1. The request: its method, query, body's type and length, protocol, user.
     let mut env = ChildEnv::new();
@@ -227,15 +228,18 @@ fn child_env(
     // 2. The repository: <store>/git/serve.git, as /serve.git under <store>/git.
     let git_dir = repo.git_dir();
     let project_root = git_dir.parent().unwrap_or(git_dir);
-    let name = git_dir.file_name().unwrap_or(SERVE_GIT);
+    let name = utf8_path::file_name(git_dir).unwrap_or(SERVE_GIT);
     let vars = [
-        (GIT_PROJECT_ROOT, OsString::from(project_root.as_str())),
+        (
+            GIT_PROJECT_ROOT,
+            OsString::from(utf8_path::text(project_root)),
+        ),
         (
             PATH_INFO,
             OsString::from(format!("/{name}/{}", request.rest)),
         ),
         (GIT_HTTP_EXPORT_ALL, OsString::from("1")),
-        (SWARMOPS_SERVE_STORE, OsString::from(store.as_str())),
+        (SWARMOPS_SERVE_STORE, OsString::from(utf8_path::text(store))),
         (SWARMOPS_SERVE_IDENTITY, OsString::from(who.agent())),
     ];
     for (key, value) in vars {
@@ -264,7 +268,6 @@ mod tests {
     use std::collections::BTreeMap;
     use std::ffi::OsString;
 
-    use camino::Utf8Path;
     use swarmops_api::{Identity, OpError};
     use swarmops_git::serve::repo::ServeRepo;
 
@@ -352,7 +355,7 @@ mod tests {
     #[test]
     fn child_env_bounds_hooks_and_push() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Utf8Path::from_path(dir.path()).unwrap();
+        let store = swarmops_store::utf8_path::from_path(dir.path()).unwrap();
         let repo = ServeRepo::open(store).unwrap();
         let who = Identity::parse("person/ada").unwrap();
         let vars = BTreeMap::from([

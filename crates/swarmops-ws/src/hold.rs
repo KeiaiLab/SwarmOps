@@ -291,7 +291,7 @@ fn count(ctx: &Ctx<'_>, file: &WorkspaceFile) -> Option<u64> {
 /// Workspace `name`'s record, if there is one this build reads: in [`HOLD_FORMAT`], of that name.
 fn read(ctx: &Ctx<'_>, name: &str) -> Option<Hold> {
     let path = ctx.store_root.join(REGISTRY_DIR).join(rel(name)?);
-    let bytes = ctx.fs.read(path.as_std_path()).ok().flatten()?;
+    let bytes = ctx.fs.read(&path).ok().flatten()?;
     let hold: Hold = serde_json::from_slice(&bytes).ok()?;
     (hold.format == HOLD_FORMAT && hold.name == name).then_some(hold)
 }

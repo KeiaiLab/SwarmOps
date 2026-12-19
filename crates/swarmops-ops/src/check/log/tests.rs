@@ -2,6 +2,7 @@
 
 use serde_json::json;
 use swarmops_api::CheckOutcome;
+use swarmops_store::utf8_path;
 use swarmops_ws::run::{Output, Stream};
 
 use super::*;
@@ -232,11 +233,10 @@ fn a_line_out_of_format_reads_as_other() {
 #[test]
 fn the_dir_key_is_the_canonical_path_s() {
     let tmp = tempfile::tempdir().unwrap();
-    let root = camino::Utf8PathBuf::from_path_buf(tmp.path().to_path_buf()).unwrap();
+    let root = utf8_path::from_path_buf(tmp.path().to_path_buf()).unwrap();
     std::fs::create_dir_all(root.join("a/b")).unwrap();
-    let canonical = |p: &camino::Utf8Path| {
-        camino::Utf8PathBuf::from_path_buf(std::fs::canonicalize(p).unwrap()).unwrap()
-    };
+    let canonical =
+        |p: &std::path::Path| utf8_path::from_path_buf(std::fs::canonicalize(p).unwrap()).unwrap();
     let one = dir_key(&canonical(&root.join("a")));
     assert_eq!(one, dir_key(&canonical(&root.join("a/b/.."))));
     assert_eq!(one, dir_key(&canonical(&root.join("a/./"))));

@@ -12,9 +12,9 @@
 
 use std::sync::Arc;
 
-use camino::Utf8PathBuf;
 use swarmops_core::{ChangesetId, ObjectKind, hash_object};
 use swarmops_repo::{LocalRepo, MoveClass, MoveMode, RepoError, RepoRead};
+use swarmops_store::utf8_path;
 use swarmops_store::{FsObjectStore, INIT_FORMATS, StoreFormat};
 use swarmops_testkit::fs::NoSyncFs;
 use swarmops_testkit::repo::{put, request};
@@ -64,7 +64,7 @@ struct History {
 impl History {
     fn new(format: StoreFormat) -> Self {
         let dir = tempfile::tempdir().expect("create a temp dir");
-        let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).expect("temp dir is UTF-8");
+        let root = utf8_path::from_path_buf(dir.path().join("store")).expect("temp dir is UTF-8");
         let repo = LocalRepo::create_with_fs_as(&root, "test", format, Arc::new(NoSyncFs))
             .expect("create");
 

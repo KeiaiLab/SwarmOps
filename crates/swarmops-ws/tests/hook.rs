@@ -4,12 +4,13 @@
 //! The two inputs in `fixtures/hooks/` are the hooks reference's examples (`WorktreeCreate`,
 //! `WorktreeRemove`), as read when the M5 plan's task W9 wrote them.
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_api::{
     OpError, ReadFileReq, ShowReq, StatusAfter, StoreOps, WsCommitReq, WsDeleteReq, WsLandReq,
 };
+use swarmops_store::utf8_path;
 use swarmops_ws::hook::{self, Bootstrap, HookCreate, HookRemove, MAX_HOOK_INPUT, opencode};
 use swarmops_ws::registry::{Entry, Registry};
 use swarmops_ws::state::{self, SWARMWS_DIR};
@@ -32,14 +33,14 @@ fn anonymous(f: &Fixture) -> Ctx<'_> {
 
 /// A fresh directory beside the store, made: a session's working directory, or the root of the
 /// hook's workspaces.
-fn made(f: &Fixture, name: &str) -> Utf8PathBuf {
+fn made(f: &Fixture, name: &str) -> PathBuf {
     let dir = f.beside(name);
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
 
 /// The create input of session `session` asking for `name`, standing in `cwd`.
-fn asking(session: &str, name: &str, cwd: &Utf8Path) -> HookCreate {
+fn asking(session: &str, name: &str, cwd: &Path) -> HookCreate {
     HookCreate::new(name.to_owned(), session.to_owned(), cwd.to_owned())
 }
 
@@ -56,7 +57,7 @@ fn session_hash(session: &str) -> String {
 }
 
 /// The workspace name of the directory `dir`.
-fn name_of(dir: &Utf8Path) -> String {
+fn name_of(dir: &Path) -> String {
     state::read(&RealFs::new(), dir).unwrap().name
 }
 
@@ -85,7 +86,7 @@ fn create_returns_the_absolute_path_the_cli_prints() {
     let path = hook::worktree_create(&ctx, &input, &ws_root, Bootstrap::Skip).unwrap();
 
     // 3. The path printed: absolute, the directory made, holding the tree.
-    assert!(path.is_absolute(), "{path}");
+    assert!(path.is_absolute(), "{path}", path = path.display());
     assert_eq!(path, ws_root.join("acme").join("feature-auth"));
     assert!(path.is_dir());
     assert_eq!(tree_of(&path), [file("src/a.txt", "a\n")]);
@@ -93,7 +94,7 @@ fn create_returns_the_absolute_path_the_cli_prints() {
     // 4. Its entry: the session's hash, the hook's identity.
     let [entry] = entries(&f).try_into().unwrap();
     assert_eq!(entry.name, "feature-auth");
-    assert_eq!(entry.path, path.as_str());
+    assert_eq!(entry.path, utf8_path::text(&path));
     assert_eq!(entry.session, Some(session_hash("abc123")));
     assert_eq!(entry.created_by, "claude-code/feature-auth");
 }
@@ -109,13 +110,13 @@ fn the_parsers_refuse_more_than_64_kib_and_a_missing_field() {
         HookCreate::new(
             "feature-auth".to_owned(),
             "abc123".to_owned(),
-            Utf8PathBuf::from("/home/user/acme"),
+            PathBuf::from("/home/user/acme"),
         )
     );
     let remove = hook::read_remove(REMOVE_JSON).unwrap();
     assert_eq!(
         remove.worktree_path,
-        "/home/user/.local/state/swarmops/workspaces/acme/feature-auth"
+        Path::new("/home/user/.local/state/swarmops/workspaces/acme/feature-auth")
     );
 
     // 2. An input of exactly 64 KiB is read; one byte more is refused.
@@ -174,7 +175,10 @@ fn create_with_the_same_session_and_name_is_the_same_workspace() {
     let f = Fixture::new();
     let base = f.commit(None, &[Put::File("src/a.txt", "a\n")]);
     let ran = f.beside("ran.txt");
-    let json = format!(r#"{{"bootstrap": {{"argv": ["sh", "-c", "echo once >> {ran}"]}}}}"#);
+    let json = format!(
+        r#"{{"bootstrap": {{"argv": ["sh", "-c", "echo once >> {ran}"]}}}}"#,
+        ran = ran.display()
+    );
     with_config(&f, &base, &json);
     let cwd = made(&f, "session");
     let ws_root = made(&f, "workspaces");
@@ -294,7 +298,11 @@ fn a_name_taken_by_another_session_gets_a_suffix() {
     f.create("by-hand", &base, &[]);
     let input = asking("session-one", "by-hand", &cwd);
     let path = hook::worktree_create(&ctx, &input, &ws_root, Bootstrap::Skip).unwrap();
-    assert!(name_of(&path).starts_with("by-hand-"), "{path}");
+    assert!(
+        name_of(&path).starts_with("by-hand-"),
+        "{path}",
+        path = path.display()
+    );
 }
 
 /// The remove hook commits uncommitted edits as a rescue changeset on the head, deletes the
@@ -619,8 +627,8 @@ fn a_hook_sparse_workspace_with_copies_commits_lands_and_is_removed() {
 /// The second host's create input: from `source` into `destination`, with a starting ref and
 /// a name when given.
 fn host_asking(
-    source: &Utf8Path,
-    destination: &Utf8Path,
+    source: &Path,
+    destination: &Path,
     start: Option<&str>,
     name: Option<&str>,
 ) -> opencode::Create {
@@ -705,13 +713,16 @@ fn host_create_is_the_family_s_own_and_parses_strictly() {
         br#"{"source":"/s","destination":"/d","ref":"","name":"","extra":1}"#,
     )
     .unwrap();
-    assert_eq!(read, host_asking("/s".into(), "/d".into(), None, None));
+    assert_eq!(
+        read,
+        host_asking(Path::new("/s"), Path::new("/d"), None, None)
+    );
     let read =
         opencode::read_create(br#"{"source":"/s","destination":"/d","ref":"dev","name":"n"}"#)
             .unwrap();
     assert_eq!(
         read,
-        host_asking("/s".into(), "/d".into(), Some("dev"), Some("n"))
+        host_asking(Path::new("/s"), Path::new("/d"), Some("dev"), Some("n"))
     );
 }
 
@@ -736,7 +747,7 @@ fn host_create_starts_from_the_workspace_the_ref_or_main() {
     let head = swarmops_ws::commit(&f.ctx(), req).unwrap().changeset;
     let outside = made(&f, "session");
     let ctx = anonymous(&f);
-    let create = |source: &Utf8Path, dest: &str, start: Option<&str>| {
+    let create = |source: &Path, dest: &str, start: Option<&str>| {
         let input = host_asking(source, &f.beside(dest), start, None);
         opencode::create(&ctx, &input, Bootstrap::Skip)
     };
@@ -855,7 +866,10 @@ fn host_create_twice_is_one_workspace_bootstrapped_once() {
     let f = Fixture::new();
     let base = f.commit(None, &[Put::File("a.txt", "a\n")]);
     let ran = f.beside("ran.txt");
-    let json = format!(r#"{{"bootstrap": {{"argv": ["sh", "-c", "echo once >> {ran}"]}}}}"#);
+    let json = format!(
+        r#"{{"bootstrap": {{"argv": ["sh", "-c", "echo once >> {ran}"]}}}}"#,
+        ran = ran.display()
+    );
     with_config(&f, &base, &json);
     let source = made(&f, "session");
     let input = host_asking(&source, &f.beside("dest"), None, Some("w"));
@@ -881,7 +895,11 @@ fn host_create_answers_its_path_and_takes_back_a_failed_bootstrap() {
     let ctx = anonymous(&f);
     let input = host_asking(&source, &f.beside("ok"), None, None);
     let ok = opencode::create(&ctx, &input, Bootstrap::Run).unwrap();
-    assert!(ok.path.is_absolute() && ok.path.is_dir(), "{}", ok.path);
+    assert!(
+        ok.path.is_absolute() && ok.path.is_dir(),
+        "{}",
+        ok.path.display()
+    );
     assert_eq!(tree_of(&ok.path), [file("a.txt", "a\n")]);
     assert_eq!((ok.name.as_str(), ok.head.as_str()), ("ok", base.as_str()));
 
@@ -981,9 +999,8 @@ fn host_remove_deletes_clean_refuses_dirty_and_rescues_forced() {
     write(&clean, "a.txt", "work\n");
     let worked = swarmops_ws::commit(&f.ctx(), req).unwrap().changeset;
     write(&dirty, "a.txt", "edited\n");
-    let remove = |dir: &Utf8Path, force| {
-        opencode::remove(&ctx, &opencode::Remove::new(dir.to_owned(), force))
-    };
+    let remove =
+        |dir: &Path, force| opencode::remove(&ctx, &opencode::Remove::new(dir.to_owned(), force));
 
     // 2. Clean, force off: gone, its head reported.
     let report = remove(&clean, opencode::Force::Off).unwrap();
@@ -1035,7 +1052,7 @@ fn host_list_shows_the_root_and_the_family_s_live_workspaces() {
     // 2. The root, then the two live ones in path order; nothing written.
     let before = written(&f);
     let listed = opencode::list(&ctx, &source).unwrap();
-    let shown: Vec<(Utf8PathBuf, opencode::Kind)> =
+    let shown: Vec<(PathBuf, opencode::Kind)> =
         listed.into_iter().map(|s| (s.path, s.kind)).collect();
     assert_eq!(
         shown,
@@ -1048,7 +1065,10 @@ fn host_list_shows_the_root_and_the_family_s_live_workspaces() {
     assert_eq!(written(&f), before);
 
     // 3. The list input: an absolute source.
-    assert_eq!(opencode::read_list(br#"{"source":"/s"}"#).unwrap(), "/s");
+    assert_eq!(
+        opencode::read_list(br#"{"source":"/s"}"#).unwrap(),
+        Path::new("/s")
+    );
     let refused = opencode::read_list(br#"{"source":"s"}"#).unwrap_err();
     assert_eq!(refused.code, "E_INVALID_ARG", "{refused:?}");
 }

@@ -12,8 +12,8 @@
 //! environment is read through `env`, so that tests can hand it one.
 
 use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_api::OpError;
 
 use crate::identity;
@@ -43,7 +43,7 @@ impl Host {
 /// The per-OS state directory, as `env` names it (the module's table): `None` on a host whose
 /// environment names none. A variable set to the empty string counts as unset, and one that is
 /// not UTF-8 is `E_INVALID_ARG`, said of the variable (`details.source`).
-pub fn state_dir(env: &dyn Fn(&str) -> Option<OsString>) -> Result<Option<Utf8PathBuf>, OpError> {
+pub fn state_dir(env: &dyn Fn(&str) -> Option<OsString>) -> Result<Option<PathBuf>, OpError> {
     state_dir_on(Host::THIS, env)
 }
 
@@ -51,22 +51,22 @@ pub fn state_dir(env: &dyn Fn(&str) -> Option<OsString>) -> Result<Option<Utf8Pa
 fn state_dir_on(
     host: Host,
     env: &dyn Fn(&str) -> Option<OsString>,
-) -> Result<Option<Utf8PathBuf>, OpError> {
-    let dir = |name: &str| Ok(identity::var(&env, name)?.map(Utf8PathBuf::from));
+) -> Result<Option<PathBuf>, OpError> {
+    let dir = |name: &str| Ok(identity::var(&env, name)?.map(PathBuf::from));
     match host {
         Host::Windows => dir("LOCALAPPDATA"),
         Host::MacOs => {
-            let home: Option<Utf8PathBuf> = dir("HOME")?;
+            let home: Option<PathBuf> = dir("HOME")?;
             Ok(home.map(|home| home.join("Library").join("Application Support")))
         }
         Host::Xdg => {
             // A relative XDG_STATE_HOME is ignored, as the XDG base directory rules ask.
             if let Some(state) = dir("XDG_STATE_HOME")?
-                && Utf8Path::new(&state).is_absolute()
+                && Path::new(&state).is_absolute()
             {
                 return Ok(Some(state));
             }
-            let home: Option<Utf8PathBuf> = dir("HOME")?;
+            let home: Option<PathBuf> = dir("HOME")?;
             Ok(home.map(|home| home.join(".local").join("state")))
         }
     }
@@ -77,6 +77,7 @@ mod tests {
     use std::os::unix::ffi::OsStringExt;
 
     use swarmops_api::ErrorCode;
+    use swarmops_store::utf8_path;
 
     use super::*;
 
@@ -97,7 +98,7 @@ mod tests {
     fn on(host: Host, vars: &[(&str, &[u8])]) -> Option<String> {
         state_dir_on(host, &env_of(vars))
             .expect("a readable environment")
-            .map(Utf8PathBuf::into_string)
+            .map(utf8_path::into_string)
     }
 
     #[test]
@@ -197,6 +198,6 @@ mod tests {
         };
         let env = env_of(&[("HOME", b"/home/me"), ("LOCALAPPDATA", b"/local")]);
         let dir = state_dir(&env).expect("a readable environment");
-        assert_eq!(dir.as_deref().map(Utf8Path::as_str), Some(expected));
+        assert_eq!(dir.as_deref().map(utf8_path::text), Some(expected));
     }
 }

@@ -21,6 +21,8 @@ use std::time::Instant;
 
 use swarmops_core::{ChangesetId, ObjectKind, hash_object};
 use swarmops_store::fs_ops::counters::{Counters, Counts};
+#[cfg(feature = "test-hooks")]
+use swarmops_store::utf8_path;
 use swarmops_store::{
     ChangesetMeta, FsObjectStore, MetaLock, MetaStore, MetaWrite, ObjectStore, RealFs, StoreError,
 };
@@ -214,12 +216,12 @@ fn queue_pair(test: &str) -> Option<[Counts; 2]> {
         let mut command = this_test(test);
         command
             .env(ROLE, role)
-            .env(ROOT, layout.root().as_str())
+            .env(ROOT, utf8_path::text(layout.root()))
             .env(swarmops_store::fs_ops::LEAD_WAIT_ENV, "1");
         thread::spawn(move || run(&mut command))
     };
     let lead = spawn(LEAD);
-    wait_until_held(layout.meta_lock().as_std_path());
+    wait_until_held(&layout.meta_lock());
 
     // 3. Then the member, which the lead answers.
     let member = spawn(MEMBER);
@@ -252,7 +254,7 @@ fn wait_until_held(path: &Path) {
 /// turn is answered. Either prints its counts.
 #[cfg(feature = "test-hooks")]
 fn child(role: &str, root: &Path) {
-    let root = camino::Utf8Path::from_path(root).unwrap();
+    let root = utf8_path::from_path(root).unwrap();
     let store = match role {
         LEAD => MetaStore::open_with_fs(root, Arc::new(PausingFs(RealFs::new()))).unwrap(),
         _ => MetaStore::open(root).unwrap(),

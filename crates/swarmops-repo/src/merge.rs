@@ -600,7 +600,7 @@ mod tests {
         use crate::staged::Staged;
 
         let dir = tempfile::tempdir().unwrap();
-        let root = camino::Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
+        let root = swarmops_store::utf8_path::from_path_buf(dir.path().to_path_buf()).unwrap();
         let base = FsObjectStore::open(Layout::new(root), Box::new(RealFs::new()));
         let staged = Staged::new(&base);
 

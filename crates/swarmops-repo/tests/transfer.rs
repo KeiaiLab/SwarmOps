@@ -11,9 +11,9 @@
 //! ```
 
 use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_core::{
     BlobId, Changeset, ChangesetId, DeltaOp, EntryTarget, Hashed, ObjectId, ObjectKind, Tree,
     TreeId,
@@ -81,7 +81,7 @@ fn objects_of(repo: &LocalRepo, ids: &[ChangesetId]) -> (Vec<Hashed>, Vec<Hashed
 }
 
 /// An empty store of `format`: FORMAT 3's made by an upgrade, as no `init` makes one yet.
-fn target(format: StoreFormat) -> (TempDir, Utf8PathBuf, LocalRepo) {
+fn target(format: StoreFormat) -> (TempDir, PathBuf, LocalRepo) {
     let (dir, root, repo) = new_repo_as(StoreFormat::V2);
     if format == StoreFormat::V2 {
         return (dir, root, repo);
@@ -94,7 +94,7 @@ fn target(format: StoreFormat) -> (TempDir, Utf8PathBuf, LocalRepo) {
 }
 
 /// How long the store's `journal.log` is: a frame appended makes it longer.
-fn journal_len(root: &Utf8Path) -> u64 {
+fn journal_len(root: &Path) -> u64 {
     std::fs::metadata(layout_of(root).journal_log())
         .unwrap()
         .len()
@@ -334,7 +334,7 @@ fn adopt_writes_trees_before_the_frame() {
     let (_dir, root, repo) = target(StoreFormat::V2);
     drop(repo);
     let (fs, calls) = RecordingFs::new();
-    let fs = fs.naming_paths_in(root.as_std_path().to_path_buf());
+    let fs = fs.naming_paths_in(root.clone());
     let repo = LocalRepo::open_with_fs(&root, checked(fs)).unwrap();
     repo.put_blobs(blobs).unwrap();
     calls();
@@ -342,7 +342,7 @@ fn adopt_writes_trees_before_the_frame() {
     repo.adopt(changesets).unwrap();
     let adopting = calls();
     let layout = layout_of(&root);
-    let relative = |path: Utf8PathBuf| path.strip_prefix(&root).unwrap().to_string();
+    let relative = |path: PathBuf| path.strip_prefix(&root).unwrap().display().to_string();
     let at = |call: &str| {
         adopting
             .iter()
@@ -443,6 +443,7 @@ mod hooks {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::thread;
 
+    use swarmops_store::utf8_path;
     use swarmops_store::{CRASH_AT_ENV, FsOps, ORDER_CHECK_ENV};
     use swarmops_testkit::child::{SIGABRT, run, this_test};
     use swarmops_testkit::fs::copy_dir;
@@ -475,7 +476,7 @@ mod hooks {
     /// The source and the history a crash sweep's child adopts.
     struct Source {
         /// The source store's root.
-        root: Utf8PathBuf,
+        root: PathBuf,
         /// The history, parents first.
         ids: Vec<ChangesetId>,
         /// Their objects, in the same order.
@@ -484,7 +485,7 @@ mod hooks {
 
     /// Runs the crash sweep's test again in a child on the store at `root`, its k-th
     /// filesystem call aborting it, every call before it under the order checker.
-    fn crash_child(root: &Utf8Path, source: &Source, k: u64) -> Output {
+    fn crash_child(root: &Path, source: &Source, k: u64) -> Output {
         let test = "adopt_crash_at_every_call_leaves_none_or_all";
         let ids: Vec<String> = source.ids.iter().map(ToString::to_string).collect();
         run(this_test(&test_name!(test))
@@ -498,9 +499,9 @@ mod hooks {
     /// The crash sweep's child: adopts the history of the source store [`CHILD_SOURCE`] names,
     /// which it opens on the real filesystem, into the store at `root`, which it opens as the
     /// test hooks say.
-    fn adopt_as_child(root: &Utf8Path) {
+    fn adopt_as_child(root: &Path) {
         let source = std::env::var(CHILD_SOURCE).unwrap();
-        let src = LocalRepo::open_with_fs(Utf8Path::new(&source), Arc::new(RealFs::new()));
+        let src = LocalRepo::open_with_fs(Path::new(&source), Arc::new(RealFs::new()));
         let ids: Vec<ChangesetId> = (std::env::var(CHILD_IDS).unwrap().split(','))
             .map(|id| ChangesetId::new(id.parse().unwrap()))
             .collect();
@@ -537,11 +538,11 @@ mod hooks {
     /// its blobs, until its k-th call aborts it. The store then holds none of the history or
     /// all of it, verifies clean, and takes the same adopt again, which leaves all of it.
     /// Returns whether the child finished, and whether the history was recorded.
-    fn adopt_crashing_at(template: &Utf8Path, source: &Source, k: u64) -> (bool, bool) {
+    fn adopt_crashing_at(template: &Path, source: &Source, k: u64) -> (bool, bool) {
         let ids = &source.ids;
         let dir = tempfile::tempdir().unwrap();
-        let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
-        copy_dir(template.as_std_path(), root.as_std_path());
+        let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
+        copy_dir(template, &root);
 
         let child = crash_child(&root, source, k);
         let finished = child.status.success();
@@ -584,12 +585,12 @@ mod hooks {
     #[test]
     fn adopt_crash_at_every_call_leaves_none_or_all() {
         if let Some(root) = std::env::var_os(CHILD_ROOT) {
-            adopt_as_child(&Utf8PathBuf::from_path_buf(root.into()).unwrap());
+            adopt_as_child(&utf8_path::from_path_buf(root.into()).unwrap());
             return;
         }
         let (src_dir, src, ids) = source();
         let (changesets, blobs) = objects_of(&src, &ids);
-        let root = Utf8PathBuf::from_path_buf(src_dir.path().join("store")).unwrap();
+        let root = utf8_path::from_path_buf(src_dir.path().join("store")).unwrap();
         let source = Source {
             root,
             ids,
@@ -634,7 +635,7 @@ mod hooks {
         let (changesets, blobs) = objects_of(&src, &ids);
         let dir = tempfile::tempdir().unwrap();
         let base = dir.path().canonicalize().unwrap();
-        let root = Utf8PathBuf::from_path_buf(base.join("store")).unwrap();
+        let root = utf8_path::from_path_buf(base.join("store")).unwrap();
         let fs = Arc::new(ImageRecordingFs::new());
         let shared: Arc<dyn FsOps> = Arc::clone(&fs) as Arc<dyn FsOps>;
 
@@ -670,7 +671,7 @@ mod hooks {
     /// before the power failed: it opens, verifies deep clean, holds each batch whole or not at
     /// all, the second only with the first and every acknowledged one, and no frame names a
     /// changeset whose trees or blobs are missing (W5).
-    fn check_store(root: &Utf8Path, rec: &Recorded, acked: usize) -> Result<(), String> {
+    fn check_store(root: &Path, rec: &Recorded, acked: usize) -> Result<(), String> {
         let repo = LocalRepo::open_with_fs(root, Arc::new(RealFs::new()))
             .map_err(|e| format!("open: {e}"))?;
         let report = repo
@@ -702,7 +703,7 @@ mod hooks {
     fn check_image(image: &Image, rec: &Recorded, acked: usize) -> Result<(), String> {
         let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
         image.materialize(dir.path()).map_err(|e| e.to_string())?;
-        let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+        let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
         check_store(&root, rec, acked)
     }
 
@@ -767,7 +768,7 @@ mod hooks {
         let image = rec.timeline.image(last, &mut Seeded::new(1, last));
         let dir = tempfile::tempdir().unwrap();
         image.materialize(dir.path()).unwrap();
-        let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+        let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
         assert_eq!(check_store(&root, &rec, 2), Ok(()));
 
         // The newest changeset's root tree taken back, its frame kept.

@@ -25,9 +25,9 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use camino::Utf8PathBuf;
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use swarmops_core::{ChangesetId, ObjectKind, hash_object};
+use swarmops_store::utf8_path;
 use swarmops_store::{ChangesetMeta, Index, Layout, RealFs};
 use swarmops_testkit::measure::{base_dir, mix};
 use tempfile::TempDir;
@@ -149,7 +149,7 @@ fn fsync_fanout(c: &mut Criterion) {
 
     for threads in [1, 5] {
         let dir = tempfile::tempdir_in(&base).expect("create variant dir");
-        let root = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).expect("UTF-8 dir");
+        let root = utf8_path::from_path_buf(dir.path().to_path_buf()).expect("UTF-8 dir");
         let mut index =
             Index::create(&Layout::new(root), Arc::new(RealFs::new())).expect("create index");
         index.set_parallelism(threads);

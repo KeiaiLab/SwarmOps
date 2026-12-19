@@ -31,12 +31,12 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use camino::{Utf8Path, Utf8PathBuf};
 #[cfg(feature = "test-hooks")]
 use swarmops_core::ObjectId;
 use swarmops_core::{ChangesetId, Signature};
 use swarmops_repo::land::{LandOutcome, LandRequest, LandStatus};
 use swarmops_repo::{Advance, Change, CommitRequest, Depth, LocalRepo, OpId, RepoError};
+use swarmops_store::utf8_path;
 #[cfg(feature = "test-hooks")]
 use swarmops_store::{CRASH_AT_ENV, LEAD_WAIT_ENV, ORDER_CHECK_ENV};
 use swarmops_store::{FsMethod, Journal, MetaStore, RealFs};
@@ -62,9 +62,9 @@ const LANDER: &str = "test/lander";
 const PATIENCE: Duration = Duration::from_secs(10);
 
 /// A fresh store, its writes checked against the store's ordering rules.
-fn new_store() -> (TempDir, Utf8PathBuf, LocalRepo) {
+fn new_store() -> (TempDir, PathBuf, LocalRepo) {
     let dir = tempfile::tempdir().unwrap();
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+    let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
     let repo = LocalRepo::create_with_fs(&root, "test", checked(RealFs::new())).unwrap();
     (dir, root, repo)
 }
@@ -124,7 +124,7 @@ fn first_parent(repo: &LocalRepo, id: ChangesetId) -> Option<ChangesetId> {
 }
 
 /// How many frames the journal of the store at `root` lists.
-fn frame_count(root: &Utf8Path) -> u64 {
+fn frame_count(root: &Path) -> u64 {
     Journal::open(&layout_of(root), Arc::new(RealFs::new()))
         .unwrap()
         .frame_count()
@@ -132,9 +132,9 @@ fn frame_count(root: &Utf8Path) -> u64 {
 }
 
 /// The names in the store's `meta/queue/`, sorted; none if it does not exist.
-fn queue_files(root: &Utf8Path) -> Vec<String> {
+fn queue_files(root: &Path) -> Vec<String> {
     let dir = layout_of(root).queue_dir();
-    let Ok(entries) = fs::read_dir(dir.as_std_path()) else {
+    let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
     };
     let mut names: Vec<String> = entries
@@ -145,7 +145,7 @@ fn queue_files(root: &Utf8Path) -> Vec<String> {
 }
 
 /// The requests waiting in the store's queue: its `.req` files.
-fn requests(root: &Utf8Path) -> Vec<String> {
+fn requests(root: &Path) -> Vec<String> {
     let mut names = queue_files(root);
     names.retain(|name| {
         !name.starts_with('.') && Path::new(name).extension().is_some_and(|e| e == "req")
@@ -155,7 +155,7 @@ fn requests(root: &Utf8Path) -> Vec<String> {
 
 /// Waits until the store's queue holds `n` requests; their names.
 #[track_caller]
-fn wait_requests(root: &Utf8Path, n: usize) -> Vec<String> {
+fn wait_requests(root: &Path, n: usize) -> Vec<String> {
     let limit = Instant::now() + PATIENCE;
     loop {
         let found = requests(root);
@@ -316,7 +316,7 @@ struct Ran {
 /// its members, queued in order, while the test holds the lock and then the leader's first
 /// call under it (the module documentation). Every lander opens a handle of its own, its calls
 /// checked against the store's ordering rules.
-fn run_batch(root: &Utf8Path, lands: Vec<LandRequest>, reads: Reads) -> Ran {
+fn run_batch(root: &Path, lands: Vec<LandRequest>, reads: Reads) -> Ran {
     let log = Arc::new(Log::default());
     let gate = Arc::new(Gate::new());
     let failed = Arc::new(AtomicBool::new(false));
@@ -331,13 +331,9 @@ fn run_batch(root: &Utf8Path, lands: Vec<LandRequest>, reads: Reads) -> Ran {
             who,
             log: Arc::clone(&log),
             gate: leads.then(|| Arc::clone(&gate)),
-            fail: (fail.as_ref()).filter(|_| leads).map(|(method, under)| {
-                (
-                    *method,
-                    under.clone().into_std_path_buf(),
-                    Arc::clone(&failed),
-                )
-            }),
+            fail: (fail.as_ref())
+                .filter(|_| leads)
+                .map(|(method, under)| (*method, under.clone(), Arc::clone(&failed))),
         };
         checked(Watched(probe, RealFs::new()))
     };
@@ -394,33 +390,31 @@ impl Ran {
     }
 
     /// How many objects lander `who` read.
-    fn object_reads(&self, root: &Utf8Path, who: usize) -> usize {
+    fn object_reads(&self, root: &Path, who: usize) -> usize {
         let objects = root.join("objects");
         (self.calls.iter())
             .filter(|made| made.who == who && made.method == FsMethod::Read)
-            .filter(|made| made.path.starts_with(objects.as_std_path()))
+            .filter(|made| made.path.starts_with(&objects))
             .count()
     }
 
     /// How many calls of `method` on `path` the landers made.
-    fn count(&self, method: FsMethod, path: &Utf8Path) -> usize {
+    fn count(&self, method: FsMethod, path: &Path) -> usize {
         (self.calls.iter())
-            .filter(|made| made.method == method && made.path == path.as_std_path())
+            .filter(|made| made.method == method && made.path == path)
             .count()
     }
 
     /// How many times `journal.log` was appended and synced: one per batch.
-    fn log_syncs(&self, root: &Utf8Path) -> usize {
+    fn log_syncs(&self, root: &Path) -> usize {
         self.count(FsMethod::AppendDurable, &layout_of(root).journal_log())
     }
 
     /// How many ref files were replaced.
-    fn ref_replaces(&self, root: &Utf8Path) -> usize {
+    fn ref_replaces(&self, root: &Path) -> usize {
         let refs = layout_of(root).refs_dir();
         (self.calls.iter())
-            .filter(|made| {
-                made.method == FsMethod::AtomicReplace && made.path.starts_with(refs.as_std_path())
-            })
+            .filter(|made| made.method == FsMethod::AtomicReplace && made.path.starts_with(&refs))
             .count()
     }
 }
@@ -673,7 +667,7 @@ fn a_replayed_land_removes_dead_queue_files() {
 
     // 1. A dead waiter's request: a file in the queue's grammar whose flock no one holds.
     let queue = layout_of(&root).queue_dir();
-    fs::create_dir_all(queue.as_std_path()).unwrap();
+    fs::create_dir_all(&queue).unwrap();
     fs::write(queue.join("0000000000000001-1-00000000.req"), b"dead").unwrap();
 
     // 2. The land again: a replay, the queue left empty.
@@ -732,11 +726,10 @@ fn batch_objects_are_durable_before_its_frames() {
     let leader: Vec<&Made> = ran.calls.iter().filter(|made| made.who == 0).collect();
     let append = (leader.iter())
         .position(|made| {
-            made.method == FsMethod::AppendDurable
-                && made.path == layout_of(&root).journal_log().as_std_path()
+            made.method == FsMethod::AppendDurable && made.path == layout_of(&root).journal_log()
         })
         .expect("the leader appends the batch");
-    let in_objects = |made: &&&Made| made.path.starts_with(objects.as_std_path());
+    let in_objects = |made: &&&Made| made.path.starts_with(&objects);
     let placed = (leader.iter().filter(in_objects))
         .filter(|made| made.method == FsMethod::LinkNoclobber)
         .count();
@@ -772,7 +765,7 @@ fn a_publish_request_carries_ids_only() {
         let lander = scope.spawn(|| LocalRepo::open(&root).and_then(|r| r.land(keyed(head, "k"))));
         let name = wait_requests(&root, 1).remove(0);
         let path = layout_of(&root).queue_dir().join(name);
-        let size = fs::metadata(path.as_std_path()).unwrap().len();
+        let size = fs::metadata(path).unwrap().len();
         drop(taken);
         assert!(size < 1024, "the request takes {size} bytes");
         lander.join().unwrap()
@@ -834,7 +827,7 @@ fn land_as_child() -> bool {
     if std::env::var(CHILD_ROLE).is_err() {
         return false;
     }
-    let root = Utf8PathBuf::from(std::env::var(CHILD_ROOT).unwrap());
+    let root = PathBuf::from(std::env::var(CHILD_ROOT).unwrap());
     let head = ObjectId::from_hex(&std::env::var(CHILD_HEAD).unwrap()).unwrap();
     let land = keyed(ChangesetId::new(head), &std::env::var(CHILD_KEY).unwrap());
     match LocalRepo::open(&root).and_then(|repo| repo.land(land)) {
@@ -846,7 +839,7 @@ fn land_as_child() -> bool {
 
 /// A child of the sweep, `role`, making land `land` on the store at `root` with `hooks` set.
 #[cfg(feature = "test-hooks")]
-fn sweep_child(role: &str, root: &Utf8Path, land: &LandRequest, hooks: &[(&str, &str)]) -> Command {
+fn sweep_child(role: &str, root: &Path, land: &LandRequest, hooks: &[(&str, &str)]) -> Command {
     let mut command = this_test(&test_name!(
         "a_batch_of_lands_crashing_at_any_call_lands_each_once"
     ));
@@ -864,7 +857,7 @@ fn sweep_child(role: &str, root: &Utf8Path, land: &LandRequest, hooks: &[(&str, 
 /// Builds the sweep's template: `t0`, a change per lander, and the request of each waiter's
 /// land, which a child queued behind the lock this test held and was killed in.
 #[cfg(feature = "test-hooks")]
-fn seeded_template() -> (TempDir, Utf8PathBuf, Seeded) {
+fn seeded_template() -> (TempDir, PathBuf, Seeded) {
     let (dir, root, repo) = new_store();
     let (t0, heads) = changes(&repo, 1 + WAITERS);
     drop(repo);
@@ -882,8 +875,8 @@ fn seeded_template() -> (TempDir, Utf8PathBuf, Seeded) {
         let name = wait_requests(&root, 1).remove(0);
         drop(waiter);
         let path = layout_of(&root).queue_dir().join(&name);
-        requests.push((name, fs::read(path.as_std_path()).unwrap()));
-        fs::remove_file(path.as_std_path()).unwrap();
+        requests.push((name, fs::read(&path).unwrap()));
+        fs::remove_file(path).unwrap();
         drop(taken);
     }
     (
@@ -910,20 +903,20 @@ struct Swept {
 /// filesystem call aborts it. Then the waiters are let die, and every land is made again: each
 /// key ends on `main` once, every land on the one before it, and the store verifies clean.
 #[cfg(feature = "test-hooks")]
-fn batch_crashing_at(template: &Utf8Path, seeded: &Seeded, k: u64) -> Swept {
+fn batch_crashing_at(template: &Path, seeded: &Seeded, k: u64) -> Swept {
     let dir = tempfile::tempdir().unwrap();
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
-    copy_dir(template.as_std_path(), root.as_std_path());
+    let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
+    copy_dir(template, &root);
     let what = format!("k={k}");
 
     // 1. The waiters, alive: their requests in place, flocked.
     let queue = layout_of(&root).queue_dir();
-    fs::create_dir_all(queue.as_std_path()).unwrap();
+    fs::create_dir_all(&queue).unwrap();
     let alive: Vec<fs::File> = (seeded.requests.iter())
         .map(|(name, bytes)| {
             let path = queue.join(name);
-            fs::write(path.as_std_path(), bytes).unwrap();
-            let file = fs::File::open(path.as_std_path()).unwrap();
+            fs::write(&path, bytes).unwrap();
+            let file = fs::File::open(path).unwrap();
             file.lock().unwrap();
             file
         })

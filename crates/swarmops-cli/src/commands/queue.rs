@@ -14,11 +14,11 @@
 //! command, with no daemon.
 
 use std::os::unix::process::CommandExt as _;
+use std::path::Path;
 use std::process::{Command as Process, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use camino::Utf8Path;
 use serde_json::{Map, Value};
 use swarmops_api::{
     ErrorCode, Identity, OpError, QueueEnqueueReq, QueueEnqueueResp, QueueEntryOut,
@@ -130,7 +130,7 @@ pub(super) fn run(ctx: &Ctx<'_>, op: &'static str, command: QueueCommand) -> Pri
 /// check; once the entry is durable, a runner started for its target when none runs.
 pub(crate) fn enqueue(
     ops: &dyn StoreOps,
-    root: &Utf8Path,
+    root: &Path,
     who: Option<&Identity>,
     req: QueueEnqueueReq,
 ) -> Result<QueueEnqueueResp, OpError> {
@@ -147,7 +147,7 @@ pub(crate) fn enqueue(
 /// runner.
 pub(crate) fn status(
     ops: &dyn StoreOps,
-    root: &Utf8Path,
+    root: &Path,
     req: QueueStatusReq,
 ) -> Result<QueueStatusResp, OpError> {
     // 1. The entries.
@@ -170,7 +170,7 @@ pub(crate) fn status(
 /// its queue still has work and none runs.
 pub(crate) fn withdraw(
     ops: &dyn StoreOps,
-    root: &Utf8Path,
+    root: &Path,
     who: Option<&Identity>,
     req: QueueWithdrawReq,
 ) -> Result<QueueEntryOut, OpError> {
@@ -185,7 +185,7 @@ pub(crate) fn withdraw(
 /// (`E_QUEUE_WAIT_TIMEOUT`).
 pub(crate) fn wait(
     ops: &dyn StoreOps,
-    root: &Utf8Path,
+    root: &Path,
     req: &QueueWaitReq,
 ) -> Result<QueueEntryOut, OpError> {
     let deadline = req
@@ -217,7 +217,7 @@ pub(crate) fn wait(
 /// no identity: its runner acts as the store's own, [`RUNNER`].
 fn drain(
     ops: &dyn StoreOps,
-    root: &Utf8Path,
+    root: &Path,
     mut req: RunReq,
     env: context::Env<'_>,
 ) -> Result<QueueStatusResp, OpError> {
@@ -239,7 +239,7 @@ fn drain(
 
 /// Starts `queue run <target>` on the store at `root`, detached, when `target`'s queue has an
 /// open entry and no runner holds its lane. Best effort: the next queue command looks again.
-fn nudge(ops: &dyn StoreOps, root: &Utf8Path, target: &str) {
+fn nudge(ops: &dyn StoreOps, root: &Path, target: &str) {
     // 1. Work, and a free lane.
     let mut req = QueueStatusReq::new();
     req.target = Some(target.to_owned());
@@ -259,7 +259,7 @@ fn nudge(ops: &dyn StoreOps, root: &Utf8Path, target: &str) {
         return;
     };
     let spawned = Process::new(program)
-        .arg(format!("--repo={root}"))
+        .arg(format!("--repo={root}", root = root.display()))
         .args(["queue", "run", target])
         .process_group(0)
         .stdin(Stdio::null())

@@ -17,7 +17,6 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use camino::Utf8Path;
 use swarmops_core::{Changeset, ChangesetId, ObjectId};
 use swarmops_repo::LocalRepo;
 use swarmops_testkit::remote::{GitServer, HttpAuth, HttpServer};
@@ -87,7 +86,7 @@ fn changeset_id(hex: &str) -> ChangesetId {
 
 /// The stored changeset `id` of the store at `store`.
 fn changeset(store: &str, id: &str) -> Changeset {
-    let repo = LocalRepo::open(Utf8Path::new(store)).expect("open the store");
+    let repo = LocalRepo::open(Path::new(store)).expect("open the store");
     repo.changeset(changeset_id(id))
         .unwrap()
         .expect("the changeset")
@@ -171,7 +170,7 @@ fn runs_reach(signer: &FakeSigner, n: usize) {
 
 /// How many changeset objects the store at `path` holds: every object file read for its kind.
 fn changeset_objects(path: &str) -> usize {
-    let repo = LocalRepo::open(Utf8Path::new(path)).expect("open the store");
+    let repo = LocalRepo::open(Path::new(path)).expect("open the store");
     let mut count = 0;
     for fanout in fs::read_dir(Path::new(path).join("objects")).expect("objects/") {
         let fanout = fanout.expect("an entry");
@@ -195,7 +194,7 @@ fn changeset_objects(path: &str) -> usize {
 
 /// The changeset the external id index of the store at `store` maps git commit `oid` to.
 fn entry_of(store: &str, oid: &str) -> Option<ChangesetId> {
-    let repo = LocalRepo::open(Utf8Path::new(store)).expect("open the store");
+    let repo = LocalRepo::open(Path::new(store)).expect("open the store");
     let key = swarmops_git::GitOid::from_hex(oid.as_bytes()).expect("a git oid");
     (repo.external_id("git", &key.0).unwrap()).map(|entry| entry.changeset)
 }
@@ -385,7 +384,7 @@ fn a_group_land_that_moves_records_only_the_links_it_published() {
 
     // 3. Every signed commit of the group: those published map to their links, the others to
     //    nothing.
-    let repo = LocalRepo::open(Utf8Path::new(s.store.path())).unwrap();
+    let repo = LocalRepo::open(Path::new(s.store.path())).unwrap();
     let mut mapped = Vec::new();
     for run in &runs {
         let armor = s.signer.sign(&s.signer.key("lander"), &run.stdin);
@@ -815,7 +814,7 @@ fn a_native_sync_in_mode_local_signs_what_it_relocates() {
 
 /// A merge changeset made in the store at `store` on `parents`, changing nothing, by [`AGENT`].
 fn merge_of(store: &str, parents: &[&str]) -> String {
-    let repo = LocalRepo::open(Utf8Path::new(store)).expect("open the store");
+    let repo = LocalRepo::open(Path::new(store)).expect("open the store");
     let who = swarmops_core::Signature::new(
         AGENT.as_bytes().to_vec(),
         b"agent@test.swarmops.local".to_vec(),

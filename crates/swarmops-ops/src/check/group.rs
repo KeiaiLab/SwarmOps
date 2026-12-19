@@ -29,11 +29,12 @@ use std::ffi::OsStr;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
 use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_api::{CheckOut, ErrorCode, OpError};
+use swarmops_store::utf8_path;
 
 use super::{GROUP_LOCK_POLL, GROUP_LOCKS_DIR_ENV};
 use crate::error;
@@ -52,15 +53,15 @@ const OPEN_TRIES: usize = 8;
 /// else `var`, the value of [`GROUP_LOCKS_DIR_ENV`], as it is; none when neither is given.
 /// Whether it is an absolute directory is judged by `preflight`, and only when a check names a
 /// group: a host that sets the variable wrongly stops no check that names none.
-pub fn named(flag: Option<&Utf8Path>, var: Option<&OsStr>) -> Option<Utf8PathBuf> {
+pub fn named(flag: Option<&Path>, var: Option<&OsStr>) -> Option<PathBuf> {
     if let Some(flag) = flag {
         let absolute = std::path::absolute(flag)
             .ok()
-            .and_then(|path| Utf8PathBuf::from_path_buf(path).ok());
+            .and_then(|path| utf8_path::from_path_buf(path).ok());
         return Some(absolute.unwrap_or_else(|| flag.to_owned()));
     }
     let var = var.filter(|var| !var.is_empty())?;
-    Some(Utf8PathBuf::from(var.to_string_lossy().into_owned()))
+    Some(PathBuf::from(var.to_string_lossy().into_owned()))
 }
 
 /// What a run needs of the group locks before any check starts, when a `selected` check names a
@@ -68,7 +69,7 @@ pub fn named(flag: Option<&Utf8Path>, var: Option<&OsStr>) -> Option<Utf8PathBuf
 /// `group_locks_dir` and `details.group` the first group that needs it; and each group's lock
 /// file can be opened (made, if it is missing) and is a regular file, else `E_IO` with
 /// `details.path`. Nothing is asked when no check names a group.
-pub(crate) fn preflight(dir: Option<&Utf8Path>, selected: &[CheckOut]) -> Result<(), OpError> {
+pub(crate) fn preflight(dir: Option<&Path>, selected: &[CheckOut]) -> Result<(), OpError> {
     let mut groups: Vec<&str> = (selected.iter())
         .filter_map(|check| check.group.as_ref())
         .map(|group| group.name.as_str())
@@ -89,14 +90,20 @@ pub(crate) fn preflight(dir: Option<&Utf8Path>, selected: &[CheckOut]) -> Result
 
 /// `E_INVALID_ARG` (`group_locks_dir`): the directory `dir` for the locks of the group `group` is
 /// none, not absolute or not a directory.
-fn no_dir(dir: Option<&Utf8Path>, group: &str) -> OpError {
+fn no_dir(dir: Option<&Path>, group: &str) -> OpError {
     let what = match dir {
         None => "this host gives no directory for the locks of a check's group".to_owned(),
         Some(dir) if !dir.is_absolute() => {
-            format!("the directory {dir} for the locks of a check's group is not absolute")
+            format!(
+                "the directory {dir} for the locks of a check's group is not absolute",
+                dir = dir.display()
+            )
         }
         Some(dir) => {
-            format!("the directory {dir} for the locks of a check's group is no directory")
+            format!(
+                "the directory {dir} for the locks of a check's group is no directory",
+                dir = dir.display()
+            )
         }
     };
     let mut error = error::error(
@@ -116,7 +123,7 @@ fn no_dir(dir: Option<&Utf8Path>, group: &str) -> OpError {
 /// The lock file of the group `name` in `dir`, opened to read, and made first if it is missing.
 /// A link is not followed and a FIFO does not block the open; anything but a regular file is
 /// `E_IO` with `details.path`, as is a file that cannot be opened or made.
-pub(crate) fn open(dir: &Utf8Path, name: &str) -> Result<File, OpError> {
+pub(crate) fn open(dir: &Path, name: &str) -> Result<File, OpError> {
     let path = dir.join(format!("{name}{LOCK_SUFFIX}"));
     for _ in 0..OPEN_TRIES {
         match open_existing(&path) {
@@ -137,7 +144,7 @@ pub(crate) fn open(dir: &Utf8Path, name: &str) -> Result<File, OpError> {
 }
 
 /// The lock file at `path`, opened to read if it is a regular file: none when it is not there.
-fn open_existing(path: &Utf8Path) -> io::Result<Option<File>> {
+fn open_existing(path: &Path) -> io::Result<Option<File>> {
     let opened = (OpenOptions::new().read(true))
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path);
@@ -157,13 +164,13 @@ fn open_existing(path: &Utf8Path) -> io::Result<Option<File>> {
 
 /// Makes the lock file at `path`: new, empty, its mode set to [`LOCK_MODE`] on the open file.
 /// `AlreadyExists` when another run made it first.
-fn make(path: &Utf8Path) -> io::Result<()> {
+fn make(path: &Path) -> io::Result<()> {
     let made = (OpenOptions::new().write(true).create_new(true)).open(path)?;
     made.set_permissions(std::fs::Permissions::from_mode(LOCK_MODE))
 }
 
 /// `E_IO` for the lock file `path`, which `e` kept from being opened or made.
-fn refused(path: &Utf8Path, e: &io::Error) -> OpError {
+fn refused(path: &Path, e: &io::Error) -> OpError {
     let why = if e.get_ref().is_some() {
         e.to_string()
     } else {
@@ -171,11 +178,14 @@ fn refused(path: &Utf8Path, e: &io::Error) -> OpError {
     };
     let mut error = error::error(
         ErrorCode::Io,
-        error::one_line(format!("the lock file {path} cannot be used: {why}")),
+        error::one_line(format!(
+            "the lock file {path} cannot be used: {why}",
+            path = path.display()
+        )),
     );
     error
         .details
-        .insert("path".to_owned(), path.as_str().into());
+        .insert("path".to_owned(), utf8_path::text(path).into());
     error
 }
 

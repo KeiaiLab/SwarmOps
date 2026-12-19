@@ -293,7 +293,6 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
 
-    use camino::Utf8PathBuf;
     use swarmops_api::{ChangeInput, ChangeOp, CommitReq, ContentInput, StoreOps};
     use swarmops_core::{ChangesetId, ObjectId};
     use swarmops_git::{GitOid, LossyCommit, LossySet};
@@ -327,7 +326,7 @@ mod tests {
     fn an_empty_git_path_is_refused() {
         // 1. A store with one changeset on `main`: what an export would write.
         let dir = tempfile::tempdir().unwrap();
-        let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+        let root = swarmops_store::utf8_path::from_path_buf(dir.path().join("store")).unwrap();
         let (ops, _) = LocalOps::init(&root, "test").unwrap();
         let who = Identity::parse("test/1").unwrap();
         let mut change = ChangeInput::new("hello.txt", ChangeOp::Put);

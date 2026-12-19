@@ -15,13 +15,13 @@ use swarmops_ws::{HostFs, HostMeta, RealFs, RealHost};
 use crate::fixture::{AGENT, Fixture, Put, Watched, change, changes, remove, tree_of, write};
 
 /// The index's path in workspace `dir`.
-fn index_of(dir: &camino::Utf8Path) -> camino::Utf8PathBuf {
+fn index_of(dir: &std::path::Path) -> std::path::PathBuf {
     dir.join(SWARMWS_DIR).join("index.bin")
 }
 
 /// The time the index of workspace `dir` was written at: its header's `written_ns`, the eight
 /// bytes after `"SWWI" u8 u8 u16 u64`.
-fn written_ns(dir: &camino::Utf8Path) -> i64 {
+fn written_ns(dir: &std::path::Path) -> i64 {
     let bytes = std::fs::read(index_of(dir)).unwrap();
     assert_eq!(&bytes[..4], b"SWWI");
     i64::from_le_bytes(bytes[16..24].try_into().unwrap())
@@ -219,9 +219,9 @@ fn a_racy_row_stays_racy_in_a_later_index() {
 /// started: the filesystem's coarse clock, made certain.
 mod same_tick {
     use std::io;
+    use std::path::{Path, PathBuf};
     use std::sync::{Arc, Mutex};
 
-    use camino::{Utf8Path, Utf8PathBuf};
     use swarmops_ws::hostfs::HostMeta;
     use swarmops_ws::state::SWARMWS_DIR;
     use swarmops_ws::{HostFs, RealHost};
@@ -231,16 +231,16 @@ mod same_tick {
         /// The host under it.
         inner: Arc<dyn HostFs>,
         /// The workspace's root.
-        dir: Utf8PathBuf,
+        dir: PathBuf,
         /// The file whose mtime is pinned.
-        path: Utf8PathBuf,
+        path: PathBuf,
         /// The pinned mtime, once a scan stat'd the file.
         pinned: Mutex<Option<i64>>,
     }
 
     impl SameTick {
         /// A host pinning the mtime of `path` in the workspace at `dir`.
-        pub fn new(dir: &Utf8Path, path: &str) -> SameTick {
+        pub fn new(dir: &Path, path: &str) -> SameTick {
             SameTick {
                 inner: Arc::new(RealHost::default()),
                 dir: dir.to_owned(),
@@ -261,7 +261,7 @@ mod same_tick {
     }
 
     /// The mtime of the scan's temp index in `.swarmws/`: the tick the scan started at.
-    fn scan_tick(dir: &Utf8Path) -> i64 {
+    fn scan_tick(dir: &Path) -> i64 {
         let found = std::fs::read_dir(dir.join(SWARMWS_DIR))
             .unwrap()
             .map(|entry| entry.unwrap())
@@ -287,7 +287,7 @@ mod same_tick {
     }
 
     /// Returns once a file made in workspace `dir`'s `.swarmws/` has an mtime past `tick`.
-    pub fn wait_past(dir: &Utf8Path, tick: i64) {
+    pub fn wait_past(dir: &Path, tick: i64) {
         loop {
             let probe = tempfile::NamedTempFile::new_in(dir.join(SWARMWS_DIR)).unwrap();
             if mtime_ns(&probe.as_file().metadata().unwrap()) > tick {
@@ -298,15 +298,15 @@ mod same_tick {
     }
 
     impl HostFs for SameTick {
-        fn write_file(&self, root: &Utf8Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
+        fn write_file(&self, root: &Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
             self.inner.write_file(root, rel, bytes)
         }
 
-        fn symlink(&self, root: &Utf8Path, rel: &str, target: &str) -> io::Result<()> {
+        fn symlink(&self, root: &Path, rel: &str, target: &str) -> io::Result<()> {
             self.inner.symlink(root, rel, target)
         }
 
-        fn symlink_metadata(&self, path: &Utf8Path) -> io::Result<Option<HostMeta>> {
+        fn symlink_metadata(&self, path: &Path) -> io::Result<Option<HostMeta>> {
             // The real stat; the pinned file's mtime the first scan's tick from then on.
             let meta = self.inner.symlink_metadata(path)?;
             if path != self.path {
@@ -320,35 +320,35 @@ mod same_tick {
             }))
         }
 
-        fn read_file(&self, path: &Utf8Path) -> io::Result<Vec<u8>> {
+        fn read_file(&self, path: &Path) -> io::Result<Vec<u8>> {
             self.inner.read_file(path)
         }
 
-        fn read_dir(&self, path: &Utf8Path) -> io::Result<Vec<String>> {
+        fn read_dir(&self, path: &Path) -> io::Result<Vec<String>> {
             self.inner.read_dir(path)
         }
 
-        fn remove_file(&self, root: &Utf8Path, rel: &str) -> io::Result<()> {
+        fn remove_file(&self, root: &Path, rel: &str) -> io::Result<()> {
             self.inner.remove_file(root, rel)
         }
 
-        fn remove_dir_if_empty(&self, root: &Utf8Path, rel: &str) -> io::Result<bool> {
+        fn remove_dir_if_empty(&self, root: &Path, rel: &str) -> io::Result<bool> {
             self.inner.remove_dir_if_empty(root, rel)
         }
 
-        fn create_dir_all(&self, root: &Utf8Path, rel: &str) -> io::Result<()> {
+        fn create_dir_all(&self, root: &Path, rel: &str) -> io::Result<()> {
             self.inner.create_dir_all(root, rel)
         }
 
-        fn rename(&self, root: &Utf8Path, from: &str, to: &str) -> io::Result<()> {
+        fn rename(&self, root: &Path, from: &str, to: &str) -> io::Result<()> {
             self.inner.rename(root, from, to)
         }
 
-        fn read_link(&self, path: &Utf8Path) -> io::Result<String> {
+        fn read_link(&self, path: &Path) -> io::Result<String> {
             self.inner.read_link(path)
         }
 
-        fn set_mode(&self, root: &Utf8Path, rel: &str, mode: u32) -> io::Result<()> {
+        fn set_mode(&self, root: &Path, rel: &str, mode: u32) -> io::Result<()> {
             self.inner.set_mode(root, rel, mode)
         }
     }
@@ -845,12 +845,12 @@ fn discard_without_paths_restores_every_change() {
 
 /// The mode bits of a directory made unreadable, given back when dropped.
 #[cfg(unix)]
-struct Unreadable(camino::Utf8PathBuf);
+struct Unreadable(std::path::PathBuf);
 
 #[cfg(unix)]
 impl Unreadable {
     /// Directory `dir`, made unreadable (`000`).
-    fn new(dir: camino::Utf8PathBuf) -> Unreadable {
+    fn new(dir: std::path::PathBuf) -> Unreadable {
         set_mode(&dir, 0o000);
         Unreadable(dir)
     }
@@ -865,7 +865,7 @@ impl Drop for Unreadable {
 
 /// Sets the permission bits of `path` to `mode`.
 #[cfg(unix)]
-fn set_mode(path: &camino::Utf8Path, mode: u32) {
+fn set_mode(path: &std::path::Path, mode: u32) {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
 }
@@ -941,7 +941,7 @@ const WALKS: usize = 4;
 /// would between the walk's listing and the scan's look.
 struct SwapHost {
     /// The full path swapped.
-    path: camino::Utf8PathBuf,
+    path: std::path::PathBuf,
     /// When.
     how: Swap,
     /// The swaps made.
@@ -950,7 +950,7 @@ struct SwapHost {
 
 impl SwapHost {
     /// A host swapping `path` as `how` says.
-    fn new(path: camino::Utf8PathBuf, how: Swap) -> SwapHost {
+    fn new(path: std::path::PathBuf, how: Swap) -> SwapHost {
         SwapHost {
             path,
             how,
@@ -964,7 +964,7 @@ impl SwapHost {
     }
 
     /// The swap of a file at `path`, as `how` says, and the stat it gives; else the plain stat.
-    fn swap(&self, path: &camino::Utf8Path) -> std::io::Result<Option<HostMeta>> {
+    fn swap(&self, path: &std::path::Path) -> std::io::Result<Option<HostMeta>> {
         // 1. Only the swapped path while a file is there; once only when asked.
         let is_file = std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file());
         let first = self.swaps() == 0;
@@ -992,37 +992,37 @@ impl SwapHost {
 }
 
 impl HostFs for SwapHost {
-    fn write_file(&self, root: &camino::Utf8Path, rel: &str, bytes: &[u8]) -> std::io::Result<()> {
+    fn write_file(&self, root: &std::path::Path, rel: &str, bytes: &[u8]) -> std::io::Result<()> {
         RealHost::default().write_file(root, rel, bytes)
     }
-    fn symlink(&self, root: &camino::Utf8Path, rel: &str, target: &str) -> std::io::Result<()> {
+    fn symlink(&self, root: &std::path::Path, rel: &str, target: &str) -> std::io::Result<()> {
         RealHost::default().symlink(root, rel, target)
     }
-    fn symlink_metadata(&self, path: &camino::Utf8Path) -> std::io::Result<Option<HostMeta>> {
+    fn symlink_metadata(&self, path: &std::path::Path) -> std::io::Result<Option<HostMeta>> {
         self.swap(path)
     }
-    fn read_file(&self, path: &camino::Utf8Path) -> std::io::Result<Vec<u8>> {
+    fn read_file(&self, path: &std::path::Path) -> std::io::Result<Vec<u8>> {
         RealHost::default().read_file(path)
     }
-    fn read_dir(&self, path: &camino::Utf8Path) -> std::io::Result<Vec<String>> {
+    fn read_dir(&self, path: &std::path::Path) -> std::io::Result<Vec<String>> {
         RealHost::default().read_dir(path)
     }
-    fn remove_file(&self, root: &camino::Utf8Path, rel: &str) -> std::io::Result<()> {
+    fn remove_file(&self, root: &std::path::Path, rel: &str) -> std::io::Result<()> {
         RealHost::default().remove_file(root, rel)
     }
-    fn remove_dir_if_empty(&self, root: &camino::Utf8Path, rel: &str) -> std::io::Result<bool> {
+    fn remove_dir_if_empty(&self, root: &std::path::Path, rel: &str) -> std::io::Result<bool> {
         RealHost::default().remove_dir_if_empty(root, rel)
     }
-    fn create_dir_all(&self, root: &camino::Utf8Path, rel: &str) -> std::io::Result<()> {
+    fn create_dir_all(&self, root: &std::path::Path, rel: &str) -> std::io::Result<()> {
         RealHost::default().create_dir_all(root, rel)
     }
-    fn rename(&self, root: &camino::Utf8Path, from: &str, to: &str) -> std::io::Result<()> {
+    fn rename(&self, root: &std::path::Path, from: &str, to: &str) -> std::io::Result<()> {
         RealHost::default().rename(root, from, to)
     }
-    fn read_link(&self, path: &camino::Utf8Path) -> std::io::Result<String> {
+    fn read_link(&self, path: &std::path::Path) -> std::io::Result<String> {
         RealHost::default().read_link(path)
     }
-    fn set_mode(&self, root: &camino::Utf8Path, rel: &str, mode: u32) -> std::io::Result<()> {
+    fn set_mode(&self, root: &std::path::Path, rel: &str, mode: u32) -> std::io::Result<()> {
         RealHost::default().set_mode(root, rel, mode)
     }
 }

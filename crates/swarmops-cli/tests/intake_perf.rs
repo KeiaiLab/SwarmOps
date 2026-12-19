@@ -117,7 +117,7 @@ fn import(store: &str, bare: &Path) -> Imported {
 /// The writer lock of the store at `store`.
 fn meta_lock(store: &str) -> PathBuf {
     let layout = swarmops_testkit::store::layout_of(store);
-    layout.meta_lock().into_std_path_buf()
+    layout.meta_lock()
 }
 
 /// What one committer saw.

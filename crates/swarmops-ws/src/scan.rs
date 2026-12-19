@@ -20,9 +20,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
+use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex};
 
-use camino::Utf8Path;
 use ignore::{WalkBuilder, WalkState};
 use rayon::prelude::*;
 use swarmops_api::{FileKind, OpError, StoreOps, WsChangeKind};
@@ -123,7 +123,7 @@ pub(crate) struct Scanned {
 impl Scanned {
     /// Writes the index, bound to `binding`, if it changed and can be written; a cache, so a
     /// failure leaves the next scan to rebuild it.
-    pub(crate) fn keep(self, dir: &Utf8Path, binding: &str, force: Keep) -> Vec<Change> {
+    pub(crate) fn keep(self, dir: &Path, binding: &str, force: Keep) -> Vec<Change> {
         let Scanned {
             changes,
             index,
@@ -154,14 +154,14 @@ pub(crate) enum Keep {
 /// `.gitignore` files apply with no `.git` anywhere, `.swarmignore` files beside them; dotfiles
 /// are listed; nothing above `root`, no `.ignore` and no host-wide exclude is read; no link is
 /// followed; `.swarmws` at the root and every `.git` directory are skipped.
-pub fn walker(root: &Utf8Path, prefixes: &[String]) -> WalkBuilder {
+pub fn walker(root: &Path, prefixes: &[String]) -> WalkBuilder {
     configured(root, prefixes, None)
 }
 
 /// The walker of [`walker`], noting in `strays`, when given, each entry it does not enter for
 /// lying off the prefixes: only entries no ignore file names reach the filter, so these are the
 /// topmost edits outside the prefixes (a directory's path, not what it holds).
-fn configured(root: &Utf8Path, prefixes: &[String], strays: Option<Strays>) -> WalkBuilder {
+fn configured(root: &Path, prefixes: &[String], strays: Option<Strays>) -> WalkBuilder {
     // 1. Away from the defaults, which are git's inside a repository.
     let mut builder = WalkBuilder::new(root);
     builder
@@ -851,7 +851,7 @@ fn walk_failed(failed: Mutex<Option<String>>) -> Result<(), OpError> {
 
 /// `E_IO` for error `e` of a walk below `root`: `details.file` names the directory (or file) it
 /// could not read, `.` for the root or an error naming no path.
-fn unwalked(root: &Utf8Path, e: &ignore::Error) -> OpError {
+fn unwalked(root: &Path, e: &ignore::Error) -> OpError {
     let file = failed_path(e)
         .and_then(|path| relative(root, path))
         .unwrap_or_else(|| ".".to_owned());
@@ -909,7 +909,7 @@ fn joined(mut walked: Vec<String>, tree: Vec<String>) -> Vec<String> {
 
 /// `path` below `root` as a repository path (`/`-separated); none for `root` itself or a path
 /// that is not UTF-8 or not below it.
-fn relative(root: &Utf8Path, path: &std::path::Path) -> Option<String> {
+fn relative(root: &Path, path: &std::path::Path) -> Option<String> {
     let rest = path.strip_prefix(root).ok()?;
     let parts = (rest.components())
         .map(|part| part.as_os_str().to_str())
@@ -938,7 +938,7 @@ fn stamp(temp: &tempfile::NamedTempFile) -> Option<i64> {
 /// than the budget alone runs alone); none for a file gone since its stat.
 pub(crate) fn hash_all(
     host: &dyn HostFs,
-    dir: &Utf8Path,
+    dir: &Path,
     files: &[(String, HostFile)],
     budget: u64,
 ) -> Result<Vec<Option<Blob>>, OpError> {
@@ -959,7 +959,7 @@ pub(crate) fn hash_all(
 }
 
 /// The blob id of what the host holds at `abs`: a file's bytes, or a symlink's target.
-fn hash_one(host: &dyn HostFs, abs: &Utf8Path, kind: HostKind) -> io::Result<Blob> {
+fn hash_one(host: &dyn HostFs, abs: &Path, kind: HostKind) -> io::Result<Blob> {
     let bytes = content(host, abs, kind)?;
     Ok(blob_id(&bytes))
 }
@@ -970,7 +970,7 @@ pub(crate) fn blob_id(bytes: &[u8]) -> Blob {
 }
 
 /// What the host holds at `abs`, as a blob holds it: a file's bytes, or a symlink's target.
-pub(crate) fn content(host: &dyn HostFs, abs: &Utf8Path, kind: HostKind) -> io::Result<Vec<u8>> {
+pub(crate) fn content(host: &dyn HostFs, abs: &Path, kind: HostKind) -> io::Result<Vec<u8>> {
     if kind == HostKind::Symlink {
         return host.read_link(abs).map(String::into_bytes);
     }
@@ -1016,13 +1016,14 @@ impl Budget {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::Duration;
 
-    use camino::Utf8PathBuf;
-
     use super::*;
     use crate::hostfs::RealHost;
+
+    use swarmops_store::utf8_path;
 
     /// A host that reads slowly and records the most bytes being read at once.
     #[derive(Default)]
@@ -1034,16 +1035,16 @@ mod tests {
     }
 
     impl HostFs for SlowReads {
-        fn write_file(&self, root: &Utf8Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
+        fn write_file(&self, root: &Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
             RealHost.write_file(root, rel, bytes)
         }
-        fn symlink(&self, root: &Utf8Path, rel: &str, target: &str) -> io::Result<()> {
+        fn symlink(&self, root: &Path, rel: &str, target: &str) -> io::Result<()> {
             RealHost.symlink(root, rel, target)
         }
-        fn symlink_metadata(&self, path: &Utf8Path) -> io::Result<Option<HostMeta>> {
+        fn symlink_metadata(&self, path: &Path) -> io::Result<Option<HostMeta>> {
             RealHost.symlink_metadata(path)
         }
-        fn read_file(&self, path: &Utf8Path) -> io::Result<Vec<u8>> {
+        fn read_file(&self, path: &Path) -> io::Result<Vec<u8>> {
             let size = std::fs::metadata(path)?.len();
             let now = self.now.fetch_add(size, Ordering::SeqCst) + size;
             self.peak.fetch_max(now, Ordering::SeqCst);
@@ -1052,25 +1053,25 @@ mod tests {
             self.now.fetch_sub(size, Ordering::SeqCst);
             bytes
         }
-        fn read_dir(&self, path: &Utf8Path) -> io::Result<Vec<String>> {
+        fn read_dir(&self, path: &Path) -> io::Result<Vec<String>> {
             RealHost.read_dir(path)
         }
-        fn remove_file(&self, root: &Utf8Path, rel: &str) -> io::Result<()> {
+        fn remove_file(&self, root: &Path, rel: &str) -> io::Result<()> {
             RealHost.remove_file(root, rel)
         }
-        fn remove_dir_if_empty(&self, root: &Utf8Path, rel: &str) -> io::Result<bool> {
+        fn remove_dir_if_empty(&self, root: &Path, rel: &str) -> io::Result<bool> {
             RealHost.remove_dir_if_empty(root, rel)
         }
-        fn create_dir_all(&self, root: &Utf8Path, rel: &str) -> io::Result<()> {
+        fn create_dir_all(&self, root: &Path, rel: &str) -> io::Result<()> {
             RealHost.create_dir_all(root, rel)
         }
-        fn rename(&self, root: &Utf8Path, from: &str, to: &str) -> io::Result<()> {
+        fn rename(&self, root: &Path, from: &str, to: &str) -> io::Result<()> {
             RealHost.rename(root, from, to)
         }
-        fn read_link(&self, path: &Utf8Path) -> io::Result<String> {
+        fn read_link(&self, path: &Path) -> io::Result<String> {
             RealHost.read_link(path)
         }
-        fn set_mode(&self, root: &Utf8Path, rel: &str, mode: u32) -> io::Result<()> {
+        fn set_mode(&self, root: &Path, rel: &str, mode: u32) -> io::Result<()> {
             RealHost.set_mode(root, rel, mode)
         }
     }
@@ -1082,12 +1083,12 @@ mod tests {
 
     impl FoldingStat {
         /// The path on the real host that `path` names under any ASCII case, if there is one.
-        fn spelling(path: &Utf8Path) -> io::Result<Option<Utf8PathBuf>> {
+        fn spelling(path: &Path) -> io::Result<Option<PathBuf>> {
             // 1. Spelled so, or the root, which is spelled in one way only.
             if RealHost.symlink_metadata(path)?.is_some() {
                 return Ok(Some(path.to_owned()));
             }
-            let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+            let (Some(parent), Some(name)) = (path.parent(), utf8_path::file_name(path)) else {
                 return Ok(None);
             };
 
@@ -1106,40 +1107,40 @@ mod tests {
     }
 
     impl HostFs for FoldingStat {
-        fn write_file(&self, root: &Utf8Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
+        fn write_file(&self, root: &Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
             RealHost.write_file(root, rel, bytes)
         }
-        fn symlink(&self, root: &Utf8Path, rel: &str, target: &str) -> io::Result<()> {
+        fn symlink(&self, root: &Path, rel: &str, target: &str) -> io::Result<()> {
             RealHost.symlink(root, rel, target)
         }
-        fn symlink_metadata(&self, path: &Utf8Path) -> io::Result<Option<HostMeta>> {
+        fn symlink_metadata(&self, path: &Path) -> io::Result<Option<HostMeta>> {
             match FoldingStat::spelling(path)? {
                 Some(spelled) => RealHost.symlink_metadata(&spelled),
                 None => Ok(None),
             }
         }
-        fn read_file(&self, path: &Utf8Path) -> io::Result<Vec<u8>> {
+        fn read_file(&self, path: &Path) -> io::Result<Vec<u8>> {
             RealHost.read_file(path)
         }
-        fn read_dir(&self, path: &Utf8Path) -> io::Result<Vec<String>> {
+        fn read_dir(&self, path: &Path) -> io::Result<Vec<String>> {
             RealHost.read_dir(path)
         }
-        fn remove_file(&self, root: &Utf8Path, rel: &str) -> io::Result<()> {
+        fn remove_file(&self, root: &Path, rel: &str) -> io::Result<()> {
             RealHost.remove_file(root, rel)
         }
-        fn remove_dir_if_empty(&self, root: &Utf8Path, rel: &str) -> io::Result<bool> {
+        fn remove_dir_if_empty(&self, root: &Path, rel: &str) -> io::Result<bool> {
             RealHost.remove_dir_if_empty(root, rel)
         }
-        fn create_dir_all(&self, root: &Utf8Path, rel: &str) -> io::Result<()> {
+        fn create_dir_all(&self, root: &Path, rel: &str) -> io::Result<()> {
             RealHost.create_dir_all(root, rel)
         }
-        fn rename(&self, root: &Utf8Path, from: &str, to: &str) -> io::Result<()> {
+        fn rename(&self, root: &Path, from: &str, to: &str) -> io::Result<()> {
             RealHost.rename(root, from, to)
         }
-        fn read_link(&self, path: &Utf8Path) -> io::Result<String> {
+        fn read_link(&self, path: &Path) -> io::Result<String> {
             RealHost.read_link(path)
         }
-        fn set_mode(&self, root: &Utf8Path, rel: &str, mode: u32) -> io::Result<()> {
+        fn set_mode(&self, root: &Path, rel: &str, mode: u32) -> io::Result<()> {
             RealHost.set_mode(root, rel, mode)
         }
     }
@@ -1160,7 +1161,7 @@ mod tests {
 
         // 1. A workspace of five files, two of them ignored, made on the host as it is.
         let tmp = tempfile::tempdir().unwrap();
-        let root = Utf8Path::from_path(tmp.path()).unwrap().join("store");
+        let root = utf8_path::from_path(tmp.path()).unwrap().join("store");
         let (ops, _) = LocalOps::init(&root, "acme").unwrap();
         let who = Identity::parse("agent/tester").unwrap();
         let files = [
@@ -1185,7 +1186,7 @@ mod tests {
         let real = ctx_on(Arc::new(RealHost));
         let dir = root.parent().unwrap().join("w");
         let mut req = WsCreateReq::new("w".to_owned());
-        req.path = Some(dir.to_string());
+        req.path = Some(dir.display().to_string());
         req.base = base.changeset.as_str().into();
         req.status_after = StatusAfter::None;
         create(&real, req).unwrap();
@@ -1256,7 +1257,7 @@ mod tests {
 
         // 1. A store of 5,000 files, an ignore file among them, and a workspace of all of it.
         let tmp = tempfile::tempdir().unwrap();
-        let root = Utf8Path::from_path(tmp.path()).unwrap().join("store");
+        let root = utf8_path::from_path(tmp.path()).unwrap().join("store");
         let (ops, _) = LocalOps::init(&root, "acme").unwrap();
         let who = Identity::parse("agent/tester").unwrap();
         let mut puts: Vec<ChangeInput> = (0..FILES)
@@ -1279,7 +1280,7 @@ mod tests {
         );
         let dir = root.parent().unwrap().join("w");
         let mut req = WsCreateReq::new("w".to_owned());
-        req.path = Some(dir.to_string());
+        req.path = Some(dir.display().to_string());
         req.base = base.changeset.as_str().into();
         req.status_after = StatusAfter::None;
         create(&ctx, req).unwrap();
@@ -1343,7 +1344,7 @@ mod tests {
     fn hashing_holds_at_most_hash_bytes_in_flight() {
         // 1. Eight files of 40 bytes and one of 150, summing well past a budget of 100.
         let tmp = tempfile::tempdir().unwrap();
-        let dir = Utf8Path::from_path(tmp.path()).unwrap();
+        let dir = utf8_path::from_path(tmp.path()).unwrap();
         let mut files = Vec::new();
         for n in 0..9u8 {
             let size = if n == 8 { 150 } else { 40 };

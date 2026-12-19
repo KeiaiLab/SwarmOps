@@ -171,7 +171,6 @@ use std::process::Child;
 use std::str;
 use std::time::Instant;
 
-use camino::Utf8Path;
 use serde::de::{
     self, DeserializeOwned, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess,
     Visitor,
@@ -1593,13 +1592,7 @@ trait Operate {
     /// (`SWARMOPS_WS_BOOTSTRAP`).
     fn workspace<R: Refuse, T: Serialize>(
         self,
-        call: impl FnOnce(
-            &dyn StoreOps,
-            &Utf8Path,
-            Option<&Identity>,
-            Bootstrap,
-            R,
-        ) -> Result<T, OpError>,
+        call: impl FnOnce(&dyn StoreOps, &Path, Option<&Identity>, Bootstrap, R) -> Result<T, OpError>,
     ) -> Self::Done;
 }
 
@@ -1830,13 +1823,7 @@ impl Operate for Call<'_, '_> {
     /// the store with the root it was opened at.
     fn workspace<R: Refuse, T: Serialize>(
         self,
-        call: impl FnOnce(
-            &dyn StoreOps,
-            &Utf8Path,
-            Option<&Identity>,
-            Bootstrap,
-            R,
-        ) -> Result<T, OpError>,
+        call: impl FnOnce(&dyn StoreOps, &Path, Option<&Identity>, Bootstrap, R) -> Result<T, OpError>,
     ) -> String {
         let Call {
             server,
@@ -1865,11 +1852,10 @@ impl Operate for Call<'_, '_> {
                 req,
             ))
         };
-        let run = |ops: Recording<'_>,
-                   root: &Utf8Path,
-                   (who, how, req): (Option<Identity>, Bootstrap, R)| {
-            call(&ops, root, who.as_ref(), how, req)
-        };
+        let run =
+            |ops: Recording<'_>, root: &Path, (who, how, req): (Option<Identity>, Bootstrap, R)| {
+                call(&ops, root, who.as_ref(), how, req)
+            };
         match panic::catch_unwind(AssertUnwindSafe(|| ctx.envelope_at_root(op, prepare, run))) {
             Ok(envelope) => {
                 server.note_after(op, arguments, &ctx.used, &envelope);
@@ -2984,7 +2970,7 @@ pub(crate) mod probe {
             self,
             call: impl FnOnce(
                 &dyn StoreOps,
-                &Utf8Path,
+                &Path,
                 Option<&Identity>,
                 Bootstrap,
                 R,
@@ -2997,7 +2983,8 @@ pub(crate) mod probe {
             let req = (serde_json::from_value(sample()).or_else(|_| serde_json::from_value(named)))
                 .expect("every request reads the sample");
             let root = tempfile::tempdir().expect("a temporary store root");
-            let root = Utf8Path::from_path(root.path()).expect("a UTF-8 temporary directory");
+            let root = swarmops_store::utf8_path::from_path(root.path())
+                .expect("a UTF-8 temporary directory");
             let outcome = match call(&Recorder(self.called), root, None, Bootstrap::Run, req) {
                 Ok(_) => "ok".to_owned(),
                 Err(e) => e.message,
@@ -3196,8 +3183,8 @@ mod tests {
     use std::cell::RefCell;
     use std::collections::BTreeSet;
     use std::ffi::OsString;
+    use std::path::Path;
 
-    use camino::Utf8Path;
     use swarmops_api::{ChangeInput, ChangeOp, ContentInput};
     use swarmops_ops::LocalOps;
 
@@ -3723,7 +3710,7 @@ mod tests {
     fn a_panic_in_an_operation_is_e_internal_with_what_it_resolved() {
         let dir = tempfile::tempdir().unwrap();
         let store = format!("{}/store", dir.path().to_str().unwrap());
-        let (ops, _) = LocalOps::init(Utf8Path::new(&store), "acme").unwrap();
+        let (ops, _) = LocalOps::init(Path::new(&store), "acme").unwrap();
         let who = Identity::parse("agent/worker-1").unwrap();
         let mut change = ChangeInput::new("a.txt".to_owned(), ChangeOp::Put);
         change.content = Some(ContentInput::Inline("a".to_owned()));

@@ -13,8 +13,9 @@ use std::os::unix::process::ExitStatusExt;
 use std::sync::Arc;
 
 #[cfg(feature = "test-hooks")]
-use camino::{Utf8Path, Utf8PathBuf};
+use std::path::{Path, PathBuf};
 use swarmops_core::{ChangesetId, ObjectKind, hash_object};
+use swarmops_store::utf8_path;
 #[cfg(feature = "test-hooks")]
 use swarmops_store::{
     CRASH_AT_ENV, ChangesetMeta, CrashAtFs, FailAt, FailAtFs, FailMode, InjectedError, MetaStore,
@@ -184,7 +185,7 @@ fn put_batch_then_get_reads_each_entry() {
 fn put_batch_makes_its_names_durable_before_it_returns() {
     let (_dir, layout) = store_root();
     let (recording, calls) = RecordingFs::new();
-    let recording = recording.naming_paths_in(layout.root().as_std_path().to_owned());
+    let recording = recording.naming_paths_in(layout.root().to_owned());
     let mut index = ExternalIds::new(layout.clone(), Arc::new(recording));
     index.set_parallelism(1);
     let file = |key: &[u8]| {
@@ -456,12 +457,15 @@ fn a_failed_entry_read_names_the_file_by_its_place_in_the_store() {
         (failed.op, failed.file.as_deref()),
         (
             FileOp::Fs(FsMethod::Read),
-            Some(camino::Utf8Path::new(&file))
+            Some(std::path::Path::new(&file))
         )
     );
     assert_eq!(failed.kind(), io::ErrorKind::InvalidData, "{failed}");
     let message = failed.to_string();
-    assert!(!message.contains(layout.root().as_str()), "{message}");
+    assert!(
+        !message.contains(utf8_path::text(layout.root())),
+        "{message}"
+    );
 }
 
 /// The listing passes over what is no entry's name, as the object store's passes over strays:
@@ -560,11 +564,11 @@ fn a_bad_system_or_key_is_bad_call() {
 
 /// Every file under `dir`, recursively.
 #[cfg(feature = "test-hooks")]
-fn files_under(dir: &Utf8Path) -> Vec<Utf8PathBuf> {
+fn files_under(dir: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     let mut dirs = vec![dir.to_owned()];
     while let Some(dir) = dirs.pop() {
-        for entry in dir.read_dir_utf8().unwrap() {
+        for entry in utf8_path::read_dir(&dir).unwrap() {
             let entry = entry.unwrap();
             if entry.file_type().unwrap().is_dir() {
                 dirs.push(entry.into_path());
@@ -584,7 +588,7 @@ fn files_under(dir: &Utf8Path) -> Vec<Utf8PathBuf> {
 fn external_ids_crashing_at_any_call_leave_whole_entries_or_none() {
     const TEST: &str = "external_ids_crashing_at_any_call_leave_whole_entries_or_none";
     if let Some(root) = std::env::var_os(CRASH_ROOT) {
-        let root = Utf8PathBuf::from_path_buf(root.into()).expect("UTF-8 store root");
+        let root = utf8_path::from_path_buf(root.into()).expect("UTF-8 store root");
         let k = std::env::var(CRASH_AT_ENV).unwrap().parse().unwrap();
         let mut index =
             ExternalIds::new(Layout::new(root), checked(CrashAtFs::new(RealFs::new(), k)));
@@ -636,7 +640,8 @@ fn external_ids_crashing_at_any_call_leave_whole_entries_or_none() {
                 .any(|(key, _)| file == layout.external_id_path(SYSTEM_GIT, key));
             assert!(
                 entry || file.starts_with(layout.objects_tmp()),
-                "k = {k}: {file} is neither an entry nor a temp file in objects/tmp/"
+                "k = {k}: {file} is neither an entry nor a temp file in objects/tmp/",
+                file = file.display()
             );
         }
         let put = index.put_batch(SYSTEM_GIT, &three()).unwrap();
@@ -691,7 +696,7 @@ fn a_put_failing_at_any_call_fails_and_completes_again() {
                 panic!("{what}: one call failed: {failed:?}");
             };
             classes.insert(*method);
-            let file = (path.strip_prefix(layout.root()).ok()).and_then(Utf8Path::from_path);
+            let file = (path.strip_prefix(layout.root()).ok()).and_then(utf8_path::from_path);
             let Err(StoreError::Io(failure)) = &put else {
                 panic!("{what}: expected an I/O error, got {put:?}");
             };

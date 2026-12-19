@@ -1,18 +1,18 @@
 //! `blob_get` (M5; operations spec §1): blobs by id in one snapshot, up to a byte budget.
 
-use camino::Utf8PathBuf;
 use swarmops_api::{
     BlobGetReq, ChangeInput, ChangeOp, CommitReq, ContentEncoding, ContentInput,
     DEFAULT_BLOB_GET_MAX_BYTES, ErrorCode, Identity, ShowReq, StoreOps,
 };
 use swarmops_core::{ObjectKind, hash_object};
 use swarmops_ops::LocalOps;
+use swarmops_store::utf8_path;
 use tempfile::TempDir;
 
 /// A fresh store in a temp dir of its own.
 fn new_store() -> (TempDir, LocalOps) {
     let dir = tempfile::tempdir().expect("create a temp dir");
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).expect("UTF-8 temp path");
+    let root = utf8_path::from_path_buf(dir.path().join("store")).expect("UTF-8 temp path");
     let (ops, _) = LocalOps::init(&root, "acme").expect("create the store");
     (dir, ops)
 }

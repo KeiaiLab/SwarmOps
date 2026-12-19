@@ -1,12 +1,14 @@
 //! `check lint`: the four faults and their order, the same answer from a store and a directory, the
 //! error that carries the whole answer, and the bound on the faults returned.
 
-use camino::Utf8PathBuf;
+use std::path::PathBuf;
+
 use serde_json::{Value, json};
 use swarmops_api::{
     ChangeInput, ChangeOp, CheckLintKind, CheckLintReq, CheckLintResp, CommitReq, ContentInput,
     Identity, ModeInput, StoreOps,
 };
+use swarmops_store::utf8_path;
 
 use super::*;
 use crate::LocalOps;
@@ -50,7 +52,7 @@ const TREE: [(&str, &str); 3] = [
 /// A store whose main holds `.swarmops/checks.toml` as `file` and `TREE`.
 fn store_with(file: &str) -> (tempfile::TempDir, LocalOps) {
     let dir = tempfile::tempdir().unwrap();
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+    let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
     let (ops, _) = LocalOps::init(&root, "test").unwrap();
     let who = Identity::parse("agent/test").unwrap();
     let changes: Vec<ChangeInput> = (TREE.iter())
@@ -69,9 +71,9 @@ fn store_with(file: &str) -> (tempfile::TempDir, LocalOps) {
 }
 
 /// The same files in a directory, which the test keeps as long as it holds the guard.
-fn dir_with(file: &str) -> (tempfile::TempDir, Utf8PathBuf) {
+fn dir_with(file: &str) -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("tree")).unwrap();
+    let root = utf8_path::from_path_buf(dir.path().join("tree")).unwrap();
     for (path, content) in TREE.iter().chain([(".swarmops/checks.toml", file)].iter()) {
         let at = root.join(path);
         std::fs::create_dir_all(at.parent().unwrap()).unwrap();
@@ -318,7 +320,7 @@ fn the_1001st_fault_is_counted_not_returned() {
 #[test]
 fn the_legacy_check_lints_clean() {
     let dir = tempfile::tempdir().unwrap();
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("tree")).unwrap();
+    let root = utf8_path::from_path_buf(dir.path().join("tree")).unwrap();
     std::fs::create_dir_all(root.join(".swarmops")).unwrap();
     std::fs::write(
         root.join(".swarmops/workspaces.json"),

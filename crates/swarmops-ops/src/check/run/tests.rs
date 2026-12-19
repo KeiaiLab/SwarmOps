@@ -2,18 +2,19 @@
 
 use std::cell::Cell;
 use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 
-use camino::{Utf8Path, Utf8PathBuf};
 use serde_json::Value;
 use swarmops_api::{CheckOutcome, CheckReportState, CheckStage, OpError};
+use swarmops_store::utf8_path;
 
 use super::*;
 use crate::check::log::{Kind, parse};
 
 /// A directory holding `.swarmops/checks.toml` with `checks`, and a runs root beside it.
-fn tree(checks: &str) -> (tempfile::TempDir, Utf8PathBuf, Utf8PathBuf) {
+fn tree(checks: &str) -> (tempfile::TempDir, PathBuf, PathBuf) {
     let tmp = tempfile::tempdir().unwrap();
-    let base = Utf8PathBuf::from_path_buf(std::fs::canonicalize(tmp.path()).unwrap()).unwrap();
+    let base = utf8_path::from_path_buf(std::fs::canonicalize(tmp.path()).unwrap()).unwrap();
     let dir = base.join("tree");
     std::fs::create_dir_all(dir.join(".swarmops")).unwrap();
     std::fs::write(
@@ -37,12 +38,7 @@ fn caller(name: &str) -> Option<OsString> {
 }
 
 /// Runs the `stage` checks `names` of `dir`, runs below `runs`, passing `pass`.
-fn run(
-    dir: &Utf8Path,
-    runs: &Utf8Path,
-    names: &[&str],
-    pass: &[&str],
-) -> Result<CheckRunResp, OpError> {
+fn run(dir: &Path, runs: &Path, names: &[&str], pass: &[&str]) -> Result<CheckRunResp, OpError> {
     let mut opts = RunOpts::new(&caller);
     opts.runs_root = Some(runs.to_owned());
     opts.pass = pass.iter().map(|p| (*p).to_owned()).collect();
@@ -106,7 +102,7 @@ fn a_failing_check_fails_the_run_and_every_check_runs() {
 
     // The record says the run ended, with the same result.
     let record: Value =
-        serde_json::from_slice(&std::fs::read(Utf8Path::new(&resp.dir).join(RUN_FILE)).unwrap())
+        serde_json::from_slice(&std::fs::read(Path::new(&resp.dir).join(RUN_FILE)).unwrap())
             .unwrap();
     assert_eq!(
         (&record["format"], &record["state"]),
@@ -180,8 +176,8 @@ fn a_check_gets_the_pinned_variables_and_only_those_listed() {
         value(env::ENV_REPORT),
         Some(format!("{own}/report.jsonl").as_str())
     );
-    assert!(Utf8Path::new(&own).join("artifacts").is_dir());
-    assert!(!Utf8Path::new(&own).join("report.jsonl").exists());
+    assert!(Path::new(&own).join("artifacts").is_dir());
+    assert!(!Path::new(&own).join("report.jsonl").exists());
 
     // With --pass FOO, FOO too; a name the caller has not set is left out.
     let resp = run(&dir, &runs, &[], &["FOO", "UNSET_HERE"]).unwrap();
@@ -227,7 +223,7 @@ fn a_bad_pass_is_refused_before_anything_runs() {
 #[test]
 fn the_legacy_check_inherits_everything() {
     let tmp = tempfile::tempdir().unwrap();
-    let dir = Utf8PathBuf::from_path_buf(std::fs::canonicalize(tmp.path()).unwrap()).unwrap();
+    let dir = utf8_path::from_path_buf(std::fs::canonicalize(tmp.path()).unwrap()).unwrap();
     std::fs::create_dir_all(dir.join(".swarmops")).unwrap();
     std::fs::write(
         dir.join(".swarmops/workspaces.json"),
@@ -342,11 +338,11 @@ fn a_stopped_run_runs_nothing_more() {
 fn a_directory_keeps_20_runs() {
     let (_tmp, dir, runs) = tree("[check.a]\nargv = [\"/usr/bin/true\"]\n");
     let first = run(&dir, &runs, &[], &[]).unwrap();
-    let keyed = Utf8Path::new(&first.dir).parent().unwrap().to_owned();
-    let held_lock = File::open(Utf8Path::new(&first.dir).join(RUN_LOCK)).unwrap();
+    let keyed = Path::new(&first.dir).parent().unwrap().to_owned();
+    let held_lock = File::open(Path::new(&first.dir).join(RUN_LOCK)).unwrap();
     held_lock.lock().unwrap();
     let count = || {
-        (keyed.read_dir_utf8().unwrap().flatten())
+        (utf8_path::read_dir(&keyed).unwrap().flatten())
             .filter(|e| e.file_type().unwrap().is_dir())
             .count()
     };
@@ -357,10 +353,10 @@ fn a_directory_keeps_20_runs() {
     held_lock.unlock().unwrap();
     run(&dir, &runs, &[], &[]).unwrap();
     assert_eq!(count(), 20);
-    assert!(!Utf8Path::new(&first.dir).exists());
+    assert!(!Path::new(&first.dir).exists());
     assert_eq!(
         std::fs::read_to_string(keyed.join("dir")).unwrap(),
-        format!("{dir}\n")
+        format!("{dir}\n", dir = dir.display())
     );
 
     let opts = RunOpts::new(&caller);
@@ -377,7 +373,7 @@ fn a_lock_that_cannot_be_written_is_still_held() {
 
     let (_tmp, dir, runs) = tree("[check.a]\nargv = [\"/usr/bin/true\"]\n");
     let first = run(&dir, &runs, &[], &[]).unwrap();
-    let lock_path = Utf8Path::new(&first.dir).join(RUN_LOCK);
+    let lock_path = Path::new(&first.dir).join(RUN_LOCK);
     let held_lock = File::open(&lock_path).unwrap();
     held_lock.lock().unwrap();
     let mode = |bits: u32| {
@@ -397,7 +393,7 @@ fn a_lock_that_cannot_be_written_is_still_held() {
         for _ in 0..20 {
             run(&dir, &runs, &[], &[]).unwrap();
         }
-        assert!(Utf8Path::new(&first.dir).exists());
+        assert!(Path::new(&first.dir).exists());
     }
     mode(0o644);
 }
@@ -411,7 +407,7 @@ fn a_run_s_directories_are_its_owner_s_alone() {
 
     let (_tmp, dir, runs) = tree("[check.a]\nargv = [\"/usr/bin/true\"]\n");
     let ran = run(&dir, &runs, &[], &[]).unwrap();
-    let run_dir = Utf8Path::new(&ran.dir);
+    let run_dir = Path::new(&ran.dir);
     let key = run_dir.parent().unwrap();
     for made in [
         &runs,
@@ -421,7 +417,12 @@ fn a_run_s_directories_are_its_owner_s_alone() {
         &run_dir.join("checks/a"),
     ] {
         let mode = std::fs::metadata(made).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, RUNS_DIR_MODE, "{made}: {mode:o}");
+        assert_eq!(
+            mode,
+            RUNS_DIR_MODE,
+            "{made}: {mode:o}",
+            made = made.display()
+        );
     }
 }
 
@@ -440,10 +441,10 @@ fn the_runs_of_a_directory_that_is_gone_go() {
         made
     };
     let (kept, gone, busy) = (other("kept"), other("gone"), other("busy"));
-    let key_of = |dir: &Utf8Path| {
+    let key_of = |dir: &Path| {
         let ran = run(dir, &runs, &[], &[]).unwrap();
-        let key = Utf8Path::new(&ran.dir).parent().unwrap().to_owned();
-        (key, Utf8Path::new(&ran.dir).join(RUN_LOCK))
+        let key = Path::new(&ran.dir).parent().unwrap().to_owned();
+        (key, Path::new(&ran.dir).join(RUN_LOCK))
     };
     let (kept_key, _) = key_of(&kept);
     let (gone_key, _) = key_of(&gone);
@@ -466,7 +467,7 @@ fn the_runs_of_a_directory_that_is_gone_go() {
 
 /// The run lines beside the runs of `resp`'s directory, in file order.
 fn run_lines(resp: &CheckRunResp) -> Vec<swarmops_api::CheckRunLine> {
-    let keyed = Utf8Path::new(&resp.dir).parent().unwrap();
+    let keyed = Path::new(&resp.dir).parent().unwrap();
     let text = std::fs::read_to_string(keyed.join(lines::RUN_LINES_FILE)).unwrap();
     (text.lines())
         .map(|line| serde_json::from_str(line).unwrap())
@@ -580,7 +581,7 @@ fn a_check_not_reached_leaves_no_line() {
     opts.runs_root = Some(runs);
     opts.stop = Some(&stop);
     let resp = run_of(&run_dir(&dir, CheckStage::BeforeLand, &[], &opts).unwrap_err());
-    let keyed = Utf8Path::new(&resp.dir).parent().unwrap();
+    let keyed = Path::new(&resp.dir).parent().unwrap();
     assert!(!keyed.join(lines::RUN_LINES_FILE).exists(), "no line");
 }
 
@@ -629,7 +630,8 @@ fn two_failed_checks_are_hinted_to_their_logs_together() {
         Some(
             format!(
                 "read their logs: swarmops check log --failed --dir {dir} --run {}",
-                resp.run
+                resp.run,
+                dir = dir.display()
             )
             .as_str()
         )
@@ -649,7 +651,8 @@ fn two_failed_checks_are_hinted_to_their_logs_together() {
             format!(
                 "read its findings in details.run.checks[0].findings, then the logs: swarmops \
                  check log --failed --dir {dir} --run {}",
-                resp.run
+                resp.run,
+                dir = dir.display()
             )
             .as_str()
         )
@@ -667,7 +670,8 @@ fn two_failed_checks_are_hinted_to_their_logs_together() {
         Some(
             format!(
                 "read its log: swarmops check log b --dir {dir} --run {}",
-                resp.run
+                resp.run,
+                dir = dir.display()
             )
             .as_str()
         )
@@ -748,7 +752,7 @@ fn a_failed_need_skips_its_dependants() {
         assert!(skipped.stdout_tail.is_none() && skipped.not_started.is_none());
         assert_eq!(skipped.duration_ms, 0);
         assert!(
-            !Utf8Path::new(&resp.dir)
+            !Path::new(&resp.dir)
                 .join("logs")
                 .join(format!("{}.log", skipped.name))
                 .exists()
@@ -764,7 +768,7 @@ fn a_failed_need_skips_its_dependants() {
 
     // The record says the same, and the hint reads the log of the check that failed.
     let record: Value =
-        serde_json::from_slice(&std::fs::read(Utf8Path::new(&resp.dir).join(RUN_FILE)).unwrap())
+        serde_json::from_slice(&std::fs::read(Path::new(&resp.dir).join(RUN_FILE)).unwrap())
             .unwrap();
     assert_eq!(record["result"], serde_json::to_value(&resp).unwrap());
     assert_eq!(record["result"]["checks"][2]["outcome"], "skipped");
@@ -903,32 +907,36 @@ fn grouped(name: &str, script: &str, wait_s: u64) -> String {
 }
 
 /// The directory of the host's locks beside `runs`, made.
-fn locks_beside(runs: &Utf8Path) -> Utf8PathBuf {
+fn locks_beside(runs: &Path) -> PathBuf {
     let locks = runs.parent().unwrap().join("locks");
     std::fs::create_dir_all(&locks).unwrap();
     locks
 }
 
 /// The lock of the group `heavy` in `locks`, taken by the test: the file, for it to let go.
-fn held_by_test(locks: &Utf8Path) -> File {
+fn held_by_test(locks: &Path) -> File {
     let file = group::open(locks, "heavy").unwrap();
     file.try_lock().unwrap();
     file
 }
 
 /// Whether the lock of the group `heavy` in `locks` is held by someone else right now.
-fn heavy_is_held(locks: &Utf8Path) -> bool {
+fn heavy_is_held(locks: &Path) -> bool {
     let file = group::open(locks, "heavy").unwrap();
     matches!(file.try_lock(), Err(TryLockError::WouldBlock))
 }
 
 /// Waits up to 60 s for `path` to be there.
-fn appears(path: &Utf8Path) {
+fn appears(path: &Path) {
     let deadline = Instant::now() + Duration::from_secs(60);
     while !path.exists() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert!(path.exists(), "{path} never appeared");
+    assert!(
+        path.exists(),
+        "{path} never appeared",
+        path = path.display()
+    );
 }
 
 /// A check that names a group runs with no directory for the locks: refused before anything
@@ -951,7 +959,7 @@ fn a_group_with_no_locks_directory_runs_nothing() {
     for given in ["relative/locks", "/nonexistent-swarmops/locks"] {
         let mut opts = RunOpts::new(&caller);
         opts.runs_root = Some(runs.clone());
-        opts.group_locks = Some(Utf8PathBuf::from(given));
+        opts.group_locks = Some(PathBuf::from(given));
         let error = run_dir(&dir, CheckStage::BeforeLand, &[], &opts).unwrap_err();
         assert_eq!(
             error.details["reason"], "group_locks_dir",
@@ -1034,7 +1042,7 @@ fn a_held_group_leaves_the_check_not_started() {
         Some("the group heavy stayed held for 0 s")
     );
     assert!(a.log.is_none(), "{a:?}");
-    assert!(!Utf8Path::new(&resp.dir).join("logs/a.log").exists());
+    assert!(!Path::new(&resp.dir).join("logs/a.log").exists());
     assert_eq!(
         (a.group.as_deref(), a.group_wait_ms),
         (Some("heavy"), Some(0))
@@ -1086,7 +1094,7 @@ fn a_stop_while_waiting_leaves_the_check_not_run() {
             .iter()
             .all(|c| c.log.is_none() && c.group.is_none())
     );
-    let keyed = Utf8Path::new(&resp.dir).parent().unwrap();
+    let keyed = Path::new(&resp.dir).parent().unwrap();
     assert!(!keyed.join(lines::RUN_LINES_FILE).exists(), "no line");
 }
 
@@ -1212,7 +1220,7 @@ fn the_group_is_let_go_on_every_kind_of_end() {
 /// Three checks and a change to `docs/x.md`: `a` reads `src/**` (the plan marks it
 /// `not_applicable`), `b` reads `docs/**` (`input_changed`) and `c` declares no input
 /// (`whole_tree`). Each runs `script`.
-fn shadow_tree(script: &str) -> (tempfile::TempDir, Utf8PathBuf, Utf8PathBuf) {
+fn shadow_tree(script: &str) -> (tempfile::TempDir, PathBuf, PathBuf) {
     let table = |name: &str, inputs: &str| {
         format!("[check.{name}]\nargv = [\"/bin/sh\", \"-c\", {script:?}]\n{inputs}")
     };
@@ -1225,7 +1233,7 @@ fn shadow_tree(script: &str) -> (tempfile::TempDir, Utf8PathBuf, Utf8PathBuf) {
 }
 
 /// Options for a shadow run of the change to `docs/x.md`.
-fn shadowing<'a>(runs: &Utf8Path, paths: &[&str]) -> RunOpts<'a> {
+fn shadowing<'a>(runs: &Path, paths: &[&str]) -> RunOpts<'a> {
     let mut opts = RunOpts::new(&caller);
     opts.runs_root = Some(runs.to_owned());
     opts.shadow = true;
@@ -1383,7 +1391,7 @@ fn a_shadow_run_whose_plan_fails_still_runs_every_check() {
     assert_eq!(error.code, "E_INVALID_ARG");
     assert_eq!(error.message, "--changed-from \"x\" is no file to read");
     assert!(resp.would_skip.is_empty() && resp.misses.is_empty());
-    assert!(!Utf8Path::new(&resp.dir).join("changed").exists());
+    assert!(!Path::new(&resp.dir).join("changed").exists());
 }
 
 /// A shadow run writes the plan's changed paths once, sorted, one a line, to `<run dir>/changed`
@@ -1398,13 +1406,13 @@ fn a_shadow_run_gives_each_check_its_changed_paths() {
     ));
     let opts = shadowing(&runs, &["src/z.rs", "docs/x.md", "docs/x.md", "a.md"]);
     let resp = run_dir(&dir, CheckStage::BeforeLand, &[], &opts).unwrap();
-    let file = Utf8Path::new(&resp.dir).join("changed");
+    let file = Path::new(&resp.dir).join("changed");
     assert_eq!(
         std::fs::read_to_string(&file).unwrap(),
         "a.md\ndocs/x.md\nsrc/z.rs\n"
     );
     let named = std::fs::read_to_string(dir.join("var.out")).unwrap();
-    assert_eq!(named.trim_end(), file.as_str());
+    assert_eq!(named.trim_end(), utf8_path::text(&file));
     assert_eq!(
         std::fs::read_to_string(dir.join("paths.out")).unwrap(),
         "a.md\ndocs/x.md\nsrc/z.rs\n"
@@ -1414,7 +1422,7 @@ fn a_shadow_run_gives_each_check_its_changed_paths() {
     let mut opts = shadowing(&runs, &[]);
     opts.changed = plan::Changed::unknown();
     let resp = run_dir(&dir, CheckStage::BeforeLand, &[], &opts).unwrap();
-    assert!(!Utf8Path::new(&resp.dir).join("changed").exists());
+    assert!(!Path::new(&resp.dir).join("changed").exists());
     assert_eq!(std::fs::read_to_string(dir.join("var.out")).unwrap(), "\n");
     assert_eq!(
         resp.checks[0].plan_reason,
@@ -1445,12 +1453,12 @@ fn a_run_without_shadow_records_no_plan() {
     ] {
         assert!(!text.contains(key), "{key} in {text}");
     }
-    let record = std::fs::read_to_string(Utf8Path::new(&resp.dir).join(RUN_FILE)).unwrap();
+    let record = std::fs::read_to_string(Path::new(&resp.dir).join(RUN_FILE)).unwrap();
     assert!(
         !record.contains("\"plan") && !record.contains("shadow"),
         "{record}"
     );
-    assert!(!Utf8Path::new(&resp.dir).join("changed").exists());
+    assert!(!Path::new(&resp.dir).join("changed").exists());
     assert_eq!(std::fs::read_to_string(dir.join("var.out")).unwrap(), "\n");
     let lines = run_lines(&resp);
     for line in &lines {

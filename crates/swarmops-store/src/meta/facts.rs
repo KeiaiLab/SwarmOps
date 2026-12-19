@@ -22,10 +22,10 @@ use std::fs::File;
 use std::io;
 use std::ops::ControlFlow;
 use std::os::unix::fs::FileExt;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use camino::Utf8PathBuf;
 use swarmops_core::bytes;
 
 use super::column::AppendOnlyColumn;
@@ -170,7 +170,7 @@ pub(crate) struct FactRows {
     /// `journal2.log`, read-only; `None` for an index on its own, with no journal (and so no
     /// fact to read: it counts no row the journal did not vouch for).
     log: Option<File>,
-    log_path: Utf8PathBuf,
+    log_path: PathBuf,
     fs: StoreFs,
     /// The rows this handle counts.
     len: u64,
@@ -309,7 +309,7 @@ impl FactRows {
     }
 
     /// The path of `facts.col`, for the index's sync.
-    pub(crate) fn path(&self) -> &camino::Utf8Path {
+    pub(crate) fn path(&self) -> &std::path::Path {
         self.column.path()
     }
 
@@ -504,7 +504,6 @@ impl std::fmt::Debug for FactRows {
 
 #[cfg(all(test, feature = "test-hooks"))]
 mod tests {
-    use camino::Utf8Path;
 
     use super::*;
     use crate::{Expect, FactKind, MetaStore, Step, supported_for_tests};
@@ -529,7 +528,7 @@ mod tests {
     fn a_fact_lookup_reads_one_record() {
         let _guard = supported_for_tests(&["lineage"]);
         let dir = tempfile::tempdir().unwrap();
-        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let root = crate::utf8_path::from_path(dir.path()).unwrap();
         let layout = Layout::with_format(root, StoreFormat::V3);
         let store = MetaStore::create_in(layout, Arc::new(RealFs)).unwrap();
 

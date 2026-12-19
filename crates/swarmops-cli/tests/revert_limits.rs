@@ -6,9 +6,9 @@
 //! Beside them, what a revert leaves out (§4.1): a path the range's last changeset holds as the
 //! range's start does gets no change, and a range of such paths alone is `E_NOTHING_TO_LAND`.
 
+use std::path::Path;
 use std::sync::Arc;
 
-use camino::Utf8Path;
 use serde_json::{Value, json};
 use swarmops_api::{ErrorCode, Identity, OpError, RevertReq, StoreOps};
 use swarmops_ops::LocalOps;
@@ -62,7 +62,7 @@ impl Fixture {
     /// of them.
     fn chain(steps: impl IntoIterator<Item = Vec<Change>>) -> Fixture {
         let store = Store::init();
-        let root = Utf8Path::new(store.path());
+        let root = Path::new(store.path());
 
         // 1. The chain, then the changeset off it.
         let repo = LocalRepo::open_with_fs(root, Arc::new(NoSyncFs)).expect("open the store");

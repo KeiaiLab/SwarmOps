@@ -43,7 +43,6 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use camino::{Utf8Component, Utf8Path, Utf8PathBuf};
 #[cfg(feature = "test-hooks")]
 use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(feature = "test-hooks")]
@@ -51,6 +50,7 @@ use std::sync::{Mutex, PoisonError};
 use tempfile::NamedTempFile;
 
 use crate::error::{FileOp, IoFailure};
+use crate::utf8_path;
 
 pub mod counters;
 
@@ -696,12 +696,12 @@ enum Class {
 #[non_exhaustive]
 pub struct StoreFs {
     fs: Arc<dyn FsOps>,
-    root: Arc<Utf8Path>,
+    root: Arc<Path>,
 }
 
 impl StoreFs {
     /// `fs`, its failures located relative to the store rooted at `root`.
-    pub fn new(fs: Arc<dyn FsOps>, root: &Utf8Path) -> StoreFs {
+    pub fn new(fs: Arc<dyn FsOps>, root: &Path) -> StoreFs {
         StoreFs {
             fs,
             root: Arc::from(root),
@@ -714,7 +714,7 @@ impl StoreFs {
     }
 
     /// The store's root, which it names paths relative to.
-    pub fn root(&self) -> &Utf8Path {
+    pub fn root(&self) -> &Path {
         &self.root
     }
 
@@ -732,7 +732,7 @@ impl StoreFs {
 
     /// What `path` is to the counters, from its text below the root: no system call.
     fn class(&self, path: &Path) -> Class {
-        let Ok(below) = path.strip_prefix(self.root.as_std_path()) else {
+        let Ok(below) = path.strip_prefix(&self.root) else {
             return Class::Other;
         };
         let mut parts = below.components().map(Component::as_os_str);
@@ -902,19 +902,19 @@ impl fmt::Debug for StoreFs {
 /// `path` relative to `root`, worked out from their text alone, with no system call: `.` for the
 /// root itself; `None` for a path outside the root, one that leaves it with a `..`, or one that
 /// is not UTF-8. A `.` in it is passed over.
-pub fn store_relative(root: &Utf8Path, path: &Path) -> Option<Utf8PathBuf> {
-    let rest = Utf8Path::from_path(path)?.strip_prefix(root).ok()?;
-    let mut relative = Utf8PathBuf::new();
+pub fn store_relative(root: &Path, path: &Path) -> Option<PathBuf> {
+    let rest = utf8_path::from_path(path)?.strip_prefix(root).ok()?;
+    let mut relative = PathBuf::new();
     for part in rest.components() {
         match part {
-            Utf8Component::Normal(name) => relative.push(name),
-            Utf8Component::CurDir => {}
-            Utf8Component::ParentDir | Utf8Component::RootDir | Utf8Component::Prefix(_) => {
+            Component::Normal(name) => relative.push(name),
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
                 return None;
             }
         }
     }
-    if relative.as_str().is_empty() {
+    if utf8_path::text(&relative).is_empty() {
         relative.push(".");
     }
     Some(relative)
@@ -1677,12 +1677,14 @@ mod tests {
         use crate::meta::{ChangesetMeta, MetaLock, MetaStore};
 
         let dir = tempfile::tempdir().unwrap();
-        let root = Utf8Path::from_path(dir.path()).unwrap().join("above/store");
+        let root = utf8_path::from_path(dir.path())
+            .unwrap()
+            .join("above/store");
 
         // 1. A store, made and written under the umask.
         let before = rustix::process::umask(Mode::from_raw_mode(0o002));
         let written = (|| -> Result<(), Box<dyn std::error::Error>> {
-            RealFs.create_dir_all(root.as_std_path())?;
+            RealFs.create_dir_all(&root)?;
             let store = MetaStore::create(&root)?;
             let id = ChangesetId::new(ObjectId::new([1; 32]));
             let mut write = store.write()?;
@@ -1696,7 +1698,7 @@ mod tests {
             fs::remove_file(layout.meta_lock())?;
             drop(MetaLock::acquire(&layout, std::time::Duration::ZERO)?);
             let queued = root.join("meta/queued.req");
-            lock::open_flock_file(queued.as_std_path(), lock::Create::IfMissing)?;
+            lock::open_flock_file(&queued, lock::Create::IfMissing)?;
             Ok(())
         })();
         rustix::process::umask(before);
@@ -1808,7 +1810,7 @@ mod tests {
         use crate::error::FileOp;
 
         let dir = tempfile::tempdir().unwrap();
-        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let root = utf8_path::from_path(dir.path()).unwrap();
         fs::create_dir_all(root.join("meta")).unwrap();
         fs::create_dir_all(root.join("objects/tmp")).unwrap();
         fs::write(root.join("meta/journal.off"), b"").unwrap();
@@ -1851,15 +1853,15 @@ mod tests {
         for (failure, (method, file)) in failures.iter().zip(want) {
             assert_eq!(
                 named(failure),
-                (FileOp::Fs(method), file.map(Utf8PathBuf::from), Some(5)),
+                (FileOp::Fs(method), file.map(PathBuf::from), Some(5)),
                 "{failure}"
             );
         }
         assert_eq!(counter.calls(), 6, "one call each");
-        let recorded: Vec<(FileOp, Option<Utf8PathBuf>)> = (failing.failed_calls().iter())
+        let recorded: Vec<(FileOp, Option<PathBuf>)> = (failing.failed_calls().iter())
             .map(|(method, path)| ((*method).into(), store_relative(root, path)))
             .collect();
-        let located: Vec<(FileOp, Option<Utf8PathBuf>)> = (failures.iter())
+        let located: Vec<(FileOp, Option<PathBuf>)> = (failures.iter())
             .map(|failure| (failure.op, failure.file.clone()))
             .collect();
         assert_eq!(recorded, located, "named as FailAtFs failed them");
@@ -1886,7 +1888,7 @@ mod tests {
         use crate::error::FileOp;
 
         let dir = tempfile::tempdir().unwrap();
-        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let root = utf8_path::from_path(dir.path()).unwrap();
         let staging = root.join("meta.tmp");
         let held = staging.join("meta/idx/ids.col");
         fs::create_dir_all(held.parent().unwrap()).unwrap();
@@ -1903,13 +1905,13 @@ mod tests {
                 (failure.op, failure.file.as_deref(), failure.raw_os_error()),
                 (
                     FileOp::RemoveDirAll,
-                    Some(Utf8Path::new("meta.tmp")),
+                    Some(Path::new("meta.tmp")),
                     Some(errno)
                 )
             );
             assert_eq!(
                 failing.failed_calls(),
-                [(FsMethod::Remove, staging.clone().into_std_path_buf())]
+                [(FsMethod::Remove, staging.clone())]
             );
             assert_eq!(counter.calls(), 1, "one call");
             assert!(held.exists(), "it failed before it removed anything");
@@ -1935,7 +1937,7 @@ mod tests {
         use crate::error::FileOp;
 
         let dir = tempfile::tempdir().unwrap();
-        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let root = utf8_path::from_path(dir.path()).unwrap();
         let fail = FailAt {
             at: 1,
             mode: FailMode::Once,
@@ -1947,7 +1949,7 @@ mod tests {
             (failure.op, failure.file.as_deref(), failure.raw_os_error()),
             (
                 FileOp::Fs(FsMethod::Exists),
-                Some(Utf8Path::new("meta/journal.off")),
+                Some(Path::new("meta/journal.off")),
                 Some(5)
             )
         );
@@ -1960,23 +1962,21 @@ mod store_fs_tests {
     use std::os::unix::ffi::OsStrExt;
     use std::path::Path;
 
-    use camino::Utf8Path;
-
     /// A store-relative path is worked out from the path's text alone, with no system call: `.`
     /// for the root; nothing for a path outside the root, or one that leaves it with `..`, or
     /// one that is not UTF-8.
     #[test]
     fn store_relative_is_lexical_and_stays_in_the_root() {
-        let root = Utf8Path::new("/r");
+        let root = Path::new("/r");
         let relative = |path: &str| super::store_relative(root, Path::new(path));
-        assert_eq!(relative("/r").as_deref(), Some(Utf8Path::new(".")));
+        assert_eq!(relative("/r").as_deref(), Some(Path::new(".")));
         assert_eq!(
             relative("/r/meta/journal.off").as_deref(),
-            Some(Utf8Path::new("meta/journal.off"))
+            Some(Path::new("meta/journal.off"))
         );
         assert_eq!(
             relative("/r/./meta/lock").as_deref(),
-            Some(Utf8Path::new("meta/lock"))
+            Some(Path::new("meta/lock"))
         );
         assert_eq!(relative("/elsewhere/x"), None);
         assert_eq!(relative("/rx/meta"), None, "a name that merely starts so");

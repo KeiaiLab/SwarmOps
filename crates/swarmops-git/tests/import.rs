@@ -7,12 +7,11 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Mutex};
 use std::time::Duration;
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_core::ChangesetId;
 use swarmops_git::{
     ConvertError, GIT_LOSSY, GIT_OID, GitOid, GitSource, GixSource, ImportError, ImportReport,
@@ -20,6 +19,7 @@ use swarmops_git::{
     import,
 };
 use swarmops_repo::{CasResult, Depth, LocalRepo, OpId, RepoError, StoreError};
+use swarmops_store::utf8_path;
 use swarmops_store::{
     ExternalEntry, ExternalIds, Frame, FsMethod, Journal, RealFs, Record, SYSTEM_GIT, StoreFormat,
 };
@@ -74,9 +74,9 @@ fn open(fixture: &GitFixture) -> GixSource {
 
 /// A fresh store that never flushes to stable storage ([`NoSyncFs`]): for the tests whose
 /// subject is what the store holds, not what survives a power loss.
-fn unsynced_repo() -> (tempfile::TempDir, Utf8PathBuf, LocalRepo) {
+fn unsynced_repo() -> (tempfile::TempDir, PathBuf, LocalRepo) {
     let dir = tempfile::tempdir().expect("a temp dir");
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).expect("a UTF-8 temp dir");
+    let root = utf8_path::from_path_buf(dir.path().join("store")).expect("a UTF-8 temp dir");
     let repo = LocalRepo::create_with_fs(&root, "test", Arc::new(NoSyncFs)).expect("create");
     (dir, root, repo)
 }
@@ -201,21 +201,21 @@ fn main_log(repo: &LocalRepo) -> Vec<GitOid> {
     log.iter().map(|stored| git_oid(repo, stored.id)).collect()
 }
 
-fn journal_len(root: &Utf8Path) -> u64 {
+fn journal_len(root: &Path) -> u64 {
     fs::metadata(layout_of(root).journal_log()).unwrap().len()
 }
 
 /// The journal's frames, as a reader reads them.
-fn frames(root: &Utf8Path) -> Vec<Frame> {
+fn frames(root: &Path) -> Vec<Frame> {
     let journal =
         Journal::open(&layout_of(root), Arc::new(RealFs::new())).expect("open the journal");
     journal.tail_frames_from(0).expect("read the journal")
 }
 
 /// Every file of the store at `root`, by its path in the store, with its bytes.
-fn files(root: &Utf8Path) -> BTreeMap<PathBuf, Vec<u8>> {
+fn files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     let mut files = BTreeMap::new();
-    let mut dirs = vec![root.as_std_path().to_path_buf()];
+    let mut dirs = vec![root.to_path_buf()];
     while let Some(dir) = dirs.pop() {
         for entry in fs::read_dir(&dir).unwrap() {
             let path = entry.unwrap().path();
@@ -231,7 +231,7 @@ fn files(root: &Utf8Path) -> BTreeMap<PathBuf, Vec<u8>> {
 }
 
 /// How many object files the store at `root` holds.
-fn objects(root: &Utf8Path) -> usize {
+fn objects(root: &Path) -> usize {
     files(root)
         .keys()
         .filter(|path| path.starts_with("objects") && !path.starts_with("objects/tmp"))
@@ -240,7 +240,7 @@ fn objects(root: &Utf8Path) -> usize {
 
 /// What an import leaves in the store at `root`: the changesets, the commit `main` names, and
 /// every git entry of the external id index.
-fn state(root: &Utf8Path) -> (u64, ChangesetId, Vec<(Vec<u8>, ExternalEntry)>) {
+fn state(root: &Path) -> (u64, ChangesetId, Vec<(Vec<u8>, ExternalEntry)>) {
     let repo = LocalRepo::open(root).unwrap();
     let ids = ExternalIds::new(layout_of(root), Arc::new(RealFs::new()));
     let entries = (ids.list(SYSTEM_GIT).unwrap().into_iter())
@@ -563,7 +563,7 @@ fn a_rewritten_source_is_diverged_and_writes_nothing() {
 
 /// [`files`] but the derived store's (`meta/derived/`): a cache, which an import fills when it
 /// derives the export oid of its target's head (M8 decision 7).
-fn files_but_derived(root: &Utf8Path) -> BTreeMap<PathBuf, Vec<u8>> {
+fn files_but_derived(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     let mut files = files(root);
     files.retain(|path, _| !path.starts_with("meta/derived"));
     files
@@ -1089,8 +1089,8 @@ fn no_write_after_the_move_s_failed_listing() {
     // 1. Once the flush before the move has written the checkpoint, the next listing, the move's,
     //    fails; every call after it is recorded.
     let layout = layout_of(&root);
-    let ckpt = layout.journal_ckpt().into_std_path_buf();
-    let off = layout.journal_off().into_std_path_buf();
+    let ckpt = layout.journal_ckpt();
+    let off = layout.journal_off();
     let flushed = AtomicBool::new(false);
     let failed = AtomicBool::new(false);
     let after = Arc::new(Mutex::new(Vec::new()));
@@ -1183,7 +1183,7 @@ fn counting(commits: usize) -> (MemSource, Vec<GitOid>) {
 }
 
 /// How many changesets each journal frame of the store at `root` that holds any holds, in order.
-fn changeset_frames(root: &Utf8Path) -> Vec<usize> {
+fn changeset_frames(root: &Path) -> Vec<usize> {
     (frames(root).iter())
         .map(|frame| {
             (frame.records.iter())
@@ -1302,13 +1302,13 @@ fn peak_kib() -> u64 {
 /// A source that, at each blob it is asked for, notes how many object files the store holds.
 struct Watched<'s> {
     inner: &'s MemSource,
-    objects: Utf8PathBuf,
+    objects: PathBuf,
     seen: RefCell<BTreeSet<usize>>,
 }
 
 impl<'s> Watched<'s> {
     /// `inner`, watching the store at `root`.
-    fn new(inner: &'s MemSource, root: &Utf8Path) -> Watched<'s> {
+    fn new(inner: &'s MemSource, root: &Path) -> Watched<'s> {
         Watched {
             inner,
             objects: root.join("objects"),
@@ -1491,7 +1491,7 @@ fn a_crashed_import_resumes_past_its_committed_frames() {
     let (_dir, root, repo) = new_repo();
     drop(repo);
     let appends = AtomicUsize::new(0);
-    let file = layout_of(&root).journal_log().into_std_path_buf();
+    let file = layout_of(&root).journal_log();
     let failing = FailingFs::new(move |method, path| {
         method == FsMethod::AppendDurable
             && path == file
@@ -1540,7 +1540,7 @@ fn a_frame_failing_after_its_commit_point_stops_the_import() {
     let (_dir, root, repo) = new_repo();
     drop(repo);
     let listings = AtomicUsize::new(0);
-    let file = layout_of(&root).journal_off().into_std_path_buf();
+    let file = layout_of(&root).journal_off();
     let failing = FailingFs::new(move |method, path| {
         method == FsMethod::AppendDurable
             && path == file
@@ -2107,22 +2107,23 @@ mod crafted_memos {
     /// The file's path.
     fn plant(
         repo: &LocalRepo,
-        root: &Utf8Path,
+        root: &Path,
         name: &str,
         subject: ObjectId,
         value: &[u8],
-    ) -> Utf8PathBuf {
+    ) -> PathBuf {
         let slot = DerivedSlot::new(name, 1, subject, &[]);
         let file = layout_of(root).derived_path(&slot);
         match fs::remove_file(&file) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => panic!("remove {file}: {error}"),
+            Err(error) => panic!("remove {file}: {error}", file = file.display()),
         }
         let placed = repo.derived_store().put(&slot, value);
         assert!(
             placed.expect("place the memo"),
-            "{file}: a memo is in the way"
+            "{file}: a memo is in the way",
+            file = file.display()
         );
         file
     }
@@ -3315,7 +3316,7 @@ mod import_memos {
     fn an_import_killed_before_its_memos_exports_the_same_oid() {
         let (source, made, tip) = history(HISTORY);
         let key = key();
-        let exported = |root: &Utf8Path, repo: &LocalRepo, cut: &[&str]| {
+        let exported = |root: &Path, repo: &LocalRepo, cut: &[&str]| {
             // What a kill before the memo writes leaves: the memos `cut` names absent.
             for name in cut {
                 let dir = root.join("meta/derived").join(name);

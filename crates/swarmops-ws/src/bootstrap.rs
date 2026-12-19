@@ -15,14 +15,15 @@
 //! call [`run`] after a create that made the workspace, unless told to skip it.
 
 use std::io;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use camino::{Utf8Path, Utf8PathBuf};
 use ignore::WalkBuilder;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use swarmops_api::{ContentEncoding, ErrorCode, OpError, ReadFileReq, StoreOps};
+use swarmops_store::utf8_path;
 
 use crate::hostfs::{HostFs, HostKind};
 use crate::materialize::{self, Tree};
@@ -84,7 +85,7 @@ struct Planned {
 /// without `from`), then the repository's bootstrap command run there. A command that fails or
 /// runs past its timeout is `E_CHECK_FAILED` (`details.stage: "bootstrap"`), the workspace kept;
 /// copies past the limits are `E_TOO_LARGE`, nothing copied.
-pub fn run(ctx: &Ctx<'_>, ws: &Workspace, from: Option<&Utf8Path>) -> Result<(), OpError> {
+pub fn run(ctx: &Ctx<'_>, ws: &Workspace, from: Option<&Path>) -> Result<(), OpError> {
     // 1. The copies.
     if let Some(from) = from {
         copy_included(ctx, ws, from)?;
@@ -130,7 +131,7 @@ pub(crate) fn repo_config(store: &dyn StoreOps, rev: &str) -> Result<Option<Repo
 
 /// Copies into workspace `ws` the regular files below `from` that its `.worktreeinclude` lists,
 /// and that neither the workspace's tree nor its directory holds.
-fn copy_included(ctx: &Ctx<'_>, ws: &Workspace, from: &Utf8Path) -> Result<(), OpError> {
+fn copy_included(ctx: &Ctx<'_>, ws: &Workspace, from: &Path) -> Result<(), OpError> {
     // 1. The list; none, nothing to copy.
     let host = ctx.host.as_ref();
     let Some(include) = included(host, from)? else {
@@ -175,7 +176,7 @@ fn copy_included(ctx: &Ctx<'_>, ws: &Workspace, from: &Utf8Path) -> Result<(), O
 }
 
 /// The matcher of `from`'s `.worktreeinclude`; none when there is no such regular file.
-fn included(host: &dyn HostFs, from: &Utf8Path) -> Result<Option<Gitignore>, OpError> {
+fn included(host: &dyn HostFs, from: &Path) -> Result<Option<Gitignore>, OpError> {
     // 1. A regular file, never a link.
     let path = from.join(WORKTREEINCLUDE);
     let meta = (host.symlink_metadata(&path))
@@ -198,7 +199,7 @@ fn included(host: &dyn HostFs, from: &Utf8Path) -> Result<Option<Gitignore>, OpE
 /// The regular files below `from` that `include` matches, as `(path, size, mode)`: no link
 /// followed or listed, `.git` directories and the root's `.swarmws` skipped, nothing whose
 /// resolved path leaves `from`.
-fn listed(from: &Utf8Path, include: &Gitignore) -> Result<Vec<(String, u64, u32)>, OpError> {
+fn listed(from: &Path, include: &Gitignore) -> Result<Vec<(String, u64, u32)>, OpError> {
     // 1. Every entry, no filter of the walker's own, no link followed.
     let root = from.to_path_buf();
     let mut builder = WalkBuilder::new(from);
@@ -209,7 +210,7 @@ fn listed(from: &Utf8Path, include: &Gitignore) -> Result<Vec<(String, u64, u32)
         .follow_links(false);
     builder.filter_entry(move |entry| {
         let is_dir = entry.file_type().is_some_and(|kind| kind.is_dir());
-        let at_root = entry.path().parent() == Some(root.as_std_path());
+        let at_root = entry.path().parent() == Some(&root);
         let git = is_dir && entry.file_name() == ".git";
         let state = at_root && entry.file_name() == SWARMWS_DIR;
         !(git || state)
@@ -242,9 +243,12 @@ fn listed(from: &Utf8Path, include: &Gitignore) -> Result<Vec<(String, u64, u32)
 }
 
 /// `path` below `root`, `/`-separated; none when it is not below it or not UTF-8.
-fn relative(root: &Utf8Path, path: &std::path::Path) -> Option<String> {
-    let rel = Utf8Path::from_path(path.strip_prefix(root).ok()?)?;
-    let parts: Vec<&str> = rel.components().map(|c| c.as_str()).collect();
+fn relative(root: &Path, path: &std::path::Path) -> Option<String> {
+    let rel = utf8_path::from_path(path.strip_prefix(root).ok()?)?;
+    let parts: Vec<&str> = rel
+        .components()
+        .map(|c| utf8_path::part(c.as_os_str()))
+        .collect();
     (!parts.is_empty()).then(|| parts.join("/"))
 }
 
@@ -268,13 +272,14 @@ fn failed(ws: &Workspace, done: &runner::Run) -> OpError {
         (false, Some(code)) => format!("exited with {code}"),
         (false, None) => "was killed".to_owned(),
     };
-    let log: Utf8PathBuf = Utf8Path::new(SWARMWS_DIR).join(BOOTSTRAP_LOG);
+    let log: PathBuf = Path::new(SWARMWS_DIR).join(BOOTSTRAP_LOG);
     OpError::new(
         ErrorCode::CheckFailed,
         format!(
             "the bootstrap command of workspace {:?} {ended}: the workspace is kept, its \
              output in {log}",
-            ws.file.name
+            ws.file.name,
+            log = log.display()
         ),
     )
     .with_details(Map::from_iter([
@@ -289,7 +294,7 @@ fn failed(ws: &Workspace, done: &runner::Run) -> OpError {
             "stderr_tail".to_owned(),
             Value::from(done.stderr_tail.as_str()),
         ),
-        ("log".to_owned(), Value::from(log.as_str())),
+        ("log".to_owned(), Value::from(utf8_path::text(&log))),
         ("changeset".to_owned(), Value::from(ws.file.head.as_str())),
     ]))
 }

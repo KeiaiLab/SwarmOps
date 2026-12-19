@@ -12,12 +12,11 @@ use std::fmt::Debug;
 use std::fs;
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use camino::{Utf8Path, Utf8PathBuf};
 use serde_json::{Value, json};
 #[cfg(feature = "test-hooks")]
 use swarmops_api::UndoResp;
@@ -39,6 +38,7 @@ use swarmops_ops::identity::{
 };
 use swarmops_ops::{LocalOps, Resolved};
 use swarmops_repo::{Change, CommitRequest, LocalRepo};
+use swarmops_store::utf8_path;
 use swarmops_store::{ChangesetMeta, Layout, MetaStore};
 #[cfg(feature = "test-hooks")]
 use swarmops_store::{FAIL_AT_ENV, FS_CALLS_ENV};
@@ -50,13 +50,13 @@ use swarmops_testkit::fs::copy_dir;
 use swarmops_testkit::test_name;
 use tempfile::TempDir;
 
-fn utf8(path: impl Into<PathBuf>) -> Utf8PathBuf {
-    Utf8PathBuf::from_path_buf(path.into()).expect("temp paths are UTF-8")
+fn utf8(path: impl Into<PathBuf>) -> PathBuf {
+    utf8_path::from_path_buf(path.into()).expect("temp paths are UTF-8")
 }
 
 /// A fresh store named `acme` in a temp dir of its own; the directory lives as long as the
 /// `TempDir`.
-fn new_store() -> (TempDir, Utf8PathBuf, LocalOps) {
+fn new_store() -> (TempDir, PathBuf, LocalOps) {
     let dir = tempfile::tempdir().expect("create a temp dir");
     let root = utf8(dir.path().join("store"));
     let (ops, _) = LocalOps::init(&root, "acme").expect("create the store");
@@ -64,7 +64,7 @@ fn new_store() -> (TempDir, Utf8PathBuf, LocalOps) {
 }
 
 /// [`new_store`] of FORMAT 1: for a test of the names and revisions FORMAT 1 alone refuses.
-fn v1_store() -> (TempDir, Utf8PathBuf, LocalOps) {
+fn v1_store() -> (TempDir, PathBuf, LocalOps) {
     let dir = tempfile::tempdir().expect("create a temp dir");
     let root = utf8(dir.path().join("store"));
     let (ops, _) = LocalOps::init_as(&root, "acme", Some(1)).expect("create the store");
@@ -72,7 +72,7 @@ fn v1_store() -> (TempDir, Utf8PathBuf, LocalOps) {
 }
 
 /// [`new_store`] of FORMAT `format`: for a test that runs on each format.
-fn store_of(format: u32) -> (TempDir, Utf8PathBuf, LocalOps) {
+fn store_of(format: u32) -> (TempDir, PathBuf, LocalOps) {
     let dir = tempfile::tempdir().expect("create a temp dir");
     let root = utf8(dir.path().join("store"));
     let (ops, _) = LocalOps::init_as(&root, "acme", Some(format)).expect("create the store");
@@ -269,7 +269,7 @@ fn a_cursor_that_never_ends_fails_its_test() {
 
 /// Two changeset records whose ids share the 12-digit prefix `abababababab`, inserted into
 /// the store's metadata directly (they have no objects): their ids, as the API writes them.
-fn insert_prefix_twins(root: &Utf8Path) -> [String; 2] {
+fn insert_prefix_twins(root: &Path) -> [String; 2] {
     let twins = [1u8, 2].map(|last| {
         let mut id = [0xab; 32];
         id[31] = last;
@@ -326,7 +326,7 @@ fn init_then_info_roundtrip() {
 
     // A second init of the store is refused, and the hint opens the one there.
     let err = expect_err(LocalOps::init(&root, "acme"), ErrorCode::ExistsAlready);
-    let repo = shell_word(root.as_str());
+    let repo = shell_word(utf8_path::text(&root));
     assert_eq!(err.hint, Some(format!("swarmops --repo {repo} info")));
     assert_eq!(
         reopened.repo_info(InfoReq::default()).unwrap(),
@@ -843,7 +843,11 @@ fn puts_over_512_mib_are_refused_before_their_content_is_read() {
                 None,
                 vec![
                     text("small", "fine"),
-                    put("big/huge.bin", ContentInput::File(huge.to_string()), None),
+                    put(
+                        "big/huge.bin",
+                        ContentInput::File(huge.display().to_string()),
+                        None,
+                    ),
                 ],
             ),
         ),
@@ -858,7 +862,7 @@ fn puts_over_512_mib_are_refused_before_their_content_is_read() {
         (&err.details["size"], &err.details["limit"]),
         (&json!(limit + 1), &json!(limit))
     );
-    assert_eq!(err.details["file"], huge.as_str());
+    assert_eq!(err.details["file"], utf8_path::text(&huge));
     assert_eq!(err.details["scope"], "put", "one content's limit");
     assert_eq!(
         ops.repo_info(InfoReq::default()).unwrap().changesets,
@@ -877,7 +881,7 @@ fn puts_over_512_mib_are_refused_before_their_content_is_read() {
 fn a_commit_s_contents_past_1_gib_together_are_refused_before_any_is_read() {
     let (dir, _root, ops) = new_store();
     let limit: u64 = 512 * 1024 * 1024;
-    let files: Vec<Utf8PathBuf> = (0..3)
+    let files: Vec<PathBuf> = (0..3)
         .map(|n| {
             let file = utf8(dir.path().join(format!("{n}.bin")));
             fs::File::create(&file).unwrap().set_len(limit).unwrap();
@@ -893,7 +897,7 @@ fn a_commit_s_contents_past_1_gib_together_are_refused_before_any_is_read() {
         .map(|(n, file)| {
             put(
                 &format!("big/{n}.bin"),
-                ContentInput::File(file.to_string()),
+                ContentInput::File(file.display().to_string()),
                 None,
             )
         })
@@ -906,7 +910,7 @@ fn a_commit_s_contents_past_1_gib_together_are_refused_before_any_is_read() {
     assert_eq!(
         Value::Object(err.details),
         json!({
-            "index": 2, "path": "big/2.bin", "file": files[2].as_str(),
+            "index": 2, "path": "big/2.bin", "file": utf8_path::text(&files[2]),
             "size": 3 * limit, "limit": 2 * limit, "scope": "commit",
         })
     );
@@ -1130,7 +1134,7 @@ fn delete_refs_by_compare_and_swap(ops: &LocalOps, who: &Identity, [c1, c3]: [&s
 }
 
 /// The journal frames of the store at `root`: how many there are.
-fn frame_count(root: &Utf8Path) -> usize {
+fn frame_count(root: &Path) -> usize {
     let meta = MetaStore::open(root).unwrap();
     let mut entries = meta.read().unwrap().journal_after(None, 1_000).unwrap();
     entries.dedup_by_key(|entry| entry.seq);
@@ -1470,7 +1474,7 @@ const UNDO_REPORT: &str = "undo-child: ";
 #[cfg(feature = "test-hooks")]
 fn undo_as_child(root: &str, id: String) {
     let undone =
-        LocalOps::open(Utf8Path::new(root)).and_then(|ops| ops.undo(&agent(), UndoReq::new(id)));
+        LocalOps::open(Path::new(root)).and_then(|ops| ops.undo(&agent(), UndoReq::new(id)));
     match undone {
         Ok(resp) => println!("{UNDO_REPORT}ok {}", serde_json::to_string(&resp).unwrap()),
         Err(e) => println!("{UNDO_REPORT}failed {:?}", e.code),
@@ -1504,9 +1508,9 @@ fn an_undo_s_post_commit_warning_reaches_its_result() {
 
     // The undo in a child, on a copy of the template named `name`, under `hook`: the copy and
     // what the child reported.
-    let undo_on = |name: &str, hook: (&str, &str)| -> (Utf8PathBuf, String) {
+    let undo_on = |name: &str, hook: (&str, &str)| -> (PathBuf, String) {
         let root = utf8(dir.path().join(name));
-        copy_dir(template.as_std_path(), root.as_std_path());
+        copy_dir(&template, &root);
         let mut child = this_test(&test_name!(
             "an_undo_s_post_commit_warning_reaches_its_result"
         ));
@@ -1524,7 +1528,7 @@ fn an_undo_s_post_commit_warning_reaches_its_result() {
 
     // 2. A dry run counts the calls an undo makes.
     let count = utf8(dir.path().join("calls"));
-    let (_, clean) = undo_on("dry", (FS_CALLS_ENV, count.as_str()));
+    let (_, clean) = undo_on("dry", (FS_CALLS_ENV, utf8_path::text(&count)));
     assert!(clean.starts_with("ok "), "{clean}");
     let calls: usize = fs::read_to_string(&count).unwrap().trim().parse().unwrap();
 
@@ -1637,7 +1641,7 @@ fn undo_takes_an_op_id_only() {
 }
 
 /// The bytes of the journal of the store at `root`: `journal.log` and `journal.off`.
-fn journal_bytes(root: &Utf8Path) -> (Vec<u8>, Vec<u8>) {
+fn journal_bytes(root: &Path) -> (Vec<u8>, Vec<u8>) {
     let layout = swarmops_testkit::store::layout_of(root);
     let log = fs::read(layout.journal_log()).unwrap();
     let off = fs::read(layout.journal_off()).unwrap();
@@ -1741,7 +1745,7 @@ mod advance {
     }
 
     /// The journal frames of the store at `root`, each as the kinds of its records.
-    fn frames(root: &Utf8Path) -> Vec<Vec<&'static str>> {
+    fn frames(root: &Path) -> Vec<Vec<&'static str>> {
         let meta = MetaStore::open(root).unwrap();
         let entries = meta.read().unwrap().journal_after(None, 1_000).unwrap();
         let mut frames: Vec<(u64, Vec<&'static str>)> = Vec::new();
@@ -1998,7 +2002,7 @@ mod commit_key {
 
     /// How many records the journal of the store at `root` holds: a request that writes no
     /// frame adds none.
-    fn journal_records(root: &Utf8Path) -> usize {
+    fn journal_records(root: &Path) -> usize {
         let meta = MetaStore::open(root).unwrap();
         meta.read()
             .unwrap()
@@ -3196,7 +3200,7 @@ mod land {
                 ErrorCode::RevNotFound,
             );
             assert_eq!(missing.details["rev"], unknown.as_str());
-            let absent = root.join("absent.txt").to_string();
+            let absent = root.join("absent.txt").display().to_string();
             let file = resolution(None, Some(ContentInput::File(absent.clone())), None, false);
             let error = expect_err(
                 ops.land(&who, resolving(&head, &y, vec![("g", file)])),
@@ -3265,7 +3269,7 @@ fn hints_quote_what_they_interpolate() {
     let spaced = utf8(dir.path().join("my store"));
     let (_spaced_ops, _) = LocalOps::init(&spaced, "spaced").unwrap();
     let err = expect_err(LocalOps::init(&spaced, "spaced"), ErrorCode::ExistsAlready);
-    let quoted = shell_word(spaced.as_str());
+    let quoted = shell_word(utf8_path::text(&spaced));
     assert!(
         quoted.starts_with('\''),
         "a path with a space is quoted: {quoted}"
@@ -3273,7 +3277,7 @@ fn hints_quote_what_they_interpolate() {
     assert_eq!(err.hint, Some(format!("swarmops --repo {quoted} info")));
     let nowhere = utf8(dir.path().join("no store"));
     let err = expect_err(LocalOps::open(&nowhere), ErrorCode::NotARepo);
-    let quoted = shell_word(nowhere.as_str());
+    let quoted = shell_word(utf8_path::text(&nowhere));
     assert!(
         quoted.starts_with('\''),
         "a path with a space is quoted: {quoted}"
@@ -3283,7 +3287,7 @@ fn hints_quote_what_they_interpolate() {
         expect_err(LocalOps::init(&root, "acme"), ErrorCode::ExistsAlready).hint,
         Some(format!(
             "swarmops --repo {} info",
-            shell_word(root.as_str())
+            shell_word(utf8_path::text(&root))
         ))
     );
 }
@@ -3418,7 +3422,7 @@ fn open_on_non_repo_is_e_not_a_repo() {
     for path in [base.clone(), base.join("missing")] {
         let err = expect_err(LocalOps::open(&path), ErrorCode::NotARepo);
         assert_eq!(err.exit, 6);
-        let init = format!("swarmops init {}", shell_word(path.as_str()));
+        let init = format!("swarmops init {}", shell_word(utf8_path::text(&path)));
         assert_eq!(err.hint, Some(init), "{err:?}");
     }
     assert!(!base.join("missing").exists(), "open creates nothing");
@@ -3432,10 +3436,10 @@ fn open_on_non_repo_is_e_not_a_repo() {
 #[test]
 fn init_refuses_mnt_path() {
     // WSL mounts Windows drives under /mnt/; the refusal is by path, so /mnt need not exist.
-    let path = Utf8PathBuf::from(format!("/mnt/swarmops-test-{}/store", std::process::id()));
+    let path = PathBuf::from(format!("/mnt/swarmops-test-{}/store", std::process::id()));
     let err = expect_err(LocalOps::init(&path, "acme"), ErrorCode::UnsupportedFs);
     assert_eq!(err.exit, 1);
-    assert_eq!(err.details["path"], path.as_str());
+    assert_eq!(err.details["path"], utf8_path::text(&path));
     assert!(err.hint.is_some());
     assert!(!path.exists(), "nothing was created");
 }
@@ -3451,7 +3455,7 @@ fn change_lists_are_checked_and_their_contents_resolved() {
         None,
         vec![put(
             "a/payload",
-            ContentInput::File(payload.to_string()),
+            ContentInput::File(payload.display().to_string()),
             None,
         )],
     );
@@ -3468,7 +3472,7 @@ fn change_lists_are_checked_and_their_contents_resolved() {
     };
     let err = refused(vec![
         text("ok", "1"),
-        put("b", ContentInput::File(missing.to_string()), None),
+        put("b", ContentInput::File(missing.display().to_string()), None),
     ]);
     assert_eq!(
         (
@@ -3476,7 +3480,7 @@ fn change_lists_are_checked_and_their_contents_resolved() {
             &err.details["path"],
             &err.details["file"]
         ),
-        (&json!(1), &json!("b"), &json!(missing.as_str()))
+        (&json!(1), &json!("b"), &json!(utf8_path::text(&missing)))
     );
     for bad in ["not base64!", "AAE", "AA=E"] {
         let err = refused(vec![put("b", ContentInput::Base64(bad.to_owned()), None)]);
@@ -4300,7 +4304,7 @@ mod path_history {
                 BTreeMap::from([("main".to_owned(), head.clone())]),
                 "trust".to_owned(),
             );
-            meta.repo = Some(root.to_string());
+            meta.repo = Some(root.display().to_string());
             meta
         };
 
@@ -4354,7 +4358,7 @@ mod blob {
         let content = noise(4096);
         let file = utf8(dir.path().join("payload.bin"));
         fs::write(&file, &content).unwrap();
-        let first = blob_put(&ops, ContentInput::File(file.to_string()));
+        let first = blob_put(&ops, ContentInput::File(file.display().to_string()));
         assert_eq!(first, BlobPutResp::new(blob(&content), 4096, true));
         let again = blob_put(&ops, ContentInput::Base64(STANDARD.encode(&content)));
         let mut blob_put_resp = first.clone();
@@ -4402,7 +4406,7 @@ mod blob {
                     vec![
                         put(
                             "data/payload.bin",
-                            ContentInput::File(file.to_string()),
+                            ContentInput::File(file.display().to_string()),
                             None,
                         ),
                         put(
@@ -4552,7 +4556,7 @@ mod blob {
         let err = expect_err(
             ops.blob_put(
                 &agent(),
-                BlobPutReq::new(ContentInput::File(huge.to_string())),
+                BlobPutReq::new(ContentInput::File(huge.display().to_string())),
             ),
             ErrorCode::TooLarge,
         );
@@ -4562,7 +4566,11 @@ mod blob {
                 &err.details["limit"],
                 &err.details["file"]
             ),
-            (&json!(limit + 1), &json!(limit), &json!(huge.as_str()))
+            (
+                &json!(limit + 1),
+                &json!(limit),
+                &json!(utf8_path::text(&huge))
+            )
         );
         assert_eq!(err.details["scope"], "put", "one content's limit");
     }
@@ -5096,7 +5104,7 @@ mod spans {
                 BTreeMap::from([("main".to_owned(), c.clone())]),
                 "trust".to_owned(),
             );
-            meta.repo = Some(root.to_string());
+            meta.repo = Some(root.display().to_string());
             // The CLI prints the envelope compact, then a newline.
             serde_json::to_string(&Envelope::ok("read_tree", listing, meta))
                 .unwrap()
@@ -5994,7 +6002,7 @@ mod diff {
                 BTreeMap::from([(c1.clone(), c1.clone()), (c2.clone(), c2.clone())]),
                 "trust".to_owned(),
             );
-            meta.repo = Some(root.to_string());
+            meta.repo = Some(root.display().to_string());
             let printed = serde_json::to_string(&Envelope::ok("diff", page, meta)).unwrap();
             assert!(
                 printed.len() <= 65_536,
@@ -6178,7 +6186,7 @@ mod authors {
     const NATIVE: &str = "worker-17@agent.swarmops.local";
     const LINKED: &str = "123456+keiailab-bot@users.noreply.github.com";
 
-    fn write_authors(root: &Utf8Path, body: &str) {
+    fn write_authors(root: &Path, body: &str) {
         fs::write(root.join("authors.toml"), body).expect("write authors.toml");
     }
 

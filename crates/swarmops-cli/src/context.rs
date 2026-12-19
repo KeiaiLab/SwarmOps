@@ -27,11 +27,12 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use camino::{Utf8Path, Utf8PathBuf};
 use serde_json::{Map, Value};
 use swarmops_api::{ErrorCode, Identity, OpError};
+use swarmops_ops::utf8_path;
 use swarmops_ops::{MEMO_KEY_LEN, MemoKey, userdir};
 use swarmops_ws::RealFs;
 use swarmops_ws::hook::Bootstrap;
@@ -123,9 +124,9 @@ pub fn discovered(at: &Locate) -> Result<Option<String>, OpError> {
 
 /// The working directory as a workspace lookup starts from it: none when it cannot be read or is
 /// not UTF-8, which no workspace's path is.
-pub fn here() -> Option<Utf8PathBuf> {
+pub fn here() -> Option<PathBuf> {
     let dir = std::env::current_dir().ok()?;
-    Utf8PathBuf::from_path_buf(dir).ok()
+    utf8_path::from_path_buf(dir).ok()
 }
 
 /// Whether a new workspace's bootstrap runs: [`Bootstrap::Skip`] when [`WS_BOOTSTRAP_ENV`] is
@@ -140,9 +141,9 @@ pub fn bootstrap(env: Env<'_>) -> Result<Bootstrap, OpError> {
 /// The directory the hooks make workspaces in: `SWARMOPS_WS_ROOT`, else the per-OS state
 /// directory (`$XDG_STATE_HOME/swarmops/workspaces`, `~/.local/state/…` by default, on Linux),
 /// else `E_INVALID_ARG` for a host that names none.
-pub fn ws_root(env: Env<'_>) -> Result<Utf8PathBuf, OpError> {
+pub fn ws_root(env: Env<'_>) -> Result<PathBuf, OpError> {
     if let Some(root) = var(env, WS_ROOT_ENV)? {
-        return Ok(Utf8PathBuf::from(root));
+        return Ok(PathBuf::from(root));
     }
     let state = state_dir(env)?;
     Ok(state.join("swarmops").join("workspaces"))
@@ -152,20 +153,24 @@ pub fn ws_root(env: Env<'_>) -> Result<Utf8PathBuf, OpError> {
 /// the per-OS state directory's `swarmops/check-runs` (`$XDG_STATE_HOME/swarmops/check-runs`,
 /// `~/.local/state/…` by default, on Linux); `None` for a host that names neither, which the
 /// run refuses naming the variable.
-pub fn check_runs_root(env: Env<'_>) -> Result<Option<Utf8PathBuf>, OpError> {
+pub fn check_runs_root(env: Env<'_>) -> Result<Option<PathBuf>, OpError> {
     if let Some(root) = var(env, CHECK_RUNS_DIR_ENV)? {
-        let root = Utf8PathBuf::from(root);
+        let root = PathBuf::from(root);
         if !root.is_absolute() {
             let mut error = OpError::new(
                 ErrorCode::InvalidArg,
-                format!("{CHECK_RUNS_DIR_ENV} is {root:?}: give an absolute directory"),
+                format!(
+                    "{CHECK_RUNS_DIR_ENV} is {root:?}: give an absolute directory",
+                    root = utf8_path::text(&root)
+                ),
             );
             error
                 .details
                 .insert("reason".to_owned(), Value::from("runs_dir"));
             return Err(error.with_hint(format!(
                 "name an absolute directory, such as {CHECK_RUNS_DIR_ENV}=\"$PWD/{root}\", or \
-                 unset it for the state directory's swarmops/check-runs"
+                 unset it for the state directory's swarmops/check-runs",
+                root = root.display()
             )));
         }
         return Ok(Some(root));
@@ -178,10 +183,7 @@ pub fn check_runs_root(env: Env<'_>) -> Result<Option<Utf8PathBuf>, OpError> {
 /// absolute, else [`RUN_LINES_DIR_ENV`], which must be absolute; `None` when neither is given,
 /// and the lines go beside the runs. `E_INVALID_ARG` (`details.reason` `run_lines_dir`) for a
 /// variable that names no absolute directory.
-pub fn run_lines_dir(
-    flag: Option<&Utf8Path>,
-    env: Env<'_>,
-) -> Result<Option<Utf8PathBuf>, OpError> {
+pub fn run_lines_dir(flag: Option<&Path>, env: Env<'_>) -> Result<Option<PathBuf>, OpError> {
     let var = env(RUN_LINES_DIR_ENV).filter(|value| !value.is_empty());
     swarmops_ops::check::lines::named(flag, var.as_deref())
 }
@@ -190,7 +192,7 @@ pub fn run_lines_dir(
 /// absolute, else [`GROUP_LOCKS_DIR_ENV`]; `None` when neither is given, and a run with a check
 /// that names a group is refused (`group_locks_dir`). The directory is judged when a check needs
 /// it, so that a host that sets the variable wrongly stops no check that names no group.
-pub fn group_locks_dir(flag: Option<&Utf8Path>, env: Env<'_>) -> Option<Utf8PathBuf> {
+pub fn group_locks_dir(flag: Option<&Path>, env: Env<'_>) -> Option<PathBuf> {
     let var = env(GROUP_LOCKS_DIR_ENV).filter(|value| !value.is_empty());
     swarmops_ops::check::group::named(flag, var.as_deref())
 }
@@ -206,7 +208,7 @@ pub fn group_locks_dir(flag: Option<&Utf8Path>, env: Env<'_>) -> Option<Utf8Path
 /// `E_INVALID_ARG` naming the file (`details.key_file`), never overwritten.
 pub fn memo_key(env: Env<'_>, repo_id: &str) -> Result<Option<MemoKey>, OpError> {
     let dir = match var(env, MEMO_KEY_DIR_ENV)? {
-        Some(dir) => Utf8PathBuf::from(dir),
+        Some(dir) => PathBuf::from(dir),
         None => match state_dir(env) {
             Ok(state) => state.join("swarmops").join("memo-keys"),
             Err(_) => return Ok(None),
@@ -222,9 +224,12 @@ pub fn memo_key(env: Env<'_>, repo_id: &str) -> Result<Option<MemoKey>, OpError>
     let file = dir.join(format!("{repo_id}.key"));
     let failed = |why: String| {
         let mut details = Map::new();
-        details.insert("key_file".to_owned(), Value::from(file.as_str()));
-        OpError::new(ErrorCode::InvalidArg, format!("the memo key {file}: {why}"))
-            .with_details(details)
+        details.insert("key_file".to_owned(), Value::from(utf8_path::text(&file)));
+        OpError::new(
+            ErrorCode::InvalidArg,
+            format!("the memo key {file}: {why}", file = file.display()),
+        )
+        .with_details(details)
     };
 
     // 1. The key the file holds; made first if there is none.
@@ -251,7 +256,7 @@ pub fn memo_key(env: Env<'_>, repo_id: &str) -> Result<Option<MemoKey>, OpError>
 /// Makes the key file `file` in `dir`, unless one is there: 32 random bytes written to a temp file
 /// of its own in `dir`, synced, and hard-linked to `file`, which replaces nothing (a maker that
 /// lost the race leaves the winner's); then the temp file removed and `dir` synced.
-fn make_key(dir: &Utf8Path, file: &Utf8Path) -> io::Result<()> {
+fn make_key(dir: &Path, file: &Path) -> io::Result<()> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
@@ -286,7 +291,7 @@ fn make_key(dir: &Utf8Path, file: &Utf8Path) -> io::Result<()> {
 
 /// The per-OS directory for state that is neither config nor cache
 /// (`swarmops_ops::userdir::state_dir`); `E_INVALID_ARG` for a host that names none.
-fn state_dir(env: Env<'_>) -> Result<Utf8PathBuf, OpError> {
+fn state_dir(env: Env<'_>) -> Result<PathBuf, OpError> {
     userdir::state_dir(env)?.ok_or_else(|| {
         OpError::new(
             ErrorCode::InvalidArg,
@@ -533,7 +538,7 @@ mod tests {
     fn the_workspaces_are_under_the_variable_else_the_state_directory() {
         // 1. The variable, whatever else is set.
         let named = env_of(&[(WS_ROOT_ENV, b"/ws"), ("HOME", b"/home/me")]);
-        assert_eq!(ws_root(&named).unwrap(), "/ws");
+        assert_eq!(ws_root(&named).unwrap(), Path::new("/ws"));
 
         // 2. Else the host's state directory.
         let state = if cfg!(target_os = "macos") {

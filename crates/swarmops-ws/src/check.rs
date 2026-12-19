@@ -15,9 +15,9 @@
 //! changeset they stand for while its checks run. [`edits`] is what `check plan`'s workspace form
 //! starts from: the same settled workspace, read without its lock, and what is edited in it.
 
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use camino::{Utf8Path, Utf8PathBuf};
 use serde_json::{Map, Value};
 use swarmops_api::{ErrorCode, OpError, ShowReq, StoreOps, VerdictState};
 
@@ -49,7 +49,7 @@ pub const ENV_ATTEMPT: &str = "SWARMOPS_CHECK_ATTEMPT";
 #[non_exhaustive]
 pub struct Held {
     /// The workspace's root directory.
-    pub dir: Utf8PathBuf,
+    pub dir: PathBuf,
     /// Its name.
     pub name: String,
     /// The changeset its files stand for.
@@ -77,7 +77,7 @@ pub fn hold_for_run(ctx: &Ctx<'_>, at: &Locate) -> Result<Held, OpError> {
         let hint = format!(
             "swarmops ws commit -m <message> to check the edits as a changeset, or \
              swarmops check run --dir {} to check the files as they are, vouched for",
-            ws.dir
+            ws.dir.display()
         );
         // `dirty`'s code, details and cut, with this command's words: a run overwrites nothing.
         let mut error = materialize::dirty(paths).with_hint(hint);
@@ -144,7 +144,7 @@ pub struct Edits {
     /// Its name.
     pub name: String,
     /// Its root directory.
-    pub dir: Utf8PathBuf,
+    pub dir: PathBuf,
     /// The ref it lands on.
     pub target: String,
     /// The target's changeset its chain starts from.
@@ -260,7 +260,7 @@ pub(crate) fn run(
 /// ```
 pub(crate) fn verdict(
     argv: &[String],
-    dir: &Utf8Path,
+    dir: &Path,
     name: &str,
     tree: &str,
     timeout: Duration,

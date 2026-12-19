@@ -23,11 +23,11 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io;
+use std::path::Path;
 use std::sync::Arc;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use camino::Utf8Path;
 use rayon::prelude::*;
 use serde_json::{Map, Value};
 use swarmops_api::{
@@ -566,7 +566,7 @@ pub(crate) fn apply(
 /// written in parallel.
 pub(crate) fn put_all(
     ctx: &Ctx<'_>,
-    dir: &Utf8Path,
+    dir: &Path,
     volume: Volume,
     puts: &[Put],
 ) -> Result<Written, OpError> {
@@ -601,7 +601,7 @@ pub(crate) fn put_all(
 /// bit. What was there (checked to be the tree's, or an emptied directory) is replaced.
 fn put_one(
     host: &dyn HostFs,
-    dir: &Utf8Path,
+    dir: &Path,
     volume: Volume,
     put: &Put,
     bytes: &[u8],
@@ -643,7 +643,7 @@ fn put_one(
 /// its mode where the volume keeps the bit, and its bytes (a symlink's target).
 pub(crate) fn holds(
     host: &dyn HostFs,
-    abs: &Utf8Path,
+    abs: &Path,
     meta: HostMeta,
     item: &Item,
     volume: Volume,
@@ -674,12 +674,7 @@ pub(crate) fn holds(
 /// Whether the host's `meta` at `abs` is a file holding executable `item`'s bytes without its
 /// executable bit: what a write killed between the file and its bit leaves, and nothing else
 /// (a plain item with the bit is an agent's edit).
-fn bytes_held(
-    host: &dyn HostFs,
-    abs: &Utf8Path,
-    meta: HostMeta,
-    item: &Item,
-) -> Result<bool, OpError> {
+fn bytes_held(host: &dyn HostFs, abs: &Path, meta: HostMeta, item: &Item) -> Result<bool, OpError> {
     if item.kind != FileKind::Exec || meta.mode & EXEC_BITS != 0 {
         return Ok(false);
     }
@@ -707,7 +702,7 @@ fn blob_id(bytes: &[u8]) -> String {
 /// The changes `prepare` checks, the host's side of each.
 fn check_host(
     host: &dyn HostFs,
-    dir: &Utf8Path,
+    dir: &Path,
     volume: Volume,
     changes: Vec<Change>,
     start: Start,
@@ -813,7 +808,7 @@ fn check_host(
 /// are kept in `above` for the next path.
 fn blocker(
     host: &dyn HostFs,
-    dir: &Utf8Path,
+    dir: &Path,
     path: &str,
     deletes: &HashSet<String>,
     above: &mut HashMap<String, Option<HostKind>>,
@@ -852,7 +847,7 @@ fn blocker(
 /// removes (`deletes`), so that it is empty once they are gone.
 fn only_removed(
     host: &dyn HostFs,
-    dir: &Utf8Path,
+    dir: &Path,
     path: &str,
     deletes: &HashSet<String>,
 ) -> Result<bool, OpError> {
@@ -878,7 +873,7 @@ fn only_removed(
 
 /// Removes the directories above `path` (below `dir`) that its removal emptied, upwards, never
 /// one that still holds something (a build's `target/`) and never `dir` itself.
-fn prune(host: &dyn HostFs, dir: &Utf8Path, path: &str) -> Result<(), OpError> {
+fn prune(host: &dyn HostFs, dir: &Path, path: &str) -> Result<(), OpError> {
     let mut at = path;
     while let Some((parent, _)) = at.rsplit_once('/') {
         match host.remove_dir_if_empty(dir, parent) {
@@ -1221,7 +1216,7 @@ fn stale_ignore(dir: &str, entry: &TreeEntryOut, prefixes: &[String]) -> bool {
 
 /// Whether the workspace at `dir` holds anything at repository path `path`, a symlink not
 /// followed; a parent that is no directory means nothing there.
-fn on_disk(host: &dyn HostFs, dir: &Utf8Path, path: &str) -> Result<bool, OpError> {
+fn on_disk(host: &dyn HostFs, dir: &Path, path: &str) -> Result<bool, OpError> {
     match host.symlink_metadata(&dir.join(path)) {
         Ok(meta) => Ok(meta.is_some()),
         Err(e) if e.kind() == io::ErrorKind::NotADirectory => Ok(false),
@@ -1579,7 +1574,7 @@ mod tests {
 
         // 1. A root holding `a`, and nothing below it.
         let tmp = tempfile::tempdir().unwrap();
-        let root = Utf8Path::from_path(tmp.path()).unwrap();
+        let root = swarmops_store::utf8_path::from_path(tmp.path()).unwrap();
         std::fs::create_dir(root.join("a")).unwrap();
 
         // 2. A removal through the missing `a/b`: the directory that would not open.

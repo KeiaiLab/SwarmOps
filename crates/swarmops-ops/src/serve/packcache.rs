@@ -371,7 +371,7 @@ fn request_key(identity: &str, line: &[OsString], stdin: &[u8]) -> Result<String
 /// The cache's directory, made when it is missing.
 fn cache_dir(repo: &ServeRepo) -> io::Result<PathBuf> {
     let git = repo.git_dir().parent().unwrap_or(repo.git_dir());
-    let dir = git.as_std_path().join(CACHE_DIR);
+    let dir = git.join(CACHE_DIR);
     match fs::create_dir(&dir) {
         Err(e) if e.kind() != io::ErrorKind::AlreadyExists => Err(e),
         _ => Ok(dir),
@@ -811,7 +811,8 @@ mod tests {
     #[test]
     fn a_failed_pack_objects_after_streaming_caches_nothing() {
         let root = tempfile::tempdir().unwrap();
-        let repo = ServeRepo::open(camino::Utf8Path::from_path(root.path()).unwrap()).unwrap();
+        let repo =
+            ServeRepo::open(swarmops_store::utf8_path::from_path(root.path()).unwrap()).unwrap();
         let line = [OsString::from(PACK_OBJECTS), OsString::from("--stdout")];
         let sent = b"PACK, then git's exit";
         let run = |exit: &str, temp: &Path| {

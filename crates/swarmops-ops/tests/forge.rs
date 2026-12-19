@@ -3,29 +3,30 @@
 //! file of remotes is written by hand where a test needs a state `remote add` would refuse.
 
 use std::fs;
+use std::path::{Path, PathBuf};
 
-use camino::Utf8PathBuf;
 use swarmops_api::{ErrorCode, ForgeKind, OpError, RemoteAddReq, RemoteListReq, RemoteSetReq};
 use swarmops_ops::LocalOps;
 use swarmops_ops::auth::TokenRef;
+use swarmops_store::utf8_path;
 use tempfile::TempDir;
 
 /// A fresh store in a temp dir of its own.
-fn new_store() -> (TempDir, Utf8PathBuf, LocalOps) {
+fn new_store() -> (TempDir, PathBuf, LocalOps) {
     let dir = tempfile::tempdir().expect("create a temp dir");
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).expect("UTF-8 temp paths");
+    let root = utf8_path::from_path_buf(dir.path().join("store")).expect("UTF-8 temp paths");
     let (ops, _) = LocalOps::init(&root, "acme").expect("create the store");
     (dir, root, ops)
 }
 
 /// The store's file of remotes.
-fn remotes_path(root: &Utf8PathBuf) -> Utf8PathBuf {
+fn remotes_path(root: &Path) -> PathBuf {
     root.join("remotes.toml")
 }
 
 /// `remotes.toml` written by hand: one remote `origin` at a loopback URL that nothing listens
 /// on, with `extra` lines after its branch.
-fn write_origin(root: &Utf8PathBuf, extra: &str) {
+fn write_origin(root: &Path, extra: &str) {
     let text = format!(
         "version = 1\n\n[[remote]]\nname = \"origin\"\nurl = \"http://127.0.0.1:9/r.git\"\n\
          branch = \"main\"\n{extra}"
@@ -34,7 +35,7 @@ fn write_origin(root: &Utf8PathBuf, extra: &str) {
 }
 
 /// The file of remotes as text.
-fn remotes_text(root: &Utf8PathBuf) -> String {
+fn remotes_text(root: &Path) -> String {
     fs::read_to_string(remotes_path(root)).expect("read remotes.toml")
 }
 

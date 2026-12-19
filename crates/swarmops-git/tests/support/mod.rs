@@ -16,9 +16,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use camino::Utf8PathBuf;
 use swarmops_repo::LocalRepo;
 use swarmops_store::FsMethod;
+use swarmops_store::utf8_path;
 use swarmops_testkit::fs::{Call, NoSyncFs, Watch, Watched};
 use tempfile::TempDir;
 
@@ -172,10 +172,10 @@ impl Watch for ObjectReads {
 
 /// A store of its own on a filesystem that never flushes ([`NoSyncFs`]), whose object reads are
 /// counted, `ExportOid` registered: its temp dir, its root, the store and the counter.
-pub fn counted_store() -> (TempDir, Utf8PathBuf, LocalRepo, Arc<ObjectReads>) {
+pub fn counted_store() -> (TempDir, PathBuf, LocalRepo, Arc<ObjectReads>) {
     let dir = tempfile::tempdir().expect("a temp dir");
     let base = dir.path().canonicalize().expect("the temp dir");
-    let root = Utf8PathBuf::from_path_buf(base.join("store")).expect("a UTF-8 temp dir");
+    let root = utf8_path::from_path_buf(base.join("store")).expect("a UTF-8 temp dir");
     let reads = Arc::new(ObjectReads {
         dir: base.join("store").join("objects"),
         reads: AtomicU64::new(0),

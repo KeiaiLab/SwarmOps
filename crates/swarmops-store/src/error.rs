@@ -1,8 +1,8 @@
 //! The store's error type.
 
+use std::path::PathBuf;
 use std::{fmt, io};
 
-use camino::Utf8PathBuf;
 use swarmops_core::{ChangesetId, CodecError, ObjectId};
 
 use crate::fs_ops::FsMethod;
@@ -41,7 +41,7 @@ pub enum StoreError {
         features: Vec<String>,
     },
     /// The store root is not on a native Linux filesystem (for example WSL's `/mnt/*` drvfs).
-    UnsupportedFs(Utf8PathBuf),
+    UnsupportedFs(PathBuf),
     /// Another writer held `meta/lock` for the whole wait. Retryable.
     Busy,
     /// A snapshot ([`crate::MetaStore::read`]) found the metadata changing in every one of its
@@ -211,7 +211,11 @@ impl fmt::Display for StoreError {
                 "the store is format {format}, features {features:?}: a newer swarmops reads it"
             ),
             Self::UnsupportedFs(field0) => {
-                write!(f, "store path {field0} is not on a native Linux filesystem")
+                write!(
+                    f,
+                    "store path {field0} is not on a native Linux filesystem",
+                    field0 = field0.display()
+                )
             }
             Self::Busy => f.write_str("the metadata store is busy: another writer holds meta/lock"),
             Self::SnapshotContended { rounds } => write!(
@@ -474,7 +478,7 @@ pub struct IoFailure {
     /// `objects/ab/<62 hex digits>`; `.` for the root itself): never absolute, never with a
     /// `..`. `None` for a path outside the root (the directories `init` works out and makes
     /// above the store) and for a failure on no one path.
-    pub file: Option<Utf8PathBuf>,
+    pub file: Option<PathBuf>,
     /// The operating system's error, untouched: its `kind()` and `raw_os_error()` hold.
     pub source: io::Error,
     /// What else failed while the store handled this failure (cutting back what a failed append
@@ -486,7 +490,7 @@ pub struct IoFailure {
 impl IoFailure {
     /// The failure of `op` on `file` (relative to the store's root), with the operating
     /// system's error `source`, and nothing else.
-    pub fn new(op: FileOp, file: Option<Utf8PathBuf>, source: io::Error) -> IoFailure {
+    pub fn new(op: FileOp, file: Option<PathBuf>, source: io::Error) -> IoFailure {
         IoFailure {
             op,
             file,
@@ -522,7 +526,13 @@ impl IoFailure {
 impl fmt::Display for IoFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.file {
-            Some(file) => write!(f, "{} {file}: {}", self.op, self.source)?,
+            Some(file) => write!(
+                f,
+                "{} {file}: {}",
+                self.op,
+                self.source,
+                file = file.display()
+            )?,
             None => write!(f, "{}: {}", self.op, self.source)?,
         }
         match &self.also {

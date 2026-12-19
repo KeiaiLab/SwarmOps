@@ -97,7 +97,7 @@ impl MetaLock {
 
         // 1. The open: a failure ends the wait.
         let lock = layout.meta_lock();
-        let file = match open_lock_file(lock.as_std_path()) {
+        let file = match open_lock_file(&lock) {
             Ok(file) => file,
             Err(e) => {
                 counters.lock_waited(began);
@@ -139,7 +139,7 @@ impl MetaLock {
     /// makes it), and one that cannot be looked at is not counted here (an acquire's open fails
     /// on it as it would).
     pub fn refuses(layout: &Layout) -> bool {
-        refuses(layout.meta_lock().as_std_path())
+        refuses(&layout.meta_lock())
     }
 }
 
@@ -294,11 +294,7 @@ impl Drop for LockWait {
 /// The failure of `op` on `layout`'s `meta/lock`, named relative to the store's root.
 fn lock_failure(layout: &Layout, op: FileOp, e: io::Error) -> IoFailure {
     let lock = layout.meta_lock();
-    IoFailure::new(
-        op,
-        fs_ops::store_relative(layout.root(), lock.as_std_path()),
-        e,
-    )
+    IoFailure::new(op, fs_ops::store_relative(layout.root(), &lock), e)
 }
 
 /// Whether [`open_flock_file`] makes a missing file.
@@ -401,7 +397,7 @@ mod tests {
     /// A store root with `meta/`, as [`super::MetaLock::start`] needs it.
     fn meta_root() -> (tempfile::TempDir, Layout) {
         let dir = tempfile::tempdir().unwrap();
-        let root = camino::Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
+        let root = crate::utf8_path::from_path_buf(dir.path().to_path_buf()).unwrap();
         let layout = Layout::new(root);
         fs::create_dir(layout.meta_dir()).unwrap();
         (dir, layout)

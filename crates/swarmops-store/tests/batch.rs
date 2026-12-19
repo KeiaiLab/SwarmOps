@@ -8,7 +8,7 @@
 
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -143,10 +143,7 @@ fn append_frames_syncs_the_log_once() {
         // 1. Three frames: one append of the log, one of the entries (all in sector 0).
         let frames = compacted_frames(0, 3);
         let appended = journal.append_frames(&slices(&frames)).unwrap();
-        let (log, off) = (
-            name(layout.journal_log().as_std_path()),
-            name(layout.journal_off().as_std_path()),
-        );
+        let (log, off) = (name(&layout.journal_log()), name(&layout.journal_off()));
         assert_eq!(
             calls(),
             [
@@ -196,12 +193,12 @@ fn entries_are_synced_per_sector() {
         let entry = usize::try_from(512 / per_sector).unwrap();
         let sectors = usize::try_from(per_sector).unwrap();
         assert_eq!(
-            appends_to(calls, layout.journal_off().as_std_path()),
+            appends_to(calls, &layout.journal_off()),
             [2 * entry, sectors * entry, entry],
             "{format:?}"
         );
         assert_eq!(
-            appends_to(calls, layout.journal_log().as_std_path()).len(),
+            appends_to(calls, &layout.journal_log()).len(),
             1,
             "{format:?}"
         );
@@ -254,7 +251,11 @@ fn batched_frames_match_frames_alone() {
                 fs::read(file(&alone)).unwrap(),
                 fs::read(file(&batched)).unwrap(),
             );
-            assert!(want == got, "{format:?}: {} differs", file(&alone));
+            assert!(
+                want == got,
+                "{format:?}: {} differs",
+                file(&alone).display()
+            );
         }
         let read = Journal::open(&alone, Arc::new(RealFs::new())).unwrap();
         assert_eq!(read.tail_frames_from(0).unwrap(), returned, "{format:?}");
@@ -448,7 +449,7 @@ impl Watch for FailAfter {
 }
 
 /// The journal file of a layout: `Layout::journal_log`, say.
-type JournalFile = fn(&Layout) -> camino::Utf8PathBuf;
+type JournalFile = fn(&Layout) -> std::path::PathBuf;
 
 /// A store of `format` on the real filesystem, its writes order-checked, failing the `nth`
 /// `append_durable` of `file` once armed; changeset 0 committed before.
@@ -458,7 +459,7 @@ fn store_with(
     nth: u64,
 ) -> (TempDir, Layout, MetaStore, Arc<FailAfter>) {
     let (dir, layout) = root_of(format);
-    let watch = FailAfter::new(file(&layout).as_std_path(), nth);
+    let watch = FailAfter::new(&file(&layout), nth);
     let fs = Watched(Arc::clone(&watch), RealFs::new());
     let mut store = MetaStore::create_in(layout.clone(), checked(fs)).unwrap();
     store.set_parallelism(1);
@@ -552,7 +553,7 @@ impl Watch for Snapshots {
     fn after(&self, call: &Call<'_>) {
         let journal = [self.layout.journal_log(), self.layout.journal_off()];
         let appends = call.method == FsMethod::AppendDurable
-            && journal.iter().any(|file| file.as_std_path() == call.path());
+            && journal.iter().any(|file| file == call.path());
         if !appends || !self.armed.load(Ordering::SeqCst) {
             return;
         }
@@ -606,8 +607,9 @@ mod hooks {
 
     use std::ffi::OsString;
     use std::os::unix::process::ExitStatusExt;
+    use std::path::PathBuf;
 
-    use camino::Utf8PathBuf;
+    use swarmops_store::utf8_path;
     use swarmops_store::{CRASH_AT_ENV, CrashAtFs, OrderCheckFs};
     use swarmops_testkit::child::{SIGABRT, run, this_test};
     use swarmops_testkit::fs::copy_dir;
@@ -632,7 +634,7 @@ mod hooks {
     #[test]
     fn a_failed_second_sector_append_keeps_the_first_listed() {
         let (_dir, layout) = root_of(StoreFormat::V2);
-        let watch = FailAfter::new(layout.journal_off().as_std_path(), 2);
+        let watch = FailAfter::new(&layout.journal_off(), 2);
         let fs = Arc::new(OrderCheckFs::new(Watched(
             Arc::clone(&watch),
             RealFs::new(),
@@ -682,7 +684,7 @@ mod hooks {
     /// under the order checker.
     fn crash_child(root: OsString) {
         let k = std::env::var(CRASH_AT_ENV).unwrap().parse().unwrap();
-        let root = Utf8PathBuf::from_path_buf(root.into()).unwrap();
+        let root = utf8_path::from_path_buf(root.into()).unwrap();
         let layout = Layout::with_format(&root, StoreFormat::V2);
         let mut store = MetaStore::open_in(layout, checked(CrashAtFs::new(NoSyncFs, k))).unwrap();
         store.set_parallelism(1);
@@ -736,8 +738,8 @@ mod hooks {
         let mut counts = Vec::new();
         for k in 1..=calls + 1 {
             let dir = tempfile::tempdir().unwrap();
-            let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
-            copy_dir(template.root().as_std_path(), root.as_std_path());
+            let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
+            copy_dir(template.root(), &root);
             let layout = Layout::with_format(&root, StoreFormat::V2);
             let child = run(this_test(&test_name!(test))
                 .env(CRASH_ROOT, layout.root())
@@ -777,11 +779,11 @@ mod hooks {
     fn record() -> (TempDir, PathBuf, Recorded) {
         let dir = tempfile::tempdir().unwrap();
         let base = dir.path().canonicalize().unwrap();
-        let root = Utf8PathBuf::from_path_buf(base.join("store")).unwrap();
+        let root = utf8_path::from_path_buf(base.join("store")).unwrap();
         let layout = Layout::with_format(&root, StoreFormat::V2);
         let fs = Arc::new(ImageRecordingFs::new());
         // The store root made durable first, as a repository's init makes it.
-        fs.create_dir_all(root.as_std_path()).unwrap();
+        fs.create_dir_all(&root).unwrap();
         fs.fsync_dir(&base).unwrap();
         let mut store =
             MetaStore::create_in(layout.clone(), Arc::clone(&fs) as Arc<dyn FsOps>).unwrap();
@@ -794,7 +796,7 @@ mod hooks {
         let calls = fs.calls();
         let timeline = Timeline::new(&base, &calls);
         let from = timeline.mark("before");
-        let log = layout.journal_log().into_std_path_buf();
+        let log = layout.journal_log();
         // The batch's one write of its frames: 4 of 219 bytes (a header of 24, a count of 2, a
         // changeset of 106 with its parent, a move of `main` of 87).
         let (at, written) = (calls.iter().enumerate())
@@ -830,7 +832,7 @@ mod hooks {
                 let image = rec.timeline.image(cut, &mut Seeded::new(seed, cut));
                 let dir = tempfile::tempdir().unwrap();
                 image.materialize(dir.path()).unwrap();
-                let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+                let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
                 let layout = Layout::with_format(&root, StoreFormat::V2);
                 let acked = if cut >= rec.returned {
                     BATCH.end
@@ -868,7 +870,7 @@ mod hooks {
             let image = rec.timeline.image(rec.begun + 1, &mut KeepAllBut(torn));
             let dir = tempfile::tempdir().unwrap();
             image.materialize(dir.path()).unwrap();
-            let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+            let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
             match recovered(&Layout::with_format(&root, StoreFormat::V2)) {
                 Ok(count) => counts.push(count),
                 Err(why) => panic!("the torn batch, boundary {pick}: {why}"),

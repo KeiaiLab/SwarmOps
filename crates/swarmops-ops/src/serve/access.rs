@@ -3,8 +3,8 @@
 //! [`resolve_identity`], the one resolver of `serve`'s identity.
 
 use std::io::{ErrorKind, Read};
+use std::path::Path;
 
-use camino::Utf8Path;
 use serde::Deserialize;
 use swarmops_api::{ErrorCode, Identity, OpError};
 use swarmops_repo::RepoError;
@@ -295,7 +295,7 @@ const ACCESS_CAPPED: Capped = Capped {
 /// measured is refused once one byte past the limit is read, never held in full.
 pub(crate) fn read_capped(
     fs: &StoreFs,
-    path: &Utf8Path,
+    path: &Path,
     capped: &Capped,
 ) -> Result<Option<Vec<u8>>, OpError> {
     let failed = |e: std::io::Error| io(fs.locate(FileOp::Fs(FsMethod::Read), path, e));
@@ -422,8 +422,8 @@ fn user_family(family: &str, remote_user: Option<&str>) -> Result<Identity, OpEr
 #[cfg(test)]
 mod tests {
     use std::io::Write;
+    use std::path::PathBuf;
 
-    use camino::Utf8PathBuf;
     use swarmops_api::{ErrorCode, Identity, OpError};
     use swarmops_testkit::fs::{Hook, RecordingFs, When};
 
@@ -443,9 +443,9 @@ land = ["main", "release/*"]
 "#;
 
     /// A fresh store, its root, and the directory that holds it.
-    fn store() -> (tempfile::TempDir, Utf8PathBuf, LocalOps) {
+    fn store() -> (tempfile::TempDir, PathBuf, LocalOps) {
         let dir = tempfile::tempdir().unwrap();
-        let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+        let root = swarmops_store::utf8_path::from_path_buf(dir.path().join("store")).unwrap();
         let (ops, _) = LocalOps::init(&root, "test").unwrap();
         (dir, root, ops)
     }

@@ -235,7 +235,7 @@ fn conflict(
 /// Writes `lines` on stderr, git's side band 2, which the client prints after `remote:`: each
 /// one line, the store's path masked.
 fn say(ctx: &HookCtx<'_>, lines: impl IntoIterator<Item = String>) {
-    let store = ctx.repo.git_dir().as_std_path().ancestors().nth(2);
+    let store = ctx.repo.git_dir().ancestors().nth(2);
     let redactor = Redactor::new(&store.into_iter().collect::<Vec<&Path>>());
     let mut stderr = io::stderr().lock();
     for line in lines {
@@ -380,7 +380,7 @@ fn export_target(ctx: &HookCtx<'_>, target: &str) -> Result<Option<Head>, OpErro
 
 /// `serve.git`, to read commits from, its pack maps bounded.
 fn serve_source(ctx: &HookCtx<'_>) -> Result<CatFileSource, OpError> {
-    CatFileSource::open(ctx.repo.git_dir().as_std_path())
+    CatFileSource::open(ctx.repo.git_dir())
         .map_err(|e| error::git_import_error(e.into(), SERVE_GIT, "HEAD"))
 }
 
@@ -506,9 +506,9 @@ mod tests {
     /// The land's grant, judged again before each attempt (the M15 design §6).
     mod grant {
         use std::io;
+        use std::path::{Path, PathBuf};
         use std::sync::{Arc, Mutex};
 
-        use camino::{Utf8Path, Utf8PathBuf};
         use serde_json::json;
         use swarmops_api::{
             ChangeInput, ChangeOp, CommitReq, ContentInput, ErrorCode, Identity, InfoReq, LandReq,
@@ -518,6 +518,7 @@ mod tests {
         use swarmops_git::serve::repo::ServeRepo;
         use swarmops_git::{ExportRequest, GitOid, GixSink, export};
         use swarmops_store::RealFs;
+        use swarmops_store::utf8_path;
         use swarmops_testkit::fs::{Call, FailingFs, Watch, Watched};
         use swarmops_testkit::store::layout_of;
         use tempfile::TempDir;
@@ -579,7 +580,7 @@ mod tests {
         /// (its first `fsync_dir` under `objects/`, outside the lock), editing the registry a
         /// line apart from the land; then does to `access.toml` what `meanwhile` says.
         struct Race {
-            root: Utf8PathBuf,
+            root: PathBuf,
             meanwhile: Meanwhile,
             /// The changeset it moved `main` to, once it has.
             raced: Mutex<Option<String>>,
@@ -614,8 +615,8 @@ mod tests {
 
         /// The real filesystem, except that the listing of a frame in the store at `root`'s
         /// `journal.off` fails.
-        fn unlisting(root: &Utf8Path) -> FailingFs {
-            let off = layout_of(root).journal_off().into_std_path_buf();
+        fn unlisting(root: &Path) -> FailingFs {
+            let off = layout_of(root).journal_off();
             FailingFs::new(move |method, path| method == "append_durable" && path == off)
         }
 
@@ -653,7 +654,7 @@ mod tests {
         }
 
         /// How many object files the store at `root` holds: the files of its fan-out directories.
-        fn object_count(root: &Utf8Path) -> usize {
+        fn object_count(root: &Path) -> usize {
             let fanouts = std::fs::read_dir(root.join("objects")).unwrap();
             let fanouts = fanouts
                 .map(Result::unwrap)
@@ -664,13 +665,13 @@ mod tests {
 
         /// The changeset `head` of `from` as a push brings it into the serve.git of the store at
         /// `root`: exported there as the branch `pushed`. Its commit.
-        fn pushed(from: &LocalOps, root: &Utf8Path, head: &str) -> GitOid {
+        fn pushed(from: &LocalOps, root: &Path, head: &str) -> GitOid {
             let who = Identity::parse(LANDER).unwrap();
             let mut req = RefSetReq::new("pushed", head);
             req.create = true;
             from.ref_set(&who, req).unwrap();
             let repo = ServeRepo::open(root).unwrap();
-            let mut sink = GixSink::open(repo.git_dir().as_std_path()).unwrap();
+            let mut sink = GixSink::open(repo.git_dir()).unwrap();
             let mut req = ExportRequest::new("pushed", "pushed");
             req.force = true;
             export(&from.repo, &mut sink, &req).unwrap().head_oid
@@ -696,7 +697,7 @@ mod tests {
         fn raced_land(meanwhile: Meanwhile) -> (TempDir, LocalOps, LocalOps, Arc<Race>, LandReq) {
             // 1. The store, main's registry, the lander's grant, and the change.
             let dir = tempfile::tempdir().unwrap();
-            let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+            let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
             let (ops, _) = LocalOps::init(&root, "acme").unwrap();
             let base = registry(0, "entry 000000 of the registry, as is");
             let t0 = commit(&ops, LANDER, None, base);
@@ -948,7 +949,7 @@ mod tests {
 
             // 1. A commit the store does not hold, pushed from a store of its own, and the
             //    grants without the lander's `land`.
-            let elsewhere = Utf8PathBuf::from_path_buf(dir.path().join("elsewhere")).unwrap();
+            let elsewhere = utf8_path::from_path_buf(dir.path().join("elsewhere")).unwrap();
             let (other, _) = LocalOps::init(&elsewhere, "other").unwrap();
             let theirs = commit(&other, LANDER, None, registry(2, "elsewhere"));
             let tip = pushed(&other, &race.root, &theirs);

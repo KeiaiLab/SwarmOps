@@ -72,11 +72,11 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use camino::{Utf8Path, Utf8PathBuf};
 use serde_json::{Value, json};
 use swarmops_core::bytes::to_u64;
 use swarmops_core::{Changeset, ChangesetId, LeafKind, ObjectKind, RepoPath, Signature, Tree};
 use swarmops_repo::{CasResult, Change, ChangeOp, CommitRequest, LandRequest, LocalRepo};
+use swarmops_store::utf8_path;
 use swarmops_store::{
     ChangesetMeta, DEFAULT_INIT_FORMAT, FsObjectStore, FsOps, Index, Journal, Layout, MetaLock,
     MetaStore, ObjectStore, RealFs, Record, StoreFormat,
@@ -458,7 +458,7 @@ fn record(format: StoreFormat) -> Recorded {
 fn record_ops(format: StoreFormat, ops: &[Op]) -> Recorded {
     let dir = tempfile::tempdir().expect("make a temp dir");
     let base = dir.path().canonicalize().expect("the temp dir's path");
-    let root = Utf8PathBuf::from_path_buf(base.join("store")).expect("UTF-8 temp paths");
+    let root = utf8_path::from_path_buf(base.join("store")).expect("UTF-8 temp paths");
     let fs = Arc::new(ImageRecordingFs::new());
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(1)
@@ -473,9 +473,7 @@ fn record_ops(format: StoreFormat, ops: &[Op]) -> Recorded {
     } = pool.install(|| run(&root, &fs, format, ops));
     let calls = fs.calls();
     let timeline = Timeline::new(&base, &calls);
-    let log = Layout::with_format(&root, format)
-        .journal_log()
-        .into_std_path_buf();
+    let log = Layout::with_format(&root, format).journal_log();
     // Each frame's transaction, in order; `None` for the `Compacted` frame that follows a bulk
     // transaction in FORMAT 1 and 2, which is no transaction's.
     let mut undos = undos.into_iter();
@@ -607,7 +605,7 @@ impl LandsMade {
 }
 
 /// The run itself, `init` of a store of `format` then `ops`.
-fn run(root: &Utf8Path, fs: &Arc<ImageRecordingFs>, format: StoreFormat, ops: &[Op]) -> Ran {
+fn run(root: &Path, fs: &Arc<ImageRecordingFs>, format: StoreFormat, ops: &[Op]) -> Ran {
     let shared: Arc<dyn FsOps> = Arc::clone(fs) as Arc<dyn FsOps>;
     let repo =
         LocalRepo::create_with_fs_as(root, "power", format, Arc::clone(&shared)).expect("init");
@@ -744,7 +742,7 @@ fn compact(layout: &Layout, shared: &Arc<dyn FsOps>) {
 /// it, then commit number `number`, on `parent`, of `path` naming that blob by id. The
 /// changeset's id, and the blob's.
 fn commit_blob(
-    root: &Utf8Path,
+    root: &Path,
     shared: &Arc<dyn FsOps>,
     repo: &LocalRepo,
     parent: Option<ChangesetId>,
@@ -818,7 +816,7 @@ fn record_entries(repo: &LocalRepo, commits: &[ChangesetId], entries: &[usize]) 
 /// to the store whose calls the run records (its reads are not recorded).
 fn export_oids(repo: &LocalRepo, commits: &[ChangesetId]) -> Vec<swarmops_git::GitOid> {
     let dir = tempfile::tempdir().expect("make a temp dir");
-    let at = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).expect("a UTF-8 temp path");
+    let at = utf8_path::from_path_buf(dir.path().to_path_buf()).expect("a UTF-8 temp path");
     let memos = swarmops_store::DerivedStore::open(Layout::new(at), Arc::new(RealFs::new()));
     let read = repo.snapshot().expect("a snapshot");
     let reader = swarmops_git::ExportReader::new(&read, &memos);
@@ -844,7 +842,7 @@ fn export_oids(repo: &LocalRepo, commits: &[ChangesetId]) -> Vec<swarmops_git::G
 
 /// [`Op::Bulk`] on the store at `root`, its calls through `shared` (the recorder `fs`, which
 /// marks where its objects are written); the changesets' ids, in the order it records them.
-fn bulk(root: &Utf8Path, shared: &Arc<dyn FsOps>, fs: &ImageRecordingFs) -> Vec<ChangesetId> {
+fn bulk(root: &Path, shared: &Arc<dyn FsOps>, fs: &ImageRecordingFs) -> Vec<ChangesetId> {
     let tree = Tree::empty_root();
     let changesets: Vec<Changeset> = (0..BULK)
         .map(|n| {
@@ -978,8 +976,7 @@ impl Recorded {
     /// The store's journal, as the images name it: `store/meta/journal.log`, or FORMAT 2's
     /// `store/meta/journal2.log`.
     fn log(&self) -> PathBuf {
-        let journal = Layout::with_format("store", self.format).journal_log();
-        journal.into_std_path_buf()
+        Layout::with_format("store", self.format).journal_log()
     }
 
     /// The length of a frame's header in the store's format: `len | crc` in FORMAT 1, and
@@ -2384,9 +2381,9 @@ mod committed_read {
     use std::thread;
     use std::time::Duration;
 
-    use camino::Utf8PathBuf;
     use swarmops_core::{ChangesetId, LeafKind, RepoPath};
     use swarmops_repo::{Advance, Change, ChangeOp, CommitRequest, LocalRepo};
+    use swarmops_store::utf8_path;
     use swarmops_store::{
         FsOps, Layout, LinkOutcome, MetaRead, MetaStore, StoreError, StoreFormat, TailRepair,
     };
@@ -2527,7 +2524,7 @@ mod committed_read {
         image
             .materialize(dir.path())
             .map_err(|e| format!("writing the image: {e}"))?;
-        let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).expect("UTF-8 paths");
+        let root = utf8_path::from_path_buf(dir.path().join("store")).expect("UTF-8 paths");
         let store =
             MetaStore::open_with_fs(&root, Arc::new(NoSyncFs)).map_err(|e| format!("open: {e}"))?;
         let read = store.read().map_err(|e| format!("a snapshot: {e}"))?;
@@ -2585,10 +2582,8 @@ mod committed_read {
     fn record_run(format: StoreFormat) -> Run {
         let dir = tempfile::tempdir().expect("make a temp dir");
         let base = dir.path().canonicalize().expect("the temp dir's path");
-        let root = Utf8PathBuf::from_path_buf(base.join("store")).expect("UTF-8 temp paths");
-        let log = Layout::with_format(&root, format)
-            .journal_log()
-            .into_std_path_buf();
+        let root = utf8_path::from_path_buf(base.join("store")).expect("UTF-8 temp paths");
+        let log = Layout::with_format(&root, format).journal_log();
         let fs = Arc::new(ImageRecordingFs::new());
         let gated = Arc::new(Gated {
             fs: Arc::clone(&fs),
@@ -2837,9 +2832,9 @@ mod batch_loss {
     use std::thread;
     use std::time::{Duration, Instant};
 
-    use camino::{Utf8Path, Utf8PathBuf};
     use swarmops_core::{ChangesetId, LeafKind, RepoPath};
     use swarmops_repo::{CasResult, Change, ChangeOp, CommitRequest, LandRequest, LocalRepo};
+    use swarmops_store::utf8_path;
     use swarmops_store::{FsOps, Journal, Layout, MetaLock, RealFs, StoreFormat};
     use swarmops_testkit::per_format;
     use swarmops_testkit::power::{
@@ -2887,9 +2882,9 @@ mod batch_loss {
     }
 
     /// The requests waiting in the queue of the store at `root`.
-    fn requests(root: &Utf8Path) -> usize {
+    fn requests(root: &Path) -> usize {
         let dir = Layout::new(root).queue_dir();
-        let Ok(entries) = fs::read_dir(dir.as_std_path()) else {
+        let Ok(entries) = fs::read_dir(dir) else {
             return 0;
         };
         (entries.flatten())
@@ -2902,7 +2897,7 @@ mod batch_loss {
     }
 
     /// Waits until the queue of the store at `root` holds `n` requests.
-    fn wait_requests(root: &Utf8Path, n: usize) {
+    fn wait_requests(root: &Path, n: usize) {
         let limit = Instant::now() + PATIENCE;
         while requests(root) < n {
             assert!(Instant::now() < limit, "{n} requests never queued");
@@ -2959,7 +2954,7 @@ mod batch_loss {
     fn record_run(format: StoreFormat) -> (tempfile::TempDir, Run) {
         let dir = tempfile::tempdir().expect("make a temp dir");
         let base = dir.path().canonicalize().expect("the temp dir's path");
-        let root = Utf8PathBuf::from_path_buf(base.join("store")).expect("UTF-8 temp paths");
+        let root = utf8_path::from_path_buf(base.join("store")).expect("UTF-8 temp paths");
         let layout = Layout::with_format(&root, format);
         let fs = Arc::new(ImageRecordingFs::new());
         let shared = Arc::clone(&fs) as Arc<dyn FsOps>;
@@ -3019,7 +3014,7 @@ mod batch_loss {
         let calls = fs.calls();
         let timeline = Timeline::new(&base, &calls);
         let from = timeline.mark("before");
-        let log_path = layout.journal_log().into_std_path_buf();
+        let log_path = layout.journal_log();
         let appends: Vec<usize> = (calls.iter().enumerate())
             .filter(|&(at, _)| timeline.steps_of(at).start >= from)
             .filter_map(|(at, call)| match call {
@@ -3036,7 +3031,7 @@ mod batch_loss {
         let returned = (0..LANDERS)
             .map(|n| (key(n), timeline.mark(&format!("returned {n}"))))
             .collect();
-        let keys = keys_on_main(root.as_str(), &t0.to_string()).expect("the batch's keys");
+        let keys = keys_on_main(utf8_path::text(&root), &t0.to_string()).expect("the batch's keys");
         let log = log_path.strip_prefix(&base).expect("under the base");
         let run = Run {
             timeline,
@@ -3051,7 +3046,7 @@ mod batch_loss {
     }
 
     /// How many frames the journal of the store at `root` lists.
-    fn frame_count(root: &Utf8Path) -> u64 {
+    fn frame_count(root: &Path) -> u64 {
         let journal = Journal::open(&layout_of(root), Arc::new(RealFs::new()));
         journal
             .expect("the journal")
@@ -3239,10 +3234,10 @@ mod revert_loss {
     //! the same `revert --key` run again through the binary takes A back exactly once.
 
     use std::collections::HashMap;
+
     use std::sync::Arc;
     use std::thread;
 
-    use camino::Utf8PathBuf;
     use serde_json::json;
     use swarmops_core::{ChangesetId, LeafKind, RepoPath};
     use swarmops_repo::{CasResult, Change, ChangeOp, CommitRequest, LocalRepo, RevertRequest};
@@ -3315,7 +3310,8 @@ mod revert_loss {
     fn record_run(format: StoreFormat) -> (tempfile::TempDir, Run) {
         let dir = tempfile::tempdir().expect("make a temp dir");
         let base = dir.path().canonicalize().expect("the temp dir's path");
-        let root = Utf8PathBuf::from_path_buf(base.join("store")).expect("UTF-8 temp paths");
+        let root =
+            swarmops_store::utf8_path::from_path_buf(base.join("store")).expect("UTF-8 temp paths");
         let fs = Arc::new(ImageRecordingFs::new());
         let shared = Arc::clone(&fs) as Arc<dyn FsOps>;
         let pool = rayon::ThreadPoolBuilder::new()
@@ -3473,10 +3469,10 @@ mod group_loss {
     //! again through the binary leaves main at a chain of three on `t0`.
 
     use std::collections::HashMap;
+
     use std::sync::Arc;
     use std::thread;
 
-    use camino::Utf8PathBuf;
     use swarmops_core::{ChangesetId, LeafKind, RepoPath};
     use swarmops_repo::land::{LandGroupRequest, PlanItem};
     use swarmops_repo::{CasResult, Change, ChangeOp, CommitRequest, LocalRepo};
@@ -3535,7 +3531,8 @@ mod group_loss {
     fn record_run(format: StoreFormat) -> (tempfile::TempDir, Run) {
         let dir = tempfile::tempdir().expect("make a temp dir");
         let base = dir.path().canonicalize().expect("the temp dir's path");
-        let root = Utf8PathBuf::from_path_buf(base.join("store")).expect("UTF-8 temp paths");
+        let root =
+            swarmops_store::utf8_path::from_path_buf(base.join("store")).expect("UTF-8 temp paths");
         let fs = Arc::new(ImageRecordingFs::new());
         let shared = Arc::clone(&fs) as Arc<dyn FsOps>;
         let pool = rayon::ThreadPoolBuilder::new()
@@ -3711,10 +3708,10 @@ mod queue_loss {
     //! the store verifies clean again.
 
     use std::collections::HashMap;
+
     use std::sync::Arc;
     use std::thread;
 
-    use camino::Utf8PathBuf;
     use serde_json::{Value, json};
     use swarmops_core::{ChangesetId, LeafKind, RepoPath, Signature};
     use swarmops_repo::land::{ExactPublish, ExactPublished};
@@ -3853,7 +3850,8 @@ mod queue_loss {
     fn record_run() -> (tempfile::TempDir, Run) {
         let dir = tempfile::tempdir().expect("make a temp dir");
         let base = dir.path().canonicalize().expect("the temp dir's path");
-        let root = Utf8PathBuf::from_path_buf(base.join("store")).expect("UTF-8 temp paths");
+        let root =
+            swarmops_store::utf8_path::from_path_buf(base.join("store")).expect("UTF-8 temp paths");
         let fs = Arc::new(ImageRecordingFs::new());
         let shared = Arc::clone(&fs) as Arc<dyn FsOps>;
         let pool = rayon::ThreadPoolBuilder::new()

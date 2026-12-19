@@ -2,10 +2,10 @@
 //! check and an exact land, again when the target moved, under one land key that a killed run
 //! replays.
 
+use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use camino::Utf8Path;
 use swarmops_api::{AncestryReq, AncestryResp};
 use swarmops_api::{
     BlobGetReq, BlobGetResp, BlobHasReq, BlobHasResp, BlobPutReq, BlobPutResp, ChangesetDetail,
@@ -17,6 +17,7 @@ use swarmops_api::{
     VerifyReport, VerifyReq, WsChangeKind, WsCheckInput, WsCommitReq, WsLandReq, WsRebaseAction,
     WsRebaseReq,
 };
+use swarmops_store::utf8_path;
 use swarmops_ws::state::{self, SWARMWS_DIR, Volume};
 use swarmops_ws::status::BEHIND_CAP as HISTORY_CAP;
 use swarmops_ws::{RealFs, lock};
@@ -220,13 +221,13 @@ fn sh(script: &str, args: &[&str]) -> Vec<String> {
 }
 
 /// A check that appends the tree it saw, its attempt and its workspace to the file `seen`.
-fn recording(seen: &Utf8Path) -> Vec<String> {
+fn recording(seen: &Path) -> Vec<String> {
     let script = "printf '%s %s %s\\n' \"$SWARMOPS_CHECK_TREE\" \"$SWARMOPS_CHECK_ATTEMPT\" \"$SWARMOPS_WS\" >> \"$1\"";
-    sh(script, &[seen.as_str()])
+    sh(script, &[utf8_path::text(seen)])
 }
 
 /// The lines the check wrote to `seen`, each `[tree, attempt, workspace]`.
-fn seen_lines(seen: &Utf8Path) -> Vec<Vec<String>> {
+fn seen_lines(seen: &Path) -> Vec<Vec<String>> {
     let text = std::fs::read_to_string(seen).unwrap_or_default();
     (text.lines())
         .map(|line| line.split(' ').map(str::to_owned).collect())
@@ -263,7 +264,7 @@ fn behind(f: &Fixture) -> (String, String) {
 }
 
 /// The pending record's path in workspace `dir`.
-fn pending_in(dir: &Utf8Path) -> camino::Utf8PathBuf {
+fn pending_in(dir: &Path) -> std::path::PathBuf {
     dir.join(SWARMWS_DIR).join("journal/pending.json")
 }
 
@@ -790,12 +791,12 @@ fn an_outside_edit_is_refused_before_the_check() {
 
 /// The mode bits of a directory made unreadable, given back when dropped.
 #[cfg(unix)]
-struct Unreadable(camino::Utf8PathBuf);
+struct Unreadable(std::path::PathBuf);
 
 #[cfg(unix)]
 impl Unreadable {
     /// Directory `dir`, made unreadable.
-    fn new(dir: camino::Utf8PathBuf) -> Unreadable {
+    fn new(dir: std::path::PathBuf) -> Unreadable {
         set_mode(&dir, 0o000);
         Unreadable(dir)
     }
@@ -810,7 +811,7 @@ impl Drop for Unreadable {
 
 /// Sets the permission bits of `path` to `mode`.
 #[cfg(unix)]
-fn set_mode(path: &Utf8Path, mode: u32) {
+fn set_mode(path: &Path, mode: u32) {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
 }

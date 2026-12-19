@@ -82,7 +82,7 @@ impl LaneLock {
         }
         let key = lower_hex(&ref_name_key(target)[..KEY_BYTES]);
         let path = dir.join(format!("{key}.lock"));
-        let file = open_flock_file(path.as_std_path(), Create::IfMissing)
+        let file = open_flock_file(&path, Create::IfMissing)
             .map_err(|e| failure(layout, FileOp::Open, &path, e))?;
 
         // 2. The lock, tried once.
@@ -96,7 +96,7 @@ impl LaneLock {
         let lane = LaneLock {
             _file: file,
             layout: layout.clone(),
-            groups: dir.join(format!("{key}.groups")).into_std_path_buf(),
+            groups: dir.join(format!("{key}.groups")),
         };
         lane.take_over()?;
         Ok(Some(lane))
@@ -268,7 +268,7 @@ fn kill_group(pgid: u32) {
 fn kill_group(_pgid: u32) {}
 
 /// The failure of `op` on `path`, named relative to `layout`'s root.
-fn failure(layout: &Layout, op: FileOp, path: &camino::Utf8Path, e: io::Error) -> StoreError {
-    let file = fs_ops::store_relative(layout.root(), path.as_std_path());
+fn failure(layout: &Layout, op: FileOp, path: &std::path::Path, e: io::Error) -> StoreError {
+    let file = fs_ops::store_relative(layout.root(), path);
     StoreError::Io(IoFailure::new(op, file, e))
 }

@@ -9,6 +9,7 @@
 use std::collections::HashSet;
 #[cfg(feature = "test-hooks")]
 use std::os::unix::process::ExitStatusExt;
+use std::path::{Path, PathBuf};
 #[cfg(feature = "test-hooks")]
 use std::process::Output;
 use std::sync::Arc;
@@ -18,7 +19,6 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_core::{ChangesetId, ObjectKind, hash_object};
 use swarmops_repo::{
     Advance, CasResult, Depth, LocalRepo, OpId, OpNotFoundReason, OpRecord, Operation,
@@ -80,7 +80,7 @@ fn target(repo: &LocalRepo, name: &str) -> Option<ChangesetId> {
 }
 
 /// How many frames the journal of the store at `root` lists.
-fn frame_count(root: &Utf8Path) -> u64 {
+fn frame_count(root: &Path) -> u64 {
     Journal::open(&layout_of(root), Arc::new(RealFs::new()))
         .unwrap()
         .frame_count()
@@ -113,13 +113,13 @@ fn id_of(repo: &LocalRepo, op: u64) -> OpId {
 /// The id of the frame numbered `op` in the store at `root`, read without the store's lock: a
 /// frame not listed, or not synced yet, too.
 #[track_caller]
-fn id_at(root: &Utf8Path, op: u64) -> OpId {
+fn id_at(root: &Path, op: u64) -> OpId {
     OpId::new(op, frame_at(root, op).crc)
 }
 
 /// The frame numbered `op` in the store at `root`, read as [`id_at`] reads it.
 #[track_caller]
-fn frame_at(root: &Utf8Path, op: u64) -> Frame {
+fn frame_at(root: &Path, op: u64) -> Frame {
     let meta = MetaStore::open_in(layout_of(root), checked(RealFs::new())).unwrap();
     let frame = meta.read().unwrap().frame(op).unwrap();
     frame.expect("the frame is in journal.log")
@@ -127,7 +127,7 @@ fn frame_at(root: &Utf8Path, op: u64) -> Frame {
 
 /// A fresh repository on a FORMAT 3 store, which no `init` makes yet: a FORMAT 2 one, its
 /// `meta/` made again as FORMAT 3's ([`MetaStore::create_in`]) and its `FORMAT` naming 3.
-fn new_repo_v3() -> (tempfile::TempDir, Utf8PathBuf, LocalRepo) {
+fn new_repo_v3() -> (tempfile::TempDir, PathBuf, LocalRepo) {
     let (dir, root, repo) = new_repo_as(StoreFormat::V2);
     drop(repo);
     let layout = Layout::with_format(root.clone(), StoreFormat::V3);
@@ -140,7 +140,7 @@ fn new_repo_v3() -> (tempfile::TempDir, Utf8PathBuf, LocalRepo) {
 }
 
 /// A fresh repository of `format`, FORMAT 3's made as [`new_repo_v3`] makes it.
-fn repo_of(format: StoreFormat) -> (tempfile::TempDir, Utf8PathBuf, LocalRepo) {
+fn repo_of(format: StoreFormat) -> (tempfile::TempDir, PathBuf, LocalRepo) {
     match format {
         StoreFormat::V3 => new_repo_v3(),
         other => new_repo_as(other),
@@ -255,7 +255,7 @@ const TWO_REFS: [&str; 2] = ["release/r", "release/s"];
 /// Moves refs `names` from `from` to `to` in one frame, written through a write transaction of
 /// the metadata store's own (no operation of the repository's moves two refs at once); the
 /// frame's seq.
-fn two_ref_move(root: &Utf8Path, names: [&str; 2], from: ChangesetId, to: ChangesetId) -> u64 {
+fn two_ref_move(root: &Path, names: [&str; 2], from: ChangesetId, to: ChangesetId) -> u64 {
     let meta = MetaStore::open_with_fs(root, checked(RealFs::new())).unwrap();
     let mut write = meta.write().unwrap();
     for name in names {
@@ -267,7 +267,7 @@ fn two_ref_move(root: &Utf8Path, names: [&str; 2], from: ChangesetId, to: Change
 
 /// The repository at `root`, its listings in `journal.off` failing: a write through it commits,
 /// its frame whole and durable in `journal.log` but not listed, with a warning.
-fn listing_fails(root: &Utf8Path) -> LocalRepo {
+fn listing_fails(root: &Path) -> LocalRepo {
     let fs = FailingFs::new(|method, p| method == "append_durable" && p.ends_with("journal.off"));
     LocalRepo::open_with_fs(root, Arc::new(fs)).unwrap()
 }
@@ -461,12 +461,12 @@ fn undo_never_acts_on_a_frame_its_writer_cuts() {
 /// Writer A's move of `release/r` from `from` to `cut` is whole in journal.log and then cut
 /// back by its failed sync; returns the id a lock-free read gave its frame, numbered `op`, before
 /// the cut.
-fn taken_back(root: &Utf8Path, op: u64, from: ChangesetId, cut: ChangesetId) -> OpId {
+fn taken_back(root: &Path, op: u64, from: ChangesetId, cut: ChangesetId) -> OpId {
     OpId::new(op, taken_back_frame(root, op, from, cut).crc)
 }
 
 /// [`taken_back`], returning the frame a lock-free read gave before the cut.
-fn taken_back_frame(root: &Utf8Path, op: u64, from: ChangesetId, cut: ChangesetId) -> Frame {
+fn taken_back_frame(root: &Path, op: u64, from: ChangesetId, cut: ChangesetId) -> Frame {
     let (fs, held) = HoldThenFail::new(layout_of(root).journal_log(), RealFs::new());
     let writer = LocalRepo::open_with_fs(root, checked(fs)).unwrap();
     thread::scope(|scope| {
@@ -520,7 +520,7 @@ fn undo_of_a_taken_back_id_is_not_found() {
 }
 
 /// The bytes of the journal of the store at `root`: `journal.log` and `journal.off`.
-fn journal_bytes(root: &Utf8Path) -> (Vec<u8>, Vec<u8>) {
+fn journal_bytes(root: &Path) -> (Vec<u8>, Vec<u8>) {
     let layout = layout_of(root);
     let log = std::fs::read(layout.journal_log()).unwrap();
     let off = std::fs::read(layout.journal_off()).unwrap();
@@ -717,9 +717,9 @@ fn a_v3_raw_batch_of_65535_is_refused_before_objects() {
 }
 
 /// How many files the directory at `dir` holds, at any depth.
-fn walkdir_count(dir: &Utf8Path) -> usize {
+fn walkdir_count(dir: &Path) -> usize {
     let mut count = 0;
-    let mut dirs = vec![dir.as_std_path().to_path_buf()];
+    let mut dirs = vec![dir.to_path_buf()];
     while let Some(dir) = dirs.pop() {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
@@ -1009,7 +1009,7 @@ fn undo_of_an_undo_restores_again() {
 
 /// Writes one frame through the metadata store's own write transaction that moves `main` from
 /// `from` to `to`, as a store written before the forward rule may hold; the frame's seq.
-fn main_moved_raw(root: &Utf8Path, from: ChangesetId, to: ChangesetId) -> u64 {
+fn main_moved_raw(root: &Path, from: ChangesetId, to: ChangesetId) -> u64 {
     let meta = MetaStore::open_with_fs(root, checked(RealFs::new())).unwrap();
     let mut write = meta.write().unwrap();
     let moved = write.cas_ref("main", Some(from), Some(to), ACTOR).unwrap();
@@ -1020,13 +1020,7 @@ fn main_moved_raw(root: &Utf8Path, from: ChangesetId, to: ChangesetId) -> u64 {
 /// The undo of operation `op` is refused as one that moves `main` from `head` back to `to`
 /// (the M15 design §4): the error names both and the operation's id, and nothing is written.
 #[track_caller]
-fn assert_protected(
-    repo: &LocalRepo,
-    root: &Utf8Path,
-    op: u64,
-    head: ChangesetId,
-    to: ChangesetId,
-) {
+fn assert_protected(repo: &LocalRepo, root: &Path, op: u64, head: ChangesetId, to: ChangesetId) {
     let id = id_of(repo, op);
     let before = journal_bytes(root);
     match repo.undo(id, UNDOER) {
@@ -1341,15 +1335,15 @@ const SWEPT_OP: u64 = 5;
 
 /// The store root of this process, if it is a child the crash sweep spawned.
 #[cfg(feature = "test-hooks")]
-fn child_root() -> Option<Utf8PathBuf> {
-    std::env::var(CHILD_ROOT).ok().map(Utf8PathBuf::from)
+fn child_root() -> Option<PathBuf> {
+    std::env::var(CHILD_ROOT).ok().map(PathBuf::from)
 }
 
 /// Runs the crash sweep's test again in a child process on the store at `root`, the child's
 /// k-th filesystem call aborting it (`SWARMOPS_TEST_CRASH_AT=k`) and every call before it
 /// checked against the store's write-ordering rules (`SWARMOPS_TEST_ORDER_CHECK=1`).
 #[cfg(feature = "test-hooks")]
-fn crash_child(root: &Utf8Path, id: OpId, k: u64) -> Output {
+fn crash_child(root: &Path, id: OpId, k: u64) -> Output {
     run(this_test(&test_name!(
         "an_undo_crashing_at_any_call_is_whole_or_absent"
     ))
@@ -1397,10 +1391,10 @@ fn sweep(run: impl Fn(u64) -> bool + Sync) -> u64 {
 /// left the undo whole. Returns whether the child finished (k was past its last call), and
 /// whether the crash left the undo done.
 #[cfg(feature = "test-hooks")]
-fn undo_crashing_at(template: &Utf8Path, k: u64, c1: ChangesetId, c2: ChangesetId) -> (bool, bool) {
+fn undo_crashing_at(template: &Path, k: u64, c1: ChangesetId, c2: ChangesetId) -> (bool, bool) {
     let dir = tempfile::tempdir().unwrap();
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
-    copy_dir(template.as_std_path(), root.as_std_path());
+    let root = swarmops_store::utf8_path::from_path_buf(dir.path().join("store")).unwrap();
+    copy_dir(template, &root);
     let id = id_at(&root, SWEPT_OP);
     let child = crash_child(&root, id, k);
     let finished = child.status.success();

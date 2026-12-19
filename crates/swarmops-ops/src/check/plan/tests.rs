@@ -3,15 +3,16 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use camino::Utf8PathBuf;
 use proptest::prelude::*;
 use swarmops_api::{
     ChangeInput, ChangeOp, CheckPlanReason, CheckPlanReq, CheckPlanResp, CheckPlanState,
     CheckPlanWidened, CheckStage, CommitReq, ContentInput, ErrorCode, Identity, ItemOutcome,
     LandReq, ModeInput, Rev, StatusAfter, StoreOps, WsCreateReq,
 };
+use swarmops_store::utf8_path;
 use swarmops_ws::workspace::Locate;
 use swarmops_ws::{Ctx, RealFs, RealHost};
 
@@ -67,7 +68,7 @@ fn words(resp: &CheckPlanResp) -> Vec<String> {
 /// A store made in a temporary directory.
 struct Lab {
     _dir: tempfile::TempDir,
-    root: Utf8PathBuf,
+    root: PathBuf,
     ops: LocalOps,
     who: Identity,
 }
@@ -75,7 +76,7 @@ struct Lab {
 impl Lab {
     fn new() -> Lab {
         let dir = tempfile::tempdir().unwrap();
-        let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+        let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
         let (ops, _) = LocalOps::init(&root, "test").unwrap();
         Lab {
             _dir: dir,
@@ -86,7 +87,7 @@ impl Lab {
     }
 
     /// A directory beside the store, not made.
-    fn beside(&self, name: &str) -> Utf8PathBuf {
+    fn beside(&self, name: &str) -> PathBuf {
         self.root.parent().unwrap().join(name)
     }
 
@@ -145,9 +146,9 @@ impl Lab {
     }
 
     /// Makes workspace `name` beside the store on `main`, holding `prefixes` (all when none).
-    fn workspace(&self, name: &str, prefixes: &[&str]) -> Utf8PathBuf {
+    fn workspace(&self, name: &str, prefixes: &[&str]) -> PathBuf {
         let mut req = WsCreateReq::new(name);
-        req.path = Some(self.beside(name).to_string());
+        req.path = Some(self.beside(name).display().to_string());
         req.base = Rev::from("main");
         req.prefixes = prefixes.iter().map(|prefix| (*prefix).to_owned()).collect();
         req.all = prefixes.is_empty();

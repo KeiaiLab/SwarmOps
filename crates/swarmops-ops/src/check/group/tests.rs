@@ -4,23 +4,24 @@
 //! sees.
 
 use std::cell::Cell;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use camino::Utf8PathBuf;
 use swarmops_api::{CheckGroupOut, CheckGroupScope, ErrorCode};
+use swarmops_store::utf8_path;
 
 use super::*;
 
 /// A directory for the locks, and its path.
-fn locks() -> (tempfile::TempDir, Utf8PathBuf) {
+fn locks() -> (tempfile::TempDir, PathBuf) {
     let tmp = tempfile::tempdir().unwrap();
-    let dir = Utf8PathBuf::from_path_buf(std::fs::canonicalize(tmp.path()).unwrap()).unwrap();
+    let dir = utf8_path::from_path_buf(std::fs::canonicalize(tmp.path()).unwrap()).unwrap();
     (tmp, dir)
 }
 
 /// The lock of group `name` in `dir`, opened.
 #[track_caller]
-fn opened(dir: &Utf8Path, name: &str) -> File {
+fn opened(dir: &Path, name: &str) -> File {
     open(dir, name).unwrap_or_else(|e| panic!("{name}: {e:?}"))
 }
 
@@ -129,7 +130,7 @@ fn a_lock_file_that_is_no_file_is_refused() {
         assert_eq!(error.code, ErrorCode::Io.as_str(), "{error:?}");
         assert_eq!(
             error.details["path"],
-            dir.join(format!("{name}.lock")).as_str(),
+            utf8_path::text(&dir.join(format!("{name}.lock"))),
             "{error:?}"
         );
     };
@@ -165,7 +166,7 @@ fn a_missing_lock_file_is_made_open_to_other_accounts() {
     let (_tmp, dir) = locks();
     let first = opened(&dir, "heavy");
     let path = dir.join("heavy.lock");
-    let mode = |path: &Utf8Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(&path), 0o644);
     assert_eq!(first.metadata().unwrap().len(), 0, "never written");
 
@@ -219,11 +220,7 @@ fn the_preflight_refuses_a_directory_that_is_none_and_makes_the_lock_files() {
     );
 
     // None named, relative, or no directory: refused with the first group, a hint naming both.
-    for given in [
-        None,
-        Some(Utf8PathBuf::from("rel")),
-        Some(dir.join("nothing")),
-    ] {
+    for given in [None, Some(PathBuf::from("rel")), Some(dir.join("nothing"))] {
         let error = preflight(given.as_deref(), &with).unwrap_err();
         assert_eq!(reason(&error), invalid, "{error:?}");
         assert_eq!(error.details["group"], "zeta", "{error:?}");
@@ -252,7 +249,10 @@ fn the_preflight_refuses_a_directory_that_is_none_and_makes_the_lock_files() {
     let odd = [check("e", Some(group("odd")))];
     let error = preflight(Some(&dir), &odd).unwrap_err();
     assert_eq!(error.code, ErrorCode::Io.as_str(), "{error:?}");
-    assert_eq!(error.details["path"], dir.join("odd.lock").as_str());
+    assert_eq!(
+        error.details["path"],
+        utf8_path::text(&dir.join("odd.lock"))
+    );
 }
 
 /// The directory a caller names: the flag, made absolute; else the variable, as it is (a
@@ -263,16 +263,20 @@ fn the_flag_wins_over_the_variable() {
     assert_eq!(named(None, None), None);
     assert_eq!(
         named(None, Some(OsStr::new("/data/locks"))),
-        Some(Utf8PathBuf::from("/data/locks"))
+        Some(PathBuf::from("/data/locks"))
     );
     assert_eq!(
-        named(Some(Utf8Path::new("/a")), Some(OsStr::new("/b"))),
-        Some(Utf8PathBuf::from("/a"))
+        named(Some(Path::new("/a")), Some(OsStr::new("/b"))),
+        Some(PathBuf::from("/a"))
     );
     assert_eq!(
         named(None, Some(OsStr::new("rel"))),
-        Some(Utf8PathBuf::from("rel"))
+        Some(PathBuf::from("rel"))
     );
-    let flag = named(Some(Utf8Path::new("rel")), None).unwrap();
-    assert!(flag.is_absolute() && flag.ends_with("rel"), "{flag}");
+    let flag = named(Some(Path::new("rel")), None).unwrap();
+    assert!(
+        flag.is_absolute() && flag.ends_with("rel"),
+        "{flag}",
+        flag = flag.display()
+    );
 }

@@ -43,11 +43,11 @@
 
 use std::collections::BTreeMap;
 use std::io::{self, Read as _, Write as _};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use camino::{Utf8Path, Utf8PathBuf};
 use serde_json::Value;
 use swarmops_api::{
     CheckLintReq, CheckListReq, CheckLogLineOut, CheckLogResp, CheckLogStream, CheckPlanReq,
@@ -202,7 +202,7 @@ fn changed_of(args: &ChangedArgs) -> Result<Changed, OpError> {
     let (bytes, cut) = if from == "-" {
         read_stdin()?
     } else {
-        plan::changed_file(Utf8Path::new(from))?
+        plan::changed_file(Path::new(from))?
     };
     let mut file = ChangedFile::new(&bytes);
     file.nul = nul;
@@ -372,8 +372,8 @@ fn list_runs(ctx: &Ctx<'_>, op: &'static str, command: CheckCommand) -> Printed 
 fn lines_page(
     ctx: &Ctx<'_>,
     at: &WsAt,
-    dir: Option<&Utf8Path>,
-    named: Option<&Utf8Path>,
+    dir: Option<&Path>,
+    named: Option<&Path>,
     req: &CheckRunsReq,
 ) -> Result<CheckRunsResp, OpError> {
     match (dir, named) {
@@ -411,7 +411,10 @@ fn read_log(ctx: &Ctx<'_>, op: &'static str, command: CheckCommand) -> Printed {
             let found = check_lines::named(Some(lines_dir), None)
                 .and_then(|lines_dir| lines_dir.ok_or_else(no_lines_dir))
                 .and_then(|lines_dir| follow::run_through_lines(&lines_dir, run));
-            (found, format!("--run-lines {lines_dir}"))
+            (
+                found,
+                format!("--run-lines {lines_dir}", lines_dir = lines_dir.display()),
+            )
         }
         (None, Some(dir)) => {
             let found = context::check_runs_root(ctx.env)
@@ -448,9 +451,9 @@ fn read_log(ctx: &Ctx<'_>, op: &'static str, command: CheckCommand) -> Printed {
 
 /// How the command line named the runs' directory or workspace, as `check run` takes it: `--dir
 /// DIR`, `--ws NAME`, `--ws-path DIR`, or nothing for the workspace around the working directory.
-fn named_at(dir: Option<&Utf8Path>, at: &WsAt) -> String {
+fn named_at(dir: Option<&Path>, at: &WsAt) -> String {
     match (dir, &at.name, &at.ws_path) {
-        (Some(dir), _, _) => format!("--dir {dir}"),
+        (Some(dir), _, _) => format!("--dir {dir}", dir = dir.display()),
         (None, Some(name), _) => format!("--ws {name}"),
         (None, None, Some(path)) => format!("--ws-path {path}"),
         (None, None, None) => String::new(),
@@ -459,7 +462,7 @@ fn named_at(dir: Option<&Utf8Path>, at: &WsAt) -> String {
 
 /// The runs of the workspace `at` names, found as the `ws` commands find it: by name through
 /// the registry beside the store named, or by its directory. No store is opened.
-fn ws_runs(ctx: &Ctx<'_>, at: &WsAt) -> Result<Utf8PathBuf, OpError> {
+fn ws_runs(ctx: &Ctx<'_>, at: &WsAt) -> Result<PathBuf, OpError> {
     let start = ws::lookup_of(at)?;
     let store = context::store_for(ctx.global.repo.as_deref(), ctx.env, start.as_ref())?;
     if let Some(store) = &store {
@@ -476,7 +479,7 @@ fn ws_runs(ctx: &Ctx<'_>, at: &WsAt) -> Result<Utf8PathBuf, OpError> {
         }
     };
     let fs = Arc::new(RealFs::new());
-    let registry = store.map(|store| Registry::open(Utf8Path::new(&store), fs.clone()));
+    let registry = store.map(|store| Registry::open(Path::new(&store), fs.clone()));
     let found = workspace::find(&locate, registry.as_ref(), fs.as_ref())?;
     Ok(found.dir.join(WS_RUNS_DIR))
 }

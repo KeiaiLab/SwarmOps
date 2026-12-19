@@ -16,7 +16,6 @@ use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use camino::Utf8Path;
 use serde::Serialize;
 use serde_json::{Map, Value};
 use swarmops_api::AncestryReq;
@@ -44,6 +43,7 @@ use swarmops_api::{GcReq, RepairReq, UpgradeReq};
 use swarmops_api::{LandCheckReq, LandGroupReq, LandItemIn};
 use swarmops_ops::content::{MAX_CONTENT_BYTES, MAX_REQUEST_BYTES};
 use swarmops_ops::identity::{self, AUTH_TRUST};
+use swarmops_ops::utf8_path;
 use swarmops_ops::{LocalOps, Recording, Resolved};
 use swarmops_ws::workspace::Locate;
 
@@ -198,7 +198,7 @@ impl Used {
             return Ok(());
         }
 
-        let ops = LocalOps::open(Utf8Path::new(store)).map_err(|e| e.to_string())?;
+        let ops = LocalOps::open(Path::new(store)).map_err(|e| e.to_string())?;
         ops.step_views().map(|_| ()).map_err(|e| e.to_string())
     }
 
@@ -720,7 +720,7 @@ fn follow_journal(
     }
     let opened = named.and_then(|named| {
         let store = named.ok_or_else(|| context::no_store_named(ctx.global.repo.as_deref()))?;
-        LocalOps::open(Utf8Path::new(&store))
+        LocalOps::open(Path::new(&store))
     });
     let local = match opened {
         Ok(local) => local,
@@ -980,7 +980,7 @@ impl Ctx<'_> {
         &self,
         op: &str,
         prepare: impl FnOnce() -> Result<P, OpError>,
-        call: impl FnOnce(Recording<'_>, &Utf8Path, P) -> Result<T, OpError>,
+        call: impl FnOnce(Recording<'_>, &Path, P) -> Result<T, OpError>,
     ) -> Envelope<T> {
         let start = context::here().map(Locate::Cwd);
         self.envelope_found_from(op, start.as_ref(), prepare, call)
@@ -993,7 +993,7 @@ impl Ctx<'_> {
         op: &str,
         start: Option<&Locate>,
         prepare: impl FnOnce() -> Result<P, OpError>,
-        call: impl FnOnce(Recording<'_>, &Utf8Path, P) -> Result<T, OpError>,
+        call: impl FnOnce(Recording<'_>, &Path, P) -> Result<T, OpError>,
     ) -> Envelope<T> {
         // 1. The store the user named, or a workspace's, kept for meta.repo.
         let named = context::store_for(self.global.repo.as_deref(), self.env, start);
@@ -1006,7 +1006,7 @@ impl Ctx<'_> {
             let input = prepare()?;
             let store =
                 named.ok_or_else(|| context::no_store_named(self.global.repo.as_deref()))?;
-            let root = Utf8Path::new(&store);
+            let root = Path::new(&store);
             let ops = self.keyed(op, LocalOps::open(root)?)?;
             call(ops.recording(&self.used.resolved), root, input)
         });
@@ -1430,14 +1430,14 @@ fn init(dir: &str, name: Option<&str>, format: Option<u32>) -> Result<RepoInfo, 
         Some(name) => name.to_owned(),
         None => default_name(dir)?,
     };
-    let (_, info) = LocalOps::init_as(Utf8Path::new(dir), &name, format)?;
+    let (_, info) = LocalOps::init_as(Path::new(dir), &name, format)?;
     Ok(info)
 }
 
 /// The name `init` gives a repository in `dir` when `--name` gives none: the directory's own
 /// name, from the path, or for `.`, `..` and the like from the filesystem.
 fn default_name(dir: &str) -> Result<String, OpError> {
-    if let Some(name) = Utf8Path::new(dir).file_name() {
+    if let Some(name) = utf8_path::file_name(Path::new(dir)) {
         return Ok(name.to_owned());
     }
     fs::canonicalize(dir)
@@ -2073,13 +2073,12 @@ mod tests {
     /// of a ref move that `journal.off` no longer listed.
     #[test]
     fn a_panic_s_envelope_reports_what_the_write_repaired() {
-        use camino::Utf8PathBuf;
         use swarmops_api::{ChangeOp, Identity};
         use swarmops_store::Layout;
         use swarmops_testkit::store::{file_len, set_len};
 
         let dir = tempfile::tempdir().unwrap();
-        let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+        let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
         let (ops, _) = LocalOps::init(&root, "acme").unwrap();
         let who = Identity::parse("agent/worker-17").unwrap();
         let commit = |content: &str| {

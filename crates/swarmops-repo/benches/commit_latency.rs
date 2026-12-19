@@ -26,10 +26,10 @@ use std::io;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use camino::Utf8PathBuf;
 use criterion::{Criterion, criterion_group, criterion_main};
 use swarmops_core::ChangesetId;
 use swarmops_repo::{Advance, Change, CommitRequest, LocalRepo};
+use swarmops_store::utf8_path;
 use swarmops_store::{FsMethod, FsOps, RealFs};
 use swarmops_testkit::fs::{Call, NoSyncFs, Watch, Watched};
 use swarmops_testkit::measure::base_dir;
@@ -161,7 +161,7 @@ impl Fixture {
     fn build(syncs: Syncs) -> Fixture {
         // 1. The store, on the filesystem the variant names.
         let dir = tempfile::tempdir_in(base_dir()).expect("a temp dir");
-        let at = Utf8PathBuf::from_path_buf(dir.path().join("store")).expect("UTF-8");
+        let at = utf8_path::from_path_buf(dir.path().join("store")).expect("UTF-8");
         let clock = Arc::new(SyncClock::default());
         let fs: Arc<dyn FsOps> = match syncs {
             Syncs::Skipped => Arc::new(NoSyncFs),

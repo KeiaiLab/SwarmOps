@@ -8,17 +8,18 @@
 //! Every test owns a fresh store, its writes checked against the store's ordering rules. The
 //! crash sweep runs this test binary again as its children (selected by [`CHILD_ROOT`]).
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 #[cfg(feature = "test-hooks")]
 use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(feature = "test-hooks")]
 use std::thread;
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_core::{ChangesetId, Signature};
 use swarmops_repo::land::LandRequest;
 use swarmops_repo::rebase::{RebaseOutcome, RebaseRequest, RebaseStatus};
 use swarmops_repo::{Advance, Change, CommitRequest, Depth, LocalRepo, RepoError};
+use swarmops_store::utf8_path;
 use swarmops_store::{Journal, MetaStore, RealFs};
 use swarmops_testkit::faults::checked;
 use swarmops_testkit::repo::{put, request};
@@ -35,9 +36,9 @@ pub(crate) const OTHER: &str = "test/other";
 pub(crate) const REBASER: &str = "test/rebaser";
 
 /// A fresh store, its writes checked against the store's ordering rules.
-pub(crate) fn new_store() -> (TempDir, Utf8PathBuf, LocalRepo) {
+pub(crate) fn new_store() -> (TempDir, PathBuf, LocalRepo) {
     let dir = tempfile::tempdir().unwrap();
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+    let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
     let repo = LocalRepo::create_with_fs(&root, "test", checked(RealFs::new())).unwrap();
     (dir, root, repo)
 }
@@ -102,7 +103,7 @@ pub(crate) fn main_head(repo: &LocalRepo) -> ChangesetId {
 }
 
 /// How many frames the journal of the store at `root` lists.
-pub(crate) fn frame_count(root: &Utf8Path) -> u64 {
+pub(crate) fn frame_count(root: &Path) -> u64 {
     Journal::open(&layout_of(root), Arc::new(RealFs::new()))
         .unwrap()
         .frame_count()
@@ -110,7 +111,7 @@ pub(crate) fn frame_count(root: &Utf8Path) -> u64 {
 }
 
 /// The kinds of the records of the frames past the first `frames` of the store at `root`.
-fn kinds_past(root: &Utf8Path, frames: u64) -> Vec<&'static str> {
+fn kinds_past(root: &Path, frames: u64) -> Vec<&'static str> {
     let meta = MetaStore::open(root).unwrap();
     let entries = (meta.read().unwrap())
         .journal_after(frames.checked_sub(1), 100)
@@ -136,7 +137,7 @@ fn content(repo: &LocalRepo, id: ChangesetId, p: &str) -> Option<Vec<u8>> {
 
 /// A store whose `main` moved on from `t0` to `t1` after an agent's change, `head`, was made on
 /// `t0`: the change puts `b`, the target `c`.
-fn moved_on() -> (TempDir, Utf8PathBuf, LocalRepo, [ChangesetId; 3]) {
+fn moved_on() -> (TempDir, PathBuf, LocalRepo, [ChangesetId; 3]) {
     let (dir, root, repo) = new_store();
     let t0 = advance(&repo, ACTOR, &[], vec![put("a", b"a\n")]);
     let head = commit_by(&repo, ACTOR, &[t0], vec![put("b", b"b\n")]);
@@ -342,7 +343,7 @@ struct Swept {
 
 /// The sweep's template, and what the rebase records, made on a copy.
 #[cfg(feature = "test-hooks")]
-fn swept_template() -> (TempDir, Utf8PathBuf, Swept) {
+fn swept_template() -> (TempDir, PathBuf, Swept) {
     let (dir, template, repo, [_, head, t1]) = moved_on();
     drop(repo);
     let (_copy, root) = copy_of(&template);
@@ -353,10 +354,10 @@ fn swept_template() -> (TempDir, Utf8PathBuf, Swept) {
 
 /// A fresh copy of `template`, in a temp dir of its own.
 #[cfg(feature = "test-hooks")]
-fn copy_of(template: &Utf8Path) -> (TempDir, Utf8PathBuf) {
+fn copy_of(template: &Path) -> (TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
-    swarmops_testkit::fs::copy_dir(template.as_std_path(), root.as_std_path());
+    let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
+    swarmops_testkit::fs::copy_dir(template, &root);
     (dir, root)
 }
 
@@ -366,7 +367,7 @@ fn copy_of(template: &Utf8Path) -> (TempDir, Utf8PathBuf) {
 /// end with `H'` recorded: found if the crash left it there. Returns whether the child finished,
 /// and whether the crash left `H'` recorded.
 #[cfg(feature = "test-hooks")]
-fn rebase_crashing_at(template: &Utf8Path, swept: &Swept, k: u64) -> (bool, bool) {
+fn rebase_crashing_at(template: &Path, swept: &Swept, k: u64) -> (bool, bool) {
     use std::os::unix::process::ExitStatusExt;
 
     use swarmops_store::{CRASH_AT_ENV, ORDER_CHECK_ENV};
@@ -429,7 +430,7 @@ fn a_rebase_crashing_at_any_call_records_once() {
     if let Ok(root) = std::env::var(CHILD_ROOT) {
         let head = std::env::var(CHILD_HEAD).expect("the head to rebase");
         let head = ChangesetId::new(ObjectId::from_hex(&head).expect("a full id"));
-        let repo = LocalRepo::open(Utf8Path::new(&root)).unwrap();
+        let repo = LocalRepo::open(Path::new(&root)).unwrap();
         repo.rebase(rebasing(head)).unwrap();
         return;
     }

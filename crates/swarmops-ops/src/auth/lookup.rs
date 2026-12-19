@@ -70,9 +70,9 @@ mod tests {
     use std::fs;
     use std::os::unix::fs::PermissionsExt as _;
 
-    use camino::Utf8Path;
     use serde_json::Value;
     use swarmops_git::transport::StoredToken;
+    use swarmops_store::utf8_path;
 
     use super::*;
     use crate::auth::AUTH_FILE_ENV;
@@ -97,14 +97,14 @@ mod tests {
     #[test]
     fn only_an_https_remote_without_a_variable_opens_the_file() {
         let dir = tempfile::tempdir().expect("a temp dir");
-        let path = Utf8Path::from_path(dir.path())
+        let path = utf8_path::from_path(dir.path())
             .expect("UTF-8")
             .join("auth.toml");
         fs::write(&path, LOGINS).expect("write the file");
         let chmod = |mode| {
             fs::set_permissions(&path, fs::Permissions::from_mode(mode)).expect("set the mode");
         };
-        let named = path.as_str().to_owned();
+        let named = utf8_path::text(&path).to_owned();
         let env = move |name: &str| (name == AUTH_FILE_ENV).then(|| OsString::from(&named));
         let with = |text: &str, token_env: Option<&str>| credential(&url(text), token_env, &env);
 
@@ -125,7 +125,7 @@ mod tests {
         let error = with("https://github.com/acme/repo.git", None).unwrap_err();
         assert_eq!(error.code, "E_INVALID_ARG");
         assert_eq!(error.details["reason"], "auth_file_mode");
-        assert_eq!(error.details["auth_file"], path.as_str());
+        assert_eq!(error.details["auth_file"], utf8_path::text(&path));
         assert!(!format!("{error:?}").contains(TOKEN));
 
         // 3. The file read: the login of the URL's own host, by its key.

@@ -19,10 +19,9 @@
 //! [`opencode`] is the second host's family (the M19 design §9.2): the same bodies, called
 //! with what that host gives.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use camino::{Utf8Path, Utf8PathBuf};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
@@ -32,6 +31,7 @@ use swarmops_api::{
 use swarmops_core::portable;
 use swarmops_core::{ChangesetId, ObjectId};
 use swarmops_store::FsOps;
+use swarmops_store::utf8_path;
 
 use crate::registry::{Entry, Registry};
 use crate::scan::Want;
@@ -50,12 +50,12 @@ pub struct HookCreate {
     /// The session that asks.
     pub session_id: String,
     /// Where the session stands.
-    pub cwd: Utf8PathBuf,
+    pub cwd: PathBuf,
 }
 
 impl HookCreate {
     /// The input of session `session_id`, standing in `cwd`, that asks for a workspace `name`.
-    pub fn new(name: String, session_id: String, cwd: Utf8PathBuf) -> HookCreate {
+    pub fn new(name: String, session_id: String, cwd: PathBuf) -> HookCreate {
         HookCreate {
             name,
             session_id,
@@ -69,12 +69,12 @@ impl HookCreate {
 #[non_exhaustive]
 pub struct HookRemove {
     /// The directory to remove: the path the create hook printed.
-    pub worktree_path: Utf8PathBuf,
+    pub worktree_path: PathBuf,
 }
 
 impl HookRemove {
     /// The input that removes the workspace at `worktree_path`.
-    pub fn new(worktree_path: Utf8PathBuf) -> HookRemove {
+    pub fn new(worktree_path: PathBuf) -> HookRemove {
         HookRemove { worktree_path }
     }
 }
@@ -146,13 +146,13 @@ struct Making<'a> {
     /// The workspace's name.
     name: String,
     /// Its directory.
-    dir: Utf8PathBuf,
+    dir: PathBuf,
     /// Who makes it.
     who: Identity,
     /// Where it starts.
     start: Start,
     /// The directory its bootstrap copies from.
-    from: &'a Utf8Path,
+    from: &'a Path,
     /// The request's digest, which makes the same request again the same workspace.
     session: String,
 }
@@ -215,9 +215,9 @@ pub fn read_remove(stdin: &[u8]) -> Result<HookRemove, OpError> {
 pub fn worktree_create(
     ctx: &Ctx<'_>,
     input: &HookCreate,
-    ws_root: &Utf8Path,
+    ws_root: &Path,
     bootstrap: Bootstrap,
-) -> Result<Utf8PathBuf, OpError> {
+) -> Result<PathBuf, OpError> {
     // 1. Where it starts: from the workspace the session stands in, as a git worktree starts
     //    from HEAD; else from main, holding the repository's prefixes or the whole tree.
     let start = start_of(ctx, &input.cwd, None)?;
@@ -314,7 +314,7 @@ fn parse<T: DeserializeOwned>(stdin: &[u8], event: &str, host: &str) -> Result<T
 /// Where a workspace made from `cwd` starts: the workspace there (its head, or `start` when
 /// given, and its prefixes); else `start` or `main`, holding the repository's prefixes there or
 /// the whole tree.
-fn start_of(ctx: &Ctx<'_>, cwd: &Utf8Path, start: Option<&str>) -> Result<Start, OpError> {
+fn start_of(ctx: &Ctx<'_>, cwd: &Path, start: Option<&str>) -> Result<Start, OpError> {
     // 1. Inside a workspace: its prefixes.
     if let Some(parent) = parent_of(ctx, cwd)? {
         let base = start.map_or(parent.file.head, str::to_owned);
@@ -370,11 +370,11 @@ fn make(
 
     // 2. Made; the same request again is the workspace there, not bootstrapped again.
     let mut req = WsCreateReq::new(making.name.clone());
-    req.path = Some(making.dir.to_string());
+    req.path = Some(making.dir.display().to_string());
     req.base = making.start.base.as_str().into();
     req.prefixes = making.start.prefixes;
     req.all = making.start.all;
-    req.from = Some(making.from.to_string());
+    req.from = Some(making.from.display().to_string());
     req.session = Some(making.session);
     req.status_after = StatusAfter::None;
     let made = create::create(&ctx, req)?;
@@ -400,7 +400,7 @@ fn make(
 /// `force`, edits are `E_WS_DIRTY` (`details.force: true`) and nothing changes.
 fn take_down(
     ctx: &Ctx<'_>,
-    dir: &Utf8Path,
+    dir: &Path,
     owner: Owner,
     force: opencode::Force,
 ) -> Result<RemoveReport, OpError> {
@@ -409,12 +409,12 @@ fn take_down(
     let name = ws.file.name.clone();
     let registry = Registry::open(&ctx.store_root, Arc::clone(&ctx.fs));
     let entry = registry.read(&name)?;
-    let Some(entry) = entry.filter(|entry| entry.path == ws.dir.as_str()) else {
+    let Some(entry) = entry.filter(|entry| entry.path == utf8_path::text(&ws.dir)) else {
         return Err(OpError::new(
             ErrorCode::InvalidArg,
             format!(
                 "the store's workspace {name:?} is not the one at {}",
-                ws.dir
+                ws.dir.display()
             ),
         )
         .with_details(Map::from_iter([("name".to_owned(), Value::from(name))]))
@@ -473,7 +473,7 @@ fn of_family(entry: &Entry, family: &str) -> bool {
 
 /// The workspace of `ctx`'s store at or above `cwd`, if any; one of another store is refused
 /// (`E_INVALID_ARG`), never passed over.
-fn parent_of(ctx: &Ctx<'_>, cwd: &Utf8Path) -> Result<Option<Workspace>, OpError> {
+fn parent_of(ctx: &Ctx<'_>, cwd: &Path) -> Result<Option<Workspace>, OpError> {
     match Workspace::open(ctx, Locate::Cwd(cwd.to_owned())) {
         Ok(ws) => Ok(Some(ws)),
         Err(e) if e.code == ErrorCode::WsNotFound.as_str() => Ok(None),
@@ -556,13 +556,13 @@ fn changeset_id(hex: &str) -> Result<ChangesetId, OpError> {
 /// list {source} ─▶ [source: root] + the family's workspaces whose directory exists, by path
 /// ```
 pub mod opencode {
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::sync::Arc;
 
-    use camino::{Utf8Path, Utf8PathBuf};
     use serde::Deserialize;
     use serde_json::{Map, Value};
     use swarmops_api::{ErrorCode, InfoReq, OpError, ResolveRevReq};
+    use swarmops_store::utf8_path;
 
     use super::{
         Bootstrap, Failed, Making, Owner, RemoveReport, SESSION_LEN, SUFFIX_LEN, digest,
@@ -585,9 +585,9 @@ pub mod opencode {
     #[non_exhaustive]
     pub struct Create {
         /// Where the agent stands.
-        pub source: Utf8PathBuf,
+        pub source: PathBuf,
         /// The directory the workspace is made in.
-        pub destination: Utf8PathBuf,
+        pub destination: PathBuf,
         /// The ref it starts from, when given.
         pub start: Option<String>,
         /// The name the host chose, when given.
@@ -597,7 +597,7 @@ pub mod opencode {
     impl Create {
         /// The input that makes a workspace at `destination` for an agent standing in
         /// `source`, with no starting ref and no name.
-        pub fn new(source: Utf8PathBuf, destination: Utf8PathBuf) -> Create {
+        pub fn new(source: PathBuf, destination: PathBuf) -> Create {
             Create {
                 source,
                 destination,
@@ -623,14 +623,14 @@ pub mod opencode {
     #[non_exhaustive]
     pub struct Remove {
         /// The workspace's directory.
-        pub directory: Utf8PathBuf,
+        pub directory: PathBuf,
         /// Whether edits are no obstacle.
         pub force: Force,
     }
 
     impl Remove {
         /// The input that removes the workspace at `directory`, as `force` says.
-        pub fn new(directory: Utf8PathBuf, force: Force) -> Remove {
+        pub fn new(directory: PathBuf, force: Force) -> Remove {
             Remove { directory, force }
         }
     }
@@ -640,7 +640,7 @@ pub mod opencode {
     #[non_exhaustive]
     pub struct Made {
         /// Its directory, absolute: the destination.
-        pub path: Utf8PathBuf,
+        pub path: PathBuf,
         /// Its name in the store's registry.
         pub name: String,
         /// Its head changeset.
@@ -662,7 +662,7 @@ pub mod opencode {
     #[non_exhaustive]
     pub struct Shown {
         /// The directory, absolute.
-        pub path: Utf8PathBuf,
+        pub path: PathBuf,
         /// What it is.
         pub kind: Kind,
     }
@@ -717,7 +717,7 @@ pub mod opencode {
     }
 
     /// The list input's absolute `source`, from its stdin bytes. Else `E_INVALID_ARG`.
-    pub fn read_list(stdin: &[u8]) -> Result<Utf8PathBuf, OpError> {
+    pub fn read_list(stdin: &[u8]) -> Result<PathBuf, OpError> {
         let input: ListInput = parse(stdin, "list", HOST)?;
         workspace::host_path(Path::new(&input.source))
     }
@@ -734,7 +734,10 @@ pub mod opencode {
         let start = start_of(ctx, &input.source, given(input.start.as_deref()))?;
 
         // 2. The request: the same source and destination is the same workspace.
-        let (source, destination) = (input.source.as_str(), input.destination.as_str());
+        let (source, destination) = (
+            utf8_path::text(&input.source),
+            utf8_path::text(&input.destination),
+        );
         let session = digest(
             &[FAMILY.as_bytes(), source.as_bytes(), destination.as_bytes()],
             SESSION_LEN,
@@ -745,7 +748,7 @@ pub mod opencode {
 
         // 3. Its name: the host's, else the destination's last component; suffixed when taken.
         let text = given(input.name.as_deref())
-            .or(input.destination.file_name())
+            .or(utf8_path::file_name(&input.destination))
             .unwrap_or_default();
         let suffix = digest(
             &[source.as_bytes(), destination.as_bytes(), text.as_bytes()],
@@ -779,7 +782,7 @@ pub mod opencode {
 
     /// The directories the host may show for `source`: itself, then the family's workspaces
     /// whose directory exists, by path. Writes nothing.
-    pub fn list(ctx: &Ctx<'_>, source: &Utf8Path) -> Result<Vec<Shown>, OpError> {
+    pub fn list(ctx: &Ctx<'_>, source: &Path) -> Result<Vec<Shown>, OpError> {
         // 1. The family's entries whose directory is there.
         let registry = Registry::open(&ctx.store_root, Arc::clone(&ctx.fs));
         let mut paths = Vec::new();
@@ -787,9 +790,9 @@ pub mod opencode {
             if !of_family(&entry, FAMILY) {
                 continue;
             }
-            let path = Utf8PathBuf::from(entry.path);
+            let path = PathBuf::from(entry.path);
             let meta = (ctx.host.symlink_metadata(&path))
-                .map_err(|e| materialize::host_failed(path.as_str(), &e))?;
+                .map_err(|e| materialize::host_failed(utf8_path::text(&path), &e))?;
             if meta.is_some_and(|meta| meta.kind == HostKind::Dir) {
                 paths.push(path);
             }
@@ -832,14 +835,10 @@ pub mod opencode {
 
     /// The workspace at `destination` when it answers the same request (`session`); none when
     /// nothing is there; `E_WS_EXISTS` for anything else there.
-    fn again(
-        ctx: &Ctx<'_>,
-        destination: &Utf8Path,
-        session: &str,
-    ) -> Result<Option<Made>, OpError> {
+    fn again(ctx: &Ctx<'_>, destination: &Path, session: &str) -> Result<Option<Made>, OpError> {
         // 1. Nothing there: a new workspace.
         let there = (ctx.host.symlink_metadata(destination))
-            .map_err(|e| materialize::host_failed(destination.as_str(), &e))?;
+            .map_err(|e| materialize::host_failed(utf8_path::text(destination), &e))?;
         if there.is_none() {
             return Ok(None);
         }
@@ -853,7 +852,7 @@ pub mod opencode {
         let registry = Registry::open(&ctx.store_root, Arc::clone(&ctx.fs));
         let entry = registry.read(&file.name)?;
         let ours = entry.is_some_and(|entry| {
-            entry.path == destination.as_str()
+            entry.path == utf8_path::text(destination)
                 && entry.session.as_deref() == Some(session)
                 && of_family(&entry, FAMILY)
         });
@@ -869,14 +868,17 @@ pub mod opencode {
     }
 
     /// `E_WS_EXISTS` for a destination that holds something already.
-    fn taken(destination: &Utf8Path) -> OpError {
+    fn taken(destination: &Path) -> OpError {
         OpError::new(
             ErrorCode::WsExists,
-            format!("{destination} exists already, and is no workspace this request made"),
+            format!(
+                "{destination} exists already, and is no workspace this request made",
+                destination = destination.display()
+            ),
         )
         .with_details(Map::from_iter([(
             "path".to_owned(),
-            Value::from(destination.as_str()),
+            Value::from(utf8_path::text(destination)),
         )]))
         .with_hint("ask for another destination")
     }

@@ -6,9 +6,9 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use camino::{Utf8Path, Utf8PathBuf};
 use serde_json::{Map, Value};
 use swarmops_api::VERIFY_MAX_FINDINGS;
 use swarmops_api::{AncestryReq, AncestryResp, MAX_ANCESTRY_LIMIT};
@@ -574,7 +574,7 @@ const MAX_LAND_KEY: usize = 64;
 pub struct LocalOps {
     pub(crate) repo: LocalRepo,
     /// The store's path as the caller gave it, for hints and display.
-    store_path: Utf8PathBuf,
+    store_path: PathBuf,
     /// The key the git export and import trust export oid memos under, if the caller gave one
     /// ([`LocalOps::with_memo_key`]).
     pub(crate) memo_key: Option<MemoKey>,
@@ -603,7 +603,7 @@ impl LocalOps {
     /// bytes (`details.store_limit` `repo_name_bytes`), before anything is created. A store made
     /// whole whose reading back for the report fails is that read's error, saying the store is
     /// made (`details.created`).
-    pub fn init(path: &Utf8Path, name: &str) -> Result<(LocalOps, RepoInfo), OpError> {
+    pub fn init(path: &Path, name: &str) -> Result<(LocalOps, RepoInfo), OpError> {
         Self::init_as(path, name, None)
     }
 
@@ -611,7 +611,7 @@ impl LocalOps {
     /// when `None`. A format this build does not create is `E_INVALID_ARG`
     /// (`details.format`, `details.formats` the ones it does), before anything is created.
     pub fn init_as(
-        path: &Utf8Path,
+        path: &Path,
         name: &str,
         format: Option<u32>,
     ) -> Result<(LocalOps, RepoInfo), OpError> {
@@ -627,7 +627,7 @@ impl LocalOps {
 
     /// Opens the store at `path`. `E_NOT_A_REPO` if there is none, or if what is there is not a
     /// store this build reads; `E_UNSUPPORTED_FS` if the path leads under `/mnt/`.
-    pub fn open(path: &Utf8Path) -> Result<LocalOps, OpError> {
+    pub fn open(path: &Path) -> Result<LocalOps, OpError> {
         let repo = LocalRepo::open(path).map_err(|e| error::repo_error(e, During::Open(path)))?;
         Ok(Self::with_repo(repo, path))
     }
@@ -664,7 +664,7 @@ impl LocalOps {
     /// The operations over the store at `path`, its every filesystem call going through `fs`: a
     /// test's watched filesystem.
     #[cfg(test)]
-    pub(crate) fn open_on(path: &Utf8Path, fs: impl swarmops_store::FsOps + 'static) -> LocalOps {
+    pub(crate) fn open_on(path: &Path, fs: impl swarmops_store::FsOps + 'static) -> LocalOps {
         let repo = LocalRepo::open_with_fs(path, std::sync::Arc::new(fs)).expect("open the store");
         Self::with_repo(repo, path)
     }
@@ -677,7 +677,7 @@ impl LocalOps {
     }
 
     /// The store's path, as given to [`LocalOps::init`] or [`LocalOps::open`].
-    pub fn store_path(&self) -> &Utf8Path {
+    pub fn store_path(&self) -> &Path {
         &self.store_path
     }
 
@@ -794,7 +794,7 @@ impl LocalOps {
     /// The operations over `repo`, the store at `path`, with the derivation of export oids
     /// registered ([`swarmops_git::register`]), once. Neither `git export` nor `git import` reads
     /// its values: each derives the export oids it uses from the store's own objects.
-    fn with_repo(mut repo: LocalRepo, path: &Utf8Path) -> LocalOps {
+    fn with_repo(mut repo: LocalRepo, path: &Path) -> LocalOps {
         // A repository just opened has only the built-in derivations, none named `git_oid`.
         swarmops_git::register(&mut repo).expect("a repository just opened has no git_oid");
         LocalOps {
@@ -4188,6 +4188,7 @@ mod tests {
     use serde_json::json;
     use swarmops_api::{ChangeInput, ContentInput, RecoveredOut, RefSetReq};
     use swarmops_store::FsOps;
+    use swarmops_store::utf8_path;
     use swarmops_testkit::faults::FsyncModelFs;
     use swarmops_testkit::fs::FailingFs;
     use swarmops_testkit::store::file_len;
@@ -4201,7 +4202,7 @@ mod tests {
     }
 
     /// `LocalOps` over the store at `root`, its every filesystem call going through `fs`.
-    fn ops_on(root: &Utf8Path, fs: impl FsOps + 'static) -> LocalOps {
+    fn ops_on(root: &Path, fs: impl FsOps + 'static) -> LocalOps {
         let repo = LocalRepo::open_with_fs(root, Arc::new(fs)).expect("open the store");
         LocalOps::with_repo(repo, root)
     }
@@ -4479,7 +4480,7 @@ mod tests {
     #[test]
     fn failures_after_the_commit_point_come_back_as_warnings() {
         let dir = tempfile::tempdir().unwrap();
-        let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+        let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
         drop(LocalOps::init_as(&root, "acme", Some(1)).unwrap());
         let who = Identity::parse("agent/worker-17").unwrap();
 
@@ -4548,8 +4549,8 @@ mod tests {
         }
 
         /// A store at `<dir>/store`, made, and the identity that commits to it.
-        fn new_store(dir: &tempfile::TempDir) -> (Utf8PathBuf, Identity) {
-            let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+        fn new_store(dir: &tempfile::TempDir) -> (PathBuf, Identity) {
+            let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
             drop(LocalOps::init_as(&root, "acme", Some(1)).unwrap());
             (root, Identity::parse("agent/worker-17").unwrap())
         }
@@ -4646,7 +4647,7 @@ mod tests {
     #[test]
     fn a_commit_whose_journal_append_fails_is_retryable_and_not_committed() {
         let dir = tempfile::tempdir().unwrap();
-        let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+        let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
         drop(LocalOps::init_as(&root, "acme", Some(1)).unwrap());
         let who = Identity::parse("agent/worker-17").unwrap();
         let ops = ops_on(&root, failing("append_durable", "journal.log"));
@@ -4675,7 +4676,7 @@ mod tests {
     #[test]
     fn a_commit_whose_tail_check_cannot_list_a_frame_is_retryable_and_not_committed() {
         let dir = tempfile::tempdir().unwrap();
-        let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+        let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
         drop(LocalOps::init_as(&root, "acme", Some(1)).unwrap());
         let who = Identity::parse("agent/worker-17").unwrap();
         let ops = ops_on(&root, failing("append_durable", "journal.off"));
@@ -4709,7 +4710,7 @@ mod tests {
     #[test]
     fn a_request_records_what_its_own_write_repaired() {
         let dir = tempfile::tempdir().unwrap();
-        let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+        let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
         let (ops, _) = LocalOps::init_as(&root, "acme", Some(1)).unwrap();
         let who = Identity::parse("agent/worker-17").unwrap();
         let commit = |content: &str| {
@@ -4756,7 +4757,7 @@ mod tests {
         let who = Identity::parse("agent/worker-17").unwrap();
         for deletes in [true, false] {
             let dir = tempfile::tempdir().unwrap();
-            let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+            let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
             let (ops, _) = LocalOps::init_as(&root, "acme", Some(1)).unwrap();
             let commit = |content: &str| {
                 let mut put = ChangeInput::new("f".to_owned(), ChangeOp::Put);
@@ -4819,7 +4820,7 @@ mod tests {
     #[test]
     fn an_advancing_commit_that_loses_records_what_its_write_repaired() {
         let dir = tempfile::tempdir().unwrap();
-        let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+        let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
         let (ops, _) = LocalOps::init_as(&root, "acme", Some(1)).unwrap();
         let who = Identity::parse("agent/worker-17").unwrap();
         let req = |parent: Option<&str>, content: &str, advance: Option<&str>| {
@@ -4871,7 +4872,7 @@ mod tests {
         const KEY: &str = "00e8d4a5-13e7-7a1c-9b2d-3e4f5a6b7c8d";
         for tail_check_fails in [false, true] {
             let dir = tempfile::tempdir().unwrap();
-            let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+            let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
             let (ops, _) = LocalOps::init_as(&root, "acme", Some(1)).unwrap();
             let who = Identity::parse("agent/worker-17").unwrap();
             // On main's head, advancing main.
@@ -4911,7 +4912,10 @@ mod tests {
                 assert_eq!(error.details["committed"], false, "{error:?}");
                 assert_eq!(
                     model.failed(),
-                    [format!("sync_data {log}"), format!("append_durable {log}")]
+                    [
+                        format!("sync_data {log}", log = log.display()),
+                        format!("append_durable {log}", log = log.display())
+                    ]
                 );
                 let fresh = LocalOps::open(&root).unwrap();
                 assert_eq!(
@@ -4956,7 +4960,7 @@ mod tests {
     fn a_move_to_the_target_it_expects_is_decided_after_the_tail_check() {
         for tail_check_fails in [false, true] {
             let dir = tempfile::tempdir().unwrap();
-            let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+            let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
             let (ops, _) = LocalOps::init_as(&root, "acme", Some(1)).unwrap();
             let who = Identity::parse("agent/worker-17").unwrap();
             let commit = |parent: Option<&str>, content: &str| {
@@ -5005,7 +5009,10 @@ mod tests {
                 assert_eq!(error.details["committed"], false, "{error:?}");
                 assert_eq!(
                     model.failed(),
-                    [format!("sync_data {log}"), format!("append_durable {log}")]
+                    [
+                        format!("sync_data {log}", log = log.display()),
+                        format!("append_durable {log}", log = log.display())
+                    ]
                 );
                 let fresh = LocalOps::open(&root).unwrap();
                 assert_eq!(
@@ -5063,7 +5070,7 @@ mod tests {
         #[test]
         fn each_request_takes_one_snapshot() {
             let dir = tempfile::tempdir().unwrap();
-            let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+            let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
             let (setup, _) = LocalOps::init_as(&root, "acme", Some(1)).unwrap();
             let who = Identity::parse("agent/worker-17").unwrap();
             let commit = |parent: Option<&str>, content: &str, advance: Option<&str>| {
@@ -5093,7 +5100,7 @@ mod tests {
             MetaStore::open(&root).unwrap().flush().unwrap();
 
             let (fs, calls) = RecordingFs::new();
-            let ops = ops_on(&root, fs.naming_paths_in(root.clone().into_std_path_buf()));
+            let ops = ops_on(&root, fs.naming_paths_in(root.clone()));
             let mut counts: Vec<(&str, usize)> = Vec::new();
             let mut count = |request: &'static str| {
                 let witness = "read meta/refs/release/witness";
@@ -5167,7 +5174,7 @@ mod tests {
         #[test]
         fn history_reads_take_one_snapshot_each() {
             let dir = tempfile::tempdir().unwrap();
-            let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+            let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
             let (setup, _) = LocalOps::init_as(&root, "acme", Some(1)).unwrap();
             let who = Identity::parse("agent/worker-17").unwrap();
             let mut head: Option<String> = None;
@@ -5187,7 +5194,7 @@ mod tests {
             MetaStore::open(&root).unwrap().flush().unwrap();
 
             let (fs, calls) = RecordingFs::new();
-            let ops = ops_on(&root, fs.naming_paths_in(root.clone().into_std_path_buf()));
+            let ops = ops_on(&root, fs.naming_paths_in(root.clone()));
             let witness_reads = || {
                 let witness = "read meta/refs/release/witness";
                 calls().into_iter().filter(|call| call == witness).count()
@@ -5220,7 +5227,7 @@ mod tests {
         #[test]
         fn diff_resolves_both_revisions_in_one_snapshot() {
             let dir = tempfile::tempdir().unwrap();
-            let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+            let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
             let (setup, _) = LocalOps::init_as(&root, "acme", Some(1)).unwrap();
             let who = Identity::parse("agent/worker-17").unwrap();
             let commit = |parent: Option<&str>, content: &str| {
@@ -5240,7 +5247,7 @@ mod tests {
             MetaStore::open(&root).unwrap().flush().unwrap();
 
             let (fs, calls) = RecordingFs::new();
-            let ops = ops_on(&root, fs.naming_paths_in(root.clone().into_std_path_buf()));
+            let ops = ops_on(&root, fs.naming_paths_in(root.clone()));
             let resolved = Resolved::default();
             let mut req = DiffReq::new("main~1", "main");
             req.format = DiffFormat::Unified;
@@ -5286,12 +5293,12 @@ mod tests {
             new: &[u8],
         ) -> (
             tempfile::TempDir,
-            Utf8PathBuf,
+            PathBuf,
             impl Fn() -> Vec<String>,
             LocalOps,
         ) {
             let dir = tempfile::tempdir().unwrap();
-            let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+            let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
             let (setup, _) = LocalOps::init(&root, "acme").unwrap();
             let who = Identity::parse("agent/worker-17").unwrap();
             let commit = |parent: Option<&str>, content: &[u8]| {
@@ -5307,14 +5314,19 @@ mod tests {
             commit(Some(&c1), new);
             drop(setup);
             let (fs, calls) = RecordingFs::new();
-            let ops = ops_on(&root, fs.naming_paths_in(root.clone().into_std_path_buf()));
+            let ops = ops_on(&root, fs.naming_paths_in(root.clone()));
             (dir, root, calls, ops)
         }
 
         /// The reads of the object files of `contents` among `calls`.
         fn reads_of(calls: &[String], contents: &[&[u8]]) -> usize {
             let wanted: Vec<String> = (contents.iter())
-                .map(|content| format!("read {}", Layout::new("").object_path(blob(content).0)))
+                .map(|content| {
+                    format!(
+                        "read {}",
+                        Layout::new("").object_path(blob(content).0).display()
+                    )
+                })
                 .collect();
             calls.iter().filter(|call| wanted.contains(call)).count()
         }
@@ -5382,7 +5394,7 @@ mod tests {
         use swarmops_api::GitImportReq;
 
         let dir = tempfile::tempdir().unwrap();
-        let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+        let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
         let (ops, _) = LocalOps::init_as(&root, "acme", Some(1)).unwrap();
         let who = Identity::parse("agent/worker-17").unwrap();
         let refs = swarmops_testkit::git::fixture("refs");
@@ -5422,7 +5434,7 @@ mod tests {
         use swarmops_api::GitExportReq;
 
         let dir = tempfile::tempdir().unwrap();
-        let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+        let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
         let (ops, _) = LocalOps::init_as(&root, "acme", Some(1)).unwrap();
         let who = Identity::parse("agent/worker-17").unwrap();
         let mut change_input = ChangeInput::new("src/f".to_owned(), ChangeOp::Put);
@@ -5477,7 +5489,7 @@ mod tests {
         /// first `fsync_dir` under `objects/`, outside the lock), it publishes a change on main's
         /// head through a handle of its own on the real filesystem.
         struct Race {
-            root: Utf8PathBuf,
+            root: PathBuf,
             /// What it puts at `registry`.
             content: String,
             /// The changeset it moved main to, once it has.
@@ -5502,7 +5514,7 @@ mod tests {
         }
 
         let dir = tempfile::tempdir().unwrap();
-        let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+        let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
         let (ops, _) = LocalOps::init(&root, "acme").unwrap();
         let who = Identity::parse("agent/worker-17").unwrap();
         // 32,000 lines of 36 bytes, line `at` replaced by `line`.
@@ -5577,9 +5589,9 @@ mod tests {
     /// The tests of `rebase` and of `land`'s `expect_target` (M5).
     mod exact {
         use std::io;
+        use std::path::PathBuf;
         use std::sync::Mutex;
 
-        use camino::Utf8PathBuf;
         use serde_json::{Value, json};
         use swarmops_api::{
             ChangeInput, ChangeOp, ChangesetDetail, CommitReq, ContentInput, Identity, InfoReq,
@@ -5599,15 +5611,9 @@ mod tests {
 
         /// A store with `main` at `t0`, an agent's change `head` on it, and `main` moved on to
         /// `t1`; the ops over it and the agent.
-        fn moved_on() -> (
-            tempfile::TempDir,
-            Utf8PathBuf,
-            LocalOps,
-            Identity,
-            [String; 3],
-        ) {
+        fn moved_on() -> (tempfile::TempDir, PathBuf, LocalOps, Identity, [String; 3]) {
             let dir = tempfile::tempdir().unwrap();
-            let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+            let root = swarmops_store::utf8_path::from_path_buf(dir.path().join("store")).unwrap();
             let (ops, _) = LocalOps::init(&root, "acme").unwrap();
             let who = Identity::parse("agent/worker-17").unwrap();
             let t0 = put(&ops, &who, None, "a", Some("main"));
@@ -5760,7 +5766,7 @@ mod tests {
         /// Moves main once, as another lander would, at the land's first flush of objects
         /// (outside the lock): a commit on main's head through a handle of its own.
         struct Race {
-            root: Utf8PathBuf,
+            root: PathBuf,
             /// The changeset it moved main to, once it has.
             raced: Mutex<Option<String>>,
         }

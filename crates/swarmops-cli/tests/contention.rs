@@ -74,7 +74,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use camino::Utf8PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use swarmops_store::{Journal, Layout, MetaLock, MetaStore, RealFs, StoreError};
@@ -880,7 +879,7 @@ fn journal_frames(store: &str) -> u64 {
 /// `meta.elapsed_ms`.
 fn busy_control(work: &Path, base: &str) -> u64 {
     let store = store_path(work);
-    let layout = Layout::new(Utf8PathBuf::from(store.as_str()));
+    let layout = Layout::new(PathBuf::from(store.as_str()));
     let held = MetaLock::acquire(&layout, Duration::from_secs(1)).expect("take meta/lock");
     let changes = work.join("changes-control.json");
     let (run, _) = commit(

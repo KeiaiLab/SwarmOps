@@ -149,8 +149,8 @@ fn ended(run: &Run, store: &str) -> Ended {
         let ops = swarmops_store::FileOp::ALL.map(swarmops_store::FileOp::as_str);
         assert!(op.is_some_and(|op| ops.contains(&op)), "{run}");
         if let Some(file) = error["details"].get("store_file") {
-            let file = camino::Utf8Path::new(file.as_str().unwrap_or("/"));
-            let parent = camino::Utf8Component::ParentDir;
+            let file = std::path::Path::new(file.as_str().unwrap_or("/"));
+            let parent = std::path::Component::ParentDir;
             assert!(
                 file.is_relative() && !file.components().any(|part| part == parent),
                 "{run}"

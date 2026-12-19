@@ -3,9 +3,10 @@
 
 use std::ffi::OsStr;
 use std::os::unix::fs::PermissionsExt as _;
+use std::path::{Path, PathBuf};
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_api::{CheckOutcome, CheckRunOut, CheckStage};
+use swarmops_store::utf8_path;
 
 use super::*;
 
@@ -13,14 +14,14 @@ use super::*;
 const RUN: &str = "0193a5b0-0000-7000-8000-000000000001";
 
 /// A temp dir and its path.
-fn scratch() -> (tempfile::TempDir, Utf8PathBuf) {
+fn scratch() -> (tempfile::TempDir, PathBuf) {
     let tmp = tempfile::tempdir().unwrap();
-    let dir = Utf8PathBuf::from_path_buf(std::fs::canonicalize(tmp.path()).unwrap()).unwrap();
+    let dir = utf8_path::from_path_buf(std::fs::canonicalize(tmp.path()).unwrap()).unwrap();
     (tmp, dir)
 }
 
 /// The run of the directory form, kept in `dir`.
-fn dir_form(dir: &Utf8Path) -> Of<'_> {
+fn dir_form(dir: &Path) -> Of<'_> {
     Of {
         run: RUN,
         stage: CheckStage::BeforeLand,
@@ -33,7 +34,7 @@ fn dir_form(dir: &Utf8Path) -> Of<'_> {
 }
 
 /// The lines of the current file of `dir`.
-fn written(dir: &Utf8Path) -> Vec<CheckRunLine> {
+fn written(dir: &Path) -> Vec<CheckRunLine> {
     let text = std::fs::read_to_string(dir.join(RUN_LINES_FILE)).unwrap();
     (text.lines())
         .map(|line| serde_json::from_str(line).unwrap())
@@ -47,7 +48,7 @@ fn written(dir: &Utf8Path) -> Vec<CheckRunLine> {
 #[test]
 fn a_line_holds_its_check_s_run_in_both_forms() {
     // 1. The directory form, each outcome: vouched, no tree, no workspace.
-    let dir = Utf8Path::new("/runs/key/0193a5b0-0000-7000-8000-000000000001");
+    let dir = Path::new("/runs/key/0193a5b0-0000-7000-8000-000000000001");
     let outcomes = [
         CheckOutcome::Passed,
         CheckOutcome::Failed,
@@ -75,7 +76,7 @@ fn a_line_holds_its_check_s_run_in_both_forms() {
         want.definition_digest = "ab".repeat(32);
         want.wait_ms = 7;
         want.duration_ms = 40;
-        want.run_dir = Some(dir.to_string());
+        want.run_dir = Some(dir.display().to_string());
         assert_eq!(line, want, "{outcome:?}");
         assert!(valid(&line), "{line:?}");
     }
@@ -130,7 +131,7 @@ fn the_longest_line_fits() {
         shadow: false,
         tree: Some(&tree),
         workspace: Some(&workspace),
-        run_dir: Utf8Path::new(&dir),
+        run_dir: Path::new(&dir),
     };
     let mut out = CheckRunOut::new(
         "c".repeat(crate::check::MAX_CHECK_NAME_BYTES),
@@ -169,7 +170,7 @@ fn a_run_directory_past_its_bound_is_left_out() {
         wait_ms: 0,
         peak_rss_kib: None,
     };
-    let line = line_of(&dir_form(Utf8Path::new(&long)), &out, &times);
+    let line = line_of(&dir_form(Path::new(&long)), &out, &times);
     assert_eq!(line.run_dir, None, "{} bytes", long.len());
     append_within(&lines, &line, MAX_RUN_LINES_BYTES).unwrap();
     assert_eq!(written(&lines), [line]);
@@ -208,7 +209,7 @@ fn a_failed_append_warns_once() {
     let line = CheckRunLine::new(1, RUN, "unit", CheckStage::BeforeLand, CheckOutcome::Passed);
     let mut sink = Sink::resolve(Some(&file), &dir);
     let warning = sink.append(&line).expect("the first failure warns");
-    assert!(warning.contains(file.as_str()), "{warning}");
+    assert!(warning.contains(utf8_path::text(&file)), "{warning}");
     assert!(!warning.contains('\n'), "{warning}");
     assert_eq!(sink.append(&line), None, "said once");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "x", "untouched");
@@ -232,7 +233,7 @@ fn a_failed_append_warns_once() {
 #[test]
 fn a_file_that_is_not_regular_is_not_written() {
     let line = CheckRunLine::new(1, RUN, "unit", CheckStage::BeforeLand, CheckOutcome::Passed);
-    let fifo = |path: &Utf8Path| {
+    let fifo = |path: &Path| {
         let made = std::process::Command::new("mkfifo").arg(path).status();
         assert!(made.unwrap().success());
     };
@@ -282,15 +283,15 @@ fn lines_go_where_the_flag_or_the_variable_says_or_beside_the_runs() {
     let (_tmp, dir) = scratch();
     let var = dir.join("from-var");
     let flag = named(
-        Some(Utf8Path::new("rel/lines")),
-        Some(OsStr::new(var.as_str())),
+        Some(Path::new("rel/lines")),
+        Some(OsStr::new(utf8_path::text(&var))),
     )
     .unwrap();
-    let cwd = Utf8PathBuf::from_path_buf(std::env::current_dir().unwrap()).unwrap();
+    let cwd = utf8_path::from_path_buf(std::env::current_dir().unwrap()).unwrap();
     assert_eq!(flag, Some(cwd.join("rel/lines")));
 
     // 2. The variable alone; relative, it is refused with its reason and a hint.
-    let from_var = named(None, Some(OsStr::new(var.as_str()))).unwrap();
+    let from_var = named(None, Some(OsStr::new(utf8_path::text(&var)))).unwrap();
     assert_eq!(from_var.as_deref(), Some(var.as_path()));
     let refused = named(None, Some(OsStr::new("rel"))).unwrap_err();
     assert_eq!(refused.code, "E_INVALID_ARG", "{refused:?}");
@@ -311,7 +312,7 @@ fn lines_go_where_the_flag_or_the_variable_says_or_beside_the_runs() {
     let line = CheckRunLine::new(1, RUN, "unit", CheckStage::BeforeLand, CheckOutcome::Passed);
     let mut sink = Sink::resolve(Some(&var), &own);
     assert_eq!(sink.append(&line), None);
-    let mode = |path: &Utf8Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(&var), 0o700, "made its owner's alone");
     std::fs::set_permissions(&var, std::fs::Permissions::from_mode(0o750)).unwrap();
     assert_eq!(sink.append(&line), None);
@@ -420,7 +421,7 @@ fn a_shadow_line_without_a_plan_is_not_valid() {
 /// the plan's keys.
 #[test]
 fn a_line_carries_the_plan_and_the_reason_a_check_did_not_start() {
-    let dir = Utf8Path::new("/runs/key/0193a5b0-0000-7000-8000-000000000001");
+    let dir = Path::new("/runs/key/0193a5b0-0000-7000-8000-000000000001");
     let times = Times {
         at_ms: 5,
         wait_ms: 6,

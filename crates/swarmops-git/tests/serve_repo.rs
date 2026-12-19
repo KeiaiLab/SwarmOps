@@ -11,13 +11,13 @@ use std::process::{Child, ChildStdout, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use camino::Utf8Path;
 use swarmops_git::serve::repo::{
     FETCH_HOOK_GONE, HOOK_SCRIPT, PACK_OBJECTS_HOOK, PRE_RECEIVE_SCRIPT, PUSH_HOOK_GONE,
     SERVE_MARKER, ServeError, ServeRepo,
 };
 use swarmops_git::{BranchUpdate, GitSink, GixSink, GixSource, RawKind, Stored};
 use swarmops_store::flock_wait::{self, LockKey};
+use swarmops_store::utf8_path;
 use swarmops_testkit::child::this_test;
 use swarmops_testkit::test_name;
 use tempfile::TempDir;
@@ -49,8 +49,8 @@ impl Root {
         }
     }
 
-    fn path(&self) -> &Utf8Path {
-        Utf8Path::from_path(self.dir.path()).expect("UTF-8 temp paths")
+    fn path(&self) -> &Path {
+        utf8_path::from_path(self.dir.path()).expect("UTF-8 temp paths")
     }
 
     /// `<root>/git`.
@@ -104,7 +104,7 @@ fn open_makes_the_serving_repository() {
     assert_eq!(repo.hooks_dir(), root.path().join("git/serve-hooks"));
 
     // The repository: bare, SHA-1, HEAD on main, no ref.
-    let git_dir = repo.git_dir().as_std_path();
+    let git_dir = repo.git_dir();
     GixSource::open(git_dir).expect("the import's reader opens it");
     let head = fs::read_to_string(git_dir.join("HEAD")).expect("read HEAD");
     assert_eq!(head, "ref: refs/heads/main\n");
@@ -190,7 +190,7 @@ fn an_unknown_marker_sets_the_repository_aside() {
         fs::read(root.git().join("SERVE")).expect("read"),
         SERVE_MARKER
     );
-    let sink = GixSink::open(repo.git_dir().as_std_path()).expect("open");
+    let sink = GixSink::open(repo.git_dir()).expect("open");
     assert!(
         sink.stored(blob).expect("look") == Stored::Absent,
         "the new repository is empty"
@@ -206,11 +206,11 @@ fn a_broken_repository_is_set_aside_and_made_again() {
     for round in 1..=2 {
         fs::remove_dir_all(repo.git_dir().join("objects")).expect("break it");
         fs::write(repo.git_dir().join("HEAD"), "nonsense").expect("break HEAD");
-        assert!(GixSink::open(repo.git_dir().as_std_path()).is_err());
+        assert!(GixSink::open(repo.git_dir()).is_err());
 
         let repo = root.open();
         assert_eq!(root.set_aside().len(), round);
-        GixSink::open(repo.git_dir().as_std_path()).expect("made again");
+        GixSink::open(repo.git_dir()).expect("made again");
     }
 }
 
@@ -330,7 +330,7 @@ fn other_blob(repo: &ServeRepo) -> swarmops_git::GitOid {
 }
 
 fn blob(repo: &ServeRepo, bytes: &[u8]) -> swarmops_git::GitOid {
-    let mut sink = GixSink::open(repo.git_dir().as_std_path()).expect("open serve.git");
+    let mut sink = GixSink::open(repo.git_dir()).expect("open serve.git");
     let oid = sink.write_object(RawKind::Blob, bytes).expect("write");
     sink.sync(&[oid]).expect("sync");
     oid

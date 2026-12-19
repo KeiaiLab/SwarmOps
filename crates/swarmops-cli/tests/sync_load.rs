@@ -20,7 +20,6 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::time::Duration;
 
-use camino::Utf8Path;
 use swarmops_core::{ChangesetId, ObjectId};
 use swarmops_testkit::landing::{LandRecord, Stats, Workload, base_files, check_invariants, load1};
 use swarmops_testkit::remote::{GitServer, HttpAuth, HttpServer};
@@ -330,7 +329,7 @@ fn sync_keeps_pace_with_landing() {
         })
         .collect();
     let base_id = ChangesetId::new(ObjectId::from_hex(&base).expect("a changeset id"));
-    let path = Utf8Path::new(store.path());
+    let path = Path::new(store.path());
     if let Err(rule) = check_invariants(path, "main", base_id, &unslowed) {
         panic!("{rule}");
     }

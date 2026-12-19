@@ -6,10 +6,10 @@
 //! whatever the index says of the records it passes. `verify --deep` reports the damage.
 
 use std::fs;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use camino::Utf8PathBuf;
 use swarmops_core::ObjectId;
 use swarmops_store::{Index, Layout, MetaLock, MetaStore, RealFs, StoreFormat};
 
@@ -32,7 +32,7 @@ fn chain() -> (Store, [String; 5]) {
     }
     let main = ["ref", "set", "main", &ids[1], "--create"];
     store.run_as(AGENT, &main, &[]).ok();
-    let root = Utf8PathBuf::from(store.path());
+    let root = PathBuf::from(store.path());
     MetaStore::open(&root).unwrap().flush().unwrap();
     let layout = Layout::new(&root);
     let _lock = MetaLock::acquire(&layout, Duration::from_secs(10)).unwrap();

@@ -39,7 +39,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use camino::Utf8Path;
 use swarmops_core::{ChangesetId, ObjectId, bytes};
 use swarmops_repo::{Depth, LocalRepo};
 use swarmops_store::{FsMethod, MetaStore};
@@ -475,8 +474,8 @@ enum Synced {
 
 impl SyncTimer {
     /// A timer of the syncs of the store rooted at `store`.
-    pub fn new(store: &Utf8Path) -> SyncTimer {
-        let meta = store.as_std_path().join("meta");
+    pub fn new(store: &Path) -> SyncTimer {
+        let meta = store.join("meta");
         SyncTimer {
             refs: REF_DIRS.map(|dir| meta.join(dir)),
             meta,
@@ -556,7 +555,7 @@ impl Watch for SyncTimer {
 /// and says what broke it; `bad record` (a reported id that is not one) and `the store` (a read
 /// that failed) come before the rules they keep from being checked.
 pub fn check_invariants(
-    store: &Utf8Path,
+    store: &Path,
     target: &str,
     base: ChangesetId,
     reported: &[Vec<LandRecord>],
@@ -698,7 +697,7 @@ fn first_parent_chain(
 /// Checks that every move of `target` since it named `base` was a one-step fast-forward: its
 /// new changeset's first parent is the changeset the move left.
 fn check_moves(
-    store: &Utf8Path,
+    store: &Path,
     target: &str,
     base: ChangesetId,
     repo: &LocalRepo,
@@ -1899,7 +1898,7 @@ pub fn mover_branch(mover: usize) -> String {
 /// Checks that each `(branch, acknowledged)` of `moved` names, in the store at `store`, the
 /// changeset (full hex) its mover's last acknowledged move set it to: no move lost, none made
 /// that its mover was not told of. The error names the first branch that does not.
-pub fn check_moved(store: &Utf8Path, moved: &[(String, String)]) -> Result<(), String> {
+pub fn check_moved(store: &Path, moved: &[(String, String)]) -> Result<(), String> {
     let repo = LocalRepo::open(store).map_err(|e| format!("the store: open it: {e}"))?;
     for (branch, acknowledged) in moved {
         let held = repo
@@ -2115,7 +2114,7 @@ mod tests {
     /// writes (`journal2.*`, `refs2/`), as it did FORMAT 1's, and no other file's.
     #[test]
     fn the_sync_timer_knows_format_2_names() {
-        let timer = SyncTimer::new(Utf8Path::new("/s"));
+        let timer = SyncTimer::new(Path::new("/s"));
         let synced = |method, path: &str| {
             let path = Path::new(path);
             timer.synced(&Call {

@@ -19,10 +19,10 @@
 
 use std::fs::{self, Metadata};
 use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_core::bytes;
 
 use crate::error::{FileOp, StoreError};
@@ -31,6 +31,7 @@ use crate::fs_ops::{FsMethod, RealFs, StoreFs};
 use crate::layout::Layout;
 use crate::meta::frame::Fact;
 use crate::meta::runs::{self, Run};
+use crate::utf8_path;
 
 /// The directory of the store root in which a create stages `meta/` (storage spec §3).
 const STAGING: &str = "meta.tmp";
@@ -88,7 +89,7 @@ pub struct Leftover {
     /// What it is.
     pub kind: LeftoverKind,
     /// Its path relative to the store's root (never a host path).
-    pub rel: Utf8PathBuf,
+    pub rel: PathBuf,
     /// The bytes of its files.
     pub bytes: u64,
 }
@@ -171,7 +172,7 @@ pub fn fact_roots(fact: &Fact) -> Vec<swarmops_core::ObjectId> {
 
 /// [`remove`] of what is at `rel`, relative to `fs`'s root: an upgrade clears what an earlier
 /// one left with it too.
-pub(crate) fn remove_at(fs: &StoreFs, rel: &Utf8Path) -> Result<(), StoreError> {
+pub(crate) fn remove_at(fs: &StoreFs, rel: &Path) -> Result<(), StoreError> {
     let path = fs.root().join(rel);
     let Some(found) = lstat(fs, &path)? else {
         return Ok(());
@@ -193,7 +194,7 @@ pub(crate) fn remove_at(fs: &StoreFs, rel: &Utf8Path) -> Result<(), StoreError> 
 /// What [`list_leftovers_of`] lists with: the store's root, and a [`StoreFs`] on it that only
 /// locates failures.
 struct Lister<'a> {
-    root: &'a Utf8Path,
+    root: &'a Path,
     fs: StoreFs,
 }
 
@@ -202,7 +203,7 @@ impl Lister<'_> {
     /// `kind`. A file modified after `now` is kept, as is anything that is no regular file.
     fn temps(
         &self,
-        dir: &Utf8Path,
+        dir: &Path,
         kind: LeftoverKind,
         now: SystemTime,
         found: &mut Vec<Leftover>,
@@ -228,16 +229,17 @@ impl Lister<'_> {
     /// decimal, a version below `version`.
     fn versions(
         &self,
-        dir: &Utf8Path,
+        dir: &Path,
         version: u32,
         found: &mut Vec<Leftover>,
     ) -> Result<(), StoreError> {
         for (path, meta) in self.entries(dir)? {
-            let Some(named) = path.file_name().and_then(|name| name.parse::<u32>().ok()) else {
+            let Some(named) = utf8_path::file_name(&path).and_then(|name| name.parse::<u32>().ok())
+            else {
                 continue;
             };
             // "01" names version 1 only as "1" does: it is no directory a store makes.
-            let canonical = path.file_name() == Some(named.to_string().as_str());
+            let canonical = utf8_path::file_name(&path) == Some(named.to_string().as_str());
             if meta.is_dir() && canonical && named < version {
                 found.push(self.leftover(LeftoverKind::DerivedVersion, &path)?);
             }
@@ -335,7 +337,7 @@ impl Lister<'_> {
         let mut old = Vec::new();
         self.temps(&dir, LeftoverKind::StaleRun, now, &mut old)?;
         old.retain(|leftover| {
-            let name = leftover.rel.file_name().unwrap_or_default();
+            let name = utf8_path::file_name(&leftover.rel).unwrap_or_default();
             runs::is_run_name(name) && !live.iter().any(|run| run == name)
         });
         found.append(&mut old);
@@ -344,7 +346,7 @@ impl Lister<'_> {
 
     /// Whether the file at `path` is a regular file holding `poison`, measured before it is
     /// read.
-    fn is_poison(&self, path: &Utf8Path, poison: &[u8]) -> Result<bool, StoreError> {
+    fn is_poison(&self, path: &Path, poison: &[u8]) -> Result<bool, StoreError> {
         let Some(meta) = lstat(&self.fs, path)? else {
             return Ok(false);
         };
@@ -356,13 +358,13 @@ impl Lister<'_> {
     }
 
     /// Whether `path` is a directory (not a symlink to one).
-    fn is_dir(&self, path: &Utf8Path) -> Result<bool, StoreError> {
+    fn is_dir(&self, path: &Path) -> Result<bool, StoreError> {
         Ok(lstat(&self.fs, path)?.is_some_and(|meta| meta.is_dir()))
     }
 
     /// The entries of `dir` with UTF-8 names, each with what `lstat` says of it; none for a
     /// missing `dir`. A name that is no UTF-8 is no name the store makes, and is passed over.
-    fn entries(&self, dir: &Utf8Path) -> Result<Vec<(Utf8PathBuf, Metadata)>, StoreError> {
+    fn entries(&self, dir: &Path) -> Result<Vec<(PathBuf, Metadata)>, StoreError> {
         let listing = match fs::read_dir(dir) {
             Ok(listing) => listing,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -383,7 +385,7 @@ impl Lister<'_> {
     }
 
     /// The leftover `kind` at `path`, its bytes counted.
-    fn leftover(&self, kind: LeftoverKind, path: &Utf8Path) -> Result<Leftover, StoreError> {
+    fn leftover(&self, kind: LeftoverKind, path: &Path) -> Result<Leftover, StoreError> {
         let rel = path
             .strip_prefix(self.root)
             .expect("gc lists under the store's root")
@@ -396,7 +398,7 @@ impl Lister<'_> {
     }
 
     /// The bytes of the regular files at or under `path`, no symlink followed.
-    fn bytes_of(&self, path: &Utf8Path) -> Result<u64, StoreError> {
+    fn bytes_of(&self, path: &Path) -> Result<u64, StoreError> {
         let Some(meta) = lstat(&self.fs, path)? else {
             return Ok(0);
         };
@@ -413,11 +415,11 @@ impl Lister<'_> {
 
 /// Whether `leftover` is FORMAT 1's checkpoint, which an upgrade's residue removes last.
 fn is_poison_slot(leftover: &Leftover) -> bool {
-    leftover.kind == LeftoverKind::UpgradeResidue && leftover.rel == "meta/journal.ckpt"
+    leftover.kind == LeftoverKind::UpgradeResidue && leftover.rel == Path::new("meta/journal.ckpt")
 }
 
 /// What `lstat` says of `path`; `None` if nothing is there.
-fn lstat(fs: &StoreFs, path: &Utf8Path) -> Result<Option<Metadata>, StoreError> {
+fn lstat(fs: &StoreFs, path: &Path) -> Result<Option<Metadata>, StoreError> {
     match fs::symlink_metadata(path) {
         Ok(meta) => Ok(Some(meta)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -427,8 +429,8 @@ fn lstat(fs: &StoreFs, path: &Utf8Path) -> Result<Option<Metadata>, StoreError> 
 
 /// Removes the file (or symlink, or other non-directory) at `path` through `fs`; one gone
 /// already is removed.
-fn remove_file(fs: &StoreFs, path: &Utf8Path) -> Result<(), StoreError> {
-    match fs.ops().remove(path.as_std_path()) {
+fn remove_file(fs: &StoreFs, path: &Path) -> Result<(), StoreError> {
+    match fs.ops().remove(path) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(fs.locate(FileOp::Fs(FsMethod::Remove), path, e).into()),
@@ -437,7 +439,7 @@ fn remove_file(fs: &StoreFs, path: &Utf8Path) -> Result<(), StoreError> {
 
 /// Removes the directory at `path` and all it holds: its files through `fs`, the directories
 /// with `std::fs`, deepest first.
-fn remove_tree(fs: &StoreFs, path: &Utf8Path) -> Result<(), StoreError> {
+fn remove_tree(fs: &StoreFs, path: &Path) -> Result<(), StoreError> {
     let listing = match fs::read_dir(path) {
         Ok(listing) => listing,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -445,7 +447,7 @@ fn remove_tree(fs: &StoreFs, path: &Utf8Path) -> Result<(), StoreError> {
     };
     for entry in listing {
         let entry = entry.map_err(|e| fs.locate(FileOp::ReadDir, path, e))?;
-        let Ok(child) = Utf8PathBuf::from_path_buf(entry.path()) else {
+        let Ok(child) = utf8_path::from_path_buf(entry.path()) else {
             // A name that is no UTF-8: removed as it is named.
             fs::remove_file(entry.path()).map_err(|e| fs.locate(FileOp::RemoveDirAll, path, e))?;
             continue;

@@ -24,13 +24,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_core::{
     BlobId, ChangesetId, LeafKind, ObjectKind, Signature, Tree, TreeEntry, hash_object,
 };
 use swarmops_repo::{Advance, Change, CommitRequest, LandRequest, LocalRepo, RawChangeset};
 use swarmops_store::StoreFormat;
 use swarmops_store::fs_ops::counters::Counters;
+use swarmops_store::utf8_path;
 use swarmops_testkit::bulk::{self, Scale, Size};
 use swarmops_testkit::measure::{base_dir, percentile};
 use swarmops_testkit::repo::{put, request};
@@ -299,7 +299,7 @@ fn next_decile_in(dir: &Path, commits: usize) -> usize {
         lines = 0;
     }
     let k = lines;
-    let store = Utf8PathBuf::from_path_buf(dir.join("store")).expect("a UTF-8 path");
+    let store = utf8_path::from_path_buf(dir.join("store")).expect("a UTF-8 path");
     let repo = if store.join("FORMAT").exists() {
         LocalRepo::open(&store)
     } else {
@@ -445,17 +445,17 @@ fn percentile_of(holds: &[Duration], percent: usize) -> Duration {
 
 /// A copy of the large fixture, which a case may change, under the bench directory, opened; or
 /// `None` once the case's `not run (fixture k of n)` line is out.
-fn large_copy(case: &str) -> Option<(Utf8PathBuf, LocalRepo)> {
+fn large_copy(case: &str) -> Option<(PathBuf, LocalRepo)> {
     let Some(fixture) = bulk::open(Size::Large) else {
         let (k, n) = bulk::parts(Size::Large);
         println!("format3-perf: {case} not run (fixture {k} of {n})");
         return None;
     };
-    Some(copy_of(fixture.store.as_std_path(), case))
+    Some(copy_of(&fixture.store, case))
 }
 
 /// A copy of the store at `from`, under the bench directory, named for `case`; opened.
-fn copy_of(from: &Path, case: &str) -> (Utf8PathBuf, LocalRepo) {
+fn copy_of(from: &Path, case: &str) -> (PathBuf, LocalRepo) {
     let to = base_dir().join(format!("m20-7-{case}"));
     copy_store(
         from.parent()
@@ -464,7 +464,7 @@ fn copy_of(from: &Path, case: &str) -> (Utf8PathBuf, LocalRepo) {
             .as_path(),
         &to,
     );
-    let store = Utf8PathBuf::from_path_buf(to).expect("a UTF-8 bench path");
+    let store = utf8_path::from_path_buf(to).expect("a UTF-8 bench path");
     let repo = LocalRepo::open(&store).expect("open the copy");
     (store, repo)
 }
@@ -586,8 +586,7 @@ fn commit_cost_on_1m_against_1k() {
         return;
     };
     let small_fixture = bulk::build_small();
-    let (_small_store, small) =
-        copy_of(small_fixture.store.as_std_path(), &format!("{CASE}-small"));
+    let (_small_store, small) = copy_of(&small_fixture.store, &format!("{CASE}-small"));
     let mut heads = [
         head_of(&big).expect("main on the large store"),
         head_of(&small).expect("main on the small store"),
@@ -619,7 +618,7 @@ fn filler(k: usize) -> Vec<u8> {
 }
 
 /// A FORMAT 2 store of `changesets` changesets in one chain, `main` on its head, under `dir`.
-fn format2_store(dir: &Utf8Path, changesets: usize) -> LocalRepo {
+fn format2_store(dir: &Path, changesets: usize) -> LocalRepo {
     let repo =
         LocalRepo::create_as(dir, "upgrade", StoreFormat::V2).expect("create a FORMAT 2 store");
     let text = filler(0);
@@ -677,7 +676,7 @@ fn upgrade_200k_measured() {
         Err(e) => panic!("remove {}: {e}", dir.display()),
     }
     fs::create_dir_all(&dir).expect("create the directory");
-    let store = Utf8PathBuf::from_path_buf(dir.join("store")).expect("a UTF-8 path");
+    let store = utf8_path::from_path_buf(dir.join("store")).expect("a UTF-8 path");
     let repo = format2_store(&store, changesets);
     assert_eq!(repo.format(), StoreFormat::V2, "the store is FORMAT 2");
     let before = op_ids(&repo);

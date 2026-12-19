@@ -24,10 +24,11 @@ use std::fmt;
 use std::fs::OpenOptions;
 use std::io::{self, Read as _};
 use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
+use std::path::{Path, PathBuf};
 
-use camino::{Utf8Path, Utf8PathBuf};
 use serde_json::{Map, Value};
 use swarmops_api::{ErrorCode, OpError};
+use swarmops_store::utf8_path;
 
 use super::file::check_token;
 use crate::error;
@@ -50,7 +51,7 @@ pub enum TokenRef {
     /// The variable of this name.
     Env(String),
     /// The file at this absolute path.
-    File(Utf8PathBuf),
+    File(PathBuf),
 }
 
 /// A token, as read for one request. It prints as `<redacted>`, and has no `Display` and no
@@ -117,8 +118,8 @@ fn read_env(
 }
 
 /// The token of the file at `path`.
-fn read_file(remote: &str, path: &Utf8Path) -> Result<Token, OpError> {
-    let at = path.as_str();
+fn read_file(remote: &str, path: &Path) -> Result<Token, OpError> {
+    let at = utf8_path::text(path);
     let no = |reason: &str, why: String| refused(remote, reason, "token_file", at, why);
     let unreadable = |e: &io::Error| {
         let details = in_remote(remote, "token_file", at);
@@ -284,16 +285,16 @@ mod tests {
     }
 
     /// A temp directory and a token file in it holding `bytes`, with mode `mode`.
-    fn holding(bytes: &[u8], mode: u32) -> (TempDir, Utf8PathBuf) {
+    fn holding(bytes: &[u8], mode: u32) -> (TempDir, PathBuf) {
         let dir = tempfile::tempdir().expect("a temp dir");
-        let root = Utf8Path::from_path(dir.path()).expect("a UTF-8 temp dir");
+        let root = utf8_path::from_path(dir.path()).expect("a UTF-8 temp dir");
         let path = root.join("token");
         fs::write(&path, bytes).expect("write the file");
         chmod(&path, mode);
         (dir, path)
     }
 
-    fn chmod(path: &Utf8Path, mode: u32) {
+    fn chmod(path: &Path, mode: u32) {
         fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("set the mode");
     }
 
@@ -403,7 +404,7 @@ mod tests {
     #[test]
     fn a_link_to_a_file_is_read() {
         let (dir, path) = holding(format!("{TOKEN}\n").as_bytes(), 0o400);
-        let link = Utf8Path::from_path(dir.path()).unwrap().join("link");
+        let link = utf8_path::from_path(dir.path()).unwrap().join("link");
         symlink(&path, &link).expect("make a link");
         assert_eq!(read(&TokenRef::File(link.clone())).unwrap().secret(), TOKEN);
 
@@ -424,15 +425,15 @@ mod tests {
             let error = refused_as(read(&TokenRef::File(path.clone())), "token_file_mode");
             let hint = error.hint.unwrap_or_default();
             assert!(hint.contains("chmod o-rwx,g-w"), "{mode:o}: {hint}");
-            assert!(hint.contains(path.as_str()), "{hint}");
-            assert_eq!(error.details["token_file"], path.as_str());
+            assert!(hint.contains(utf8_path::text(&path)), "{hint}");
+            assert_eq!(error.details["token_file"], utf8_path::text(&path));
         }
     }
 
     #[test]
     fn a_missing_file_and_a_directory_are_refused() {
         let dir = tempfile::tempdir().expect("a temp dir");
-        let root = Utf8Path::from_path(dir.path()).unwrap().to_owned();
+        let root = utf8_path::from_path(dir.path()).unwrap().to_owned();
         refused_as(
             read(&TokenRef::File(root.join("none"))),
             "token_file_missing",

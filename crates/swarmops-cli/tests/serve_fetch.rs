@@ -695,7 +695,7 @@ const SEEDED_COMMITS: usize = crate::seeded::COMMITS;
 impl Site {
     /// The store's writer lock, held by the test until dropped.
     fn hold_writer_lock(&self) -> MetaLock {
-        let root = camino::Utf8PathBuf::from(self.store());
+        let root = std::path::PathBuf::from(self.store());
         MetaLock::acquire(&layout_of(root), Duration::from_secs(1)).expect("take meta/lock")
     }
 

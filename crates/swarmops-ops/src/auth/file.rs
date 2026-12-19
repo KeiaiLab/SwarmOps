@@ -69,11 +69,12 @@ use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, Read as _};
 use std::os::unix::fs::MetadataExt as _;
+use std::path::{Path, PathBuf};
 
-use camino::{Utf8Path, Utf8PathBuf};
 use serde_json::Value;
 use swarmops_api::{AuthEntry, AuthLogin, AuthLogout, AuthStatus, ErrorCode, OpError};
 use swarmops_git::transport::{self, StoredToken};
+use swarmops_store::utf8_path;
 use swarmops_store::{FsOps as _, RealFs};
 
 use crate::{error, identity, userdir};
@@ -171,9 +172,9 @@ impl Source {
 /// no directory for it. A variable set to the empty string counts as unset; one that is not
 /// UTF-8, or a `SWARMOPS_AUTH_FILE` that is not an absolute path, is `E_INVALID_ARG`, said of the
 /// variable (`details.source`).
-pub fn file(env: &dyn Fn(&str) -> Option<OsString>) -> Result<Option<Utf8PathBuf>, OpError> {
+pub fn file(env: &dyn Fn(&str) -> Option<OsString>) -> Result<Option<PathBuf>, OpError> {
     if let Some(named) = identity::var(&env, AUTH_FILE_ENV)? {
-        let path = Utf8PathBuf::from(named);
+        let path = PathBuf::from(named);
         if !path.is_absolute() {
             let refused = error::error(
                 ErrorCode::InvalidArg,
@@ -197,7 +198,7 @@ pub fn file(env: &dyn Fn(&str) -> Option<OsString>) -> Result<Option<Utf8PathBuf
 /// whose login for that host is another provider's (`provider_mismatch`); nothing is written
 /// then. `E_IO` when the file cannot be read or written.
 pub fn login(
-    file: Option<&Utf8Path>,
+    file: Option<&Path>,
     provider: Provider,
     source: Source,
     scopes: Option<&[String]>,
@@ -228,7 +229,7 @@ pub fn login(
     let mut kept = AuthEntry::new(provider.key(), provider.host());
     kept.source = Some(source.key().to_owned());
     kept.scopes = scopes.map(<[String]>::to_vec);
-    Ok(AuthLogin::new(kept, file.as_str(), at.is_some()))
+    Ok(AuthLogin::new(kept, utf8_path::text(file), at.is_some()))
 }
 
 /// Whether [`login`] could keep a login with `provider` in the login file `file`, asked before
@@ -238,14 +239,14 @@ pub fn login(
 /// [`login`]'s errors but the token's: a host with no login file (`details.reason` `auth_dir`),
 /// a file this build does not read, and a file whose login for the provider's host is another
 /// provider's (`provider_mismatch`).
-pub fn can_keep(file: Option<&Utf8Path>, provider: Provider) -> Result<(), OpError> {
+pub fn can_keep(file: Option<&Path>, provider: Provider) -> Result<(), OpError> {
     let (_, logins) = opened(file)?;
     logins.position(provider).map(|_| ())
 }
 
 /// The login file `file`, read for a login to be written into it. `E_INVALID_ARG`
 /// (`details.reason` `auth_dir`) on a host that names no login file.
-fn opened(file: Option<&Utf8Path>) -> Result<(&Utf8Path, Logins), OpError> {
+fn opened(file: Option<&Path>) -> Result<(&Path, Logins), OpError> {
     let Some(file) = file else {
         let refused = error::error(
             ErrorCode::InvalidArg,
@@ -261,13 +262,13 @@ fn opened(file: Option<&Utf8Path>) -> Result<(&Utf8Path, Logins), OpError> {
 ///
 /// `E_INVALID_ARG` for a file this build does not read (`details.reason` `auth_file_kind`,
 /// `auth_file_mode`, `auth_file_version` or `auth_file`); `E_IO` when it cannot be read.
-pub fn status(file: Option<&Utf8Path>) -> Result<AuthStatus, OpError> {
+pub fn status(file: Option<&Path>) -> Result<AuthStatus, OpError> {
     let Some(file) = file else {
         return Ok(AuthStatus::new(Vec::new()));
     };
     let logins = Logins::read(file)?;
     let mut status = AuthStatus::new(logins.listed);
-    status.file = Some(file.as_str().to_owned());
+    status.file = Some(utf8_path::text(file).to_owned());
     Ok(status)
 }
 
@@ -279,7 +280,7 @@ pub fn status(file: Option<&Utf8Path>) -> Result<AuthStatus, OpError> {
 /// `auth_file_mode`, `auth_file_version` or `auth_file`) and for a file whose login for the
 /// provider's host is another provider's (`provider_mismatch`).
 /// `E_IO` when the file cannot be written.
-pub fn logout(file: Option<&Utf8Path>, provider: Provider) -> Result<AuthLogout, OpError> {
+pub fn logout(file: Option<&Path>, provider: Provider) -> Result<AuthLogout, OpError> {
     let Some(file) = file else {
         return Ok(AuthLogout::new(provider.key(), provider.host(), false));
     };
@@ -290,7 +291,7 @@ pub fn logout(file: Option<&Utf8Path>, provider: Provider) -> Result<AuthLogout,
         logins.write()?;
     }
     let mut out = AuthLogout::new(provider.key(), provider.host(), at.is_some());
-    out.file = Some(file.as_str().to_owned());
+    out.file = Some(utf8_path::text(file).to_owned());
     Ok(out)
 }
 
@@ -301,13 +302,13 @@ pub fn logout(file: Option<&Utf8Path>, provider: Provider) -> Result<AuthLogout,
 ///
 /// `E_INVALID_ARG` for a file this build does not read (`details.reason` `auth_file_kind`,
 /// `auth_file_mode`, `auth_file_version` or `auth_file`); `E_IO` when it cannot be read.
-pub(crate) fn token_for(file: &Utf8Path, host: &str) -> Result<Option<StoredToken>, OpError> {
+pub(crate) fn token_for(file: &Path, host: &str) -> Result<Option<StoredToken>, OpError> {
     Ok(secret_for(file, host)?.map(StoredToken::new))
 }
 
 /// [`token_for`]'s token as text, for the one caller that must write it out: the credential
 /// helper's answer to git (`helper`). Everything else takes [`token_for`]'s.
-pub(super) fn secret_for(file: &Utf8Path, host: &str) -> Result<Option<String>, OpError> {
+pub(super) fn secret_for(file: &Path, host: &str) -> Result<Option<String>, OpError> {
     let logins = Logins::read(file)?;
 
     // `listed` and the file's entries are in the same order: `read` listed each entry.
@@ -343,7 +344,7 @@ pub(super) fn check_token(token: &str) -> Result<(), OpError> {
 /// A login file as read: its whole content, and its logins without their tokens.
 struct Logins {
     /// The file's path.
-    path: Utf8PathBuf,
+    path: PathBuf,
     /// Everything the file holds, the keys this build does not know among them.
     table: toml::Table,
     /// The file's logins, in its order.
@@ -353,7 +354,7 @@ struct Logins {
 impl Logins {
     /// The login file at `path`, checked: no logins when there is no file. A file this build
     /// does not read is refused as [the module's table](self) says.
-    fn read(path: &Utf8Path) -> Result<Logins, OpError> {
+    fn read(path: &Path) -> Result<Logins, OpError> {
         let mut logins = Logins {
             path: path.to_owned(),
             table: toml::Table::new(),
@@ -464,9 +465,15 @@ impl Logins {
         let failed = |why: String| {
             error::error(
                 ErrorCode::Io,
-                format!("the login file {path} cannot be written: {why}"),
+                format!(
+                    "the login file {path} cannot be written: {why}",
+                    path = path.display()
+                ),
             )
-            .with_details(error::details([("auth_file", path.as_str().into())]))
+            .with_details(error::details([(
+                "auth_file",
+                utf8_path::text(path).into(),
+            )]))
         };
 
         // 1. The text: the header, then the table.
@@ -483,11 +490,10 @@ impl Logins {
 
         // 2. The directory, the user's alone when it is made here; then the file, replaced whole.
         let fs = RealFs::new();
-        if let Some(dir) = path.parent().filter(|dir| !dir.as_str().is_empty()) {
-            fs.create_dir_all(dir.as_std_path())
-                .map_err(|e| failed(e.to_string()))?;
+        if let Some(dir) = path.parent().filter(|dir| !utf8_path::text(dir).is_empty()) {
+            fs.create_dir_all(dir).map_err(|e| failed(e.to_string()))?;
         }
-        fs.atomic_replace(path.as_std_path(), text.as_bytes())
+        fs.atomic_replace(path, text.as_bytes())
             .map_err(|e| failed(e.to_string()))
     }
 }
@@ -537,14 +543,14 @@ fn listed(entry: &toml::Table) -> Result<AuthEntry, &'static str> {
 /// no file. The kind, the mode and the size checked are those of the open file the bytes are
 /// read from, and that file is the one the path named when it was looked at without following
 /// a link. The refusals are [the module's table](self)'s.
-fn read_private(path: &Utf8Path) -> Result<Option<Vec<u8>>, OpError> {
+fn read_private(path: &Path) -> Result<Option<Vec<u8>>, OpError> {
     read_private_with(path, &|| ())
 }
 
 /// [`read_private`], with `between` run each time the path was looked at and before it is
 /// opened: the moment in which another process can put something else at the path. A test's
 /// seam.
-fn read_private_with(path: &Utf8Path, between: &dyn Fn()) -> Result<Option<Vec<u8>>, OpError> {
+fn read_private_with(path: &Path, between: &dyn Fn()) -> Result<Option<Vec<u8>>, OpError> {
     let unreadable = |e: io::Error| unreadable(path, &e);
 
     // 1. The file the path names, opened: looked at again when it was replaced meanwhile, as a
@@ -571,7 +577,7 @@ fn read_private_with(path: &Utf8Path, between: &dyn Fn()) -> Result<Option<Vec<u
             "has mode {:04o}: its group or others can read or write it",
             opened.mode() & 0o7777
         );
-        let fix = format!("chmod 600 {}", error::shell_word(path.as_str()));
+        let fix = format!("chmod 600 {}", error::shell_word(utf8_path::text(path)));
         return Err(refused(path, "auth_file_mode", &why).with_hint(error::hint(fix)));
     }
 
@@ -602,7 +608,7 @@ enum Named {
 /// (`auth_file_kind`) unopened; `between` runs; then the path is opened, which does follow a
 /// link, so the open file must be the one looked at, by its device and inode:
 /// [`Named::Replaced`] when it is not, whether a link or another file took its place.
-fn open_named(path: &Utf8Path, between: &dyn Fn()) -> Result<Named, OpError> {
+fn open_named(path: &Path, between: &dyn Fn()) -> Result<Named, OpError> {
     let unreadable = |e: io::Error| unreadable(path, &e);
     let other_kind = || {
         refused(
@@ -642,24 +648,30 @@ fn open_named(path: &Utf8Path, between: &dyn Fn()) -> Result<Named, OpError> {
 }
 
 /// `E_IO` for the login file at `path`, which could not be read for `e`.
-fn unreadable(path: &Utf8Path, e: &io::Error) -> OpError {
+fn unreadable(path: &Path, e: &io::Error) -> OpError {
     error::error(
         ErrorCode::Io,
-        format!("the login file {path} cannot be read: {e}"),
+        format!(
+            "the login file {path} cannot be read: {e}",
+            path = path.display()
+        ),
     )
-    .with_details(error::details([("auth_file", path.as_str().into())]))
+    .with_details(error::details([(
+        "auth_file",
+        utf8_path::text(path).into(),
+    )]))
 }
 
 /// `E_INVALID_ARG` for the login file at `path`, which `why` (it follows "the login file" and
 /// the path): `details.reason` is `reason` and `details.auth_file` the path.
-fn refused(path: &Utf8Path, reason: &str, why: &str) -> OpError {
+fn refused(path: &Path, reason: &str, why: &str) -> OpError {
     error::error(
         ErrorCode::InvalidArg,
-        format!("the login file {path} {why}"),
+        format!("the login file {path} {why}", path = path.display()),
     )
     .with_details(error::details([
         ("reason", reason.into()),
-        ("auth_file", path.as_str().into()),
+        ("auth_file", utf8_path::text(path).into()),
     ]))
 }
 
@@ -682,33 +694,33 @@ mod tests {
     const NEWER: &str = "newer-token-not-a-secret";
 
     /// A temp directory and the path of a login file in a directory of it that does not exist.
-    fn nowhere() -> (TempDir, Utf8PathBuf) {
+    fn nowhere() -> (TempDir, PathBuf) {
         let dir = tempfile::tempdir().expect("a temp dir");
-        let root = Utf8Path::from_path(dir.path()).expect("a UTF-8 temp dir");
+        let root = utf8_path::from_path(dir.path()).expect("a UTF-8 temp dir");
         let path = root.join("state").join("swarmops").join(FILE_NAME);
         (dir, path)
     }
 
     /// A temp directory and a login file in it holding `text`, with mode 0600.
-    fn holding(text: &str) -> (TempDir, Utf8PathBuf) {
+    fn holding(text: &str) -> (TempDir, PathBuf) {
         let dir = tempfile::tempdir().expect("a temp dir");
-        let root = Utf8Path::from_path(dir.path()).expect("a UTF-8 temp dir");
+        let root = utf8_path::from_path(dir.path()).expect("a UTF-8 temp dir");
         let path = root.join(FILE_NAME);
         fs::write(&path, text).expect("write the file");
         chmod(&path, 0o600);
         (dir, path)
     }
 
-    fn chmod(path: &Utf8Path, mode: u32) {
+    fn chmod(path: &Path, mode: u32) {
         fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("set the mode");
     }
 
-    fn mode(path: &Utf8Path) -> u32 {
+    fn mode(path: &Path) -> u32 {
         fs::metadata(path).expect("stat").mode() & 0o7777
     }
 
     /// Logs in with `token` read from stdin, as `auth login --gh --with-token` does.
-    fn log_in(path: &Utf8Path, token: &str) -> Result<AuthLogin, OpError> {
+    fn log_in(path: &Path, token: &str) -> Result<AuthLogin, OpError> {
         login(Some(path), Provider::Gh, Source::WithToken, None, token)
     }
 
@@ -737,7 +749,7 @@ mod tests {
 
         // 1. No file yet: no logins, and a logout that removes nothing writes none.
         let none = status(Some(&path)).unwrap();
-        assert_eq!(none.file.as_deref(), Some(path.as_str()));
+        assert_eq!(none.file.as_deref(), Some(utf8_path::text(&path)));
         assert_eq!(none.logins, NO_LOGINS);
         let nothing = logout(Some(&path), Provider::Gh).unwrap();
         assert!(!nothing.removed);
@@ -745,7 +757,7 @@ mod tests {
 
         // 2. A login makes the directory and the file, the user's alone.
         let first = log_in(&path, TOKEN).unwrap();
-        assert_eq!(first.file, path.as_str());
+        assert_eq!(first.file, utf8_path::text(&path));
         assert!(!first.replaced);
         assert_eq!(first.login.provider, "gh");
         assert_eq!(first.login.host, "github.com");
@@ -784,7 +796,7 @@ mod tests {
         // 5. A logout removes it and leaves a file with no login; a second removes nothing.
         let out = logout(Some(&path), Provider::Gh).unwrap();
         assert!(out.removed);
-        assert_eq!(out.file.as_deref(), Some(path.as_str()));
+        assert_eq!(out.file.as_deref(), Some(utf8_path::text(&path)));
         let text = fs::read_to_string(&path).unwrap();
         assert_eq!(text, format!("{HEADER}version = 1\n"));
         assert_eq!(status(Some(&path)).unwrap().logins, NO_LOGINS);
@@ -932,7 +944,7 @@ mod tests {
             for call in calls {
                 let error = call.expect_err(what);
                 assert_eq!(reason(&error), ("E_INVALID_ARG", *expected), "{what}");
-                assert_eq!(error.details["auth_file"], path.as_str(), "{what}");
+                assert_eq!(error.details["auth_file"], utf8_path::text(&path), "{what}");
                 let shown = format!("{error:?}");
                 assert!(!shown.contains(TOKEN), "{what}: {shown}");
                 assert!(error.hint.is_some(), "{what}: a way out");
@@ -946,7 +958,7 @@ mod tests {
         for loose in [0o644, 0o640, 0o604, 0o620, 0o602, 0o660] {
             let (dir, path) = holding("version = 1\n");
             // A directory name a shell would split.
-            let spaced = Utf8Path::from_path(dir.path()).unwrap().join("my state");
+            let spaced = utf8_path::from_path(dir.path()).unwrap().join("my state");
             fs::create_dir(&spaced).unwrap();
             let file = spaced.join(FILE_NAME);
             fs::rename(&path, &file).unwrap();
@@ -956,7 +968,7 @@ mod tests {
             assert_eq!(reason(&error), ("E_INVALID_ARG", "auth_file_mode"));
             assert_eq!(
                 error.hint.as_deref(),
-                Some(format!("chmod 600 '{file}'").as_str())
+                Some(format!("chmod 600 '{file}'", file = file.display()).as_str())
             );
             let error = log_in(&file, TOKEN).unwrap_err();
             assert_eq!(reason(&error), ("E_INVALID_ARG", "auth_file_mode"));
@@ -977,7 +989,7 @@ mod tests {
             "version = 1\n[[login]]\nprovider = \"gh\"\nhost = \"github.com\"\n\
              token = \"{TOKEN}\"\nsource = \"with_token\"\n"
         ));
-        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let root = utf8_path::from_path(dir.path()).unwrap();
         let link = root.join("link.toml");
         symlink(&target, &link).unwrap();
         for call in [
@@ -987,7 +999,7 @@ mod tests {
         ] {
             let error = call.unwrap_err();
             assert_eq!(reason(&error), ("E_INVALID_ARG", "auth_file_kind"));
-            assert_eq!(error.details["auth_file"], link.as_str());
+            assert_eq!(error.details["auth_file"], utf8_path::text(&link));
         }
         assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
         assert!(fs::read_to_string(&target).unwrap().contains(TOKEN));
@@ -1021,7 +1033,7 @@ mod tests {
             "version = 1\n[[login]]\nprovider = \"gh\"\nhost = \"github.com\"\n\
              token = \"{TOKEN}\"\nsource = \"with_token\"\n"
         ));
-        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let root = utf8_path::from_path(dir.path()).unwrap();
         let path = root.join("swapped.toml");
         fs::write(&path, "version = 1\n").unwrap();
         chmod(&path, 0o600);
@@ -1036,7 +1048,7 @@ mod tests {
         };
         let error = read_private_with(&path, &swap).unwrap_err();
         assert_eq!(reason(&error), ("E_INVALID_ARG", "auth_file_kind"));
-        assert_eq!(error.details["auth_file"], path.as_str());
+        assert_eq!(error.details["auth_file"], utf8_path::text(&path));
         assert!(!format!("{error:?}").contains(TOKEN), "{error:?}");
 
         // 2. The one step: a file that is a link's target by the time it is opened is not
@@ -1095,7 +1107,7 @@ mod tests {
         assert_eq!(reason(&error), ("E_INVALID_ARG", "provider_mismatch"));
         assert_eq!(error.details["provider"], "so");
         assert_eq!(error.details["host"], "github.com");
-        assert_eq!(error.details["auth_file"], path.as_str());
+        assert_eq!(error.details["auth_file"], utf8_path::text(&path));
         let error = logout(Some(&path), Provider::Gh).unwrap_err();
         assert_eq!(reason(&error), ("E_INVALID_ARG", "provider_mismatch"));
         // The device flow hears it before it asks anyone for a token.
@@ -1202,7 +1214,7 @@ mod tests {
         ]);
         assert_eq!(
             file(&named).unwrap().as_deref(),
-            Some(Utf8Path::new("/somewhere/logins.toml"))
+            Some(Path::new("/somewhere/logins.toml"))
         );
         let relative = env_of(&[(AUTH_FILE_ENV, "logins.toml"), ("HOME", "/home/me")]);
         let error = file(&relative).unwrap_err();

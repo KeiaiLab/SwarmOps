@@ -45,7 +45,6 @@ base64.workspace = true
 # The MACs of the export oid memos a memo key authenticates, and the key's id.
 blake3.workspace = true
 # The store root a mirror is opened at (M13).
-camino.workspace = true
 gix.workspace = true
 rayon.workspace = true
 # An export oid's serde form, which the derived store keeps (as postcard).

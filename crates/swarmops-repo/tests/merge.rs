@@ -10,10 +10,10 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use camino::{Utf8Path, Utf8PathBuf};
 use proptest::prelude::*;
 use swarmops_core::{
     ChangesetId, DeltaEntry, DeltaOp, EntryTarget, LeafKind, ObjectId, ObjectKind, RepoPath,
@@ -25,14 +25,15 @@ use swarmops_repo::merge::tree_diff::{Leaf, PathFilter, PathTriple, delta_of};
 use swarmops_repo::merge::tree_merge::{FileConflict, PathPlan, entry_in, plan_path};
 use swarmops_repo::{Change, ChangeOp, LocalRepo, MergeOutcome, RepoError};
 use swarmops_store::FsOps;
+use swarmops_store::utf8_path;
 use swarmops_testkit::fs::{Call, NoSyncFs, Watch, Watched};
 use swarmops_testkit::repo::{blob, delete, path, put, put_as, request};
 use tempfile::TempDir;
 
 /// A fresh store in a temp dir of its own, on a filesystem that never syncs.
-fn unsynced_repo() -> (TempDir, Utf8PathBuf, LocalRepo) {
+fn unsynced_repo() -> (TempDir, PathBuf, LocalRepo) {
     let dir = tempfile::tempdir().expect("create a temp dir");
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).expect("temp dir is UTF-8");
+    let root = utf8_path::from_path_buf(dir.path().join("store")).expect("temp dir is UTF-8");
     let repo = LocalRepo::create_with_fs(&root, "test", Arc::new(NoSyncFs)).expect("create");
     (dir, root, repo)
 }
@@ -947,9 +948,7 @@ fn blobs_past_the_diff_bound_are_not_read_by_a_merge() {
         .iter()
         .map(|c| {
             let id = blob(c).0;
-            swarmops_store::Layout::new("")
-                .object_path(id)
-                .into_std_path_buf()
+            swarmops_store::Layout::new("").object_path(id)
         })
         .collect();
     let watch = Arc::new(BlobReads {
@@ -1003,9 +1002,7 @@ fn a_land_of_blobs_past_the_diff_bound_reads_none() {
         .iter()
         .map(|c| {
             let id = blob(c).0;
-            swarmops_store::Layout::new("")
-                .object_path(id)
-                .into_std_path_buf()
+            swarmops_store::Layout::new("").object_path(id)
         })
         .collect();
     let watch = Arc::new(BlobReads {
@@ -1165,10 +1162,11 @@ fn merge_trees_with_merges_only_the_paths_it_is_given() {
 }
 
 /// Removes object `id`'s file from the store at `root` (`objects/<2 hex>/<62 hex>`).
-fn remove_object(root: &Utf8Path, id: ObjectId) {
+fn remove_object(root: &Path, id: ObjectId) {
     let hex = id.to_string();
     let file = root.join(format!("objects/{}/{}", &hex[..2], &hex[2..]));
-    std::fs::remove_file(&file).unwrap_or_else(|e| panic!("remove {file}: {e}"));
+    std::fs::remove_file(&file)
+        .unwrap_or_else(|e| panic!("remove {file}: {e}", file = file.display()));
 }
 
 /// A tree or a blob a merge must read and the store lacks is the merge's error, not "nothing

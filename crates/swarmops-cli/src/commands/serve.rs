@@ -20,8 +20,8 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::{self, Write as _};
+use std::path::{Path, PathBuf};
 
-use camino::{Utf8Path, Utf8PathBuf};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use swarmops_api::{ErrorCode, Identity, InfoReq, OpError, StoreOps as _};
@@ -271,13 +271,13 @@ fn run_prepare(ctx: &Ctx<'_>, op: &'static str, args: &ServeArgs) -> Printed {
     // 2. Prepared.
     let result = named.and_then(|named| {
         let store = named.ok_or_else(|| context::no_store_named(ctx.global.repo.as_deref()))?;
-        prepared(ctx.env, Utf8Path::new(&store), args)
+        prepared(ctx.env, Path::new(&store), args)
     });
     ctx.finish(op, ctx.used.meta(), result)
 }
 
 /// The preparation of the store at `root`, with its memo key, as `args` say.
-fn prepared(env: Env<'_>, root: &Utf8Path, args: &ServeArgs) -> Result<PrepareOut, OpError> {
+fn prepared(env: Env<'_>, root: &Path, args: &ServeArgs) -> Result<PrepareOut, OpError> {
     // 1. The store and its memo key, kept by this account outside the store.
     let ops = LocalOps::open(root)?;
     let repo_id = ops.repo_info(InfoReq::default())?.repo_id;
@@ -323,14 +323,17 @@ fn prepare_out(done: Prepared) -> PrepareOut {
 }
 
 /// `dir` from the current directory, when it is relative.
-fn absolute(dir: &Utf8Path) -> Result<Utf8PathBuf, OpError> {
+fn absolute(dir: &Path) -> Result<PathBuf, OpError> {
     if dir.is_absolute() {
         return Ok(dir.to_owned());
     }
     let here = context::here().ok_or_else(|| {
         OpError::new(
             ErrorCode::InvalidArg,
-            format!("{dir}: the current directory cannot be read"),
+            format!(
+                "{dir}: the current directory cannot be read",
+                dir = dir.display()
+            ),
         )
     })?;
     Ok(here.join(dir))

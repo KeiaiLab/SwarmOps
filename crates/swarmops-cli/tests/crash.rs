@@ -40,7 +40,6 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use camino::Utf8Path;
 use serde_json::{Value, json};
 use swarmops_core::{ObjectKind, Signature, Tree};
 use swarmops_ops::NOW_ENV;
@@ -301,7 +300,7 @@ fn compaction_template(format: StoreFormat) -> Store {
     template.run_as(&agent(0), &create, &[]).ok();
 
     // 1. The batch's changesets share the empty root tree, each its own message.
-    let repo = LocalRepo::open(Utf8Path::new(template.path())).expect("open the repository");
+    let repo = LocalRepo::open(Path::new(template.path())).expect("open the repository");
     let tree = Tree::empty_root();
     repo.put_objects(vec![(ObjectKind::Tree, tree.encode())])
         .expect("put the empty tree");
@@ -872,7 +871,7 @@ fn batch_key(n: usize) -> String {
 
 /// The names in the queue of `store`, sorted; none if it has no queue.
 fn queue_names(store: &Store) -> Vec<String> {
-    let Ok(entries) = fs::read_dir(store.layout().queue_dir().as_std_path()) else {
+    let Ok(entries) = fs::read_dir(store.layout().queue_dir()) else {
         return Vec::new();
     };
     let mut names: Vec<String> = (entries.flatten())
@@ -943,8 +942,8 @@ fn seeded_template(format: StoreFormat) -> Seeded {
         // 2. The seed killed, its request kept apart.
         drop(waiter);
         let path = queue.join(&name);
-        let bytes = fs::read(path.as_std_path()).expect("the request");
-        fs::remove_file(path.as_std_path()).expect("remove the request");
+        let bytes = fs::read(&path).expect("the request");
+        fs::remove_file(path).expect("remove the request");
         seeded.requests.push((name, bytes));
         drop(lock);
     }
@@ -969,12 +968,12 @@ fn batch_run(seeded: &Seeded, what: &str, hooks: &[(&str, &str)]) -> BatchRun {
 
     // 1. The seeds, alive: their requests in place, flocked.
     let queue = store.layout().queue_dir();
-    fs::create_dir_all(queue.as_std_path()).expect("the queue");
+    fs::create_dir_all(&queue).expect("the queue");
     let alive: Vec<File> = (seeded.requests.iter())
         .map(|(name, bytes)| {
             let path = queue.join(name);
-            fs::write(path.as_std_path(), bytes).expect("a seed's request");
-            let file = File::open(path.as_std_path()).expect("open a seed's request");
+            fs::write(&path, bytes).expect("a seed's request");
+            let file = File::open(path).expect("open a seed's request");
             file.lock().expect("a seed's flock");
             file
         })
@@ -1238,7 +1237,7 @@ per_format! {
 /// listing its write made and what it replayed, not as a warning; and the store verifies clean.
 fn a_frame_journal_off_refuses_to_list_is_committed_with_a_warning(format) {
     let store = Store::init_as(format).with_env(&[(NOW_ENV, &NOW.to_string())]);
-    let off = store.layout().journal_off().into_std_path_buf();
+    let off = store.layout().journal_off();
     // `meta/journal.off`, or FORMAT 2's `meta/journal2.off`.
     let off_file = format!("meta/{}", off.file_name().unwrap().to_str().unwrap());
     let off_append = format!("append_durable {off_file}");
@@ -1464,7 +1463,7 @@ fn mark_main(store: &Store, name: &str, who: &str) {
 
 /// Whether the changeset `id` of `store` carries a signature: a `gpgsig` header and `git.oid`.
 fn signed(store: &Store, id: &str) -> bool {
-    let repo = LocalRepo::open(Utf8Path::new(store.path())).expect("open the store");
+    let repo = LocalRepo::open(Path::new(store.path())).expect("open the store");
     let id = swarmops_core::ChangesetId::new(id.parse().expect("an id"));
     let cs = repo
         .changeset(id)

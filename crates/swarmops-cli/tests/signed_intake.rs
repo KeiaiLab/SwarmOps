@@ -17,7 +17,6 @@ use std::process::{Command, Output, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use camino::Utf8Path;
 use serde_json::{Value, json};
 use swarmops_core::{ChangesetId, ObjectId};
 use swarmops_repo::LocalRepo;
@@ -595,7 +594,7 @@ fn intake_false_judges_nothing() {
 /// The changesets `n` changesets above `base` in the store at `store`, each changing nothing:
 /// their ids, oldest first.
 fn chain_above(store: &str, base: &str, n: usize) -> Vec<String> {
-    let repo = LocalRepo::open(Utf8Path::new(store)).expect("open the store");
+    let repo = LocalRepo::open(Path::new(store)).expect("open the store");
     let who = swarmops_core::Signature::new(
         b"Tester".to_vec(),
         b"tester@example.test".to_vec(),
@@ -1255,7 +1254,7 @@ fn a_git_sync_with_intake_on_refuses_a_merge_it_would_sign() {
 
 /// A merge changeset made in the store at `store` on `parents`, changing nothing, by [`AGENT`].
 fn merge_of(store: &str, parents: &[&str]) -> String {
-    let repo = LocalRepo::open(Utf8Path::new(store)).expect("open the store");
+    let repo = LocalRepo::open(Path::new(store)).expect("open the store");
     let who = swarmops_core::Signature::new(
         AGENT.as_bytes().to_vec(),
         b"agent@test.swarmops.local".to_vec(),

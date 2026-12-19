@@ -2,9 +2,8 @@
 //! operation's name each subcommand stands for in the envelope.
 
 use std::ffi::OsString;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use camino::Utf8PathBuf;
 use clap::error::ErrorKind;
 use clap::{
     ArgGroup, ArgMatches, Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum,
@@ -972,8 +971,13 @@ pub enum AutoArg {
 #[derive(Args, Debug)]
 pub struct ServeArgs {
     /// The directory whose subdirectories are the stores served, each by its name.
-    #[arg(long, value_name = "DIR", required_unless_present_any = ["hook", "prepare"])]
-    pub root: Option<Utf8PathBuf>,
+    #[arg(
+        long,
+        value_name = "DIR",
+        value_parser = utf8_path_arg(),
+        required_unless_present_any = ["hook", "prepare"]
+    )]
+    pub root: Option<PathBuf>,
     /// Serve one CGI request: smart HTTP behind a web server.
     #[arg(long, conflicts_with_all = ["hook", "stdio"])]
     pub cgi: bool,
@@ -1007,8 +1011,8 @@ pub struct ServeArgs {
     )]
     pub prepare: bool,
     /// With --prepare: the git repository an import read, to take the history's objects from.
-    #[arg(long, value_name = "GIT_DIR", requires = "prepare")]
-    pub seed_from: Option<Utf8PathBuf>,
+    #[arg(long, value_name = "GIT_DIR", value_parser = utf8_path_arg(), requires = "prepare")]
+    pub seed_from: Option<PathBuf>,
     /// With --prepare: how long to wait for serve.git's lock.
     #[arg(
         long,
@@ -1745,8 +1749,8 @@ pub enum CheckCommand {
         #[arg(value_name = "REV")]
         rev: Option<String>,
         /// Read the check file below DIR on this host, not from the store.
-        #[arg(long, value_name = "DIR", conflicts_with = "rev")]
-        dir: Option<Utf8PathBuf>,
+        #[arg(long, value_name = "DIR", value_parser = utf8_path_arg(), conflicts_with = "rev")]
+        dir: Option<PathBuf>,
         /// List only the checks of this stage.
         #[arg(long, value_enum, value_name = "STAGE")]
         stage: Option<StageArg>,
@@ -1768,8 +1772,8 @@ pub enum CheckCommand {
         #[arg(value_name = "REV")]
         rev: Option<String>,
         /// Read the check file and the tree below DIR on this host, not from the store.
-        #[arg(long, value_name = "DIR", conflicts_with = "rev")]
-        dir: Option<Utf8PathBuf>,
+        #[arg(long, value_name = "DIR", value_parser = utf8_path_arg(), conflicts_with = "rev")]
+        dir: Option<PathBuf>,
     },
     /// Say which checks a change needs, and why: a change in the store, a workspace or a directory.
     ///
@@ -1871,8 +1875,13 @@ pub enum CheckCommand {
         #[command(flatten)]
         at: WsAt,
         /// Run the checks of the files below DIR on this host, as they are.
-        #[arg(long, value_name = "DIR", conflicts_with_all = ["name", "ws_path"])]
-        dir: Option<Utf8PathBuf>,
+        #[arg(
+            long,
+            value_name = "DIR",
+            value_parser = utf8_path_arg(),
+            conflicts_with_all = ["name", "ws_path"]
+        )]
+        dir: Option<PathBuf>,
         /// The stage whose checks to run.
         #[arg(long, value_enum, value_name = "STAGE", default_value_t = StageArg::BeforeLand)]
         stage: StageArg,
@@ -1880,11 +1889,11 @@ pub enum CheckCommand {
         #[arg(long = "pass", value_name = "NAME")]
         pass: Vec<String>,
         /// Append the run lines to run-lines.jsonl in DIR, not beside the runs.
-        #[arg(long = "run-lines", value_name = "DIR")]
-        run_lines: Option<Utf8PathBuf>,
+        #[arg(long = "run-lines", value_name = "DIR", value_parser = utf8_path_arg())]
+        run_lines: Option<PathBuf>,
         /// Take the locks of the checks' groups in DIR, which the host's operator makes.
-        #[arg(long = "group-locks", value_name = "DIR")]
-        group_locks: Option<Utf8PathBuf>,
+        #[arg(long = "group-locks", value_name = "DIR", value_parser = utf8_path_arg())]
+        group_locks: Option<PathBuf>,
         /// Run every check as usual and record beside each what a plan of the change says.
         #[arg(long)]
         shadow: bool,
@@ -1940,8 +1949,13 @@ pub enum CheckCommand {
         #[command(flatten)]
         at: WsAt,
         /// Read a run of the checks of DIR on this host, as check run --dir kept it.
-        #[arg(long, value_name = "DIR", conflicts_with_all = ["name", "ws_path"])]
-        dir: Option<Utf8PathBuf>,
+        #[arg(
+            long,
+            value_name = "DIR",
+            value_parser = utf8_path_arg(),
+            conflicts_with_all = ["name", "ws_path"]
+        )]
+        dir: Option<PathBuf>,
         /// The check whose log to read.
         #[arg(
             value_name = "CHECK",
@@ -1956,10 +1970,11 @@ pub enum CheckCommand {
         #[arg(
             long = "run-lines",
             value_name = "DIR",
+            value_parser = utf8_path_arg(),
             requires = "run",
             conflicts_with_all = ["name", "ws_path", "dir"]
         )]
-        run_lines: Option<Utf8PathBuf>,
+        run_lines: Option<PathBuf>,
         /// The run, by its id (default: the newest that ran CHECK, or with --failed the newest).
         #[arg(long, value_name = "RUN")]
         run: Option<String>,
@@ -1993,11 +2008,16 @@ pub struct RunsArgs {
     #[command(flatten)]
     pub at: WsAt,
     /// Read the lines beside the runs of the checks of DIR on this host.
-    #[arg(long, value_name = "DIR", conflicts_with_all = ["name", "ws_path"])]
-    pub dir: Option<Utf8PathBuf>,
+    #[arg(
+        long,
+        value_name = "DIR",
+        value_parser = utf8_path_arg(),
+        conflicts_with_all = ["name", "ws_path"]
+    )]
+    pub dir: Option<PathBuf>,
     /// Read the lines in DIR, whatever run wrote them there.
-    #[arg(long = "run-lines", value_name = "DIR")]
-    pub run_lines: Option<Utf8PathBuf>,
+    #[arg(long = "run-lines", value_name = "DIR", value_parser = utf8_path_arg())]
+    pub run_lines: Option<PathBuf>,
     /// Only the lines of this check; repeatable.
     #[arg(long = "check", value_name = "NAME")]
     pub checks: Vec<String>,
@@ -2046,8 +2066,13 @@ pub struct PlanArgs {
     #[command(flatten)]
     pub at: WsAt,
     /// Plan the files below DIR on this host, with the changed paths you give.
-    #[arg(long, value_name = "DIR", conflicts_with_all = ["head", "name", "ws_path"])]
-    pub dir: Option<Utf8PathBuf>,
+    #[arg(
+        long,
+        value_name = "DIR",
+        value_parser = utf8_path_arg(),
+        conflicts_with_all = ["head", "name", "ws_path"]
+    )]
+    pub dir: Option<PathBuf>,
     /// Where the change starts: a first-parent ancestor of HEAD (default: the merge base of HEAD
     /// and the target's head, along first parents).
     #[arg(
@@ -2633,6 +2658,14 @@ pub fn op_name<S: AsRef<str>>(path: &[S]) -> Option<&'static str> {
         ["update"] => "update",
         _ => return None,
     })
+}
+
+/// A path given on the command line, read as text: every path of the program is UTF-8, so one that
+/// is not is refused as any other argument's is, and an empty one is taken as it stands. clap's own
+/// parser of a [`PathBuf`] takes the first and refuses the second.
+fn utf8_path_arg() -> impl clap::builder::TypedValueParser<Value = PathBuf> {
+    use clap::builder::TypedValueParser as _;
+    clap::builder::StringValueParser::new().map(PathBuf::from)
 }
 
 /// `cat --lines A-B`: two line numbers, such as 10-20. Whether they make a range `read_file` takes

@@ -114,12 +114,12 @@ fn step_domain(
     let built = built.expect("the new manifest ends at the checkpoint");
     build(layout, fs, built)?;
     let path = layout.views_dir().join(runs::MANIFEST);
-    fs.atomic_replace(path.as_std_path(), &next.encode())?;
+    fs.atomic_replace(path, &next.encode())?;
     for run in &replaced {
         remove(fs, &runs::run_path(layout, run))?;
     }
     if !replaced.is_empty() {
-        fs.fsync_dir(layout.views_dir().as_std_path())?;
+        fs.fsync_dir(layout.views_dir())?;
     }
     Ok(next)
 }
@@ -182,14 +182,14 @@ fn build(layout: &Layout, fs: &StoreFs, run: &Run) -> Result<(), StoreError> {
     // 2. Written in tmp/, synced, its entry there too (the rename syncs only sorted3/), renamed.
     let tmp_dir = layout.views_dir().join(runs::TMP);
     if !fs::exists(&tmp_dir).map_err(|e| fs.locate(FileOp::Stat, &tmp_dir, e))? {
-        fs.create_dir_all(tmp_dir.as_std_path())?;
+        fs.create_dir_all(&tmp_dir)?;
     }
     let tmp = runs::tmp_path(layout, &run.name());
     remove(fs, &tmp)?;
-    fs.append(tmp.as_std_path(), &runs::encode_run(run, [&ids, &dh]))?;
-    fs.sync_data(tmp.as_std_path())?;
-    fs.fsync_dir(tmp_dir.as_std_path())?;
-    fs.rename_durable(tmp.as_std_path(), runs::run_path(layout, run).as_std_path())?;
+    fs.append(&tmp, &runs::encode_run(run, [&ids, &dh]))?;
+    fs.sync_data(&tmp)?;
+    fs.fsync_dir(tmp_dir)?;
+    fs.rename_durable(tmp, runs::run_path(layout, run))?;
     Ok(())
 }
 
@@ -232,13 +232,13 @@ fn sweep(layout: &Layout, fs: &StoreFs, manifest: &Manifest) -> Result<(), Store
         remove(fs, &tmp.join(&name))?;
     }
     if removed {
-        fs.fsync_dir(dir.as_std_path())?;
+        fs.fsync_dir(dir)?;
     }
     Ok(())
 }
 
 /// The names in directory `dir`; none if it is missing.
-fn names(fs: &StoreFs, dir: &camino::Utf8Path) -> Result<Vec<String>, StoreError> {
+fn names(fs: &StoreFs, dir: &std::path::Path) -> Result<Vec<String>, StoreError> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -253,8 +253,8 @@ fn names(fs: &StoreFs, dir: &camino::Utf8Path) -> Result<Vec<String>, StoreError
 }
 
 /// Removes the file at `path` if it is there.
-fn remove(fs: &StoreFs, path: &camino::Utf8Path) -> Result<(), StoreError> {
-    match fs.remove(path.as_std_path()) {
+fn remove(fs: &StoreFs, path: &std::path::Path) -> Result<(), StoreError> {
+    match fs.remove(path) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e.into()),
         _ => Ok(()),
     }
@@ -264,8 +264,8 @@ fn remove(fs: &StoreFs, path: &camino::Utf8Path) -> Result<(), StoreError> {
 /// missing), flocked without waiting.
 fn try_lease(layout: &Layout, fs: &StoreFs) -> Result<Option<File>, StoreError> {
     let path = layout.views_lock();
-    let file = open_flock_file(path.as_std_path(), Create::IfMissing)
-        .map_err(|e| fs.locate(FileOp::Open, &path, e))?;
+    let file =
+        open_flock_file(&path, Create::IfMissing).map_err(|e| fs.locate(FileOp::Open, &path, e))?;
     match file.try_lock() {
         Ok(()) => Ok(Some(file)),
         Err(TryLockError::WouldBlock) => Ok(None),

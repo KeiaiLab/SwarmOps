@@ -7,15 +7,16 @@ use std::fs;
 use std::hash::{BuildHasher, RandomState};
 use std::io;
 use std::os::unix::fs as unix_fs;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use camino::{Utf8Path, Utf8PathBuf};
 use serde::de::DeserializeOwned;
 use swarmops_core::{ChangesetId, ObjectId, bytes};
 use swarmops_store::external_ids;
 use swarmops_store::meta::fsck;
+use swarmops_store::utf8_path;
 use swarmops_store::{
     DerivedSlot, ExternalEntry, Frame, Index, Journal, Layout, MaintLease, MetaStore, ObjectStore,
     RealFs, Record, RefState, StoreError, StoreFormat, StoredValue, check_ref_name_in,
@@ -162,7 +163,7 @@ impl<O: ObjectStore> Repo<O> {
         let result = self.repair_under_lease(&lease, req);
         drop(lease);
         if req.dry_run && !lease_existed {
-            let _ = fs::remove_file(lease_path.as_std_path());
+            let _ = fs::remove_file(lease_path);
         }
         result
     }
@@ -314,7 +315,7 @@ impl<O: ObjectStore> Repo<O> {
                 } else {
                     if !self.layout.journal_off().exists() {
                         self.store_fs()
-                            .append_durable(self.layout.journal_off().as_std_path(), &[])?;
+                            .append_durable(self.layout.journal_off(), &[])?;
                     }
                     fsck::rebuild_offsets(&self.layout, Arc::clone(&self.fs))?;
                     offsets_rebuilt = true;
@@ -343,7 +344,7 @@ impl<O: ObjectStore> Repo<O> {
         match read_all_journal_frames(&self.layout, Arc::clone(&self.fs)) {
             Err(StoreError::Io(e))
                 if e.kind() == io::ErrorKind::InvalidData
-                    && e.file.as_deref() == Some(Utf8Path::new(V3_CKPT)) =>
+                    && e.file.as_deref() == Some(Path::new(V3_CKPT)) =>
             {
                 Err(StoreError::JournalCorrupt { offset: 0 })
             }
@@ -473,30 +474,30 @@ impl<O: ObjectStore> Repo<O> {
         let root = self.layout.root();
         let quarantine = root.join("quarantine");
         let quarantine_objects = quarantine.join("objects");
-        let quarantine_existed = store_fs.exists(quarantine.as_std_path())?;
-        let objects_existed = store_fs.exists(quarantine_objects.as_std_path())?;
-        store_fs.create_dir_all(quarantine_objects.as_std_path())?;
+        let quarantine_existed = store_fs.exists(&quarantine)?;
+        let objects_existed = store_fs.exists(&quarantine_objects)?;
+        store_fs.create_dir_all(&quarantine_objects)?;
         if !objects_existed {
-            store_fs.fsync_dir(quarantine.as_std_path())?;
+            store_fs.fsync_dir(quarantine)?;
         }
         if !quarantine_existed {
-            store_fs.fsync_dir(root.as_std_path())?;
+            store_fs.fsync_dir(root)?;
         }
         let mut fanouts = BTreeSet::new();
         for &id in ids {
             let from = self.layout.object_path(id);
-            if !store_fs.exists(from.as_std_path())? {
+            if !store_fs.exists(&from)? {
                 continue;
             }
             let to = quarantine_objects.join(id.to_hex());
-            store_fs.sync_data(from.as_std_path())?;
-            store_fs.rename_durable(from.as_std_path(), to.as_std_path())?;
+            store_fs.sync_data(&from)?;
+            store_fs.rename_durable(&from, to)?;
             if let Some(fanout) = from.parent() {
                 fanouts.insert(fanout.to_owned());
             }
         }
         for fanout in fanouts {
-            store_fs.fsync_dir(fanout.as_std_path())?;
+            store_fs.fsync_dir(fanout)?;
         }
         Ok(())
     }
@@ -506,7 +507,7 @@ impl<O: ObjectStore> Repo<O> {
     fn collect_derived_to_drop(
         &self,
         verified: &VerifyReport,
-    ) -> Result<BTreeMap<DerivedTargetKey, Utf8PathBuf>, RepoError> {
+    ) -> Result<BTreeMap<DerivedTargetKey, PathBuf>, RepoError> {
         let mut drop_files = BTreeMap::new();
         for problem in &verified.problems {
             if let VerifyProblem::DerivedMismatch {
@@ -547,7 +548,7 @@ impl<O: ObjectStore> Repo<O> {
     /// [`swarmops_store::DerivedStore::list`] accepts.
     fn derived_name_versions(&self) -> Result<Vec<(String, u32)>, RepoError> {
         let dir = self.layout.derived_dir();
-        let entries = match fs::read_dir(dir.as_std_path()) {
+        let entries = match fs::read_dir(&dir) {
             Ok(entries) => entries,
             Err(e)
                 if matches!(
@@ -577,7 +578,7 @@ impl<O: ObjectStore> Repo<O> {
                 continue;
             }
             let name_dir = dir.join(&name);
-            let Ok(versions) = fs::read_dir(name_dir.as_std_path()) else {
+            let Ok(versions) = fs::read_dir(name_dir) else {
                 continue;
             };
             for ver_entry in versions.flatten() {
@@ -601,7 +602,7 @@ impl<O: ObjectStore> Repo<O> {
         &self,
         verified: &VerifyReport,
         frames: Option<&[Frame]>,
-    ) -> Result<BTreeMap<(String, String), Utf8PathBuf>, RepoError> {
+    ) -> Result<BTreeMap<(String, String), PathBuf>, RepoError> {
         let mut drop_entries = BTreeMap::new();
         for problem in &verified.problems {
             match problem {
@@ -665,7 +666,7 @@ fn read_all_journal_frames(
     Ok(frames)
 }
 
-struct TempStage(Utf8PathBuf);
+struct TempStage(PathBuf);
 
 impl TempStage {
     fn new() -> io::Result<Self> {
@@ -677,7 +678,7 @@ impl TempStage {
             std::process::id()
         ));
         fs::create_dir_all(&dir)?;
-        let utf8 = Utf8PathBuf::from_path_buf(dir)
+        let utf8 = utf8_path::from_path_buf(dir)
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "temp_dir is not UTF-8"))?;
         Ok(Self(utf8))
     }
@@ -685,7 +686,7 @@ impl TempStage {
 
 impl Drop for TempStage {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(self.0.as_std_path());
+        let _ = fs::remove_dir_all(&self.0);
     }
 }
 
@@ -702,36 +703,20 @@ fn stage_dry_run_offsets(layout: &Layout) -> Result<(TempStage, Layout), StoreEr
     let dir = TempStage::new().map_err(map_io)?;
     let root = dir.0.join("store");
     let staged = Layout::with_format(root, layout.format());
-    fs::create_dir_all(staged.meta_dir().as_std_path()).map_err(map_io)?;
+    fs::create_dir_all(staged.meta_dir()).map_err(map_io)?;
     if layout.format_file().exists() {
-        fs::copy(
-            layout.format_file().as_std_path(),
-            staged.format_file().as_std_path(),
-        )
-        .map_err(map_io)?;
+        fs::copy(layout.format_file(), staged.format_file()).map_err(map_io)?;
     }
     if layout.journal_log().exists() {
-        unix_fs::symlink(
-            layout.journal_log().as_std_path(),
-            staged.journal_log().as_std_path(),
-        )
-        .map_err(map_io)?;
+        unix_fs::symlink(layout.journal_log(), staged.journal_log()).map_err(map_io)?;
     }
     if layout.journal_off().exists() {
-        fs::copy(
-            layout.journal_off().as_std_path(),
-            staged.journal_off().as_std_path(),
-        )
-        .map_err(map_io)?;
+        fs::copy(layout.journal_off(), staged.journal_off()).map_err(map_io)?;
     } else {
-        fs::write(staged.journal_off().as_std_path(), b"").map_err(map_io)?;
+        fs::write(staged.journal_off(), b"").map_err(map_io)?;
     }
     if layout.journal_ckpt().exists() {
-        fs::copy(
-            layout.journal_ckpt().as_std_path(),
-            staged.journal_ckpt().as_std_path(),
-        )
-        .map_err(map_io)?;
+        fs::copy(layout.journal_ckpt(), staged.journal_ckpt()).map_err(map_io)?;
     }
     for sub in [
         "idx",
@@ -745,7 +730,7 @@ fn stage_dry_run_offsets(layout: &Layout) -> Result<(TempStage, Layout), StoreEr
         let src = layout.meta_path(sub);
         if src.exists() {
             let dst = staged.meta_path(sub);
-            unix_fs::symlink(src.as_std_path(), dst.as_std_path()).map_err(map_io)?;
+            unix_fs::symlink(src, dst).map_err(map_io)?;
         }
     }
     Ok((dir, staged))
@@ -759,11 +744,7 @@ fn restore_staged_ckpt(layout: &Layout, staged: &Layout) -> Result<(), StoreErro
         return Ok(());
     }
     if layout.journal_ckpt().exists() {
-        fs::copy(
-            layout.journal_ckpt().as_std_path(),
-            staged.journal_ckpt().as_std_path(),
-        )
-        .map_err(|e| {
+        fs::copy(layout.journal_ckpt(), staged.journal_ckpt()).map_err(|e| {
             StoreError::from(swarmops_store::IoFailure::new(
                 swarmops_store::FileOp::Open,
                 None,
@@ -782,7 +763,7 @@ fn holds_no_ckpt(layout: &Layout) -> bool {
         read,
         Err(StoreError::Io(e))
             if e.kind() == io::ErrorKind::InvalidData
-                && e.file.as_deref() == Some(Utf8Path::new(V3_CKPT))
+                && e.file.as_deref() == Some(Path::new(V3_CKPT))
     )
 }
 
@@ -812,7 +793,7 @@ fn sorted_views_aligned(layout: &Layout) -> bool {
     let sorted = layout.meta_path("sorted");
     let mut expected: Option<u64> = None;
     for (name, width) in SORTED_VIEWS {
-        let Ok(meta) = fs::metadata(sorted.join(name).as_std_path()) else {
+        let Ok(meta) = fs::metadata(sorted.join(name)) else {
             return false;
         };
         if !meta.len().is_multiple_of(width) {
@@ -943,7 +924,7 @@ fn derived_file_path(
     version: u32,
     subject: ObjectId,
     key_hash: Option<[u8; 8]>,
-) -> Utf8PathBuf {
+) -> PathBuf {
     let hex = subject.to_hex();
     let (fanout, rest) = hex.split_at(2);
     let file = match key_hash {
@@ -976,14 +957,11 @@ fn decode_hex(hex: &str) -> Option<Vec<u8>> {
 }
 
 /// Removes `path` if it exists and fsyncs its parent directory.
-fn remove_file_durable(
-    store_fs: &swarmops_store::StoreFs,
-    path: &Utf8Path,
-) -> Result<(), RepoError> {
-    if store_fs.exists(path.as_std_path())? {
-        store_fs.remove(path.as_std_path())?;
+fn remove_file_durable(store_fs: &swarmops_store::StoreFs, path: &Path) -> Result<(), RepoError> {
+    if store_fs.exists(path)? {
+        store_fs.remove(path)?;
         if let Some(parent) = path.parent() {
-            store_fs.fsync_dir(parent.as_std_path())?;
+            store_fs.fsync_dir(parent)?;
         }
     }
     Ok(())

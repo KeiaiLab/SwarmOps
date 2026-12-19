@@ -27,6 +27,7 @@ mod rss;
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, Read, Write};
+use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -34,9 +35,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use camino::Utf8Path;
 use serde_json::{Map, Value};
 use swarmops_api::{ErrorCode, OpError};
+use swarmops_store::utf8_path;
 
 /// How many bytes of each stream a [`Run`] keeps: its last 8 KiB.
 pub const TAIL_BYTES: usize = 8 * 1024;
@@ -121,7 +122,7 @@ impl RawLog {
     /// # Errors
     ///
     /// `E_IO` naming the path that could not be made.
-    pub fn create(path: &Utf8Path) -> Result<RawLog, OpError> {
+    pub fn create(path: &Path) -> Result<RawLog, OpError> {
         new_log(path).map(|file| RawLog { file })
     }
 }
@@ -197,10 +198,10 @@ impl<'a> Spec<'a> {
 /// cannot be written or a wait that fails.
 pub fn run(
     argv: &[String],
-    cwd: &Utf8Path,
+    cwd: &Path,
     env: &[(&str, &str)],
     timeout: Duration,
-    log: &Utf8Path,
+    log: &Path,
 ) -> Result<Run, OpError> {
     if argv.is_empty() {
         return Err(OpError::new(ErrorCode::InvalidArg, "no command to run"));
@@ -215,10 +216,10 @@ pub fn run(
 /// too, which a queue runner records so that the next one can kill what it left running.
 pub(crate) fn run_started(
     argv: &[String],
-    cwd: &Utf8Path,
+    cwd: &Path,
     env: &[(&str, &str)],
     timeout: Duration,
-    log: &Utf8Path,
+    log: &Path,
     started: impl FnOnce(u32),
 ) -> Result<Run, OpError> {
     if argv.is_empty() {
@@ -242,10 +243,10 @@ pub(crate) fn run_started(
 /// nothing written to `output`; `E_IO` for output that cannot be written or a wait that fails.
 pub fn run_with(
     argv: &[String],
-    cwd: &Utf8Path,
+    cwd: &Path,
     spec: &Spec<'_>,
     output: &Arc<Mutex<dyn Output>>,
-    shown: &Utf8Path,
+    shown: &Path,
 ) -> Result<Run, OpError> {
     started_with(argv, cwd, spec, output, shown, |_| {})
 }
@@ -253,10 +254,10 @@ pub fn run_with(
 /// [`run_with`], telling `started` the command's pid once it runs.
 fn started_with(
     argv: &[String],
-    cwd: &Utf8Path,
+    cwd: &Path,
     spec: &Spec<'_>,
     output: &Arc<Mutex<dyn Output>>,
-    shown: &Utf8Path,
+    shown: &Path,
     started: impl FnOnce(u32),
 ) -> Result<Run, OpError> {
     // 1. A program to run.
@@ -500,7 +501,7 @@ fn text(tail: &Tail) -> String {
 }
 
 /// The log at `path`, made anew, its directory made if missing.
-fn new_log(path: &Utf8Path) -> Result<File, OpError> {
+fn new_log(path: &Path) -> Result<File, OpError> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| host_failed("making", dir, &e))?;
     }
@@ -539,7 +540,7 @@ fn own_group(_command: &mut Command) {}
 fn spawn(
     command: &mut Command,
     inherit: Option<&File>,
-    shown: &Utf8Path,
+    shown: &Path,
 ) -> Result<io::Result<Child>, OpError> {
     static SPAWN: Mutex<()> = Mutex::new(());
     let _window = SPAWN.lock().unwrap_or_else(PoisonError::into_inner);
@@ -557,7 +558,7 @@ fn spawn(
 fn spawn(
     command: &mut Command,
     _inherit: Option<&File>,
-    _shown: &Utf8Path,
+    _shown: &Path,
 ) -> Result<io::Result<Child>, OpError> {
     Ok(command.spawn())
 }
@@ -605,9 +606,13 @@ fn not_started(program: &str, e: &io::Error) -> OpError {
 }
 
 /// `E_IO` for `doing` (making, writing, waiting for) `path`, which failed with `e`.
-fn host_failed(doing: &str, path: &Utf8Path, e: &io::Error) -> OpError {
-    OpError::new(ErrorCode::Io, format!("{doing} {path}: {e}")).with_details(Map::from_iter([(
+fn host_failed(doing: &str, path: &Path, e: &io::Error) -> OpError {
+    OpError::new(
+        ErrorCode::Io,
+        format!("{doing} {path}: {e}", path = path.display()),
+    )
+    .with_details(Map::from_iter([(
         "file".to_owned(),
-        Value::from(path.as_str()),
+        Value::from(utf8_path::text(path)),
     )]))
 }

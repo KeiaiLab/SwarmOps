@@ -368,7 +368,7 @@ pub(crate) fn signed_land_not_served(name: &str) -> OpError {
 
 #[cfg(test)]
 mod tests {
-    use camino::Utf8PathBuf;
+
     use swarmops_api::Identity;
     use swarmops_testkit::signer::public_key;
 
@@ -389,7 +389,7 @@ mod tests {
     #[test]
     fn a_gate_answers_from_its_first_reading() {
         let dir = tempfile::tempdir().unwrap();
-        let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+        let root = swarmops_store::utf8_path::from_path_buf(dir.path().join("store")).unwrap();
         let (ops, _) = LocalOps::init(&root, "acme").unwrap();
         let path = root.join("signing.toml");
         std::fs::write(&path, file("a", "\"main\"")).unwrap();

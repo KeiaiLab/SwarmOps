@@ -78,3 +78,6 @@ pub use error::shell_word;
 pub use local::{LocalOps, NOW_ENV, Recording, Resolved};
 /// The key [`LocalOps::with_memo_key`] takes, which the caller keeps outside the store.
 pub use swarmops_git::{MEMO_KEY_LEN, MemoKey};
+/// Host paths as UTF-8 text, the store's module: the checks a path from the operating system
+/// passes, and the reads that rely on them.
+pub use swarmops_store::utf8_path;

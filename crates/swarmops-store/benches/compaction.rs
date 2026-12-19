@@ -34,13 +34,13 @@
 //! records), for a quick check of the bench.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use camino::Utf8PathBuf;
 use criterion::{BatchSize, BenchmarkId, Criterion, SamplingMode, criterion_group, criterion_main};
 use swarmops_core::{ChangesetId, ObjectKind, hash_object};
+use swarmops_store::utf8_path;
 use swarmops_store::{ChangesetMeta, FsOps, Index, Layout, MetaStore, RealFs, Step, StoreFormat};
 use swarmops_testkit::fs::NoSyncFs;
 use swarmops_testkit::measure::{base_dir, percentile};
@@ -131,9 +131,9 @@ struct Fixture {
     records: u64,
     layout: Layout,
     /// `meta/sorted/`.
-    sorted: Utf8PathBuf,
+    sorted: PathBuf,
     /// The view files as built, hard links of the ones `sorted/` held then.
-    kept: Utf8PathBuf,
+    kept: PathBuf,
     /// The store root, removed when the fixture drops.
     _dir: TempDir,
 }
@@ -143,7 +143,7 @@ impl Fixture {
     /// keeps its views aside.
     fn build(base: &Path, records: u64) -> Fixture {
         let dir = tempfile::tempdir_in(base).expect("a store dir");
-        let root = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).expect("a UTF-8 dir");
+        let root = utf8_path::from_path_buf(dir.path().to_path_buf()).expect("a UTF-8 dir");
         let layout = Layout::new(root.clone());
         let mut index = Index::create(&layout, Arc::new(NoSyncFs)).expect("create the index");
         let covered = records - TAIL;
@@ -180,9 +180,7 @@ impl Fixture {
             fs::remove_file(&view).expect("remove a view file");
             fs::hard_link(self.kept.join(name), &view).expect("put a kept view file back");
         }
-        RealFs::new()
-            .fsync_dir(self.sorted.as_std_path())
-            .expect("sync sorted/");
+        RealFs::new().fsync_dir(&self.sorted).expect("sync sorted/");
         let index = Index::open(&self.layout, Arc::new(RealFs::new())).expect("open the index");
         assert_eq!((index.len(), index.tail_len()), (self.records, TAIL));
         index
@@ -207,7 +205,7 @@ impl Fixture {
 struct RunsFixture {
     records: u64,
     /// The store as built; never opened.
-    kept: Utf8PathBuf,
+    kept: PathBuf,
     /// The copies' parent, and the store root, removed when the fixture drops.
     dir: TempDir,
 }
@@ -219,7 +217,7 @@ impl RunsFixture {
     /// Builds the store in a fresh directory under `base` without syncs, then syncs it once.
     fn build(base: &Path, records: u64) -> RunsFixture {
         let dir = tempfile::tempdir_in(base).expect("a store dir");
-        let kept = Utf8PathBuf::from_path_buf(dir.path().join("kept")).expect("a UTF-8 dir");
+        let kept = utf8_path::from_path_buf(dir.path().join("kept")).expect("a UTF-8 dir");
         let layout = Layout::with_format(kept.clone(), StoreFormat::V3);
         let store = MetaStore::create_in(layout, Arc::new(NoSyncFs)).expect("create the store");
         let insert = |from: u64, to: u64| {
@@ -237,19 +235,19 @@ impl RunsFixture {
         assert_eq!(store.step_views().expect("a step"), Step::Done);
         insert(covered, records);
         drop(store);
-        sync_tree(kept.as_std_path());
+        sync_tree(&kept);
         RunsFixture { records, kept, dir }
     }
 
     /// A copy of the kept store under the fixture's directory, opened on the real filesystem.
-    fn restore(&self) -> (Utf8PathBuf, MetaStore) {
-        let root = Utf8PathBuf::from_path_buf(self.dir.path().join("work")).expect("a UTF-8 dir");
+    fn restore(&self) -> (PathBuf, MetaStore) {
+        let root = utf8_path::from_path_buf(self.dir.path().join("work")).expect("a UTF-8 dir");
         match fs::remove_dir_all(&root) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => panic!("remove the last copy: {e}"),
         }
-        copy_dir(self.kept.as_std_path(), root.as_std_path());
+        copy_dir(&self.kept, &root);
         let layout = Layout::with_format(root.clone(), StoreFormat::V3);
         let store = MetaStore::open_in(layout, Arc::new(RealFs::new())).expect("open the copy");
         (root, store)

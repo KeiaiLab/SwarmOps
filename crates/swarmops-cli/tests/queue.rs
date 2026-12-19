@@ -216,7 +216,6 @@ fn an_enqueued_entry_lands_without_a_driver() {
 mod signed {
     use std::path::Path;
 
-    use camino::Utf8Path;
     use swarmops_core::{ChangesetId, ObjectId};
     use swarmops_repo::LocalRepo;
     use swarmops_store::LaneLock;
@@ -270,7 +269,7 @@ mod signed {
 
     /// The stored changeset `hex`.
     fn changeset(store: &Store, hex: &str) -> swarmops_core::Changeset {
-        let repo = LocalRepo::open(Utf8Path::new(store.path())).unwrap();
+        let repo = LocalRepo::open(Path::new(store.path())).unwrap();
         let id = ChangesetId::new(ObjectId::from_hex(hex).unwrap());
         repo.changeset(id).unwrap().unwrap().changeset
     }
@@ -432,7 +431,7 @@ mod signed {
 
     /// The git commit ids the store's external id index holds.
     fn entries_of(store: &Store) -> usize {
-        let repo = LocalRepo::open(Utf8Path::new(store.path())).unwrap();
+        let repo = LocalRepo::open(Path::new(store.path())).unwrap();
         repo.list_external_ids("git").unwrap().len()
     }
 
@@ -496,7 +495,7 @@ mod signed {
         assert_eq!(entries_of(&store), 0);
         store.run_as(&agent(2), &["queue", "run", TARGET], &[]).ok();
         landed_once(&store, &base, &entries, "the publish");
-        let repo = LocalRepo::open(Utf8Path::new(store.path())).unwrap();
+        let repo = LocalRepo::open(Path::new(store.path())).unwrap();
         for entry in listed(&store) {
             let id = entry["landed"].as_str().unwrap();
             let cs = changeset(&store, id);

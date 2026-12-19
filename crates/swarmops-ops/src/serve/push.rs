@@ -238,8 +238,7 @@ fn forward_or_force(
     }
     let short = short_name(&command.refname);
     let failed = |e| error::transport_error(e, SERVE_GIT, error::Phase::Push);
-    let sink = GixSink::open(ctx.repo.git_dir().as_std_path())
-        .map_err(|e| serve_error(ServeError::Sink(e)))?;
+    let sink = GixSink::open(ctx.repo.git_dir()).map_err(|e| serve_error(ServeError::Sink(e)))?;
     let served = sink
         .branch(short)
         .map_err(|e| serve_error(ServeError::Sink(e)))?;
@@ -429,7 +428,7 @@ fn forward(ctx: &HookCtx<'_>, store: &str, from: Head, to: Head) -> Result<bool,
     }
     let failed = |e| error::transport_error(e, SERVE_GIT, error::Phase::Push);
     let git = GitCli::find().map_err(failed)?;
-    git.is_ancestor(ctx.repo.git_dir().as_std_path(), from.1, to.1)
+    git.is_ancestor(ctx.repo.git_dir(), from.1, to.1)
         .map_err(failed)
 }
 
@@ -467,7 +466,7 @@ fn stale(command: &Command) -> Report {
 
 #[cfg(test)]
 mod tests {
-    use camino::Utf8PathBuf;
+
     use swarmops_api::{ChangeInput, ChangeOp, CommitReq, ContentInput, Identity, StoreOps as _};
     use swarmops_git::GitOid;
     use swarmops_git::serve::repo::ServeRepo;
@@ -497,7 +496,7 @@ mod tests {
     fn a_ref_moved_under_the_lock_leaves_the_deletion_done() {
         // 1. A store with main, served.
         let dir = tempfile::tempdir().unwrap();
-        let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+        let root = swarmops_store::utf8_path::from_path_buf(dir.path().join("store")).unwrap();
         let (ops, _) = LocalOps::init(&root, "acme").unwrap();
         let who = Identity::parse(PUSHER).unwrap();
         let mut change = ChangeInput::new("a".to_owned(), ChangeOp::Put);

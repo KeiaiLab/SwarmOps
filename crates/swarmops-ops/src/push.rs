@@ -397,7 +397,7 @@ fn check_target(branch: &str) -> Result<(), OpError> {
 
 /// The store's mirror made or rebuilt under `lock`, its stale git lock files removed; with the
 /// warnings each step gives.
-fn ready(lock: &MirrorLock, store: &camino::Utf8Path) -> Result<(Mirror, Vec<String>), OpError> {
+fn ready(lock: &MirrorLock, store: &std::path::Path) -> Result<(Mirror, Vec<String>), OpError> {
     let mirror = Mirror::open(store).map_err(error::mirror_error)?;
     let mut warnings = Vec::new();
 

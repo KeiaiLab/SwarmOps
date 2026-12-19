@@ -20,8 +20,8 @@
 //! the directory, following no link; neither runs a check or writes anything.
 
 use std::fmt::Write as _;
+use std::path::Path;
 
-use camino::Utf8Path;
 use serde_json::Value;
 use swarmops_api::{
     CheckLintFaultOut, CheckLintKind, CheckLintReq, CheckLintResp, EntryKindOut, OpError,
@@ -68,7 +68,7 @@ pub fn lint(store: &dyn StoreOps, req: CheckLintReq) -> Result<CheckLintResp, Op
 /// # Errors
 ///
 /// As [`lint`]; `E_INVALID_ARG` (`reason` `dir`) for a `dir` that is no directory.
-pub fn lint_dir(dir: &Utf8Path) -> Result<CheckLintResp, OpError> {
+pub fn lint_dir(dir: &Path) -> Result<CheckLintResp, OpError> {
     let (file, version, checks) = read_dir(dir)?;
     let mut resp = judge(true, &HostTree::new(dir), &checks)?;
     resp.file = file.map(str::to_owned);

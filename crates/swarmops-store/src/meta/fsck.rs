@@ -110,7 +110,7 @@ pub fn rebuild_offsets(layout: &Layout, fs: Arc<dyn FsOps>) -> Result<Rebuilt, S
     // 3. Every whole frame listed by the journal itself, then the entries synced.
     let listing = Arc::new(UnsyncedListing {
         inner: fs,
-        off: layout.journal_off().into_std_path_buf(),
+        off: layout.journal_off(),
     });
     let journal = Journal::open_in(layout, StoreFs::new(listing, layout.root()))?;
     let repaired = journal.repair_tail()?;
@@ -334,9 +334,9 @@ fn empty_views(layout: &Layout, fs: &StoreFs) -> Result<(), StoreError> {
         ..Manifest::empty()
     };
     let dir = layout.views_dir();
-    if !fs.exists(dir.as_std_path())? {
-        fs.create_dir_all(dir.as_std_path())?;
-        fs.fsync_dir(layout.meta_dir().as_std_path())?;
+    if !fs.exists(&dir)? {
+        fs.create_dir_all(&dir)?;
+        fs.fsync_dir(layout.meta_dir())?;
     }
     fs.atomic_replace(dir.join(runs::MANIFEST), &empty.encode())?;
     Ok(())
@@ -346,8 +346,8 @@ fn empty_views(layout: &Layout, fs: &StoreFs) -> Result<(), StoreError> {
 /// waits for `meta/lock`, then [`StoreError::Busy`].
 fn views_lease(layout: &Layout, fs: &StoreFs) -> Result<File, StoreError> {
     let path = layout.views_lock();
-    let file = open_flock_file(path.as_std_path(), Create::IfMissing)
-        .map_err(|e| fs.locate(FileOp::Open, &path, e))?;
+    let file =
+        open_flock_file(&path, Create::IfMissing).map_err(|e| fs.locate(FileOp::Open, &path, e))?;
     let deadline = std::time::Instant::now() + LOCK_TIMEOUT;
     loop {
         match file.try_lock() {

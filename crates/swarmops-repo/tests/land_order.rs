@@ -12,10 +12,10 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use camino::Utf8PathBuf;
 use swarmops_core::{ChangesetId, ObjectKind, TreeId, hash_object};
 use swarmops_repo::land::LandRequest;
 use swarmops_repo::{Advance, Change, LocalRepo, RepoError};
+use swarmops_store::utf8_path;
 use swarmops_testkit::fs::NoSyncFs;
 use swarmops_testkit::repo::{put, request, signature};
 
@@ -153,7 +153,7 @@ enum Outcome {
 fn land_in(edits: &[Edit], order: &[usize]) -> Outcome {
     // 1. A fresh store, main at the base.
     let dir = tempfile::tempdir().unwrap();
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+    let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
     let repo = LocalRepo::create_with_fs(&root, "test", Arc::new(NoSyncFs)).unwrap();
     let mut base = request(&[], vec![put(SHARED, &content_of(None))], "base");
     base.advance = Some(Advance::new("main", ACTOR));

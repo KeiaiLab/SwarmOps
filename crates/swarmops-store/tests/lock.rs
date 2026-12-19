@@ -104,7 +104,7 @@ fn wait_for_flocks(path: &Path, want: (usize, usize)) -> (usize, usize) {
 #[test]
 fn abandoned_waiter_releases_the_lock_it_acquires_late() {
     let (_root, layout) = new_meta();
-    let lock_file = layout.meta_lock().into_std_path_buf();
+    let lock_file = layout.meta_lock();
     let held = MetaLock::acquire(&layout, Duration::ZERO).unwrap();
     assert_eq!(
         wait_for_flocks(&lock_file, (1, 0)),
@@ -149,7 +149,7 @@ fn abandoned_waiter_releases_the_lock_it_acquires_late() {
 #[test]
 fn ten_abandoned_waits_queue_one_waiter() {
     let (_root, layout) = new_meta();
-    let lock_file = layout.meta_lock().into_std_path_buf();
+    let lock_file = layout.meta_lock();
     let held = MetaLock::acquire(&layout, Duration::ZERO).unwrap();
     for wait in 0..10 {
         let got = MetaLock::acquire(&layout, Duration::from_millis(1));
@@ -205,7 +205,7 @@ fn a_lock_file_that_is_not_a_regular_file_is_refused_before_it_is_opened() {
     use swarmops_store::FileOp;
 
     let (_root, layout) = new_meta();
-    let lock = layout.meta_lock().into_std_path_buf();
+    let lock = layout.meta_lock();
     let outside = tempfile::tempdir().expect("create a directory outside the store");
     let regular = outside.path().join("regular");
     fs::write(&regular, b"not the lock").expect("write a file outside the store");
@@ -234,7 +234,11 @@ fn a_lock_file_that_is_not_a_regular_file_is_refused_before_it_is_opened() {
         match acquire_within(&layout, Duration::from_secs(5)) {
             Some(Err(StoreError::Io(failure)))
                 if failure.op == FileOp::Open
-                    && failure.file.as_ref().map(|file| file.as_str()) == Some("meta/lock")
+                    && failure
+                        .file
+                        .as_ref()
+                        .map(|file| swarmops_store::utf8_path::text(file))
+                        == Some("meta/lock")
                     && failure.kind() == io::ErrorKind::InvalidData
                     && failure.to_string() == "open meta/lock: lock is not a regular file" => {}
             Some(other) => wrong.push(format!("{what}: {other:?}")),

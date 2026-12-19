@@ -16,8 +16,8 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use camino::Utf8PathBuf;
 use swarmops_core::{ChangesetId, ObjectId};
+use swarmops_store::utf8_path;
 use swarmops_store::{
     Base, Fact, FactKind, Frame, Layout, MetaStore, RealFs, Record, StoreError, StoreFormat,
     StoreFs, UPGRADE_POISON_V3, read_format,
@@ -111,7 +111,7 @@ fn format3_marker_round_trips_and_v1_v2_are_unchanged() {
 #[test]
 fn a_marker_past_3_is_too_new() {
     let dir = tempfile::tempdir().unwrap();
-    let root = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
+    let root = utf8_path::from_path_buf(dir.path().to_path_buf()).unwrap();
     let layout = Layout::with_format(root.clone(), StoreFormat::V3);
     let fs = StoreFs::new(Arc::new(RealFs::new()), &root);
     let read = |marker: &[u8]| {
@@ -153,7 +153,7 @@ fn a_marker_past_3_is_too_new() {
 #[test]
 fn a_store_marked_3_too_early_is_refused_unchanged() {
     let dir = tempfile::tempdir().unwrap();
-    let root = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
+    let root = utf8_path::from_path_buf(dir.path().to_path_buf()).unwrap();
     let v2 = Layout::with_format(root.clone(), StoreFormat::V2);
     let store = MetaStore::create_in(v2.clone(), Arc::new(RealFs::new())).unwrap();
     let mut write = store.write().unwrap();
@@ -824,7 +824,7 @@ thread_local! {
     /// A FORMAT 3 store the value functions write a file of, one per thread, and its directory.
     static V3: (tempfile::TempDir, Layout) = {
         let dir = tempfile::tempdir().unwrap();
-        let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+        let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
         let layout = Layout::with_format(root, StoreFormat::V3);
         MetaStore::create_in(layout.clone(), Arc::new(RealFs::new())).unwrap();
         (dir, layout)

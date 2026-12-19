@@ -5,10 +5,10 @@
 //! each `match` ends in a wildcard arm, `E_INTERNAL`, so a new variant compiles unmapped.
 
 use std::io;
+use std::path::Path;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use camino::Utf8Path;
 use serde_json::{Map, Value};
 use swarmops_api::{DEFAULT_MAX_CONFLICT_BYTES, ErrorCode, OpError};
 use swarmops_core::bytes;
@@ -22,6 +22,7 @@ use swarmops_git::{
     SourceError, Unsupported,
 };
 use swarmops_repo::{MergeConflicts, OpId, OpNotFoundReason, RepoError, StoreError};
+use swarmops_store::utf8_path;
 use swarmops_store::{IoFailure, Layout, LimitKind, MAX_OBJECT_LEN, RefKind, RefMismatch};
 
 use crate::local;
@@ -31,9 +32,9 @@ use crate::local;
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum During<'a> {
     /// `init` of a store at this path.
-    Init(&'a Utf8Path),
+    Init(&'a Path),
     /// `open` of the store at this path.
-    Open(&'a Utf8Path),
+    Open(&'a Path),
     /// An operation on an open store.
     Op,
 }
@@ -68,11 +69,11 @@ pub(crate) fn repo_error(e: RepoError, during: During<'_>) -> OpError {
         RepoError::Exists => match during {
             During::Init(at) => error(
                 ErrorCode::ExistsAlready,
-                format!("a store exists at {at} already"),
+                format!("a store exists at {at} already", at = at.display()),
             )
             .with_hint(hint(format!(
                 "swarmops --repo {} info",
-                shell_word(at.as_str())
+                shell_word(utf8_path::text(at))
             ))),
             During::Open(_) | During::Op => error(ErrorCode::ExistsAlready, message),
         },
@@ -347,12 +348,15 @@ fn store_error(e: StoreError, message: String, during: During<'_>) -> OpError {
         StoreError::Io(io) => match during {
             During::Open(at) if io.kind() == io::ErrorKind::NotADirectory => error(
                 ErrorCode::NotARepo,
-                format!("{at} is not a directory, so it holds no store"),
+                format!(
+                    "{at} is not a directory, so it holds no store",
+                    at = at.display()
+                ),
             ),
             _ => error(ErrorCode::Io, message).with_details(located(&io)),
         },
         StoreError::UnsupportedFs(at) => error(ErrorCode::UnsupportedFs, message)
-            .with_details(details([("path", at.as_str().into())]))
+            .with_details(details([("path", utf8_path::text(&at).into())]))
             .with_hint(
                 "put the store on a native Linux filesystem, such as under \
                  ~/.local/state/swarmops/repos/; /mnt/* holds Windows drives under WSL",
@@ -467,7 +471,7 @@ fn lasting_refusal(failure: &IoFailure) -> Option<&'static str> {
 fn located(io: &IoFailure) -> Map<String, Value> {
     let mut located = details([("fs_op", io.op.as_str().into())]);
     if let Some(file) = &io.file {
-        located.insert("store_file".to_owned(), file.as_str().into());
+        located.insert("store_file".to_owned(), utf8_path::text(file).into());
     }
     located
 }
@@ -476,15 +480,16 @@ fn located(io: &IoFailure) -> Map<String, Value> {
 /// `e` to read it back for its report: `e`, saying that the store is there
 /// (`details.created: true`, and a hint to read it), so that a client that retries does not
 /// find out only from `E_EXISTS`.
-pub(crate) fn created_but_unread(at: &Utf8Path, mut e: OpError) -> OpError {
+pub(crate) fn created_but_unread(at: &Path, mut e: OpError) -> OpError {
     e.details.insert("created".to_owned(), true.into());
     e.message = one_line(format!(
         "the store at {at} is made, but reading it back failed: {}",
-        e.message
+        e.message,
+        at = at.display()
     ));
     e.hint = Some(hint(format!(
         "swarmops --repo {} info",
-        shell_word(at.as_str())
+        shell_word(utf8_path::text(at))
     )));
     e
 }
@@ -563,12 +568,15 @@ fn corrupt(message: String, during: During<'_>, hint: &str) -> OpError {
 /// No store at `at`, as `what` says. Without a `FORMAT` file nothing of a store is there, and
 /// init makes one; with one, the store is damaged or of a layout this build does not read,
 /// which init cannot mend.
-fn not_a_repo(at: &Utf8Path, what: String) -> OpError {
+fn not_a_repo(at: &Path, what: String) -> OpError {
     let error = error(ErrorCode::NotARepo, what);
     if Layout::new(at).format_file().exists() {
         error
     } else {
-        error.with_hint(hint(format!("swarmops init {}", shell_word(at.as_str()))))
+        error.with_hint(hint(format!(
+            "swarmops init {}",
+            shell_word(utf8_path::text(at))
+        )))
     }
 }
 
@@ -1839,10 +1847,7 @@ mod tests {
             .with_hint("run the tool by hand with the same key");
         let refused = || RepoError::SealRefused(SealRefused::new(given.clone()));
         assert_eq!(op(refused()), given);
-        assert_eq!(
-            repo_error(refused(), During::Open(Utf8Path::new(AT))),
-            given
-        );
+        assert_eq!(repo_error(refused(), During::Open(Path::new(AT))), given);
 
         let other = io::Error::other("no operations error");
         let other = RepoError::SealRefused(SealRefused::new(other));
@@ -1892,7 +1897,7 @@ mod tests {
             ErrorCode::AmbiguousId,
         );
         maps(RepoError::BadRev("HEAD".into()), op, ErrorCode::InvalidArg);
-        let init = During::Init(Utf8Path::new(AT));
+        let init = During::Init(Path::new(AT));
         maps(RepoError::Exists, init, ErrorCode::ExistsAlready);
         maps(RepoError::UnknownParent(id()), op, ErrorCode::UnknownParent);
         maps(RepoError::EmptyChanges, op, ErrorCode::EmptyCommit);
@@ -2324,7 +2329,7 @@ mod tests {
 
     #[test]
     fn store_errors_map_to_their_codes() {
-        let (op, at) = (During::Op, Utf8Path::new(AT));
+        let (op, at) = (During::Op, Path::new(AT));
         let store = RepoError::Store;
         let io = |kind: io::ErrorKind| {
             let failure = IoFailure::new(FileOp::Open, None, io::Error::new(kind, "boom"));
@@ -2565,7 +2570,7 @@ mod tests {
     /// that is no directory is still `E_NOT_A_REPO`.
     #[test]
     fn io_errors_name_the_operation_and_the_store_file() {
-        let (op, at) = (During::Op, Utf8Path::new(AT));
+        let (op, at) = (During::Op, Path::new(AT));
         let failure = |what: FileOp, file: Option<&str>, source: io::Error| {
             IoFailure::new(what, file.map(Into::into), source)
         };
@@ -2656,7 +2661,7 @@ mod tests {
     #[test]
     fn an_init_that_made_the_store_says_so_when_reading_it_back_fails() {
         let read = error(ErrorCode::Io, "i/o error: Input/output error (os error 5)");
-        let error = created_but_unread(Utf8Path::new(AT), read);
+        let error = created_but_unread(Path::new(AT), read);
         assert_eq!((error.code.as_str(), error.exit), ("E_IO", 1));
         assert_eq!(error.details["created"], true);
         assert!(
@@ -2678,9 +2683,9 @@ mod tests {
             hint(corrupt(), During::Op).as_deref(),
             Some("swarmops verify --deep")
         );
-        assert_eq!(hint(corrupt(), During::Open(Utf8Path::new(AT))), None);
+        assert_eq!(hint(corrupt(), During::Open(Path::new(AT))), None);
         let format = StoreError::Format("bad meta".into());
-        assert_eq!(hint(format, During::Init(Utf8Path::new(AT))), None);
+        assert_eq!(hint(format, During::Init(Path::new(AT))), None);
         let missing = RepoError::MissingObject {
             id: id().0,
             kind: ObjectKind::Tree,

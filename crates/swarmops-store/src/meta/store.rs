@@ -52,12 +52,12 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::path::Path;
 use std::sync::Arc;
 #[cfg(feature = "test-hooks")]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use camino::Utf8Path;
 use swarmops_core::{ChangesetId, bytes};
 
 use super::facts::Side;
@@ -377,7 +377,7 @@ impl MetaStore {
 
     /// Creates the metadata store of the store rooted at `dir` on the real filesystem: see
     /// [`MetaStore::create_with_fs`].
-    pub fn create(dir: &Utf8Path) -> Result<MetaStore, StoreError> {
+    pub fn create(dir: &Path) -> Result<MetaStore, StoreError> {
         Self::create_with_fs(dir, Arc::new(RealFs))
     }
 
@@ -395,7 +395,7 @@ impl MetaStore {
     /// ([`FsOps::remove_dir_all`], so that the fault doubles reach it) and starts over. The look
     /// for it, and the removal of the emptied `meta.tmp/` after the rename, which is best effort,
     /// go through `std::fs`. Two creates of one store at once are not supported.
-    pub fn create_with_fs(dir: &Utf8Path, fs: Arc<dyn FsOps>) -> Result<MetaStore, StoreError> {
+    pub fn create_with_fs(dir: &Path, fs: Arc<dyn FsOps>) -> Result<MetaStore, StoreError> {
         Self::create_in(Layout::new(dir), fs)
     }
 
@@ -412,18 +412,18 @@ impl MetaStore {
         let staging = dir.join(STAGING);
         if std::fs::exists(&staging).map_err(|e| fs.locate(FileOp::Stat, &staging, e))? {
             // What a create that crashed left behind: no part of a store yet.
-            fs.remove_dir_all(staging.as_std_path())?;
+            fs.remove_dir_all(&staging)?;
         }
         let staged = Layout::with_format(staging.as_path(), layout.format());
         Journal::create_in(&staged, &fs)?.set_ckpt(0)?;
         Index::create_in(&staged, &fs)?;
         let staged_meta = staged.meta_dir();
-        fs.create_dir_all(staged.refs_dir().as_std_path())?;
-        fs.append(staged.meta_lock().as_std_path(), &[])?;
+        fs.create_dir_all(staged.refs_dir())?;
+        fs.append(staged.meta_lock(), &[])?;
         // The journal and the index made their own entries durable; this makes the last two
         // durable before the rename publishes them.
-        fs.fsync_dir(staged_meta.as_std_path())?;
-        fs.rename_durable(staged_meta.as_std_path(), meta.as_std_path())?;
+        fs.fsync_dir(&staged_meta)?;
+        fs.rename_durable(staged_meta, meta)?;
         // Best effort: the staging directory is empty now, and harmless if it stays.
         let _ = std::fs::remove_dir(&staging);
         Self::open_on(layout, fs)
@@ -431,7 +431,7 @@ impl MetaStore {
 
     /// Opens the metadata store of the store rooted at `dir` on the real filesystem: see
     /// [`MetaStore::open_with_fs`].
-    pub fn open(dir: &Utf8Path) -> Result<MetaStore, StoreError> {
+    pub fn open(dir: &Path) -> Result<MetaStore, StoreError> {
         Self::open_with_fs(dir, Arc::new(RealFs))
     }
 
@@ -440,7 +440,7 @@ impl MetaStore {
     /// `FORMAT`: a metadata store made on its own, without a repository around it). Reads only
     /// that the format's journal (`meta/journal.log`) is there: [`StoreError::Format`] if it is
     /// not, or if `FORMAT` names no format this build reads.
-    pub fn open_with_fs(dir: &Utf8Path, fs: Arc<dyn FsOps>) -> Result<MetaStore, StoreError> {
+    pub fn open_with_fs(dir: &Path, fs: Arc<dyn FsOps>) -> Result<MetaStore, StoreError> {
         let store_fs = StoreFs::new(fs, dir);
         let format = format::read_format_or_v1(&Layout::new(dir), &store_fs)?;
         Self::open_on(Layout::with_format(dir, format), store_fs)
@@ -1394,7 +1394,7 @@ impl MetaWrite<'_> {
         // 3. Its blobs durable (W9), and room in the frame.
         for id in fact.blob_ids() {
             let path = self.store.layout.object_path(id);
-            if !self.store.fs.exists(path.as_std_path())? {
+            if !self.store.fs.exists(path)? {
                 return Err(StoreError::BadCall(format!(
                     "a {kind:?} fact names blob {}, which the store does not hold",
                     id.to_hex()
@@ -1941,9 +1941,11 @@ fn entries(frame: &Frame) -> impl Iterator<Item = JournalEntry> + '_ {
 
 /// `path`, a file or a directory of the store `fs` is rooted at, as an error's text names it:
 /// relative to the root, never by the host's path.
-fn in_store(fs: &StoreFs, path: &Utf8Path) -> String {
-    crate::fs_ops::store_relative(fs.root(), path.as_std_path())
-        .map_or_else(|| "a file of the store".to_owned(), String::from)
+fn in_store(fs: &StoreFs, path: &Path) -> String {
+    crate::fs_ops::store_relative(fs.root(), path).map_or_else(
+        || "a file of the store".to_owned(),
+        crate::utf8_path::into_string,
+    )
 }
 
 /// What a snapshot's lookup by id prefix or by delta hash found
@@ -1981,6 +1983,7 @@ mod tests {
     use crate::fs_ops::{FailAt, FailAtFs, FailMode, FsMethod, InjectedError};
     use crate::meta::MAX_LOOKUP_HITS;
     use crate::meta::journal::frame_encodes;
+    use crate::utf8_path;
 
     /// A frame is encoded once, when it closes or, the open one, when it is appended: the append
     /// writes a closed frame's bytes, with its place, and encodes none of them again. In every
@@ -1991,7 +1994,7 @@ mod tests {
         let id = |n: u8| ChangesetId::new(ObjectId::new([n; 32]));
         for format in [StoreFormat::V1, StoreFormat::V2, StoreFormat::V3] {
             let dir = tempfile::tempdir().unwrap();
-            let root = Utf8Path::from_path(dir.path()).unwrap();
+            let root = utf8_path::from_path(dir.path()).unwrap();
             let store =
                 MetaStore::create_in(Layout::with_format(root, format), Arc::new(RealFs)).unwrap();
             let mut write = store.write().unwrap();
@@ -2041,7 +2044,7 @@ mod tests {
     #[test]
     fn a_refused_open_or_create_names_no_host_path() {
         let dir = tempfile::tempdir().unwrap();
-        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let root = utf8_path::from_path(dir.path()).unwrap();
         fs::create_dir(root.join("meta")).unwrap();
 
         let Err(StoreError::Format(missing)) = MetaStore::open(root) else {
@@ -2064,7 +2067,7 @@ mod tests {
     #[test]
     fn a_cut_lookup_says_so() {
         let dir = tempfile::tempdir().unwrap();
-        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let root = utf8_path::from_path(dir.path()).unwrap();
         let store = MetaStore::create(root).unwrap();
         let id = |n: usize| {
             let mut bytes = [0xab; 32];
@@ -2103,7 +2106,7 @@ mod tests {
     #[test]
     fn a_create_removes_old_staging_through_the_seam() {
         let dir = tempfile::tempdir().unwrap();
-        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let root = utf8_path::from_path(dir.path()).unwrap();
         let staging = root.join(STAGING);
         let left = staging.join("meta/left");
         fs::create_dir_all(left.parent().unwrap()).unwrap();
@@ -2118,11 +2121,11 @@ mod tests {
         };
         assert_eq!(
             (failure.op, failure.file.as_deref(), failure.raw_os_error()),
-            (FileOp::RemoveDirAll, Some(Utf8Path::new(STAGING)), Some(28))
+            (FileOp::RemoveDirAll, Some(Path::new(STAGING)), Some(28))
         );
         assert_eq!(
             failing.failed_calls(),
-            [(FsMethod::Remove, staging.clone().into_std_path_buf())]
+            [(FsMethod::Remove, staging.clone())]
         );
         assert!(
             left.exists(),

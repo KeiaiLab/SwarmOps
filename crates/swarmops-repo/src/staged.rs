@@ -205,7 +205,7 @@ mod tests {
     /// An empty object store in a new temporary directory, kept alive by the guard.
     fn store() -> (tempfile::TempDir, FsObjectStore) {
         let dir = tempfile::tempdir().unwrap();
-        let root = camino::Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
+        let root = swarmops_store::utf8_path::from_path_buf(dir.path().to_path_buf()).unwrap();
         let objects = FsObjectStore::open(Layout::new(root), Box::new(RealFs::new()));
         (dir, objects)
     }

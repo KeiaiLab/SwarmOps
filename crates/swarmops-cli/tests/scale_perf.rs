@@ -396,9 +396,9 @@ fn peak_rss_100k_vs_1m() {
         );
     };
     mibs("verify --deep", &|f, _| {
-        peak(f.store.as_std_path(), &["verify", "--deep"])
+        peak(&f.store, &["verify", "--deep"])
     });
-    mibs("gc", &|f, _| peak(f.store.as_std_path(), &["gc"]));
+    mibs("gc", &|f, _| peak(&f.store, &["gc"]));
     mibs("export", &|f, tag| {
         let bare = scratch.path().join(format!("export-{tag}.git"));
         let made = Command::new("git")
@@ -408,16 +408,13 @@ fn peak_rss_100k_vs_1m() {
             .unwrap();
         assert!(made.success(), "git init");
         let bare = bare.to_str().unwrap().to_owned();
-        let mib = peak(
-            f.store.as_std_path(),
-            &["git", "export", &bare, "--ref", bulk::MAIN],
-        );
+        let mib = peak(&f.store, &["git", "export", &bare, "--ref", bulk::MAIN]);
         std::fs::remove_dir_all(&bare).unwrap();
         mib
     });
     mibs("upgrade", &|f, tag| {
         let copy = scratch.path().join(format!("upgrade-{tag}"));
-        upgradable(f.store.as_std_path(), &copy);
+        upgradable(&f.store, &copy);
         let mib = peak(&copy, &["upgrade"]);
         std::fs::remove_dir_all(&copy).unwrap();
         mib
@@ -433,7 +430,7 @@ fn text_fixture_bytes_on_disk() {
         return;
     }
     let fixture = bulk::build(Spec::new(bulk::SMALL, bulk::SMALL).with_objects(Objects::Zstd));
-    let layout = layout_of(fixture.store.as_str());
+    let layout = layout_of(swarmops_store::utf8_path::text(&fixture.store));
 
     // 1. The text of every file, and the size of the file that holds each as a blob.
     let (mut text, mut blobs) = (0_u64, 0_u64);

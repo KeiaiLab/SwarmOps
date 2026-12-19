@@ -19,10 +19,10 @@
 use std::hint::black_box;
 use std::sync::Arc;
 
-use camino::Utf8PathBuf;
 use criterion::{Criterion, criterion_group, criterion_main};
 use swarmops_core::{ChangesetId, RepoPath, TreeId};
 use swarmops_repo::{Advance, Change, CommitRequest, LocalRepo};
+use swarmops_store::utf8_path;
 use swarmops_testkit::fs::NoSyncFs;
 use swarmops_testkit::measure::base_dir;
 use swarmops_testkit::repo::{put, request};
@@ -92,7 +92,7 @@ impl Fixture {
     /// Builds the store for a change of `files` files.
     fn build(files: usize) -> Fixture {
         let dir = tempfile::tempdir_in(base_dir()).expect("a temp dir");
-        let at = Utf8PathBuf::from_path_buf(dir.path().join("store")).expect("UTF-8");
+        let at = utf8_path::from_path_buf(dir.path().join("store")).expect("UTF-8");
         let repo = LocalRepo::create_with_fs(&at, "bench", Arc::new(NoSyncFs)).expect("create");
         let all = (0..DIRS * PER_DIR)
             .map(|i| put(&file(i), &text(i, "base")))

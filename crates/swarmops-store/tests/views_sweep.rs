@@ -8,10 +8,9 @@
 //! `MetaStore::create_in` of a FORMAT 3 layout.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_core::{ChangesetId, ObjectKind, hash_object};
 use swarmops_store::{
     CasResult, ChangesetMeta, CrashAtFs, Expect, Fact, FactKind, FailAt, FailAtFs, FailMode, FsOps,
@@ -58,7 +57,7 @@ fn changeset(n: u64) -> ChangesetMeta {
 }
 
 /// The FORMAT 3 layout of the store at `root`.
-fn layout(root: &Utf8Path) -> Layout {
+fn layout(root: &Path) -> Layout {
     Layout::with_format(root, StoreFormat::V3)
 }
 
@@ -80,7 +79,7 @@ fn create(layout: Layout, fs: Arc<dyn FsOps>) -> MetaStore {
 
 /// A FORMAT 3 store whose manifest names one run of [`FIRST_RUN`] records, and whose
 /// checkpoint passed [`RECORDS`]: a step builds the rest, merges and removes the first run.
-fn template() -> (TempDir, Utf8PathBuf) {
+fn template() -> (TempDir, PathBuf) {
     let (dir, root) = new_root();
     let store = create(layout(root.root()), real_fs());
     insert(&store, 0..FIRST_RUN);
@@ -90,12 +89,12 @@ fn template() -> (TempDir, Utf8PathBuf) {
 }
 
 /// The bytes of the manifest of the store at `root`.
-fn manifest(root: &Utf8Path) -> Vec<u8> {
+fn manifest(root: &Path) -> Vec<u8> {
     fs::read(layout(root).views_dir().join("MANIFEST")).unwrap()
 }
 
 /// The names of the run files of the store at `root`, in order.
-fn run_files(root: &Utf8Path) -> Vec<String> {
+fn run_files(root: &Path) -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(layout(root).views_dir())
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
@@ -106,7 +105,7 @@ fn run_files(root: &Utf8Path) -> Vec<String> {
 }
 
 /// Opens the store at `root` through `fs`, its index synced from one thread.
-fn open(root: &Utf8Path, fs: Arc<dyn FsOps>) -> MetaStore {
+fn open(root: &Path, fs: Arc<dyn FsOps>) -> MetaStore {
     let mut store = MetaStore::open_in(layout(root), fs).unwrap();
     store.set_parallelism(1);
     store
@@ -114,7 +113,7 @@ fn open(root: &Utf8Path, fs: Arc<dyn FsOps>) -> MetaStore {
 
 /// How many filesystem calls `run` makes on a copy of the store at `template`, opened on a
 /// counter (its open's calls among them).
-fn calls_of(template: &Utf8Path, run: impl FnOnce(&MetaStore)) -> u64 {
+fn calls_of(template: &Path, run: impl FnOnce(&MetaStore)) -> u64 {
     let (_dir, root) = copy_of(template);
     let counter = Arc::new(CrashAtFs::new(NoSyncFs, 0));
     let store = open(&root, Arc::clone(&counter) as Arc<dyn FsOps>);
@@ -223,8 +222,8 @@ fn power_loss_images_name_no_missing_run() {
     let recorder = Arc::new(ImageRecordingFs::new());
     let root = base.join(STORE);
     // The root's entry durable first: a metadata store's create syncs what it makes under it.
-    recorder.create_dir_all(root.as_std_path()).unwrap();
-    recorder.fsync_dir(base.as_std_path()).unwrap();
+    recorder.create_dir_all(&root).unwrap();
+    recorder.fsync_dir(&base).unwrap();
     let store = create(layout(&root), Arc::clone(&recorder) as Arc<dyn FsOps>);
     insert(&store, 0..FIRST_RUN);
     store.step_views().unwrap();
@@ -232,7 +231,7 @@ fn power_loss_images_name_no_missing_run() {
     recorder.mark(STEP_MARK);
     assert_eq!(store.step_views().unwrap(), Step::Done);
     drop(store);
-    let timeline = Timeline::new(base.as_std_path(), &recorder.calls());
+    let timeline = Timeline::new(&base, &recorder.calls());
     drop(base_dir);
 
     // 2. Every image from the step's start on.
@@ -243,10 +242,10 @@ fn power_loss_images_name_no_missing_run() {
         for seed in SEEDS {
             let image = timeline.image(cut, &mut Seeded::new(seed, cut));
             let (_dir, at) = temp_dir();
-            image.materialize(at.as_std_path()).unwrap();
+            image.materialize(&at).unwrap();
             images += 1;
             let root = at.join(STORE);
-            match missing_runs(root.as_std_path()) {
+            match missing_runs(&root) {
                 Some(missing) if missing.is_empty() => {}
                 other => {
                     failures.push(format!("cut {cut}, seed {seed}: {other:?}"));

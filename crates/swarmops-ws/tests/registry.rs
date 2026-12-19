@@ -1,13 +1,14 @@
 //! The registry, the no-clobber `REPO` of `init`, and the registry's crash sweep.
 
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Barrier};
 use std::thread;
 
-use camino::{Utf8Path, Utf8PathBuf};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use swarmops_api::{Identity, OpError, StoreOps, WsListReq};
 use swarmops_ops::LocalOps;
+use swarmops_store::utf8_path;
 use swarmops_store::{FsOps, RealFs};
 use swarmops_ws::registry::{Entry, Linked, REGISTRY_DIR, Registry};
 use swarmops_ws::state::{self, SWARMWS_DIR, State, Volume, WorkspaceFile};
@@ -16,7 +17,7 @@ use swarmops_ws::{Ctx, RealHost};
 /// A temporary directory and a store made in it, at `<tmp>/store`.
 struct Store {
     _tmp: tempfile::TempDir,
-    root: Utf8PathBuf,
+    root: PathBuf,
     ops: LocalOps,
 }
 
@@ -24,7 +25,7 @@ impl Store {
     /// A fresh store named `acme`.
     fn new() -> Store {
         let tmp = tempfile::tempdir().unwrap();
-        let root = Utf8Path::from_path(tmp.path()).unwrap().join("store");
+        let root = utf8_path::from_path(tmp.path()).unwrap().join("store");
         let (ops, _) = LocalOps::init(&root, "acme").unwrap();
         Store {
             _tmp: tmp,
@@ -50,16 +51,16 @@ impl Store {
     }
 
     /// A directory beside the store, not made.
-    fn beside(&self, name: &str) -> Utf8PathBuf {
+    fn beside(&self, name: &str) -> PathBuf {
         self.root.parent().unwrap().join(name)
     }
 }
 
 /// The entry of workspace `name` at `path`, made by `claude-code/<name>`.
-fn entry(name: &str, path: &Utf8Path) -> Entry {
+fn entry(name: &str, path: &Path) -> Entry {
     Entry::new(
         name.to_owned(),
-        path.to_string(),
+        path.display().to_string(),
         format!("claude-code/{name}"),
         1_792_630_000_000,
     )
@@ -71,14 +72,14 @@ fn from<T: DeserializeOwned>(value: Value) -> T {
 }
 
 /// The `.json` files of the registry's directory, by name.
-fn entry_files(root: &Utf8Path) -> Vec<String> {
+fn entry_files(root: &Path) -> Vec<String> {
     let dir = root.join(REGISTRY_DIR);
     let Ok(read) = std::fs::read_dir(&dir) else {
         return Vec::new();
     };
     let mut names: Vec<String> = read
         .map(|e| e.unwrap().file_name().into_string().unwrap())
-        .filter(|name| Utf8Path::new(name).extension() == Some("json"))
+        .filter(|name| utf8_path::extension(Path::new(name)) == Some("json"))
         .collect();
     names.sort();
     names
@@ -160,7 +161,7 @@ fn a_create_with_the_same_arguments_is_the_same_workspace() {
 
     // 4. Another path or another creator is another workspace: E_WS_EXISTS.
     let mut elsewhere = first.clone();
-    elsewhere.path = store.beside("other").to_string();
+    elsewhere.path = store.beside("other").display().to_string();
     assert_eq!(registry.create(&elsewhere).unwrap_err().code, "E_WS_EXISTS");
     let mut someone = first.clone();
     someone.created_by = "claude-code/other".to_owned();
@@ -296,7 +297,7 @@ fn concurrent_init_on_one_directory_has_one_winner() {
     for round in 0..16 {
         // 1. Two inits of one path at once.
         let tmp = tempfile::tempdir().unwrap();
-        let root = Utf8Path::from_path(tmp.path()).unwrap().join("store");
+        let root = utf8_path::from_path(tmp.path()).unwrap().join("store");
         let barrier = Barrier::new(2);
         let results: Vec<Result<String, OpError>> = thread::scope(|scope| {
             let racers: Vec<_> = ["first", "second"]
@@ -359,7 +360,7 @@ fn list_check_reports_a_missing_directory_as_orphan() {
         panic!("{checked:?}");
     };
     assert!(gone.orphan, "{gone:?}");
-    assert_eq!(gone.path, store.beside("gone").as_str());
+    assert_eq!(gone.path, utf8_path::text(&store.beside("gone")));
     assert!(!kept.orphan, "{kept:?}");
     assert_eq!(kept.head, "c".repeat(64));
     assert_eq!(kept.prefixes, ["src"]);
@@ -404,12 +405,12 @@ fn a_crash_during_create_or_delete_leaves_the_entry_or_nothing() {
     use swarmops_store::{CrashAtFs, FailAt};
 
     /// The registry of `root` over `fs`.
-    fn over(root: &Utf8Path, fs: Arc<dyn FsOps>) -> Registry {
+    fn over(root: &Path, fs: Arc<dyn FsOps>) -> Registry {
         Registry::open(root, fs)
     }
 
     /// The registry of `root` failing every mutating call from the k-th on.
-    fn cut_at(root: &Utf8Path, k: u64) -> Registry {
+    fn cut_at(root: &Path, k: u64) -> Registry {
         let fail = FailAt::parse(&format!("{k}:persistent")).unwrap().unwrap();
         over(
             root,
@@ -439,7 +440,7 @@ fn a_crash_during_create_or_delete_leaves_the_entry_or_nothing() {
             "k={k}: {cut:?}"
         );
         let (recorder, calls) = swarmops_testkit::fs::RecordingFs::new();
-        let recorder = recorder.naming_paths_in(store.root.clone().into_std_path_buf());
+        let recorder = recorder.naming_paths_in(store.root.clone());
         let again = over(&store.root, Arc::new(recorder)).create(&mine).unwrap();
         assert!(matches!(again, Linked::New | Linked::Existing(_)), "k={k}");
 

@@ -646,10 +646,10 @@ pub(super) fn not_native(remote: &str, said: &str) -> OpError {
 mod tests {
     use std::collections::HashSet;
     use std::io::BufReader;
+    use std::path::Path;
     use std::sync::{Arc, Mutex};
     use std::thread;
 
-    use camino::{Utf8Path, Utf8PathBuf};
     use serde_json::json;
     use swarmops_api::{
         ChangeInput, ChangeOp, CommitReq, ContentInput, RefSetReq, Rev, StoreOps as _,
@@ -657,6 +657,7 @@ mod tests {
     };
     use swarmops_core::ObjectId;
     use swarmops_repo::{Depth, LocalRepo};
+    use swarmops_store::utf8_path;
     use swarmops_store::{FsOps, RealFs, StoreFormat};
     use swarmops_testkit::power::{ImageRecordingFs, Seeded, Timeline};
 
@@ -729,7 +730,7 @@ mod tests {
         /// An empty FORMAT 2 store.
         fn new() -> Upstream {
             let dir = tempfile::tempdir().unwrap();
-            let root = Utf8PathBuf::from_path_buf(dir.path().join("up")).unwrap();
+            let root = utf8_path::from_path_buf(dir.path().join("up")).unwrap();
             let (ops, _) = LocalOps::init(&root, "up").unwrap();
             let who = Identity::parse(AGENT).unwrap();
             Upstream {
@@ -909,7 +910,7 @@ mod tests {
         // 2. The host, recorded from its making, and its first fetch.
         let dir = tempfile::tempdir().unwrap();
         let base = dir.path().canonicalize().unwrap();
-        let root = Utf8PathBuf::from_path_buf(base.join("host")).unwrap();
+        let root = utf8_path::from_path_buf(base.join("host")).unwrap();
         let fs = Arc::new(ImageRecordingFs::new());
         let shared: Arc<dyn FsOps> = Arc::clone(&fs) as Arc<dyn FsOps>;
         let host = LocalRepo::create_with_fs_as(&root, "host", StoreFormat::V2, shared).unwrap();
@@ -951,7 +952,7 @@ mod tests {
     /// The image check of the host store at `root`, the second fetch having returned when
     /// `acked`: it opens and verifies deep clean, and each ref the fetch moves names its old
     /// changeset or its new one, the new one once the fetch returned.
-    fn check_host(root: &Utf8Path, rec: &Recorded, acked: bool) -> Result<(), String> {
+    fn check_host(root: &Path, rec: &Recorded, acked: bool) -> Result<(), String> {
         let host = LocalRepo::open_with_fs(root, Arc::new(RealFs::new()))
             .map_err(|e| format!("open: {e}"))?;
         let report = host
@@ -988,7 +989,7 @@ mod tests {
                 }
                 let dir = tempfile::tempdir().unwrap();
                 image.materialize(dir.path()).unwrap();
-                let root = Utf8PathBuf::from_path_buf(dir.path().join("host")).unwrap();
+                let root = utf8_path::from_path_buf(dir.path().join("host")).unwrap();
                 let checked = check_host(&root, &rec, cut >= fetched_at);
                 checked.unwrap_or_else(|why| {
                     panic!("cut {cut} seed {seed}: {why}\n{}", image.describe())
@@ -1008,7 +1009,7 @@ mod tests {
             up.advance("main", "b.txt");
         }));
         let dir = tempfile::tempdir().unwrap();
-        let root = Utf8PathBuf::from_path_buf(dir.path().join("host")).unwrap();
+        let root = utf8_path::from_path_buf(dir.path().join("host")).unwrap();
         let host = LocalRepo::create_as(&root, "host", StoreFormat::V2).unwrap();
 
         let fetched = up.serve(|link| fetch(&host, link, HUB)).unwrap();

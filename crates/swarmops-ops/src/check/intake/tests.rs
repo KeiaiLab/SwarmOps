@@ -2,10 +2,11 @@
 //! and how it is refused.
 
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_api::{CheckReportFault, CheckReportFormat, CheckReportOut, CheckReportState};
+use swarmops_store::utf8_path;
 
 use super::*;
 
@@ -16,9 +17,9 @@ const NEXTEST: &[u8] = include_bytes!("../../../tests/fixtures/check/nextest-jun
 const SARIF: &[u8] = include_bytes!("../../../tests/fixtures/check/sarif.json");
 
 /// A temporary check directory.
-fn cwd() -> (tempfile::TempDir, Utf8PathBuf) {
+fn cwd() -> (tempfile::TempDir, PathBuf) {
     let tmp = tempfile::tempdir().unwrap();
-    let cwd = Utf8PathBuf::from_path_buf(fs::canonicalize(tmp.path()).unwrap()).unwrap();
+    let cwd = utf8_path::from_path_buf(fs::canonicalize(tmp.path()).unwrap()).unwrap();
     (tmp, cwd)
 }
 
@@ -29,7 +30,7 @@ fn junit(path: &str) -> CheckReportOut {
 
 /// What a check that `ran` in `cwd`, declaring `reports`, leaves for its intake: its reports
 /// looked at before, `ran` run, then taken in.
-fn after(cwd: &Utf8Path, reports: &[CheckReportOut], ran: impl FnOnce()) -> Intake {
+fn after(cwd: &Path, reports: &[CheckReportOut], ran: impl FnOnce()) -> Intake {
     let before = Before::look(cwd, reports);
     ran();
     let mut intake = Intake::default();
@@ -38,7 +39,7 @@ fn after(cwd: &Utf8Path, reports: &[CheckReportOut], ran: impl FnOnce()) -> Inta
 }
 
 /// Writes `bytes` at `path` below `cwd`, its directories made.
-fn put(cwd: &Utf8Path, path: &str, bytes: &[u8]) {
+fn put(cwd: &Path, path: &str, bytes: &[u8]) {
     let at = cwd.join(path);
     fs::create_dir_all(at.parent().unwrap()).unwrap();
     fs::write(at, bytes).unwrap();

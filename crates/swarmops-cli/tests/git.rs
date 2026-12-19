@@ -296,7 +296,7 @@ fn git_import_whose_target_moved_meanwhile_is_e_cas_mismatch() {
     );
     let pid = racers.pids()[0];
     let importing = std::thread::spawn(move || racers.race());
-    let waits = || waits_for(lock_file.as_std_path(), pid);
+    let waits = || waits_for(&lock_file, pid);
     loop {
         wait_until("the import waits for the lock", waits);
         if store.object_files() > objects {
@@ -1746,7 +1746,6 @@ mod sweeps {
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
 
-    use camino::Utf8Path;
     use serde_json::Value;
     use swarmops_repo::{Advance, LocalRepo};
     use swarmops_store::external_ids::lower_hex;
@@ -1845,10 +1844,10 @@ mod sweeps {
     /// frame whole and durable in `journal.log` and unlisted, as a crash between its sync and its
     /// listing leaves it, and its move not materialized.
     fn commit_unlisted(store: &Store) {
-        let off = store.layout().journal_off().into_std_path_buf();
+        let off = store.layout().journal_off();
         let fails =
             move |method: FsMethod, path: &Path| method == FsMethod::AppendDurable && path == off;
-        let root = Utf8Path::new(store.path());
+        let root = Path::new(store.path());
         let repo =
             LocalRepo::open_with_fs(root, Arc::new(FailingFs::new(fails))).expect("open the store");
         let head = repo
@@ -2167,8 +2166,8 @@ mod sweeps {
             let ops = FileOp::ALL.map(FileOp::as_str);
             assert!(op.is_some_and(|op| ops.contains(&op)), "{run}");
             if let Some(file) = error["details"].get("store_file") {
-                let file = Utf8Path::new(file.as_str().unwrap_or("/"));
-                let parent = camino::Utf8Component::ParentDir;
+                let file = Path::new(file.as_str().unwrap_or("/"));
+                let parent = std::path::Component::ParentDir;
                 assert!(
                     file.is_relative() && !file.components().any(|part| part == parent),
                     "{run}"
@@ -2299,7 +2298,7 @@ mod sweeps {
 
 /// A store's mirror, made as a fetch makes it (M13): `<store>/git/mirror.git`.
 fn store_mirror(store: &Store) -> String {
-    let root = camino::Utf8Path::new(store.path());
+    let root = std::path::Path::new(store.path());
     let mirror = swarmops_git::mirror::Mirror::open(root).expect("open the mirror");
     let lock = mirror.lock().expect("the lock is free");
     mirror.ensure(&lock).expect("make the mirror");

@@ -31,14 +31,15 @@
 
 use std::fmt;
 use std::io;
+use std::path::Path;
+#[cfg(feature = "test-hooks")]
+use std::path::PathBuf;
 #[cfg(feature = "test-hooks")]
 use std::sync::Mutex;
 #[cfg(feature = "test-hooks")]
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use camino::Utf8Path;
-#[cfg(feature = "test-hooks")]
-use camino::Utf8PathBuf;
+use swarmops_store::utf8_path;
 
 /// What a path is on the host, as `symlink_metadata` sees it: a symlink is never followed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -76,44 +77,44 @@ pub trait HostFs: Send + Sync {
     /// Writes `bytes` to `rel` below `root`: a temp file in the same directory, then a rename
     /// over the path, so that a reader never sees half a file. Missing directories are made.
     /// No sync.
-    fn write_file(&self, root: &Utf8Path, rel: &str, bytes: &[u8]) -> io::Result<()>;
+    fn write_file(&self, root: &Path, rel: &str, bytes: &[u8]) -> io::Result<()>;
 
     /// Makes a symlink at `rel` below `root` holding `target`; missing directories are made.
-    fn symlink(&self, root: &Utf8Path, rel: &str, target: &str) -> io::Result<()>;
+    fn symlink(&self, root: &Path, rel: &str, target: &str) -> io::Result<()>;
 
     /// `path`'s metadata, without following a symlink; `None` when nothing is there.
-    fn symlink_metadata(&self, path: &Utf8Path) -> io::Result<Option<HostMeta>>;
+    fn symlink_metadata(&self, path: &Path) -> io::Result<Option<HostMeta>>;
 
     /// The bytes of the file at `path`.
-    fn read_file(&self, path: &Utf8Path) -> io::Result<Vec<u8>>;
+    fn read_file(&self, path: &Path) -> io::Result<Vec<u8>>;
 
     /// The names in the directory at `path`, in no order.
-    fn read_dir(&self, path: &Utf8Path) -> io::Result<Vec<String>>;
+    fn read_dir(&self, path: &Path) -> io::Result<Vec<String>>;
 
     /// Removes the file or symlink at `rel` below `root`.
-    fn remove_file(&self, root: &Utf8Path, rel: &str) -> io::Result<()>;
+    fn remove_file(&self, root: &Path, rel: &str) -> io::Result<()>;
 
     /// Removes the directory at `rel` below `root` if it is empty; whether it did.
-    fn remove_dir_if_empty(&self, root: &Utf8Path, rel: &str) -> io::Result<bool>;
+    fn remove_dir_if_empty(&self, root: &Path, rel: &str) -> io::Result<bool>;
 
     /// Makes the directory at `rel` below `root` and every missing parent.
-    fn create_dir_all(&self, root: &Utf8Path, rel: &str) -> io::Result<()>;
+    fn create_dir_all(&self, root: &Path, rel: &str) -> io::Result<()>;
 
     /// Renames `from` to `to`, both below `root`, replacing what `to` names.
-    fn rename(&self, root: &Utf8Path, from: &str, to: &str) -> io::Result<()>;
+    fn rename(&self, root: &Path, from: &str, to: &str) -> io::Result<()>;
 
     /// The target of the symlink at `path`, never followed.
-    fn read_link(&self, path: &Utf8Path) -> io::Result<String>;
+    fn read_link(&self, path: &Path) -> io::Result<String>;
 
     /// Sets the permission bits of the file at `rel` below `root` to `mode` (`0o755`, say); a
     /// no-op where the platform has none. On Unix a file that is not a regular one with one
     /// link is refused as swapped: a hard link would carry the mode outside the root.
-    fn set_mode(&self, root: &Utf8Path, rel: &str, mode: u32) -> io::Result<()>;
+    fn set_mode(&self, root: &Path, rel: &str, mode: u32) -> io::Result<()>;
 
     /// Writes `bytes` to `rel` below `root` as [`HostFs::write_file`] does, the file readable
     /// and writable by its owner alone (`0o600`): a file that names an identity, as the
     /// hold record does. [`RealHost`] makes it with that mode; this default writes, then sets it.
-    fn write_private(&self, root: &Utf8Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
+    fn write_private(&self, root: &Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
         self.write_file(root, rel, bytes)?;
         self.set_mode(root, rel, PRIVATE_MODE)
     }
@@ -188,16 +189,16 @@ pub(crate) fn unopened_dir(e: &io::Error) -> Option<&str> {
 
 /// `dir`'s parent and its last name: the root and the path a write that removes `dir` itself
 /// names (a parent of `""` is `.`).
-pub(crate) fn split_root(dir: &Utf8Path) -> io::Result<(&Utf8Path, &str)> {
-    let name = dir.file_name().ok_or_else(|| {
+pub(crate) fn split_root(dir: &Path) -> io::Result<(&Path, &str)> {
+    let name = utf8_path::file_name(dir).ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("{dir} names no directory"),
+            format!("{dir} names no directory", dir = dir.display()),
         )
     })?;
     let parent = match dir.parent() {
-        Some(parent) if !parent.as_str().is_empty() => parent,
-        _ => Utf8Path::new("."),
+        Some(parent) if !utf8_path::text(parent).is_empty() => parent,
+        _ => Path::new("."),
     };
     Ok((parent, name))
 }
@@ -227,15 +228,15 @@ const TEMP_SUFFIX: &str = ".swarmws-tmp";
 pub struct RealHost;
 
 impl HostFs for RealHost {
-    fn write_file(&self, root: &Utf8Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
+    fn write_file(&self, root: &Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
         walk::write_file(root, rel, bytes)
     }
 
-    fn symlink(&self, root: &Utf8Path, rel: &str, target: &str) -> io::Result<()> {
+    fn symlink(&self, root: &Path, rel: &str, target: &str) -> io::Result<()> {
         walk::symlink(root, rel, target)
     }
 
-    fn symlink_metadata(&self, path: &Utf8Path) -> io::Result<Option<HostMeta>> {
+    fn symlink_metadata(&self, path: &Path) -> io::Result<Option<HostMeta>> {
         match std::fs::symlink_metadata(path) {
             Ok(meta) => Ok(Some(host_meta(&meta))),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -243,18 +244,22 @@ impl HostFs for RealHost {
         }
     }
 
-    fn read_file(&self, path: &Utf8Path) -> io::Result<Vec<u8>> {
+    fn read_file(&self, path: &Path) -> io::Result<Vec<u8>> {
         std::fs::read(path)
     }
 
-    fn read_dir(&self, path: &Utf8Path) -> io::Result<Vec<String>> {
+    fn read_dir(&self, path: &Path) -> io::Result<Vec<String>> {
         let mut names = Vec::new();
         for entry in std::fs::read_dir(path)? {
             let name = entry?.file_name();
             let name = name.into_string().map_err(|raw| {
                 io::Error::new(
                     io::ErrorKind::InvalidData,
-                    format!("{path} holds a name that is not UTF-8: {}", raw.display()),
+                    format!(
+                        "{path} holds a name that is not UTF-8: {}",
+                        raw.display(),
+                        path = path.display()
+                    ),
                 )
             })?;
             names.push(name);
@@ -262,40 +267,41 @@ impl HostFs for RealHost {
         Ok(names)
     }
 
-    fn remove_file(&self, root: &Utf8Path, rel: &str) -> io::Result<()> {
+    fn remove_file(&self, root: &Path, rel: &str) -> io::Result<()> {
         walk::remove_file(root, rel)
     }
 
-    fn remove_dir_if_empty(&self, root: &Utf8Path, rel: &str) -> io::Result<bool> {
+    fn remove_dir_if_empty(&self, root: &Path, rel: &str) -> io::Result<bool> {
         walk::remove_dir_if_empty(root, rel)
     }
 
-    fn create_dir_all(&self, root: &Utf8Path, rel: &str) -> io::Result<()> {
+    fn create_dir_all(&self, root: &Path, rel: &str) -> io::Result<()> {
         walk::create_dir_all(root, rel)
     }
 
-    fn rename(&self, root: &Utf8Path, from: &str, to: &str) -> io::Result<()> {
+    fn rename(&self, root: &Path, from: &str, to: &str) -> io::Result<()> {
         walk::rename(root, from, to)
     }
 
-    fn read_link(&self, path: &Utf8Path) -> io::Result<String> {
+    fn read_link(&self, path: &Path) -> io::Result<String> {
         let target = std::fs::read_link(path)?;
         target.into_os_string().into_string().map_err(|raw| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!(
                     "the symlink {path} holds a target that is not UTF-8: {}",
-                    raw.display()
+                    raw.display(),
+                    path = path.display()
                 ),
             )
         })
     }
 
-    fn set_mode(&self, root: &Utf8Path, rel: &str, mode: u32) -> io::Result<()> {
+    fn set_mode(&self, root: &Path, rel: &str, mode: u32) -> io::Result<()> {
         walk::set_mode(root, rel, mode)
     }
 
-    fn write_private(&self, root: &Utf8Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
+    fn write_private(&self, root: &Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
         walk::write_private(root, rel, bytes)
     }
 }
@@ -316,8 +322,8 @@ use fullpath as walk;
 mod nofollow {
     use std::io;
     use std::os::fd::OwnedFd;
+    use std::path::Path;
 
-    use camino::Utf8Path;
     use rustix::fs::{AtFlags, FileType, Mode, OFlags};
     use rustix::io::Errno;
 
@@ -367,13 +373,9 @@ mod nofollow {
 
     /// The directory `parents` names below `root`: the root opened as it is, then each of
     /// `parents` from the one above it, never through a link.
-    pub(super) fn descend(
-        root: &Utf8Path,
-        parents: &[&str],
-        missing: Missing,
-    ) -> io::Result<OwnedFd> {
+    pub(super) fn descend(root: &Path, parents: &[&str], missing: Missing) -> io::Result<OwnedFd> {
         // 1. The root, followed.
-        let mut fd = rustix::fs::open(root.as_std_path(), ROOT_FLAGS, Mode::empty())
+        let mut fd = rustix::fs::open(root, ROOT_FLAGS, Mode::empty())
             .map_err(|e| unopened(".", e.into()))?;
 
         // 2. Each directory below it, never followed; a missing one made when asked.
@@ -417,7 +419,7 @@ mod nofollow {
 
     /// The directory above `rel` below `root`, and `rel`'s last name.
     fn parent_of<'r>(
-        root: &Utf8Path,
+        root: &Path,
         rel: &'r str,
         missing: Missing,
     ) -> io::Result<(OwnedFd, &'r str)> {
@@ -426,18 +428,18 @@ mod nofollow {
     }
 
     /// See `HostFs::write_file`.
-    pub(super) fn write_file(root: &Utf8Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
+    pub(super) fn write_file(root: &Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
         write_mode(root, rel, bytes, NEW_FILE_MODE)
     }
 
     /// See `HostFs::write_private`: the temp made with [`PRIVATE_MODE`], so the path never
     /// holds the bytes with more.
-    pub(super) fn write_private(root: &Utf8Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
+    pub(super) fn write_private(root: &Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
         write_mode(root, rel, bytes, PRIVATE_MODE)
     }
 
     /// Writes `bytes` to `rel` below `root`, a new file asking for `mode` before the umask.
-    fn write_mode(root: &Utf8Path, rel: &str, bytes: &[u8], mode: u32) -> io::Result<()> {
+    fn write_mode(root: &Path, rel: &str, bytes: &[u8], mode: u32) -> io::Result<()> {
         // 1. The temp beside the path; one a killed write left is removed, never followed.
         let (dir, name) = parent_of(root, rel, Missing::Make)?;
         let temp = format!(".{name}{TEMP_SUFFIX}");
@@ -457,21 +459,21 @@ mod nofollow {
     }
 
     /// See `HostFs::symlink`.
-    pub(super) fn symlink(root: &Utf8Path, rel: &str, target: &str) -> io::Result<()> {
+    pub(super) fn symlink(root: &Path, rel: &str, target: &str) -> io::Result<()> {
         let (dir, name) = parent_of(root, rel, Missing::Make)?;
         rustix::fs::symlinkat(target, &dir, name)?;
         Ok(())
     }
 
     /// See `HostFs::remove_file`.
-    pub(super) fn remove_file(root: &Utf8Path, rel: &str) -> io::Result<()> {
+    pub(super) fn remove_file(root: &Path, rel: &str) -> io::Result<()> {
         let (dir, name) = parent_of(root, rel, Missing::Fail)?;
         rustix::fs::unlinkat(&dir, name, AtFlags::empty())?;
         Ok(())
     }
 
     /// See `HostFs::remove_dir_if_empty`; a file or a link where the directory was is a swap.
-    pub(super) fn remove_dir_if_empty(root: &Utf8Path, rel: &str) -> io::Result<bool> {
+    pub(super) fn remove_dir_if_empty(root: &Path, rel: &str) -> io::Result<bool> {
         let (dir, name) = parent_of(root, rel, Missing::Fail)?;
         match rustix::fs::unlinkat(&dir, name, AtFlags::REMOVEDIR) {
             Ok(()) => Ok(true),
@@ -482,14 +484,14 @@ mod nofollow {
     }
 
     /// See `HostFs::create_dir_all`.
-    pub(super) fn create_dir_all(root: &Utf8Path, rel: &str) -> io::Result<()> {
+    pub(super) fn create_dir_all(root: &Path, rel: &str) -> io::Result<()> {
         let (mut parents, name) = split(rel)?;
         parents.push(name);
         descend(root, &parents, Missing::Make).map(drop)
     }
 
     /// See `HostFs::rename`.
-    pub(super) fn rename(root: &Utf8Path, from: &str, to: &str) -> io::Result<()> {
+    pub(super) fn rename(root: &Path, from: &str, to: &str) -> io::Result<()> {
         let (from_dir, from_name) = parent_of(root, from, Missing::Fail)?;
         let (to_dir, to_name) = parent_of(root, to, Missing::Fail)?;
         rustix::fs::renameat(&from_dir, from_name, &to_dir, to_name)?;
@@ -498,7 +500,7 @@ mod nofollow {
 
     /// See `HostFs::set_mode`: the file opened without following a link, checked to be a
     /// regular file with one link, then its mode set through the descriptor.
-    pub(super) fn set_mode(root: &Utf8Path, rel: &str, mode: u32) -> io::Result<()> {
+    pub(super) fn set_mode(root: &Path, rel: &str, mode: u32) -> io::Result<()> {
         // 1. The file itself, never a link.
         let (dir, name) = parent_of(root, rel, Missing::Fail)?;
         let fd = match rustix::fs::openat(&dir, name, MODE_FLAGS, Mode::empty()) {
@@ -523,19 +525,18 @@ mod nofollow {
 #[cfg(not(unix))]
 mod fullpath {
     use std::io;
-
-    use camino::Utf8Path;
+    use std::path::Path;
 
     use super::{TEMP_SUFFIX, split};
 
     /// `rel` below `root`, checked to name a path below it.
-    fn full(root: &Utf8Path, rel: &str) -> io::Result<camino::Utf8PathBuf> {
+    fn full(root: &Path, rel: &str) -> io::Result<std::path::PathBuf> {
         split(rel)?;
         Ok(root.join(rel))
     }
 
     /// See `HostFs::write_file`.
-    pub(super) fn write_file(root: &Utf8Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
+    pub(super) fn write_file(root: &Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
         // 1. The temp beside the path; one a killed write left is removed.
         let path = full(root, rel)?;
         let (_, name) = split(rel)?;
@@ -557,17 +558,17 @@ mod fullpath {
     }
 
     /// See `HostFs::symlink`.
-    pub(super) fn symlink(root: &Utf8Path, rel: &str, target: &str) -> io::Result<()> {
+    pub(super) fn symlink(root: &Path, rel: &str, target: &str) -> io::Result<()> {
         make_symlink(target, &full(root, rel)?)
     }
 
     /// See `HostFs::remove_file`.
-    pub(super) fn remove_file(root: &Utf8Path, rel: &str) -> io::Result<()> {
+    pub(super) fn remove_file(root: &Path, rel: &str) -> io::Result<()> {
         std::fs::remove_file(full(root, rel)?)
     }
 
     /// See `HostFs::remove_dir_if_empty`.
-    pub(super) fn remove_dir_if_empty(root: &Utf8Path, rel: &str) -> io::Result<bool> {
+    pub(super) fn remove_dir_if_empty(root: &Path, rel: &str) -> io::Result<bool> {
         match std::fs::remove_dir(full(root, rel)?) {
             Ok(()) => Ok(true),
             Err(e) if e.kind() == io::ErrorKind::DirectoryNotEmpty => Ok(false),
@@ -576,35 +577,35 @@ mod fullpath {
     }
 
     /// See `HostFs::create_dir_all`.
-    pub(super) fn create_dir_all(root: &Utf8Path, rel: &str) -> io::Result<()> {
+    pub(super) fn create_dir_all(root: &Path, rel: &str) -> io::Result<()> {
         std::fs::create_dir_all(full(root, rel)?)
     }
 
     /// See `HostFs::rename`.
-    pub(super) fn rename(root: &Utf8Path, from: &str, to: &str) -> io::Result<()> {
+    pub(super) fn rename(root: &Path, from: &str, to: &str) -> io::Result<()> {
         std::fs::rename(full(root, from)?, full(root, to)?)
     }
 
     /// See `HostFs::write_private`: no permission bits on these platforms, the plain write.
-    pub(super) fn write_private(root: &Utf8Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
+    pub(super) fn write_private(root: &Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
         write_file(root, rel, bytes)
     }
 
     /// See `HostFs::set_mode`: no permission bits on these platforms, nothing to set.
-    pub(super) fn set_mode(root: &Utf8Path, rel: &str, _mode: u32) -> io::Result<()> {
+    pub(super) fn set_mode(root: &Path, rel: &str, _mode: u32) -> io::Result<()> {
         full(root, rel).map(drop)
     }
 
     /// A symlink at `path` holding `target`: a file symlink, which needs a privilege Windows
     /// does not give by default (the volume probe finds out).
     #[cfg(windows)]
-    fn make_symlink(target: &str, path: &Utf8Path) -> io::Result<()> {
+    fn make_symlink(target: &str, path: &Path) -> io::Result<()> {
         std::os::windows::fs::symlink_file(target, path)
     }
 
     /// No symlinks on this platform.
     #[cfg(not(windows))]
-    fn make_symlink(_target: &str, _path: &Utf8Path) -> io::Result<()> {
+    fn make_symlink(_target: &str, _path: &Path) -> io::Result<()> {
         Err(io::Error::from(io::ErrorKind::Unsupported))
     }
 }
@@ -694,7 +695,7 @@ pub struct HostCall {
     /// The method.
     pub method: HostMethod,
     /// The path.
-    pub path: Utf8PathBuf,
+    pub path: PathBuf,
 }
 
 /// A host that forwards every call to `inner` and records it, in order: what a test counts to
@@ -724,7 +725,7 @@ impl<H: HostFs> RecordingHost<H> {
     }
 
     /// The paths of the calls of `method` so far, in order.
-    pub fn calls_of(&self, method: HostMethod) -> Vec<Utf8PathBuf> {
+    pub fn calls_of(&self, method: HostMethod) -> Vec<PathBuf> {
         (self.calls().into_iter())
             .filter(|call| call.method == method)
             .map(|call| call.path)
@@ -737,7 +738,7 @@ impl<H: HostFs> RecordingHost<H> {
     }
 
     /// Records a call of `method` on `path`.
-    fn record(&self, method: HostMethod, path: &Utf8Path) {
+    fn record(&self, method: HostMethod, path: &Path) {
         let call = HostCall {
             method,
             path: path.to_owned(),
@@ -748,62 +749,62 @@ impl<H: HostFs> RecordingHost<H> {
 
 #[cfg(feature = "test-hooks")]
 impl<H: HostFs> HostFs for RecordingHost<H> {
-    fn write_file(&self, root: &Utf8Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
+    fn write_file(&self, root: &Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
         self.record(HostMethod::WriteFile, &root.join(rel));
         self.inner.write_file(root, rel, bytes)
     }
 
-    fn symlink(&self, root: &Utf8Path, rel: &str, target: &str) -> io::Result<()> {
+    fn symlink(&self, root: &Path, rel: &str, target: &str) -> io::Result<()> {
         self.record(HostMethod::Symlink, &root.join(rel));
         self.inner.symlink(root, rel, target)
     }
 
-    fn symlink_metadata(&self, path: &Utf8Path) -> io::Result<Option<HostMeta>> {
+    fn symlink_metadata(&self, path: &Path) -> io::Result<Option<HostMeta>> {
         self.record(HostMethod::SymlinkMetadata, path);
         self.inner.symlink_metadata(path)
     }
 
-    fn read_file(&self, path: &Utf8Path) -> io::Result<Vec<u8>> {
+    fn read_file(&self, path: &Path) -> io::Result<Vec<u8>> {
         self.record(HostMethod::ReadFile, path);
         self.inner.read_file(path)
     }
 
-    fn read_dir(&self, path: &Utf8Path) -> io::Result<Vec<String>> {
+    fn read_dir(&self, path: &Path) -> io::Result<Vec<String>> {
         self.record(HostMethod::ReadDir, path);
         self.inner.read_dir(path)
     }
 
-    fn remove_file(&self, root: &Utf8Path, rel: &str) -> io::Result<()> {
+    fn remove_file(&self, root: &Path, rel: &str) -> io::Result<()> {
         self.record(HostMethod::RemoveFile, &root.join(rel));
         self.inner.remove_file(root, rel)
     }
 
-    fn remove_dir_if_empty(&self, root: &Utf8Path, rel: &str) -> io::Result<bool> {
+    fn remove_dir_if_empty(&self, root: &Path, rel: &str) -> io::Result<bool> {
         self.record(HostMethod::RemoveDirIfEmpty, &root.join(rel));
         self.inner.remove_dir_if_empty(root, rel)
     }
 
-    fn create_dir_all(&self, root: &Utf8Path, rel: &str) -> io::Result<()> {
+    fn create_dir_all(&self, root: &Path, rel: &str) -> io::Result<()> {
         self.record(HostMethod::CreateDirAll, &root.join(rel));
         self.inner.create_dir_all(root, rel)
     }
 
-    fn rename(&self, root: &Utf8Path, from: &str, to: &str) -> io::Result<()> {
+    fn rename(&self, root: &Path, from: &str, to: &str) -> io::Result<()> {
         self.record(HostMethod::Rename, &root.join(from));
         self.inner.rename(root, from, to)
     }
 
-    fn read_link(&self, path: &Utf8Path) -> io::Result<String> {
+    fn read_link(&self, path: &Path) -> io::Result<String> {
         self.record(HostMethod::ReadLink, path);
         self.inner.read_link(path)
     }
 
-    fn set_mode(&self, root: &Utf8Path, rel: &str, mode: u32) -> io::Result<()> {
+    fn set_mode(&self, root: &Path, rel: &str, mode: u32) -> io::Result<()> {
         self.record(HostMethod::SetMode, &root.join(rel));
         self.inner.set_mode(root, rel, mode)
     }
 
-    fn write_private(&self, root: &Utf8Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
+    fn write_private(&self, root: &Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
         self.record(HostMethod::WriteFile, &root.join(rel));
         self.inner.write_private(root, rel, bytes)
     }
@@ -858,57 +859,57 @@ impl<H: HostFs> CrashAtHost<H> {
 
 #[cfg(feature = "test-hooks")]
 impl<H: HostFs> HostFs for CrashAtHost<H> {
-    fn write_file(&self, root: &Utf8Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
+    fn write_file(&self, root: &Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
         self.tick();
         self.inner.write_file(root, rel, bytes)
     }
 
-    fn symlink(&self, root: &Utf8Path, rel: &str, target: &str) -> io::Result<()> {
+    fn symlink(&self, root: &Path, rel: &str, target: &str) -> io::Result<()> {
         self.tick();
         self.inner.symlink(root, rel, target)
     }
 
-    fn symlink_metadata(&self, path: &Utf8Path) -> io::Result<Option<HostMeta>> {
+    fn symlink_metadata(&self, path: &Path) -> io::Result<Option<HostMeta>> {
         self.tick();
         self.inner.symlink_metadata(path)
     }
 
-    fn read_file(&self, path: &Utf8Path) -> io::Result<Vec<u8>> {
+    fn read_file(&self, path: &Path) -> io::Result<Vec<u8>> {
         self.tick();
         self.inner.read_file(path)
     }
 
-    fn read_dir(&self, path: &Utf8Path) -> io::Result<Vec<String>> {
+    fn read_dir(&self, path: &Path) -> io::Result<Vec<String>> {
         self.tick();
         self.inner.read_dir(path)
     }
 
-    fn remove_file(&self, root: &Utf8Path, rel: &str) -> io::Result<()> {
+    fn remove_file(&self, root: &Path, rel: &str) -> io::Result<()> {
         self.tick();
         self.inner.remove_file(root, rel)
     }
 
-    fn remove_dir_if_empty(&self, root: &Utf8Path, rel: &str) -> io::Result<bool> {
+    fn remove_dir_if_empty(&self, root: &Path, rel: &str) -> io::Result<bool> {
         self.tick();
         self.inner.remove_dir_if_empty(root, rel)
     }
 
-    fn create_dir_all(&self, root: &Utf8Path, rel: &str) -> io::Result<()> {
+    fn create_dir_all(&self, root: &Path, rel: &str) -> io::Result<()> {
         self.tick();
         self.inner.create_dir_all(root, rel)
     }
 
-    fn rename(&self, root: &Utf8Path, from: &str, to: &str) -> io::Result<()> {
+    fn rename(&self, root: &Path, from: &str, to: &str) -> io::Result<()> {
         self.tick();
         self.inner.rename(root, from, to)
     }
 
-    fn read_link(&self, path: &Utf8Path) -> io::Result<String> {
+    fn read_link(&self, path: &Path) -> io::Result<String> {
         self.tick();
         self.inner.read_link(path)
     }
 
-    fn set_mode(&self, root: &Utf8Path, rel: &str, mode: u32) -> io::Result<()> {
+    fn set_mode(&self, root: &Path, rel: &str, mode: u32) -> io::Result<()> {
         self.tick();
         self.inner.set_mode(root, rel, mode)
     }
@@ -917,33 +918,33 @@ impl<H: HostFs> HostFs for CrashAtHost<H> {
 #[cfg(test)]
 mod tests {
     // Named here: the parent imports it under `test-hooks` only.
-    use camino::Utf8PathBuf;
+    use std::path::PathBuf;
 
     use super::*;
 
     /// A fresh directory to root writes at; the guard removes it.
-    fn root() -> (tempfile::TempDir, Utf8PathBuf) {
+    fn root() -> (tempfile::TempDir, PathBuf) {
         let tmp = tempfile::tempdir().unwrap();
-        let root = Utf8Path::from_path(tmp.path()).unwrap().to_owned();
+        let root = utf8_path::from_path(tmp.path()).unwrap().to_owned();
         (tmp, root)
     }
 
     /// A FIFO at `name` below `root`: a file that is not a regular one, whose plain open for
     /// reading blocks until a writer comes.
     #[cfg(target_os = "linux")]
-    fn fifo(root: &Utf8Path, name: &str) -> Utf8PathBuf {
+    fn fifo(root: &Path, name: &str) -> PathBuf {
         use rustix::fs::{CWD, FileType, Mode};
 
         let path = root.join(name);
         let mode = Mode::from_raw_mode(PRIVATE_MODE);
-        rustix::fs::mknodat(CWD, path.as_std_path(), FileType::Fifo, mode, 0).unwrap();
+        rustix::fs::mknodat(CWD, &path, FileType::Fifo, mode, 0).unwrap();
         path
     }
 
     /// The permission bits of `path`, a link never followed. Read by the FIFO test alone, which
     /// runs on Linux.
     #[cfg(target_os = "linux")]
-    fn mode_of(path: &Utf8Path) -> u32 {
+    fn mode_of(path: &Path) -> u32 {
         RealHost.symlink_metadata(path).unwrap().unwrap().mode
     }
 

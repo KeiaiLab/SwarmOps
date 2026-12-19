@@ -25,7 +25,6 @@ use std::sync::{Barrier, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use camino::Utf8Path;
 use serde_json::{Value, json};
 use swarmops_api::{ErrorCode, ShowReq, StoreOps, schema_for_all};
 use swarmops_core::{ObjectKind, hash_object};
@@ -1325,7 +1324,7 @@ fn mcp_calls_do_not_share_resolution() {
 
     // Two threads, one LocalOps, each resolving its own revision again and again, a request
     // at a time: each request's record holds exactly the revision it named.
-    let ops = LocalOps::open(Utf8Path::new(store.path())).unwrap();
+    let ops = LocalOps::open(Path::new(store.path())).unwrap();
     let mixed = Mutex::new(Vec::new());
     let start = Barrier::new(2);
     thread::scope(|scope| {

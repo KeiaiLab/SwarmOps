@@ -30,7 +30,7 @@ pub(crate) fn run(ops: &Recording<'_>, req: GcReq) -> Result<GcResp, OpError> {
 
 #[cfg(test)]
 mod tests {
-    use camino::Utf8PathBuf;
+
     use swarmops_api::{ErrorCode, GcCount, GcReq, StoreOps};
     use swarmops_store::{Layout, MaintLease};
 
@@ -41,7 +41,7 @@ mod tests {
     #[test]
     fn gc_reports_kinds_by_name_and_a_held_lease_as_busy() {
         let dir = tempfile::tempdir().unwrap();
-        let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+        let root = swarmops_store::utf8_path::from_path_buf(dir.path().join("store")).unwrap();
         let (ops, _) = LocalOps::init(&root, "test").unwrap();
         std::fs::create_dir_all(root.join("meta.tmp/meta")).unwrap();
 

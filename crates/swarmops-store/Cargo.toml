@@ -26,7 +26,6 @@ test-hooks = ["swarmops-testkit/test-hooks"]
 [dependencies]
 swarmops-core = { path = "../swarmops-core", version = "0.13.0" }
 blake3.workspace = true
-camino.workspace = true
 crc32fast.workspace = true
 getrandom.workspace = true
 libc.workspace = true

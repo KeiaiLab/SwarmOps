@@ -14,7 +14,6 @@ use std::process::Output;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use camino::Utf8PathBuf;
 use serde_json::{Value, json};
 use swarmops_git::serve::repo::{ServeLock, ServeRepo};
 use swarmops_ops::LocalOps;
@@ -341,7 +340,7 @@ impl Site {
 
     /// The store's serving repository, opened.
     fn serve_repo(&self) -> ServeRepo {
-        ServeRepo::open(&Utf8PathBuf::from(self.store())).expect("open serve.git")
+        ServeRepo::open(&PathBuf::from(self.store())).expect("open serve.git")
     }
 
     /// Whether `git/serve.dirty` is there.
@@ -358,7 +357,7 @@ impl Site {
 
     /// Whether `serve.git` is current for the store as it is now, read without a lock.
     fn current(&self) -> bool {
-        let ops = LocalOps::open(&Utf8PathBuf::from(self.store())).expect("open the store");
+        let ops = LocalOps::open(&PathBuf::from(self.store())).expect("open the store");
         let fresh = freshness(&ops, &self.serve_repo()).expect("read the freshness");
         matches!(fresh, Freshness::Current)
     }
@@ -447,7 +446,7 @@ impl Site {
     /// A `git fetch` in `dir` while the test holds the store's writer lock: it succeeds, and
     /// ends inside [`SERVE_LOCK_WAIT`].
     fn fetch_while_locked(&self, dir: &Path) {
-        let root = Utf8PathBuf::from(self.store());
+        let root = PathBuf::from(self.store());
         let held = MetaLock::acquire(&layout_of(root), Duration::from_secs(1)).expect("meta/lock");
         let started = Instant::now();
         let output = self.git_output(dir, &["fetch", "--quiet"]);
@@ -689,7 +688,7 @@ fn rounds_let_go_between_rounds() {
             assert!(Instant::now() < deadline, "the first round ran no gc");
             thread::sleep(POLL);
         }
-        let root = Utf8PathBuf::from(site.store());
+        let root = PathBuf::from(site.store());
         let writer = MetaLock::acquire(&layout_of(root), SERVE_LOCK_WAIT).expect("meta/lock");
 
         // 2. The connection, started before the first round ends: serve.lock, while serve.git
@@ -827,7 +826,7 @@ fn a_fetch_and_a_sync_start_a_preparation() {
         .ok();
     let root = Path::new(store.path());
     fs::write(root.join("access.toml"), ACCESS).unwrap();
-    let repo = ServeRepo::open(&Utf8PathBuf::from(store.path())).expect("open serve.git");
+    let repo = ServeRepo::open(&PathBuf::from(store.path())).expect("open serve.git");
     let held = repo.lock(SERVE_LOCK_WAIT).expect("take serve.lock");
     let dirty = root.join(SERVE_DIRTY);
     let marked = |what: &str| take_mark(&dirty, what);

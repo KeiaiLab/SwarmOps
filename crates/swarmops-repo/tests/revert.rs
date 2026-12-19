@@ -4,14 +4,15 @@
 //! a keyed revert run again replays; and every refusal writes nothing.
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_core::{ChangesetId, EntryTarget, RepoPath, Signature};
 use swarmops_repo::land::{LandStatus, NothingToLandReason};
 use swarmops_repo::{
     Advance, Change, LocalRepo, MAX_REVERT_CHANGESETS, OpId, RepoError, RevertRequest,
 };
+use swarmops_store::utf8_path;
 use swarmops_store::{Journal, RealFs};
 use swarmops_testkit::faults::checked;
 use swarmops_testkit::fs::NoSyncFs;
@@ -32,9 +33,9 @@ const LANDER: &str = "test/lander";
 const REASON: &str = "it broke the build";
 
 /// A fresh store, its writes checked against the store's ordering rules.
-fn new_store() -> (TempDir, Utf8PathBuf, LocalRepo) {
+fn new_store() -> (TempDir, PathBuf, LocalRepo) {
     let dir = tempfile::tempdir().unwrap();
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+    let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
     let repo = LocalRepo::create_with_fs(&root, "test", checked(RealFs::new())).unwrap();
     (dir, root, repo)
 }
@@ -84,7 +85,7 @@ fn main_head(repo: &LocalRepo) -> ChangesetId {
 }
 
 /// How many frames the journal of the store at `root` lists.
-fn frame_count(root: &Utf8Path) -> u64 {
+fn frame_count(root: &Path) -> u64 {
     Journal::open(&layout_of(root), Arc::new(RealFs::new()))
         .unwrap()
         .frame_count()
@@ -130,18 +131,18 @@ fn meta(repo: &LocalRepo, id: ChangesetId, key: &str) -> Option<String> {
 }
 
 /// Every file of the store at `root` below `meta/` and `objects/`, with its bytes.
-fn store_files(root: &Utf8Path) -> BTreeMap<String, Vec<u8>> {
+fn store_files(root: &Path) -> BTreeMap<String, Vec<u8>> {
     let mut found = BTreeMap::new();
     let mut dirs = vec![root.join("meta"), root.join("objects")];
     while let Some(dir) = dirs.pop() {
         for entry in std::fs::read_dir(&dir).unwrap() {
             let entry = entry.unwrap();
-            let at = Utf8PathBuf::from_path_buf(entry.path()).unwrap();
+            let at = utf8_path::from_path_buf(entry.path()).unwrap();
             if entry.file_type().unwrap().is_dir() {
                 dirs.push(at);
                 continue;
             }
-            let name = at.strip_prefix(root).unwrap().to_string();
+            let name = at.strip_prefix(root).unwrap().display().to_string();
             found.insert(name, std::fs::read(&at).unwrap());
         }
     }
@@ -417,7 +418,7 @@ fn a_revert_off_the_target_is_refused() {
 #[test]
 fn a_revert_past_its_bound_is_too_large() {
     let dir = tempfile::tempdir().unwrap();
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+    let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
     let repo = LocalRepo::create_with_fs(&root, "test", Arc::new(NoSyncFs)).unwrap();
     let t0 = advance(&repo, ACTOR, &[], vec![put("f", b"f\n")]);
     let mut chain = vec![t0];

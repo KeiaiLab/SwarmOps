@@ -22,9 +22,9 @@ mod tests;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use camino::Utf8Path;
 use swarmops_api::health::{
     ALERT_LAND_P99_MS, ALERT_RETRY_SHARE_MILLI, Alert, AlertRule, Coverage, DRIFT_MIN_SAMPLES,
     DRIFT_MIN_SAMPLES_P99, Direction, Drift, Figure, Gauge, HEALTH_BASELINE_S, HEALTH_FACTOR_MILLI,
@@ -69,14 +69,13 @@ const ALERT_BUSY_LIMIT: u64 = 0;
 
 /// Appends `record` to the operation records of the store at `root`, in `health/`, which it
 /// makes one level below `root` and never a root of its own. Unsynced: diagnostics.
-pub fn append(root: &Utf8Path, record: &OpRecord) -> io::Result<()> {
+pub fn append(root: &Path, record: &OpRecord) -> io::Result<()> {
     append_within(root, record, MAX_OP_RECORDS_BYTES)
 }
 
 /// Reads the operation and serve records of the store at `root` and compares their windows:
 /// [`compute`] over the files, older first.
-pub fn read(root: &Utf8Path, req: &HealthReq) -> Result<HealthResp, OpError> {
-    let root = root.as_std_path();
+pub fn read(root: &Path, req: &HealthReq) -> Result<HealthResp, OpError> {
     let ops = records::lines(&root.join(HEALTH_DIR), &FILES);
     let served = records::lines(&root.join(records::SERVE_DIR), &records::SERVE);
     compute(ops, served, req)
@@ -116,8 +115,8 @@ where
 }
 
 /// [`append`] with `bound` for the rotation.
-fn append_within(root: &Utf8Path, record: &OpRecord, bound: u64) -> io::Result<()> {
-    let dir = root.as_std_path().join(HEALTH_DIR);
+fn append_within(root: &Path, record: &OpRecord, bound: u64) -> io::Result<()> {
+    let dir = root.join(HEALTH_DIR);
     if let Err(e) = fs::create_dir(&dir)
         && e.kind() != io::ErrorKind::AlreadyExists
     {

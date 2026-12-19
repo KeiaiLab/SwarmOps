@@ -562,9 +562,9 @@ fn name_in(names: &[(FileKind, &'static str)], kind: FileKind) -> Result<&'stati
 
 #[cfg(test)]
 mod tests {
+
     use std::sync::Arc;
 
-    use camino::Utf8Path;
     use swarmops_api::{CommitReq, Identity, StoreOps};
     use swarmops_ops::LocalOps;
 
@@ -577,7 +577,9 @@ mod tests {
     fn carry_of(ours: &str, theirs: &str) -> Carried {
         // 1. A store, its head.
         let tmp = tempfile::tempdir().unwrap();
-        let root = Utf8Path::from_path(tmp.path()).unwrap().join("store");
+        let root = swarmops_store::utf8_path::from_path(tmp.path())
+            .unwrap()
+            .join("store");
         let (ops, _) = LocalOps::init(&root, "acme").unwrap();
         let who = Identity::parse("agent/tester").unwrap();
         let commit = |parent: Option<&str>, puts: &[(&str, &str)]| {

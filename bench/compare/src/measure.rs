@@ -25,7 +25,7 @@ pub fn base_dir() -> PathBuf {
         PathBuf::from,
     );
     fs::create_dir_all(&dir).expect("create the bench base dir");
-    let utf8 = camino::Utf8Path::from_path(&dir).expect("a UTF-8 bench dir");
+    let utf8 = swarmops_store::utf8_path::from_path(&dir).expect("a UTF-8 bench dir");
     assert!(
         swarmops_store::is_native_linux_fs(utf8),
         "{} is not on a native Linux filesystem",

@@ -627,14 +627,14 @@ fn step_views_refuses_an_unknown_feature() {
     let (_dir, layout, store) = new_store();
     insert_in_frames(&store, 3_000, 1_500);
     fs::write(layout.features_file(), "swarmops-features 1\nnewer\n").unwrap();
-    let before = files_under(layout.views_dir().as_std_path());
+    let before = files_under(&layout.views_dir());
 
     let got = store.step_views();
     assert!(
         matches!(&got, Err(StoreError::TooNew { features, .. }) if features == &["newer"]),
         "{got:?}"
     );
-    assert_eq!(files_under(layout.views_dir().as_std_path()), before);
+    assert_eq!(files_under(&layout.views_dir()), before);
 }
 
 /// Below FORMAT 3 a step is `Step::Skipped` and touches no file of the store (G13).
@@ -645,14 +645,10 @@ fn step_views_skips_formats_1_and_2() {
         let layout = Layout::with_format(layout.root(), format);
         let store = MetaStore::create_in(layout.clone(), real_fs()).unwrap();
         insert(&store, 0..2_000);
-        let before = files_under(layout.root().as_std_path());
+        let before = files_under(layout.root());
 
         assert_eq!(store.step_views().unwrap(), Step::Skipped, "{format:?}");
-        assert_eq!(
-            files_under(layout.root().as_std_path()),
-            before,
-            "{format:?}"
-        );
+        assert_eq!(files_under(layout.root()), before, "{format:?}");
     }
 }
 

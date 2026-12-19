@@ -26,7 +26,6 @@ swarmops-merge = { path = "../swarmops-merge", version = "0.13.0" }
 swarmops-store = { path = "../swarmops-store", version = "0.13.0" }
 # A land's backoff draws its jitter from a hash of its key and attempt, not from an RNG.
 blake3.workspace = true
-camino.workspace = true
 postcard.workspace = true
 serde.workspace = true
 

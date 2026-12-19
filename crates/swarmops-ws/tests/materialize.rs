@@ -118,14 +118,14 @@ fn an_update_writes_only_what_changed() {
     let mut written: Vec<String> = host
         .calls_of(HostMethod::WriteFile)
         .iter()
-        .map(|p| p.strip_prefix(&dir).unwrap().to_string())
+        .map(|p| p.strip_prefix(&dir).unwrap().display().to_string())
         .collect();
     written.sort();
     assert_eq!(written, ["src/m07.rs", "src/new/added.rs"]);
     let removed: Vec<String> = host
         .calls_of(HostMethod::RemoveFile)
         .iter()
-        .map(|p| p.strip_prefix(&dir).unwrap().to_string())
+        .map(|p| p.strip_prefix(&dir).unwrap().display().to_string())
         .collect();
     assert_eq!(removed, ["src/m31.rs"]);
 
@@ -521,12 +521,13 @@ fn a_killed_materialisation_finishes_on_the_next_open_sampled() {
 /// The crash sweep of a create, run by the two tests above.
 #[cfg(feature = "test-hooks")]
 mod killed {
+    use std::path::Path;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use camino::Utf8Path;
     use swarmops_api::{Identity, WsCreateReq};
     use swarmops_ops::LocalOps;
+    use swarmops_store::utf8_path;
     use swarmops_store::{CrashAtFs, FsOps};
     use swarmops_testkit::child;
     use swarmops_ws::hostfs::CrashAtHost;
@@ -568,7 +569,7 @@ mod killed {
         let counting_host = Arc::new(CrashAtHost::new(RealHost::default(), 0));
         let counting_fs = Arc::new(CrashAtFs::new(RealFs::new(), 0));
         let ctx = f.ctx_with(counting_host.clone(), counting_fs.clone());
-        swarmops_ws::create(&ctx, request(f.root.as_str(), "count")).unwrap();
+        swarmops_ws::create(&ctx, request(utf8_path::text(&f.root), "count")).unwrap();
         let (host_calls, fs_calls) = (counting_host.calls(), counting_fs.calls());
         assert!(host_calls > 100 && fs_calls > 4, "{host_calls} {fs_calls}");
 
@@ -586,7 +587,7 @@ mod killed {
                     let ops = LocalOps::open(&f.root).unwrap();
                     let ctx = ctx_on(
                         &ops,
-                        f.root.as_str(),
+                        utf8_path::text(&f.root),
                         Arc::new(RealHost::default()),
                         Arc::new(RealFs::new()),
                     );
@@ -608,7 +609,7 @@ mod killed {
         let name = parts.next().unwrap();
 
         // 2. The create over the layer that aborts.
-        let ops = LocalOps::open(Utf8Path::new(root)).unwrap();
+        let ops = LocalOps::open(Path::new(root)).unwrap();
         let (host, fs): (Arc<dyn HostFs>, Arc<dyn FsOps>) = match layer {
             "host" => (
                 Arc::new(CrashAtHost::new(RealHost::default(), k)),
@@ -631,7 +632,7 @@ mod killed {
         let name = format!("{layer}-{k}");
         let out = child::run(
             child::this_test(test)
-                .env(STORE, f.root.as_str())
+                .env(STORE, utf8_path::text(&f.root))
                 .env(CUT, format!("{layer}:{k}:{name}")),
         );
         assert!(!out.status.success(), "{name}: the child was not killed");
@@ -641,7 +642,7 @@ mod killed {
         if state::path_in(&dir).exists() {
             Workspace::open(ctx, Locate::Name(name.clone())).unwrap();
         } else {
-            swarmops_ws::create(ctx, request(f.root.as_str(), &name)).unwrap();
+            swarmops_ws::create(ctx, request(utf8_path::text(&f.root), &name)).unwrap();
         }
         assert_eq!(tree_of(&dir), expected, "{name}");
         let intent = dir.join(SWARMWS_DIR).join("journal/materialize.json");
@@ -666,9 +667,9 @@ mod killed {
 
     /// The create of workspace `name` beside the store at `root`, of the whole of `main`.
     fn request(root: &str, name: &str) -> WsCreateReq {
-        let dir = Utf8Path::new(root).parent().unwrap().join(name);
+        let dir = Path::new(root).parent().unwrap().join(name);
         let mut out = WsCreateReq::new(name.to_owned());
-        out.path = Some(dir.to_string());
+        out.path = Some(dir.display().to_string());
         out.base = "main".into();
         out.all = true;
         out.status_after = StatusAfter::None;
@@ -828,7 +829,7 @@ fn a_non_utf8_path_is_invalid_arg() {
     let relative = swarmops_ws::workspace::host_path(std::path::Path::new("ws")).unwrap_err();
     assert_eq!(relative.code, "E_INVALID_ARG", "{relative:?}");
     let fine = swarmops_ws::workspace::host_path(std::path::Path::new("/tmp/ws")).unwrap();
-    assert_eq!(fine, "/tmp/ws");
+    assert_eq!(fine, std::path::Path::new("/tmp/ws"));
 }
 
 /// `ws create` with neither prefixes nor `all` answers `all` and writes `"all": true` to
@@ -840,7 +841,7 @@ fn a_bare_create_answers_and_stores_all() {
     let base = f.commit(None, &[Put::File("src/a.txt", "a\n")]);
     let dir = f.beside("w");
     let mut req = WsCreateReq::new("w".to_owned());
-    req.path = Some(dir.to_string());
+    req.path = Some(dir.display().to_string());
     req.base = base.as_str().into();
     req.status_after = StatusAfter::None;
     let made = swarmops_ws::create(&f.ctx(), req).unwrap();
@@ -879,7 +880,7 @@ fn a_bare_workspace_holds_the_whole_tree() {
 
         // 2. The same create again: the same workspace.
         let mut again = WsCreateReq::new("w".to_owned());
-        again.path = Some(dir.to_string());
+        again.path = Some(dir.display().to_string());
         again.base = base.as_str().into();
         again.status_after = StatusAfter::None;
         let again = swarmops_ws::create(&f.ctx(), again).unwrap();
@@ -916,7 +917,7 @@ fn a_bare_workspace_holds_the_whole_tree() {
 }
 
 /// The intent file of workspace `dir`.
-fn intent_of(dir: &camino::Utf8Path) -> camino::Utf8PathBuf {
+fn intent_of(dir: &std::path::Path) -> std::path::PathBuf {
     dir.join(SWARMWS_DIR).join("journal/materialize.json")
 }
 
@@ -1221,9 +1222,9 @@ fn a_killed_new_path_materialize_ends_whole() {
 /// The crash sweep of a new-path materialize, run by the test above.
 #[cfg(feature = "test-hooks")]
 mod new_path_killed {
+    use std::path::Path;
     use std::sync::Arc;
 
-    use camino::Utf8Path;
     use swarmops_api::Identity;
     use swarmops_ops::LocalOps;
     use swarmops_store::{CrashAtFs, FsOps};
@@ -1269,7 +1270,7 @@ mod new_path_killed {
             let dir = made(&f, &base, &name);
             let out = child::run(
                 child::this_test(test)
-                    .env(STORE, f.root.as_str())
+                    .env(STORE, swarmops_store::utf8_path::text(&f.root))
                     .env(CUT, format!("{k}:{name}")),
             );
             assert!(!out.status.success(), "{name}: the child was not killed");
@@ -1295,7 +1296,7 @@ mod new_path_killed {
     }
 
     /// Workspace `name` of `src` on `base`, the agent's new file in it; its directory.
-    fn made(f: &Fixture, base: &str, name: &str) -> camino::Utf8PathBuf {
+    fn made(f: &Fixture, base: &str, name: &str) -> std::path::PathBuf {
         f.create(name, base, &["src"]);
         let dir = f.beside(name);
         write(&dir, NEW, TEXT);
@@ -1306,7 +1307,7 @@ mod new_path_killed {
     /// store at `root`, over a durable files' layer aborting at its call `k`.
     fn crash(root: &str, cut: &str) {
         let (k, name) = cut.split_once(':').unwrap();
-        let ops = LocalOps::open(Utf8Path::new(root)).unwrap();
+        let ops = LocalOps::open(Path::new(root)).unwrap();
         let host: Arc<dyn HostFs> = Arc::new(RealHost::default());
         let fs: Arc<dyn FsOps> = Arc::new(CrashAtFs::new(RealFs::new(), k.parse().unwrap()));
         let ctx = Ctx::new(
@@ -1379,9 +1380,9 @@ fn a_refused_restore_clears_nothing() {
 mod swap {
     use std::io;
     use std::os::unix::fs::PermissionsExt;
+    use std::path::{Path, PathBuf};
     use std::sync::{Arc, Mutex};
 
-    use camino::{Utf8Path, Utf8PathBuf};
     use swarmops_api::{OpError, WsStatusReq};
     use swarmops_ws::hostfs::{HostFs, HostMeta};
     use swarmops_ws::{RealHost, lock, materialize};
@@ -1398,22 +1399,13 @@ mod swap {
     #[derive(Debug, Clone)]
     enum Swap {
         /// The directory becomes a symlink to `outside`, an empty directory.
-        DirToLink {
-            dir: Utf8PathBuf,
-            outside: Utf8PathBuf,
-        },
+        DirToLink { dir: PathBuf, outside: PathBuf },
         /// The file becomes a symlink to the file `outside`.
-        FileToLink {
-            file: Utf8PathBuf,
-            outside: Utf8PathBuf,
-        },
+        FileToLink { file: PathBuf, outside: PathBuf },
         /// The file becomes a hard link of the file `outside`.
-        FileToHardLink {
-            file: Utf8PathBuf,
-            outside: Utf8PathBuf,
-        },
+        FileToHardLink { file: PathBuf, outside: PathBuf },
         /// The directory loses every permission bit.
-        DirUnopenable { dir: Utf8PathBuf },
+        DirUnopenable { dir: PathBuf },
     }
 
     /// The write calls a [`Swapper`] can wait for.
@@ -1444,7 +1436,7 @@ mod swap {
         }
 
         /// Makes the swap if `method` on `path` is the write it waits for.
-        fn hit(&self, method: Write, path: &Utf8Path) {
+        fn hit(&self, method: Write, path: &Path) {
             // 1. Not the write it waits for, or swapped already: nothing.
             if self.on != Write::Any && self.on != method {
                 return;
@@ -1478,7 +1470,7 @@ mod swap {
     }
 
     /// The path a swap replaces.
-    fn target(swap: &Swap) -> &Utf8Path {
+    fn target(swap: &Swap) -> &Path {
         match swap {
             Swap::DirToLink { dir, .. } | Swap::DirUnopenable { dir } => dir,
             Swap::FileToLink { file, .. } | Swap::FileToHardLink { file, .. } => file,
@@ -1486,65 +1478,65 @@ mod swap {
     }
 
     impl HostFs for Swapper {
-        fn write_file(&self, root: &Utf8Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
+        fn write_file(&self, root: &Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
             self.hit(Write::Any, &root.join(rel));
             self.inner.write_file(root, rel, bytes)
         }
 
-        fn symlink(&self, root: &Utf8Path, rel: &str, target: &str) -> io::Result<()> {
+        fn symlink(&self, root: &Path, rel: &str, target: &str) -> io::Result<()> {
             self.hit(Write::Any, &root.join(rel));
             self.inner.symlink(root, rel, target)
         }
 
-        fn symlink_metadata(&self, path: &Utf8Path) -> io::Result<Option<HostMeta>> {
+        fn symlink_metadata(&self, path: &Path) -> io::Result<Option<HostMeta>> {
             self.inner.symlink_metadata(path)
         }
 
-        fn read_file(&self, path: &Utf8Path) -> io::Result<Vec<u8>> {
+        fn read_file(&self, path: &Path) -> io::Result<Vec<u8>> {
             self.inner.read_file(path)
         }
 
-        fn read_dir(&self, path: &Utf8Path) -> io::Result<Vec<String>> {
+        fn read_dir(&self, path: &Path) -> io::Result<Vec<String>> {
             self.inner.read_dir(path)
         }
 
-        fn remove_file(&self, root: &Utf8Path, rel: &str) -> io::Result<()> {
+        fn remove_file(&self, root: &Path, rel: &str) -> io::Result<()> {
             self.hit(Write::Any, &root.join(rel));
             self.inner.remove_file(root, rel)
         }
 
-        fn remove_dir_if_empty(&self, root: &Utf8Path, rel: &str) -> io::Result<bool> {
+        fn remove_dir_if_empty(&self, root: &Path, rel: &str) -> io::Result<bool> {
             self.hit(Write::Any, &root.join(rel));
             self.inner.remove_dir_if_empty(root, rel)
         }
 
-        fn create_dir_all(&self, root: &Utf8Path, rel: &str) -> io::Result<()> {
+        fn create_dir_all(&self, root: &Path, rel: &str) -> io::Result<()> {
             self.hit(Write::Any, &root.join(rel));
             self.inner.create_dir_all(root, rel)
         }
 
-        fn rename(&self, root: &Utf8Path, from: &str, to: &str) -> io::Result<()> {
+        fn rename(&self, root: &Path, from: &str, to: &str) -> io::Result<()> {
             self.hit(Write::Any, &root.join(to));
             self.inner.rename(root, from, to)
         }
 
-        fn read_link(&self, path: &Utf8Path) -> io::Result<String> {
+        fn read_link(&self, path: &Path) -> io::Result<String> {
             self.inner.read_link(path)
         }
 
-        fn set_mode(&self, root: &Utf8Path, rel: &str, mode: u32) -> io::Result<()> {
+        fn set_mode(&self, root: &Path, rel: &str, mode: u32) -> io::Result<()> {
             self.hit(Write::SetMode, &root.join(rel));
             self.inner.set_mode(root, rel, mode)
         }
     }
 
     /// Sets the permission bits of `path` to `mode`.
-    fn set_mode(path: &Utf8Path, mode: u32) {
+    fn set_mode(path: &Path, mode: u32) {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
     }
 
     /// The permission bits of `path`.
-    fn mode_of(path: &Utf8Path) -> u32 {
+    fn mode_of(path: &Path) -> u32 {
         std::fs::metadata(path).unwrap().permissions().mode() & 0o7777
     }
 
@@ -1566,7 +1558,7 @@ mod swap {
 
     /// A workspace of `base` (`d1/a` and the file `run.sh`) and a next changeset that adds
     /// `d1/b` and makes `run.sh` executable; the workspace's directory and the next id.
-    fn two_trees(f: &Fixture) -> (Utf8PathBuf, String) {
+    fn two_trees(f: &Fixture) -> (PathBuf, String) {
         let base = f.commit(
             None,
             &[Put::File("d1/a", "a\n"), Put::File("run.sh", "#!/bin/sh\n")],
@@ -1692,14 +1684,15 @@ mod swap {
 /// `renameat2(RENAME_EXCHANGE)`, so the directory is never missing between the two states.
 #[cfg(target_os = "linux")]
 mod swap_race {
+    use std::path::Path;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::thread::{self, JoinHandle};
     use std::time::{Duration, Instant};
 
-    use camino::Utf8Path;
     use rustix::fs::{CWD, RenameFlags, renameat_with};
     use swarmops_api::{OpError, WsStatusReq};
+    use swarmops_store::utf8_path;
     use swarmops_ws::{RealFs, RealHost, lock, materialize, pending};
 
     use crate::fixture::{Fixture, Put};
@@ -1847,7 +1840,7 @@ mod swap_race {
     }
 
     /// Whether workspace directory `dir` holds an update's intent, left by a refused write.
-    fn intent_left(dir: &Utf8Path) -> bool {
+    fn intent_left(dir: &Path) -> bool {
         pending::read_intent(&RealFs::new(), dir).unwrap().is_some()
     }
 
@@ -1860,7 +1853,7 @@ mod swap_race {
     impl Swapping {
         /// Starts exchanging `dir` and `link` after `delay`, the directory in the workspace
         /// first.
-        fn start(dir: &Utf8Path, link: &Utf8Path, delay: Duration) -> Self {
+        fn start(dir: &Path, link: &Path, delay: Duration) -> Self {
             let stop = Arc::new(AtomicBool::new(false));
             let (dir, link, stopped) = (dir.to_owned(), link.to_owned(), stop.clone());
             let thread = thread::spawn(move || {
@@ -1894,20 +1887,20 @@ mod swap_race {
     }
 
     /// Swaps `dir` and `link` in one call.
-    fn exchange(dir: &Utf8Path, link: &Utf8Path) {
-        let (dir, link) = (dir.as_str(), link.as_str());
+    fn exchange(dir: &Path, link: &Path) {
+        let (dir, link) = (utf8_path::text(dir), utf8_path::text(link));
         renameat_with(CWD, dir, CWD, link, RenameFlags::EXCHANGE).unwrap();
     }
 
     /// Moves the swapped directory from place `now` to place `want`.
-    fn put(now: Place, want: Place, dir: &Utf8Path, link: &Utf8Path) {
+    fn put(now: Place, want: Place, dir: &Path, link: &Path) {
         if now != want {
             exchange(dir, link);
         }
     }
 
     /// The names in directory `dir`, sorted.
-    fn listing(dir: &Utf8Path) -> Vec<String> {
+    fn listing(dir: &Path) -> Vec<String> {
         let mut names: Vec<String> = (std::fs::read_dir(dir).unwrap())
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
             .collect();
@@ -1963,17 +1956,24 @@ fn the_hint_names_moving_the_file() {
 
 /// The directories below `dir`, by repository path, `.swarmws/` left out: an update prunes the
 /// ones it empties, as a fresh create never makes them.
-fn dirs_of(dir: &camino::Utf8Path) -> Vec<String> {
+fn dirs_of(dir: &std::path::Path) -> Vec<String> {
     let mut found = Vec::new();
     let mut todo = vec![dir.to_owned()];
     while let Some(at) = todo.pop() {
-        for entry in at.read_dir_utf8().unwrap() {
+        for entry in swarmops_store::utf8_path::read_dir(&at).unwrap() {
             let entry = entry.unwrap();
             let is_dir = entry.file_type().unwrap().is_dir();
             if !is_dir || entry.file_name() == SWARMWS_DIR {
                 continue;
             }
-            found.push(entry.path().strip_prefix(dir).unwrap().to_string());
+            found.push(
+                entry
+                    .path()
+                    .strip_prefix(dir)
+                    .unwrap()
+                    .display()
+                    .to_string(),
+            );
             todo.push(entry.path().to_owned());
         }
     }

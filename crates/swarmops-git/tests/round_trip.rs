@@ -19,7 +19,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use camino::Utf8PathBuf;
 use swarmops_core::bytes::to_u64;
 use swarmops_core::{ChangesetId, EntryTarget, LeafKind, RepoPath, Signature};
 use swarmops_git::{
@@ -28,6 +27,7 @@ use swarmops_git::{
     RawCommit, RawIdent, RawKind, RawTree, Stored, export, import, register,
 };
 use swarmops_repo::{Change, LandRequest, LandStatus, LocalRepo, OpId, OpRecord, RepoError};
+use swarmops_store::utf8_path;
 use swarmops_testkit::fs::NoSyncFs;
 use swarmops_testkit::git::{self, GitFixture, Manifest};
 use swarmops_testkit::repo::{put, put_as, request};
@@ -111,7 +111,7 @@ struct Store {
 
 fn store() -> Store {
     let dir = tempfile::tempdir().expect("a temp dir");
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).expect("a UTF-8 temp dir");
+    let root = utf8_path::from_path_buf(dir.path().join("store")).expect("a UTF-8 temp dir");
     let mut repo = LocalRepo::create_with_fs(&root, "test", Arc::new(NoSyncFs)).expect("create");
     register(&mut repo).expect("register ExportOid");
     Store { _dir: dir, repo }

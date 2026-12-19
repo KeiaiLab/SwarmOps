@@ -25,10 +25,10 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use camino::Utf8PathBuf;
 use criterion::measurement::WallTime;
 use criterion::{BenchmarkGroup, BenchmarkId, Criterion, criterion_group, criterion_main};
 use swarmops_core::{ChangesetId, ObjectKind, hash_object};
+use swarmops_store::utf8_path;
 use swarmops_store::{ChangesetMeta, Index, Layout, RealFs};
 use swarmops_testkit::measure::{base_dir, mix};
 use tempfile::TempDir;
@@ -69,7 +69,7 @@ fn changeset(n: u64) -> ChangesetMeta {
 /// nothing).
 fn build(base: &Path, size: u64) -> (TempDir, Index) {
     let dir = tempfile::tempdir_in(base).expect("create store dir");
-    let root = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).expect("UTF-8 store dir");
+    let root = utf8_path::from_path_buf(dir.path().to_path_buf()).expect("UTF-8 store dir");
     let mut index =
         Index::create(&Layout::new(root), Arc::new(RealFs::new())).expect("create index");
     for n in 0..size - TAIL {

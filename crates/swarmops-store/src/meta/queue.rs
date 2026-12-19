@@ -795,9 +795,8 @@ impl MetaStore {
         let deadline = seams.now() + self.lock_timeout();
         let own = RequestId::new();
         let dir = self.layout.queue_dir();
-        let queued = serve == Serve::Queue
-            && REQUEST_FIXED + body.len() <= REQUEST_MAX
-            && usable(dir.as_std_path());
+        let queued =
+            serve == Serve::Queue && REQUEST_FIXED + body.len() <= REQUEST_MAX && usable(&dir);
         if !queued {
             return self.own_only(own, body, None, deadline, seams);
         }
@@ -857,13 +856,12 @@ impl MetaStore {
     /// `None`, the temp removed, if any of that fails other than by a janitor pass.
     fn enqueue(&self, own: &RequestId, record: &[u8], seams: &Seams) -> Option<OwnFile> {
         let dir = self.layout.queue_dir();
-        let dir = dir.as_std_path();
-        if let Err(e) = fs::create_dir(dir)
+        if let Err(e) = fs::create_dir(&dir)
             && e.kind() != io::ErrorKind::AlreadyExists
         {
             return None;
         }
-        if !usable(dir) {
+        if !usable(&dir) {
             return None;
         }
 
@@ -871,7 +869,7 @@ impl MetaStore {
         // again through a temp named by a fresh id, one that pass never listed.
         let mut temp_id = own.clone();
         for _ in 0..PLACE_TRIES {
-            match self.place(dir, &temp_id, own, record, seams) {
+            match self.place(&dir, &temp_id, own, record, seams) {
                 Placement::Placed(file) => return Some(OwnFile { _file: file }),
                 Placement::Taken => temp_id = RequestId::new(),
                 Placement::Failed => return None,
@@ -924,7 +922,6 @@ impl MetaStore {
         seams: Seams,
     ) -> Result<Turn<'_>, StoreError> {
         let dir = self.layout.queue_dir();
-        let dir = dir.as_std_path();
         loop {
             // 1. The lock: lead, or settle the leader that claimed this request.
             if let Some(got) = wait.wait(ANSWER_POLL) {
@@ -933,7 +930,7 @@ impl MetaStore {
             }
 
             // 2. The answer, read without the lock; a declined rerun waits on this wait.
-            if exists(&Kind::Ans.path(dir, &own)) {
+            if exists(&Kind::Ans.path(&dir, &own)) {
                 return self.answered(&own, body, file, Some(wait), deadline, seams);
             }
 
@@ -943,7 +940,7 @@ impl MetaStore {
                 continue;
             }
             crash_point(self);
-            if seams.ops.remove(&Kind::Req.path(dir, &own)).is_ok() {
+            if seams.ops.remove(&Kind::Req.path(&dir, &own)).is_ok() {
                 return Err(StoreError::Busy);
             }
 
@@ -961,7 +958,7 @@ impl MetaStore {
         let dir = self.layout.queue_dir();
         for kind in [Kind::Req, Kind::Com] {
             crash_point(self);
-            if seams.ops.remove(&kind.path(dir.as_std_path(), own)).is_ok() {
+            if seams.ops.remove(&kind.path(&dir, own)).is_ok() {
                 return;
             }
         }
@@ -980,7 +977,7 @@ impl MetaStore {
         seams: Seams,
     ) -> Result<Turn<'_>, StoreError> {
         let dir = self.layout.queue_dir();
-        let path = Kind::Ans.path(dir.as_std_path(), own);
+        let path = Kind::Ans.path(&dir, own);
         let read = read_bounded(&*seams.ops, &path, ANSWER_MAX);
 
         // 1. The request file first, closed, then the answer (D11).
@@ -1017,7 +1014,6 @@ impl MetaStore {
         seams: Seams,
     ) -> Result<Turn<'_>, StoreError> {
         let dir = self.layout.queue_dir();
-        let dir = dir.as_std_path();
         let write = match self.write_locked(lock) {
             Ok(write) => write,
             Err(e) => {
@@ -1033,13 +1029,13 @@ impl MetaStore {
 
         // 2. The own request file: answered by that settlement, or removed and closed (step 7).
         if let Some((file, deadline)) = waiter {
-            if exists(&Kind::Ans.path(dir, &own)) {
+            if exists(&Kind::Ans.path(&dir, &own)) {
                 drop(write);
                 return self.answered(&own, body, file, None, deadline, seams);
             }
-            let req = Kind::Req.path(dir, &own);
+            let req = Kind::Req.path(&dir, &own);
             if !exists(&req) {
-                let com = Kind::Com.path(dir, &own);
+                let com = Kind::Com.path(&dir, &own);
                 let (at, why) = if exists(&com) {
                     (com, "claimed, and no readable manifest names it")
                 } else {
@@ -1056,7 +1052,7 @@ impl MetaStore {
         janitor(self, &seams);
         let mut lead = Lead::new(self, write, own, body, Serve::Queue, seams);
         let wanted = lead.lead_wait();
-        if manifests(&*lead.seams.ops, dir).is_empty() {
+        if manifests(&*lead.seams.ops, &dir).is_empty() {
             lead.wait_hook(wanted);
             lead.gather();
         }
@@ -1093,9 +1089,8 @@ fn manifests(ops: &dyn QueueOps, dir: &Path) -> Vec<RequestId> {
 /// settled is removed.
 fn settle(store: &MetaStore, write: &MetaWrite<'_>, seams: &Seams) {
     let dir = store.layout.queue_dir();
-    let dir = dir.as_std_path();
-    for leader in manifests(&*seams.ops, dir) {
-        let path = Kind::Batch.path(dir, &leader);
+    for leader in manifests(&*seams.ops, &dir) {
+        let path = Kind::Batch.path(&dir, &leader);
         let Ok(Some(record)) = read_bounded(&*seams.ops, &path, MANIFEST_MAX) else {
             continue;
         };
@@ -1122,9 +1117,8 @@ fn settle_member(
     member: &Named,
 ) -> bool {
     let dir = store.layout.queue_dir();
-    let dir = dir.as_std_path();
-    let (com, rid) = (Kind::Com.path(dir, &member.rid), &member.rid);
-    if exists(&Kind::Ans.path(dir, rid)) {
+    let (com, rid) = (Kind::Com.path(&dir, &member.rid), &member.rid);
+    if exists(&Kind::Ans.path(&dir, rid)) {
         return true;
     }
     if !exists(&com) {
@@ -1145,15 +1139,15 @@ fn settle_member(
             .is_some_and(|found| found == hash);
         if matches {
             let answer = Answer::new(Outcome::Committed { frame_seq: seq }, member.body.clone());
-            let temp = Kind::TempAns.path(dir, rid);
-            let to = Kind::Ans.path(dir, rid);
+            let temp = Kind::TempAns.path(&dir, rid);
+            let to = Kind::Ans.path(&dir, rid);
             return publish(seams, store, &temp, &to, &encode_answer(&answer));
         }
     }
 
     // 2. Else nothing of it was recorded: back in the queue.
     crash_point(store);
-    match seams.ops.rename(&com, &Kind::Req.path(dir, rid)) {
+    match seams.ops.rename(&com, &Kind::Req.path(&dir, rid)) {
         Ok(()) => true,
         Err(e) => e.kind() == io::ErrorKind::NotFound,
     }
@@ -1163,24 +1157,23 @@ fn settle_member(
 /// files a pass: names in the queue's grammar only.
 fn janitor(store: &MetaStore, seams: &Seams) {
     let dir = store.layout.queue_dir();
-    let dir = dir.as_std_path();
     let ops = &*seams.ops;
-    let Ok(names) = ops.list(dir) else {
+    let Ok(names) = ops.list(&dir) else {
         return;
     };
     let files: Vec<(Kind, RequestId)> = names.iter().filter_map(|name| Kind::of(name)).collect();
     let alive =
-        |kind: Kind, rid: &RequestId| liveness(ops, &kind.path(dir, rid)) == Liveness::Alive;
+        |kind: Kind, rid: &RequestId| liveness(ops, &kind.path(&dir, rid)) == Liveness::Alive;
     let owned = |rid: &RequestId| alive(Kind::Req, rid) || alive(Kind::Com, rid);
     let waited_on = files.iter().any(|(kind, rid)| {
-        *kind == Kind::Com && !exists(&Kind::Ans.path(dir, rid)) && alive(Kind::Com, rid)
+        *kind == Kind::Com && !exists(&Kind::Ans.path(&dir, rid)) && alive(Kind::Com, rid)
     });
     let mut removed = 0;
     for (kind, rid) in &files {
         if removed == JANITOR_MAX {
             return;
         }
-        let path = kind.path(dir, rid);
+        let path = kind.path(&dir, rid);
         let dead = match kind {
             Kind::Temp | Kind::Req | Kind::Com => liveness(ops, &path) == Liveness::Dead,
             Kind::TempAns | Kind::TempBatch => true,
@@ -1250,14 +1243,9 @@ impl<'a> Lead<'a> {
         let dir = self.store.layout.queue_dir();
         let limit = Instant::now() + LEAD_WAIT_LIMIT;
         while Instant::now() < limit {
-            let pending = (self
-                .seams
-                .ops
-                .list(dir.as_std_path())
-                .unwrap_or_default()
-                .iter())
-            .filter(|name| matches!(Kind::of(name), Some((Kind::Req, _))))
-            .count();
+            let pending = (self.seams.ops.list(&dir).unwrap_or_default().iter())
+                .filter(|name| matches!(Kind::of(name), Some((Kind::Req, _))))
+                .count();
             if pending >= wanted {
                 return;
             }
@@ -1269,9 +1257,8 @@ impl<'a> Lead<'a> {
     /// version; a dead one removed, never planned; one of another version to be declined.
     fn gather(&mut self) {
         let dir = self.store.layout.queue_dir();
-        let dir = dir.as_std_path();
         let ops = Arc::clone(&self.seams.ops);
-        let mut pending: Vec<RequestId> = (ops.list(dir).unwrap_or_default().iter())
+        let mut pending: Vec<RequestId> = (ops.list(&dir).unwrap_or_default().iter())
             .filter_map(|name| Kind::of(name))
             .filter(|(kind, rid)| *kind == Kind::Req && *rid != self.requests[0].rid)
             .map(|(_, rid)| rid)
@@ -1281,7 +1268,7 @@ impl<'a> Lead<'a> {
             if self.requests.len() + self.declined.len() >= MAX_BATCH {
                 return;
             }
-            let path = Kind::Req.path(dir, &rid);
+            let path = Kind::Req.path(&dir, &rid);
             let Ok(file) = ops.open(&path) else {
                 continue;
             };
@@ -1392,7 +1379,6 @@ impl<'a> Lead<'a> {
 
         // 3. The claims, in order, to the first that fails.
         let dir = self.store.layout.queue_dir();
-        let dir = dir.as_std_path();
         let mut batch = Batch {
             manifest: Some(manifest),
             members: Vec::new(),
@@ -1401,8 +1387,8 @@ impl<'a> Lead<'a> {
         for member in others {
             crash_point(self.store);
             let claimed = self.seams.ops.rename(
-                &Kind::Req.path(dir, &member.rid),
-                &Kind::Com.path(dir, &member.rid),
+                &Kind::Req.path(&dir, &member.rid),
+                &Kind::Com.path(&dir, &member.rid),
             );
             if let Err(e) = claimed {
                 batch.keep = e.kind() != io::ErrorKind::NotFound;
@@ -1474,8 +1460,7 @@ impl<'a> Lead<'a> {
         }
         let record = encode_manifest(&Manifest { first_seq, members });
         let dir = self.store.layout.queue_dir();
-        let dir = dir.as_std_path();
-        if !manifests(&*self.seams.ops, dir).is_empty() {
+        if !manifests(&*self.seams.ops, &dir).is_empty() {
             return Ok(None);
         }
         let own = &self
@@ -1483,7 +1468,7 @@ impl<'a> Lead<'a> {
             .as_ref()
             .expect("the own member is claimed first")
             .rid;
-        let (temp, path) = (Kind::TempBatch.path(dir, own), Kind::Batch.path(dir, own));
+        let (temp, path) = (Kind::TempBatch.path(&dir, own), Kind::Batch.path(&dir, own));
         Ok(publish(&self.seams, self.store, &temp, &path, &record).then_some(path))
     }
 
@@ -1536,7 +1521,6 @@ impl<'a> Lead<'a> {
     /// answer failed or the claim kept it.
     fn answer_all(&self, batch: &Batch, committed: &Result<Vec<CommitInfo>, StoreError>) {
         let dir = self.store.layout.queue_dir();
-        let dir = dir.as_std_path();
         let mut answered = true;
         for member in &batch.members {
             let outcome = outcome_of(member.frame, committed);
@@ -1546,8 +1530,8 @@ impl<'a> Lead<'a> {
             };
             let record = encode_answer(&Answer::new(outcome, body));
             let (temp, to) = (
-                Kind::TempAns.path(dir, &member.rid),
-                Kind::Ans.path(dir, &member.rid),
+                Kind::TempAns.path(&dir, &member.rid),
+                Kind::Ans.path(&dir, &member.rid),
             );
             answered &= publish(&self.seams, self.store, &temp, &to, &record);
         }
@@ -1610,13 +1594,12 @@ impl Drop for Lead<'_> {
             return;
         };
         let dir = self.store.layout.queue_dir();
-        let dir = dir.as_std_path();
         let mut back = !batch.keep;
         for member in &batch.members {
             crash_point(self.store);
             let renamed = self.seams.ops.rename(
-                &Kind::Com.path(dir, &member.rid),
-                &Kind::Req.path(dir, &member.rid),
+                &Kind::Com.path(&dir, &member.rid),
+                &Kind::Req.path(&dir, &member.rid),
             );
             back &= match renamed {
                 Ok(()) => true,
@@ -1647,10 +1630,10 @@ mod tests {
     //! writer, its flocks its own. A test that must hold the lock takes [`MetaLock`] itself and
     //! leads with it ([`MetaStore::lead_queue`]), so that it knows who leads.
 
+    use std::path::PathBuf;
     use std::sync::mpsc;
     use std::sync::{Mutex, PoisonError};
 
-    use camino::Utf8PathBuf;
     use swarmops_core::{ChangesetId, ObjectKind, hash_object};
 
     use super::*;
@@ -1803,27 +1786,27 @@ mod tests {
     }
 
     /// A fresh store.
-    pub(super) fn new_store() -> (tempfile::TempDir, Utf8PathBuf) {
+    pub(super) fn new_store() -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
-        let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+        let root = crate::utf8_path::from_path_buf(dir.path().join("store")).unwrap();
         fs::create_dir(&root).unwrap();
         MetaStore::create(&root).unwrap();
         (dir, root)
     }
 
     /// A handle of its own on the store at `root`: one writer.
-    pub(super) fn open(root: &Utf8PathBuf) -> MetaStore {
+    pub(super) fn open(root: &Path) -> MetaStore {
         let mut store = MetaStore::open(root).unwrap();
         store.set_parallelism(1);
         store
     }
 
-    pub(super) fn queue(root: &Utf8PathBuf) -> PathBuf {
-        root.join("meta/queue").into_std_path_buf()
+    pub(super) fn queue(root: &Path) -> PathBuf {
+        root.join("meta/queue")
     }
 
     /// The queue's files of `kind`.
-    pub(super) fn files(root: &Utf8PathBuf, kind: Kind) -> Vec<RequestId> {
+    pub(super) fn files(root: &Path, kind: Kind) -> Vec<RequestId> {
         let mut found: Vec<RequestId> = (fs::read_dir(queue(root)).into_iter().flatten())
             .filter_map(|entry| Kind::of(entry.ok()?.file_name().to_str()?))
             .filter(|(k, _)| *k == kind)
@@ -1834,7 +1817,7 @@ mod tests {
     }
 
     /// Waits until the queue holds `n` files of `kind`.
-    pub(super) fn wait_files(root: &Utf8PathBuf, kind: Kind, n: usize) -> Vec<RequestId> {
+    pub(super) fn wait_files(root: &Path, kind: Kind, n: usize) -> Vec<RequestId> {
         let deadline = Instant::now() + PATIENCE;
         loop {
             let found = files(root, kind);
@@ -1874,7 +1857,7 @@ mod tests {
     /// Writes a request record of `ask` under `rid`'s `kind` name; the file, open, if `alive`
     /// holds its flock.
     pub(super) fn seed(
-        root: &Utf8PathBuf,
+        root: &Path,
         kind: Kind,
         ask: Ask,
         alive: bool,
@@ -1894,7 +1877,7 @@ mod tests {
 
     /// Writes `answer` as `rid`'s answer, renamed into place as a leader's `publish` does: a
     /// waiter polls the name and reads without the lock, so it must never see it half written.
-    fn seed_answer(root: &Utf8PathBuf, rid: &RequestId, answer: &Answer) {
+    fn seed_answer(root: &Path, rid: &RequestId, answer: &Answer) {
         let dir = queue(root);
         let temp = Kind::TempAns.path(&dir, rid);
         fs::write(&temp, encode_answer(answer)).unwrap();
@@ -1902,7 +1885,7 @@ mod tests {
     }
 
     /// Writes `manifest` as `leader`'s.
-    fn seed_manifest(root: &Utf8PathBuf, leader: &RequestId, manifest: &Manifest) {
+    fn seed_manifest(root: &Path, leader: &RequestId, manifest: &Manifest) {
         fs::write(
             Kind::Batch.path(&queue(root), leader),
             encode_manifest(manifest),
@@ -2172,7 +2155,7 @@ mod tests {
     }
 
     /// A store handle on `fs`.
-    fn open_on(root: &Utf8PathBuf, fs: Arc<dyn FsOps>) -> MetaStore {
+    fn open_on(root: &Path, fs: Arc<dyn FsOps>) -> MetaStore {
         let mut store = MetaStore::open_with_fs(root, fs).unwrap();
         store.set_parallelism(1);
         store
@@ -2182,7 +2165,7 @@ mod tests {
     /// once the test holds the lock; `lead` runs on the test's lock once they are all queued.
     /// Returns the waiters' ends, in order, and what `lead` returned.
     fn with_waiters<T: Send>(
-        root: &Utf8PathBuf,
+        root: &Path,
         asks: &[Ask],
         leader: impl FnOnce(MetaLock) -> T + Send,
     ) -> (Vec<Result<Ended, StoreError>>, T) {
@@ -2584,7 +2567,7 @@ mod tests {
         let (ends, led) = with_waiters(&root, &[Ask::Frame(2)], |lock| {
             let log = Layout::new(root.clone()).journal_log();
             let spy = Spy::new(move |method, path| {
-                let failed = method == FsMethod::AppendDurable && path == log.as_std_path();
+                let failed = method == FsMethod::AppendDurable && path == log;
                 if failed {
                     return Err(io::Error::from_raw_os_error(libc::EIO));
                 }
@@ -2616,7 +2599,7 @@ mod tests {
             let dir = queue(&root);
             let seen = Arc::clone(&early);
             let spy = Spy::new(move |method, path| {
-                if method == FsMethod::AppendDurable && path == log.as_std_path() {
+                if method == FsMethod::AppendDurable && path == log {
                     let answers = (fs::read_dir(&dir).unwrap())
                         .filter(|e| {
                             matches!(
@@ -2646,7 +2629,7 @@ mod tests {
 
     /// A batch whose answers to the members named in `unanswered` fail: a leader that failed, or
     /// died, after the commit point.
-    fn unanswered_batch(root: &Utf8PathBuf, asks: &[Ask], unanswered: usize) -> Vec<RequestId> {
+    fn unanswered_batch(root: &Path, asks: &[Ask], unanswered: usize) -> Vec<RequestId> {
         let holder = open(root);
         let lock = hold(&holder);
         let mut alive = Vec::new();
@@ -2726,7 +2709,7 @@ mod tests {
 
     /// The manifest of a leader that died before its log append, naming `rids` with a frame
     /// each (whose hashes no frame has) at the store's next seq.
-    fn dead_manifest(root: &Utf8PathBuf, rids: &[RequestId]) -> RequestId {
+    fn dead_manifest(root: &Path, rids: &[RequestId]) -> RequestId {
         let store = open(root);
         let first_seq = store.write().unwrap().next_seq().unwrap();
         let members = (rids.iter().zip(0u32..))
@@ -3489,6 +3472,7 @@ mod tests {
 
         use super::*;
         use crate::fs_ops::{CRASH_AT_ENV, CrashAtFs, LEAD_WAIT_ENV};
+        use crate::utf8_path;
 
         /// Set only in a child: the store root it runs on.
         const ROOT_ENV: &str = "SWARMOPS_TEST_QUEUE_ROOT";
@@ -3509,9 +3493,9 @@ mod tests {
         }
 
         /// The root a child runs on, if this is one.
-        fn child_root() -> Option<Utf8PathBuf> {
+        fn child_root() -> Option<PathBuf> {
             let root = std::env::var(ROOT_ENV).ok()?;
-            Some(Utf8PathBuf::from(root))
+            Some(PathBuf::from(root))
         }
 
         /// Three turns at once, in a process whose lead-wait hook asks for two other requests:
@@ -3539,7 +3523,7 @@ mod tests {
             let (_dir, root) = new_store();
             let ran = child(
                 "the_lead_wait_hook_gathers_requests",
-                &[(ROOT_ENV, root.as_str()), (LEAD_WAIT_ENV, "2")],
+                &[(ROOT_ENV, utf8_path::text(&root)), (LEAD_WAIT_ENV, "2")],
             );
             let stderr = String::from_utf8_lossy(&ran.stderr);
             assert!(ran.status.success(), "{:?}\n{stderr}", ran.status);
@@ -3558,7 +3542,10 @@ mod tests {
             let (_dir, root) = new_store();
             let ran = child(
                 "a_malformed_lead_wait_panics",
-                &[(ROOT_ENV, root.as_str()), (LEAD_WAIT_ENV, "not-a-number")],
+                &[
+                    (ROOT_ENV, utf8_path::text(&root)),
+                    (LEAD_WAIT_ENV, "not-a-number"),
+                ],
             );
             let stderr = String::from_utf8_lossy(&ran.stderr);
             assert!(!ran.status.success(), "it panicked: {stderr}");
@@ -3585,7 +3572,10 @@ mod tests {
             let (_dir, root) = new_store();
             let ran = child(
                 "a_malformed_lead_wait_panics_beside_a_manifest",
-                &[(ROOT_ENV, root.as_str()), (LEAD_WAIT_ENV, "not-a-number")],
+                &[
+                    (ROOT_ENV, utf8_path::text(&root)),
+                    (LEAD_WAIT_ENV, "not-a-number"),
+                ],
             );
             let stderr = String::from_utf8_lossy(&ran.stderr);
             assert!(!ran.status.success(), "it panicked: {stderr}");
@@ -3600,9 +3590,9 @@ mod tests {
         const SEEDED: [Ask; 2] = [Ask::Frame(2), Ask::NoFrame];
 
         /// A copy of `template` at `to`, with the [`SEEDED`] requests, alive while the files are.
-        fn seeded(template: &Utf8PathBuf, to: &Utf8PathBuf) -> Vec<(RequestId, Option<File>)> {
+        fn seeded(template: &Path, to: &Path) -> Vec<(RequestId, Option<File>)> {
             let copied = Command::new("cp")
-                .args(["-a", template.as_str(), to.as_str()])
+                .args(["-a", utf8_path::text(template), utf8_path::text(to)])
                 .status();
             assert!(copied.unwrap().success(), "cp");
             SEEDED
@@ -3613,7 +3603,7 @@ mod tests {
 
         /// What the queue holds after a crash: (a manifest, a member claimed with no answer, a
         /// member answered), and how many manifests.
-        fn state(root: &Utf8PathBuf, rids: &[RequestId]) -> (bool, bool, bool, usize) {
+        fn state(root: &Path, rids: &[RequestId]) -> (bool, bool, bool, usize) {
             let manifests = files(root, Kind::Batch).len();
             let answers = files(root, Kind::Ans);
             let claimed = files(root, Kind::Com);
@@ -3625,7 +3615,7 @@ mod tests {
         /// Recovers the store at `root` as the next writers would, then checks that each seeded
         /// member was answered once: the one with a frame committed once, at the seq its answer
         /// names.
-        fn check_once(root: &Utf8PathBuf, rids: &[RequestId], k: u64) {
+        fn check_once(root: &Path, rids: &[RequestId], k: u64) {
             let store = open(root);
             turn(&store, Ask::NoFrame).unwrap_or_else(|e| panic!("k={k}: {e}"));
             let answer = |rid: &RequestId| {
@@ -3663,7 +3653,7 @@ mod tests {
             let (_template_dir, template) = new_store();
             let calls = {
                 let dir = tempfile::tempdir().unwrap();
-                let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+                let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
                 let _alive = seeded(&template, &root);
                 let counter = Arc::new(CrashAtFs::new(RealFs, 0));
                 let store = open_on(&root, Arc::clone(&counter) as Arc<dyn FsOps>);
@@ -3676,12 +3666,15 @@ mod tests {
             let mut reached = (false, false, false);
             for k in 1..=calls {
                 let dir = tempfile::tempdir().unwrap();
-                let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+                let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
                 let alive = seeded(&template, &root);
                 let rids: Vec<RequestId> = alive.iter().map(|(rid, _)| rid.clone()).collect();
                 let k_text = k.to_string();
                 let test = "a_queue_turn_crashing_at_any_call_answers_each_once";
-                let ran = child(test, &[(ROOT_ENV, root.as_str()), (CRASH_AT_ENV, &k_text)]);
+                let ran = child(
+                    test,
+                    &[(ROOT_ENV, utf8_path::text(&root)), (CRASH_AT_ENV, &k_text)],
+                );
                 let stderr = String::from_utf8_lossy(&ran.stderr);
                 assert_eq!(ran.status.signal(), Some(SIGABRT), "k={k}: {stderr}");
                 let (manifest, open_claim, answered, manifests) = state(&root, &rids);

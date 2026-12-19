@@ -75,7 +75,7 @@ fn list(layout: &Layout, names: &[&str]) {
 /// Every file under the root of `layout`, by path, with its bytes.
 fn files(layout: &Layout) -> BTreeMap<PathBuf, Vec<u8>> {
     let mut files = BTreeMap::new();
-    let mut dirs = vec![layout.root().as_std_path().to_path_buf()];
+    let mut dirs = vec![layout.root().to_path_buf()];
     while let Some(dir) = dirs.pop() {
         for entry in fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();

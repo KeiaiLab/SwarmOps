@@ -38,10 +38,10 @@
 
 use std::collections::BTreeMap;
 use std::io::{self, Read};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use camino::Utf8Path;
 use swarmops_core::bytes;
 
 use std::fs::{File, TryLockError};
@@ -141,29 +141,29 @@ pub fn upgrade(layout: &Layout, fs: Arc<dyn FsOps>) -> Result<Upgraded, StoreErr
 
 /// FORMAT 1 to 2, under the locks: the FORMAT 2 files, then the poison, unless a run that
 /// stopped after its poison wrote both; then the commit point.
-fn to_v2(root: &Utf8Path, fs: &StoreFs) -> Result<(), StoreError> {
+fn to_v2(root: &Path, fs: &StoreFs) -> Result<(), StoreError> {
     let v1 = Layout::with_format(root, StoreFormat::V1);
     if !poisoned(&v1.journal_ckpt(), UPGRADE_POISON) {
         write_v2(&v1, &Layout::with_format(root, StoreFormat::V2), fs)?;
-        fs.atomic_replace(v1.journal_ckpt().as_std_path(), UPGRADE_POISON)?;
+        fs.atomic_replace(v1.journal_ckpt(), UPGRADE_POISON)?;
     }
-    fs.atomic_replace(v1.format_file().as_std_path(), StoreFormat::V2.marker())?;
+    fs.atomic_replace(v1.format_file(), StoreFormat::V2.marker())?;
     Ok(())
 }
 
 /// FORMAT 2 to 3, under the locks: FORMAT 2 brought to its journal's end, FORMAT 3's files, then
 /// the poison, unless a run that stopped after its poison wrote them all (W11); then the commit
 /// point.
-fn to_v3(root: &Utf8Path, fs: &StoreFs) -> Result<(), StoreError> {
+fn to_v3(root: &Path, fs: &StoreFs) -> Result<(), StoreError> {
     let v2 = Layout::with_format(root, StoreFormat::V2);
     let v3 = Layout::with_format(root, StoreFormat::V3);
     if !poisoned(&v2.journal_ckpt(), UPGRADE_POISON_V3) {
         let (journal, records) = flush_v2(&v2, fs)?;
         clear_v3(&v3, fs)?;
         write_v3(&v3, fs, &journal, records)?;
-        fs.atomic_replace(v2.journal_ckpt().as_std_path(), UPGRADE_POISON_V3)?;
+        fs.atomic_replace(v2.journal_ckpt(), UPGRADE_POISON_V3)?;
     }
-    fs.atomic_replace(v3.format_file().as_std_path(), StoreFormat::V3.marker())?;
+    fs.atomic_replace(v3.format_file(), StoreFormat::V3.marker())?;
     Ok(())
 }
 
@@ -172,8 +172,8 @@ fn to_v3(root: &Utf8Path, fs: &StoreFs) -> Result<(), StoreError> {
 /// A view step holds it for one build and merge; it never waits for it.
 fn views_lock(layout: &Layout, fs: &StoreFs) -> Result<File, StoreError> {
     let path = layout.views_lock();
-    let file = open_flock_file(path.as_std_path(), Create::IfMissing)
-        .map_err(|e| fs.locate(FileOp::Open, &path, e))?;
+    let file =
+        open_flock_file(&path, Create::IfMissing).map_err(|e| fs.locate(FileOp::Open, &path, e))?;
     let started = Instant::now();
     loop {
         match file.try_lock() {
@@ -223,7 +223,7 @@ pub fn finish_if_poisoned(layout: &Layout, fs: Arc<dyn FsOps>) -> Result<bool, S
             StoreFormat::V1 => StoreFormat::V2,
             StoreFormat::V2 | StoreFormat::V3 => StoreFormat::V3,
         };
-        fs.atomic_replace(layout.format_file().as_std_path(), next.marker())?;
+        fs.atomic_replace(layout.format_file(), next.marker())?;
     }
 }
 
@@ -240,7 +240,7 @@ fn poison_of(layout: &Layout) -> Option<&'static [u8]> {
 /// Whether the checkpoint at `ckpt` is `poison`, read through `std::fs` and capped one byte past
 /// it. A checkpoint that does not read is not the poison: the store's own reads report it, as
 /// they would without an upgrade.
-fn poisoned(ckpt: &Utf8Path, poison: &[u8]) -> bool {
+fn poisoned(ckpt: &Path, poison: &[u8]) -> bool {
     let Ok(file) = fs_ops::open_regular(ckpt) else {
         return false;
     };
@@ -303,19 +303,19 @@ fn clear_v2(v2: &Layout, fs: &StoreFs) -> Result<(), StoreError> {
         fs.remove(file)?;
     }
     if !files.is_empty() {
-        fs.fsync_dir(dir.as_std_path())?;
+        fs.fsync_dir(dir)?;
     }
 
     // 2. The journal's files.
     let mut removed = false;
     for file in [v2.journal_off(), v2.journal_log(), v2.journal_ckpt()] {
         if std::fs::symlink_metadata(&file).is_ok() {
-            fs.remove(file.as_std_path())?;
+            fs.remove(file)?;
             removed = true;
         }
     }
     if removed {
-        fs.fsync_dir(v2.meta_dir().as_std_path())?;
+        fs.fsync_dir(v2.meta_dir())?;
     }
     Ok(())
 }
@@ -385,19 +385,19 @@ fn copy_frames(
     let ckpt = ckpt.ok_or(StoreError::JournalCorrupt { offset: old_ckpt })?;
 
     // 3. The frames durable before an entry lists them, then the entries.
-    fs.sync_data(log.as_std_path())?;
+    fs.sync_data(log)?;
     let off = v2.journal_off();
     append(fs, &off, &entries, bytes::to_u64(entries.len()))?;
-    fs.sync_data(off.as_std_path())?;
+    fs.sync_data(off)?;
     Ok(Copied { frames: next, ckpt })
 }
 
 /// Appends `bytes` to `path`, which must end at `end` once they are there.
-fn append(fs: &StoreFs, path: &Utf8Path, bytes: &[u8], end: u64) -> Result<(), StoreError> {
+fn append(fs: &StoreFs, path: &Path, bytes: &[u8], end: u64) -> Result<(), StoreError> {
     if bytes.is_empty() {
         return Ok(());
     }
-    let at = fs.append(path.as_std_path(), bytes)?;
+    let at = fs.append(path, bytes)?;
     if at + bytes::to_u64(bytes.len()) != end {
         return Err(StoreError::JournalCorrupt { offset: at });
     }
@@ -429,12 +429,12 @@ fn write_refs(
     refs: &BTreeMap<String, RefState>,
 ) -> Result<(), StoreError> {
     let dir = v2.refs_dir();
-    fs.create_dir_all(dir.as_std_path())?;
-    fs.fsync_dir(v2.meta_dir().as_std_path())?;
+    fs.create_dir_all(&dir)?;
+    fs.fsync_dir(v2.meta_dir())?;
     for (name, state) in refs {
         refs::check_ref_name_in(StoreFormat::V2, name)?;
         let bytes = format!("{name}\n{}\n{}\n", state.target, state.version);
-        fs.atomic_replace(dir.join(file_stem(name)).as_std_path(), bytes.as_bytes())?;
+        fs.atomic_replace(dir.join(file_stem(name)), bytes.as_bytes())?;
     }
     Ok(())
 }
@@ -526,12 +526,12 @@ fn clear_v3(v3: &Layout, fs: &StoreFs) -> Result<(), StoreError> {
 fn write_v3(v3: &Layout, fs: &StoreFs, journal: &Journal, records: u64) -> Result<(), StoreError> {
     // 1. No fact yet, and no feature: an empty column, no list.
     let facts = v3.facts_col();
-    fs.append(facts.as_std_path(), &[])?;
-    fs.sync_data(facts.as_std_path())?;
+    fs.append(&facts, &[])?;
+    fs.sync_data(facts)?;
 
     // 2. One run of every changeset record, then the manifest that names it.
     let views = v3.views_dir();
-    fs.create_dir_all(views.join(runs::TMP).as_std_path())?;
+    fs.create_dir_all(views.join(runs::TMP))?;
     let run = (records > 0).then_some(Run {
         domain: Domain::Changesets,
         from: 0,
@@ -545,7 +545,7 @@ fn write_v3(v3: &Layout, fs: &StoreFs, journal: &Journal, records: u64) -> Resul
         generation: 1,
         runs: run.into_iter().collect(),
     };
-    fs.atomic_replace(views.join(runs::MANIFEST).as_std_path(), &manifest.encode())?;
+    fs.atomic_replace(views.join(runs::MANIFEST), &manifest.encode())?;
 
     // 3. The checkpoint at the journal's end: every frame before it is FORMAT 2's, without a
     //    nonce, so the base seq is their count.
@@ -557,11 +557,11 @@ fn write_v3(v3: &Layout, fs: &StoreFs, journal: &Journal, records: u64) -> Resul
         records,
         fact_rows: 0,
     };
-    fs.atomic_replace(v3.journal_ckpt().as_std_path(), &ckpt.encode())?;
+    fs.atomic_replace(v3.journal_ckpt(), &ckpt.encode())?;
 
     // 4. The entries of the new files durable, then all read back.
     for dir in [v3.meta_dir(), views, v3.meta_path(IDX_DIR)] {
-        fs.fsync_dir(dir.as_std_path())?;
+        fs.fsync_dir(dir)?;
     }
     check_v3(v3, fs, ckpt, &manifest, built)
 }
@@ -583,11 +583,11 @@ fn write_run(v3: &Layout, fs: &StoreFs, run: &Run) -> Result<Vec<u8>, StoreError
     // 2. Written in tmp/, synced, its entry there too (the rename syncs only sorted3/), renamed.
     let bytes = runs::encode_run(run, [&ids, &dh]);
     let tmp = runs::tmp_path(v3, &run.name());
-    fs.append(tmp.as_std_path(), &bytes)?;
-    fs.sync_data(tmp.as_std_path())?;
-    fs.fsync_dir(v3.views_dir().join(runs::TMP).as_std_path())?;
+    fs.append(&tmp, &bytes)?;
+    fs.sync_data(&tmp)?;
+    fs.fsync_dir(v3.views_dir().join(runs::TMP))?;
     let path = runs::run_path(v3, run);
-    fs.rename_durable(tmp.as_std_path(), path.as_std_path())?;
+    fs.rename_durable(tmp, path)?;
     Ok(bytes)
 }
 

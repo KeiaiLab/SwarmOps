@@ -7,16 +7,17 @@
 //! Every test owns a fresh FORMAT 3 store (`tempfile::tempdir()`), the feature `queue` enabled
 //! with the test hooks' `supported_for_tests`.
 
+use std::path::PathBuf;
 use std::sync::Barrier;
 use std::thread;
 
-use camino::Utf8PathBuf;
 use swarmops_core::{ChangesetId, Signature};
 use swarmops_repo::queue::{
     EnqueueRequest, Entry, EntryId, EntryState, QueueFold, RemovalReason, RemoveRequest,
     RoundRequest, VerdictRequest, VerdictState, Written,
 };
 use swarmops_repo::{LocalRepo, RepoError, StoreFormat};
+use swarmops_store::utf8_path;
 use swarmops_store::{FactKind, Guard, seed_nonces, supported_for_tests};
 use swarmops_testkit::repo::{commit, path, put};
 use tempfile::TempDir;
@@ -37,7 +38,7 @@ const RACES: usize = 8;
 /// A store set up for the queue: its directory, its root, the repo, and the seams it holds.
 struct Store {
     _dir: TempDir,
-    root: Utf8PathBuf,
+    root: PathBuf,
     repo: LocalRepo,
     _seams: [Guard; 2],
 }
@@ -47,7 +48,7 @@ struct Store {
 fn v3_store() -> (Store, ChangesetId) {
     let seams = [supported_for_tests(&["queue"]), seed_nonces(22)];
     let dir = tempfile::tempdir().expect("a temp dir");
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).expect("UTF-8");
+    let root = utf8_path::from_path_buf(dir.path().join("store")).expect("UTF-8");
     let repo = LocalRepo::create_as(&root, "queue", StoreFormat::V2).expect("create");
     let base = commit(&repo, &[], vec![put("f.txt", b"base\n")]);
     repo.cas_ref(MAIN, None, Some(base), ACTOR).expect("main");

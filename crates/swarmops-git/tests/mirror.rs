@@ -9,7 +9,6 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use camino::Utf8Path;
 use swarmops_git::mirror::{Mirror, MirrorError, MirrorLock, Rebuilt, STALE_LOCK_AGE};
 use swarmops_git::transport::{GitCli, RejectReason, Transport, TransportError};
 use swarmops_git::{
@@ -17,6 +16,7 @@ use swarmops_git::{
     RawIdent, RawKind, RawTree, RawTreeEntry, SourceError, import,
 };
 use swarmops_repo::Depth;
+use swarmops_store::utf8_path;
 use swarmops_testkit::repo::new_repo;
 use tempfile::TempDir;
 
@@ -39,8 +39,8 @@ impl Root {
         }
     }
 
-    fn path(&self) -> &Utf8Path {
-        Utf8Path::from_path(self.dir.path()).expect("UTF-8 temp paths")
+    fn path(&self) -> &Path {
+        utf8_path::from_path(self.dir.path()).expect("UTF-8 temp paths")
     }
 
     /// `<root>/git`.

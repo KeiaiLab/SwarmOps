@@ -6,7 +6,8 @@
 //! The M5 plan's task W1 froze the type and its read and replace; task W5 writes the state
 //! transitions.
 
-use camino::{Utf8Path, Utf8PathBuf};
+use std::path::{Path, PathBuf};
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use swarmops_api::{ErrorCode, OpError};
@@ -154,22 +155,25 @@ impl Volume {
 }
 
 /// The path of `workspace.json` in the workspace at `dir`.
-pub fn path_in(dir: &Utf8Path) -> Utf8PathBuf {
+pub fn path_in(dir: &Path) -> PathBuf {
     dir.join(SWARMWS_DIR).join(WORKSPACE_JSON)
 }
 
 /// The `workspace.json` of the workspace at `dir`, `all` when it names no prefix.
 /// `E_WS_NOT_FOUND` when there is none, `E_INVALID_ARG` for one that does not parse or that a
 /// newer build wrote.
-pub fn read(fs: &dyn FsOps, dir: &Utf8Path) -> Result<WorkspaceFile, OpError> {
+pub fn read(fs: &dyn FsOps, dir: &Path) -> Result<WorkspaceFile, OpError> {
     // 1. The bytes, if the file is there.
     let file = relative();
-    let Some(bytes) = (fs.read(path_in(dir).as_std_path()))
-        .map_err(|e| io_error::io_failed(FsMethod::Read, &file, &e))?
+    let Some(bytes) =
+        (fs.read(&path_in(dir))).map_err(|e| io_error::io_failed(FsMethod::Read, &file, &e))?
     else {
         return Err(OpError::new(
             ErrorCode::WsNotFound,
-            format!("no workspace at {dir}: it has no {file}"),
+            format!(
+                "no workspace at {dir}: it has no {file}",
+                dir = dir.display()
+            ),
         ));
     };
 
@@ -200,9 +204,9 @@ pub fn read(fs: &dyn FsOps, dir: &Utf8Path) -> Result<WorkspaceFile, OpError> {
 
 /// Replaces the `workspace.json` of the workspace at `dir` with `file`, durably. Its
 /// `.swarmws/` exists.
-pub fn replace(fs: &dyn FsOps, dir: &Utf8Path, file: &WorkspaceFile) -> Result<(), OpError> {
+pub fn replace(fs: &dyn FsOps, dir: &Path, file: &WorkspaceFile) -> Result<(), OpError> {
     let bytes = serde_json::to_vec(file).expect("a workspace's state serializes");
-    (fs.atomic_replace(path_in(dir).as_std_path(), &bytes))
+    (fs.atomic_replace(&path_in(dir), &bytes))
         .map_err(|e| io_error::io_failed(FsMethod::AtomicReplace, &relative(), &e))
 }
 
@@ -224,6 +228,7 @@ fn unreadable(file: &str, e: &serde_json::Error) -> OpError {
 pub(crate) mod tests {
     use serde_json::{Value, json};
     use swarmops_store::RealFs;
+    use swarmops_store::utf8_path;
 
     use super::*;
 
@@ -262,7 +267,7 @@ pub(crate) mod tests {
     fn workspace_json_round_trips_and_rejects_an_unknown_format() {
         // 1. A workspace directory with its .swarmws/.
         let tmp = tempfile::tempdir().unwrap();
-        let dir = Utf8Path::from_path(tmp.path()).unwrap();
+        let dir = utf8_path::from_path(tmp.path()).unwrap();
         std::fs::create_dir(dir.join(SWARMWS_DIR)).unwrap();
         let fs = RealFs::new();
 
@@ -311,7 +316,7 @@ pub(crate) mod tests {
     fn no_prefix_reads_as_the_whole_tree() {
         // 1. A workspace directory with its .swarmws/.
         let tmp = tempfile::tempdir().unwrap();
-        let dir = Utf8Path::from_path(tmp.path()).unwrap();
+        let dir = utf8_path::from_path(tmp.path()).unwrap();
         std::fs::create_dir(dir.join(SWARMWS_DIR)).unwrap();
         let fs = RealFs::new();
 

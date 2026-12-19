@@ -25,15 +25,16 @@
 use std::io::{self, Read as _};
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::MetadataExt as _;
+use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use camino::Utf8Path;
 use rustix::fs::{AtFlags, FileType, Mode, OFlags};
 use rustix::io::Errno;
 use swarmops_api::{
     CheckFindingOut, CheckReportFault, CheckReportFormat, CheckReportOut, CheckReportReadOut,
     CheckReportState,
 };
+use swarmops_store::utf8_path;
 
 use super::findings::{Budget, read_bounded};
 use super::{MAX_REPORT_BYTES, Opened, junit, open_bounded, sarif};
@@ -94,12 +95,12 @@ impl Intake {
 
 /// Takes in what a check that ended reported in its report file at `report`, through the run's
 /// `budget`. A check that wrote no report file has no report.
-pub(crate) fn take_in(report: &Utf8Path, budget: &mut Budget) -> Intake {
+pub(crate) fn take_in(report: &Path, budget: &mut Budget) -> Intake {
     let mut intake = Intake::default();
     let refused = |fault, message: String| {
         let mut out = CheckReportReadOut::new(
             CheckReportFormat::Findings,
-            report.as_str(),
+            utf8_path::text(report),
             CheckReportState::Refused,
         );
         out.fault = Some(fault);
@@ -124,7 +125,7 @@ pub(crate) fn take_in(report: &Utf8Path, budget: &mut Budget) -> Intake {
             drop(bytes);
             let mut out = CheckReportReadOut::new(
                 CheckReportFormat::Findings,
-                report.as_str(),
+                utf8_path::text(report),
                 CheckReportState::Read,
             );
             out.findings = Some(read.found);
@@ -192,7 +193,7 @@ pub(crate) struct Before {
 impl Before {
     /// Looks at each of `reports` below the check's directory `cwd`, as [`take_in`] will after
     /// the check, reading none: so that a report left from before is never taken as this run's.
-    pub(crate) fn look(cwd: &Utf8Path, reports: &[CheckReportOut]) -> Before {
+    pub(crate) fn look(cwd: &Path, reports: &[CheckReportOut]) -> Before {
         let seen = (reports.iter())
             .map(|report| match find(cwd, &report.path) {
                 Ok(Found::File(fd)) => std::fs::File::from(fd)
@@ -222,9 +223,9 @@ enum Found {
 /// What is at `path` (a repository path) below `cwd`: `cwd` opened as it is, then each
 /// component, never through a link and never blocking; the file opened only once it is seen to
 /// be a regular file, and then only if the opened one is it.
-fn find(cwd: &Utf8Path, path: &str) -> io::Result<Found> {
+fn find(cwd: &Path, path: &str) -> io::Result<Found> {
     // 1. The directories, each by a handle of the one above it.
-    let mut dir = rustix::fs::open(cwd.as_std_path(), CWD_FLAGS, Mode::empty())?;
+    let mut dir = rustix::fs::open(cwd, CWD_FLAGS, Mode::empty())?;
     let names: Vec<&str> = path.split('/').collect();
     let Some((last, parents)) = names.split_last() else {
         return Ok(Found::Missing);
@@ -280,7 +281,7 @@ fn not_a_dir(dir: &OwnedFd, name: &str) -> Found {
 /// as `before` saw them, into `intake`, in declared order, through the run's `budget`.
 pub(crate) fn take_declared(
     intake: &mut Intake,
-    cwd: &Utf8Path,
+    cwd: &Path,
     dir: &str,
     reports: &[CheckReportOut],
     before: &Before,
@@ -362,7 +363,7 @@ pub(crate) fn take_declared(
         }
         let read = match report.format {
             CheckReportFormat::Sarif => {
-                let place = sarif::Place::new(dir, Some(cwd.as_str()));
+                let place = sarif::Place::new(dir, Some(utf8_path::text(cwd)));
                 sarif::read_keeping(&bytes, place, budget.room()).map(|read| {
                     out.results = Some(read.results);
                     (read.findings, read.found)

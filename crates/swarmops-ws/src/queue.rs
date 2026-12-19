@@ -17,11 +17,11 @@
 //! killed from outside is `cancelled` and counts on its entry only when it is that next entry,
 //! its third such verdict removing it.
 
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use camino::{Utf8Path, Utf8PathBuf};
 use serde_json::{Map, Value};
 use swarmops_api::{
     DEFAULT_CHECK_TIMEOUT_S, ErrorCode, OpError, QueueEnqueueReq, QueueEnqueueResp,
@@ -29,6 +29,7 @@ use swarmops_api::{
     QueueRoundReq, QueueStatusReq, QueueVerdictReq, RemovalReason, StatusAfter, VerdictState,
     WsCreateReq, WsDeleteReq,
 };
+use swarmops_store::utf8_path;
 
 use crate::probe::{self, End, Known};
 use crate::{Ctx, LaneGuard, QueueDriver, check, create, delete};
@@ -56,12 +57,12 @@ pub struct RunReq {
     /// How long one check may run.
     pub check_timeout: Duration,
     /// The directory its checks' workspaces are made in.
-    pub dir: Utf8PathBuf,
+    pub dir: PathBuf,
 }
 
 impl RunReq {
     /// A runner of `target`'s queue, its workspaces in `dir`; the others the defaults.
-    pub fn new(target: impl Into<String>, dir: impl Into<Utf8PathBuf>) -> RunReq {
+    pub fn new(target: impl Into<String>, dir: impl Into<PathBuf>) -> RunReq {
         RunReq {
             target: target.into(),
             inflight: QUEUE_INFLIGHT_DEFAULT,
@@ -196,7 +197,7 @@ struct Job {
     tree: String,
     argv: Option<Vec<String>>,
     name: String,
-    dir: Utf8PathBuf,
+    dir: PathBuf,
 }
 
 impl Runner<'_, '_> {
@@ -497,7 +498,7 @@ impl Runner<'_, '_> {
             _ => {}
         }
         let mut req = WsCreateReq::new(name.clone());
-        req.path = Some(dir.to_string());
+        req.path = Some(dir.display().to_string());
         req.base = item.candidate.as_str().into();
         req.all = true;
         req.status_after = StatusAfter::None;
@@ -548,9 +549,13 @@ fn place(at: usize) -> u32 {
 }
 
 /// `E_IO` for the workspaces' directory `dir`, which could not be made.
-fn host_failed(dir: &Utf8Path, e: &std::io::Error) -> OpError {
-    OpError::new(ErrorCode::Io, format!("making {dir}: {e}")).with_details(Map::from_iter([(
+fn host_failed(dir: &Path, e: &std::io::Error) -> OpError {
+    OpError::new(
+        ErrorCode::Io,
+        format!("making {dir}: {e}", dir = dir.display()),
+    )
+    .with_details(Map::from_iter([(
         "file".to_owned(),
-        Value::from(dir.as_str()),
+        Value::from(utf8_path::text(dir)),
     )]))
 }

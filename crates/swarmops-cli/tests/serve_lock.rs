@@ -28,12 +28,12 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use camino::Utf8Path;
 use swarmops_core::{
     BlobId, ChangesetId, LeafKind, ObjectKind, Signature, Tree, TreeEntry, hash_object,
 };
 use swarmops_git::serve::repo::ServeRepo;
 use swarmops_repo::{LocalRepo, RawChangeset};
+use swarmops_store::utf8_path;
 use swarmops_testkit::measure::base_dir;
 use swarmops_testkit::remote::{GIT_ENV, GitServer};
 use swarmops_testkit::serve::ServeSite;
@@ -254,11 +254,11 @@ fn built(changesets: usize) -> PathBuf {
     let store = dir.join(BUILT_STORE);
     fs::create_dir_all(&store).expect("create the store's directory");
     generate(&store, changesets);
-    let root = Utf8Path::from_path(&store).expect("a UTF-8 bench path");
+    let root = utf8_path::from_path(&store).expect("a UTF-8 bench path");
     let serve = ServeRepo::open(root).expect("make serve.git");
     let git = GitServer::new();
     let mut config = git.command();
-    config.arg("--git-dir").arg(serve.git_dir().as_std_path());
+    config.arg("--git-dir").arg(serve.git_dir());
     let output = config
         .args(["config", "gc.auto", "0"])
         .output()
@@ -317,7 +317,7 @@ fn copy_tree(from: &Path, to: &Path, link: Link) {
 /// Makes at `store` a store of `changesets` native changesets on `main`, each changing
 /// `hist.txt` (two roots in turn), recorded a part at a time.
 fn generate(store: &Path, changesets: usize) {
-    let root = Utf8Path::from_path(store).expect("a UTF-8 path");
+    let root = utf8_path::from_path(store).expect("a UTF-8 path");
     let repo = LocalRepo::create(root, STORE).expect("create the store");
 
     // 1. Two roots that differ in `hist.txt` alone.
@@ -506,7 +506,7 @@ fn a_push_holds_serve_lock_for_work_its_history_does_not_grow() {
 /// Makes [`NEW_BRANCH`] in the store at `store`: one changeset on `main`'s head, its root
 /// unchanged. Written straight into the store, as no connection runs meanwhile.
 fn branch_off_main(store: &Path) {
-    let root = Utf8Path::from_path(store).expect("a UTF-8 path");
+    let root = utf8_path::from_path(store).expect("a UTF-8 path");
     let repo = LocalRepo::open(root).expect("open the store");
     let main = (repo.get_ref(MAIN).expect("read main"))
         .expect("main exists")

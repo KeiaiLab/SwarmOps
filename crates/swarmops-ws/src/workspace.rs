@@ -8,13 +8,13 @@
 //!
 //! The M5 plan's task W1 froze these; task W5 wrote [`Workspace::open`]'s body.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use camino::{Utf8Path, Utf8PathBuf};
 use serde_json::{Map, Value};
 use swarmops_api::{ErrorCode, Identity, InfoReq, OpError};
 use swarmops_store::FsOps;
+use swarmops_store::utf8_path;
 
 use crate::lock::{self, WsLock};
 use crate::registry::Registry;
@@ -28,9 +28,9 @@ pub enum Locate {
     /// By its name, through the registry.
     Name(String),
     /// At this directory, its root.
-    Path(Utf8PathBuf),
+    Path(PathBuf),
     /// At this directory or the nearest above it that holds a `.swarmws/workspace.json`.
-    Cwd(Utf8PathBuf),
+    Cwd(PathBuf),
 }
 
 /// A workspace found: its root and its state.
@@ -38,7 +38,7 @@ pub enum Locate {
 #[non_exhaustive]
 pub struct Found {
     /// The workspace's root directory.
-    pub dir: Utf8PathBuf,
+    pub dir: PathBuf,
     /// Its `workspace.json`.
     pub file: WorkspaceFile,
 }
@@ -48,7 +48,7 @@ pub struct Found {
 #[non_exhaustive]
 pub struct Workspace {
     /// The workspace's root directory.
-    pub dir: Utf8PathBuf,
+    pub dir: PathBuf,
     /// Its `workspace.json`, as it was opened.
     pub file: WorkspaceFile,
     /// The identity its mutations act as: the caller's, else the workspace's `created_by`.
@@ -94,7 +94,7 @@ pub(crate) fn open_locked(ctx: &Ctx<'_>, at: &Locate) -> Result<(Workspace, WsLo
 /// The workspace at `dir`: its state read, checked to be of `ctx`'s store, its identity
 /// settled, and a materialisation a crash left finished (the caller holds the lock if there is
 /// one).
-fn settle(ctx: &Ctx<'_>, dir: Utf8PathBuf) -> Result<Workspace, OpError> {
+fn settle(ctx: &Ctx<'_>, dir: PathBuf) -> Result<Workspace, OpError> {
     // 1. The state, of this store.
     let file = state::read(ctx.fs.as_ref(), &dir)?;
     let store_repo_id = ctx.store.repo_info(InfoReq::default())?.repo_id;
@@ -127,9 +127,9 @@ fn settle(ctx: &Ctx<'_>, dir: Utf8PathBuf) -> Result<Workspace, OpError> {
 /// The host path `path` as the workspace crate takes one: UTF-8 and absolute, else
 /// `E_INVALID_ARG`. The CLI turns its arguments into paths through it; the crate reads no
 /// working directory, so a relative path has nothing to be relative to.
-pub fn host_path(path: &Path) -> Result<Utf8PathBuf, OpError> {
+pub fn host_path(path: &Path) -> Result<PathBuf, OpError> {
     // 1. UTF-8, as every path the workspace records is.
-    let Some(utf8) = Utf8Path::from_path(path) else {
+    let Some(utf8) = utf8_path::from_path(path) else {
         return Err(OpError::new(
             ErrorCode::InvalidArg,
             format!(
@@ -143,7 +143,10 @@ pub fn host_path(path: &Path) -> Result<Utf8PathBuf, OpError> {
     if !utf8.is_absolute() {
         return Err(OpError::new(
             ErrorCode::InvalidArg,
-            format!("the path {utf8:?} is relative: give an absolute one"),
+            format!(
+                "the path {utf8:?} is relative: give an absolute one",
+                utf8 = utf8_path::text(utf8)
+            ),
         ));
     }
     Ok(utf8.to_owned())
@@ -169,24 +172,25 @@ pub fn find(at: &Locate, registry: Option<&Registry>, fs: &dyn FsOps) -> Result<
 
 /// The nearest directory at or above `start` that holds a `.swarmws/workspace.json`, up to the
 /// root. Read-only: `std::fs` metadata, as the untracked walk reads the host.
-fn nearest(start: &Utf8Path) -> Result<Utf8PathBuf, OpError> {
+fn nearest(start: &Path) -> Result<PathBuf, OpError> {
     let found = start
         .ancestors()
         .find(|dir| std::fs::metadata(state::path_in(dir)).is_ok_and(|meta| meta.is_file()));
-    found.map(Utf8Path::to_path_buf).ok_or_else(|| {
+    found.map(Path::to_path_buf).ok_or_else(|| {
         OpError::new(
             ErrorCode::WsNotFound,
             format!(
                 "no workspace at or above {start}: no directory there holds {}/{}",
                 state::SWARMWS_DIR,
-                state::WORKSPACE_JSON
+                state::WORKSPACE_JSON,
+                start = start.display()
             ),
         )
     })
 }
 
 /// The directory of workspace `name`, from `registry`'s entry.
-fn entry_dir(name: &str, registry: Option<&Registry>) -> Result<Utf8PathBuf, OpError> {
+fn entry_dir(name: &str, registry: Option<&Registry>) -> Result<PathBuf, OpError> {
     let Some(registry) = registry else {
         return Err(OpError::new(
             ErrorCode::InvalidArg,
@@ -194,7 +198,7 @@ fn entry_dir(name: &str, registry: Option<&Registry>) -> Result<Utf8PathBuf, OpE
         ));
     };
     match registry.read(name)? {
-        Some(entry) => Ok(Utf8PathBuf::from(entry.path)),
+        Some(entry) => Ok(PathBuf::from(entry.path)),
         None => Err(OpError::new(
             ErrorCode::WsNotFound,
             format!("the store has no workspace named {name:?}"),
@@ -216,7 +220,7 @@ mod tests {
     use crate::state::{SWARMWS_DIR, State};
 
     /// Makes a workspace named `name` at `dir`: its `.swarmws/workspace.json`.
-    fn make(dir: &Utf8Path, name: &str) -> WorkspaceFile {
+    fn make(dir: &Path, name: &str) -> WorkspaceFile {
         std::fs::create_dir_all(dir.join(SWARMWS_DIR)).unwrap();
         let file = sample(name, State::Clean);
         state::replace(&RealFs::new(), dir, &file).unwrap();
@@ -230,7 +234,7 @@ mod tests {
     fn find_walks_up_to_the_nearest_workspace_json_and_stops_at_the_root() {
         // 1. An outer workspace, an inner one below it, and a directory beside both.
         let tmp = tempfile::tempdir().unwrap();
-        let root = Utf8Path::from_path(tmp.path()).unwrap();
+        let root = utf8_path::from_path(tmp.path()).unwrap();
         let outer = root.join("outer");
         let inner = outer.join("a/inner");
         let deep = inner.join("src/deep");
@@ -272,7 +276,7 @@ mod tests {
         let entry = Entry {
             format: ENTRY_FORMAT,
             name: "inner".to_owned(),
-            path: inner.to_string(),
+            path: inner.display().to_string(),
             created_by: "claude-code/inner".to_owned(),
             created_at: 1_792_630_000_000,
             session: None,

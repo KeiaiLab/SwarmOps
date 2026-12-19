@@ -2,17 +2,17 @@
 
 use std::fs::{self as stdfs, OpenOptions};
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use camino::Utf8PathBuf;
+use swarmops_store::utf8_path;
 use swarmops_store::{FsOps, Layout, RealFs, StoreFormat};
 use tempfile::TempDir;
 
 /// A fresh, empty directory and its path; the directory lives as long as the `TempDir`.
-pub fn temp_dir() -> (TempDir, Utf8PathBuf) {
+pub fn temp_dir() -> (TempDir, PathBuf) {
     let dir = tempfile::tempdir().expect("create a temp dir");
-    let path = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).expect("temp dir is UTF-8");
+    let path = utf8_path::from_path_buf(dir.path().to_path_buf()).expect("temp dir is UTF-8");
     (dir, path)
 }
 
@@ -26,15 +26,18 @@ pub fn new_root() -> (TempDir, Layout) {
 /// there is no `FORMAT` (a metadata store made on its own, as the store's tests make, opens so).
 /// Panics on a `FORMAT` it cannot read, or that names no format this build reads: a layout
 /// guessed for such a store would have the test look at another format's files.
-pub fn layout_of(root: impl Into<Utf8PathBuf>) -> Layout {
+pub fn layout_of(root: impl Into<PathBuf>) -> Layout {
     let root = root.into();
     let format = match stdfs::read(root.join("FORMAT")) {
         Ok(marker) => StoreFormat::from_marker(&marker).unwrap_or_else(|| {
             let marker = String::from_utf8_lossy(&marker);
-            panic!("{root}/FORMAT names no format this build reads: {marker:?}")
+            panic!(
+                "{root}/FORMAT names no format this build reads: {marker:?}",
+                root = root.display()
+            )
         }),
         Err(e) if e.kind() == io::ErrorKind::NotFound => StoreFormat::V1,
-        Err(e) => panic!("read {root}/FORMAT: {e}"),
+        Err(e) => panic!("read {root}/FORMAT: {e}", root = root.display()),
     };
     Layout::with_format(root, format)
 }

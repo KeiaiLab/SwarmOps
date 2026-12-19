@@ -10,7 +10,7 @@
 use std::fs;
 #[cfg(feature = "test-hooks")]
 use std::os::unix::process::ExitStatusExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 #[cfg(feature = "test-hooks")]
 use std::process::Output;
 use std::sync::Arc;
@@ -19,7 +19,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_core::{
     Changeset, ChangesetId, CodecError, DeltaEntry, DeltaOp, EntryKind, LeafKind, ObjectId,
     ObjectKind, Tree, TreeEntry, hash_object,
@@ -28,6 +27,7 @@ use swarmops_repo::{
     CasResult, Change, ChangeOp, CommitOutcome, CommitRequest, Depth, InsertOutcome, LocalRepo,
     OpId, RepoError,
 };
+use swarmops_store::utf8_path;
 #[cfg(feature = "test-hooks")]
 use swarmops_store::{CRASH_AT_ENV, FailAt, FailAtFs, FailMode, InjectedError, ORDER_CHECK_ENV};
 use swarmops_store::{
@@ -128,7 +128,7 @@ fn tree(entries: Vec<TreeEntry>) -> Tree {
 }
 
 /// Every object file of the store at `root`: the files in its fan-out directories.
-fn object_files(root: &Utf8Path) -> Vec<PathBuf> {
+fn object_files(root: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     for fanout in fs::read_dir(root.join("objects")).unwrap() {
         let fanout = fanout.unwrap();
@@ -144,7 +144,7 @@ fn object_files(root: &Utf8Path) -> Vec<PathBuf> {
 }
 
 /// How many frames the journal of the store at `root` lists.
-fn journal_frames(root: &Utf8Path) -> u64 {
+fn journal_frames(root: &Path) -> u64 {
     Journal::open(&layout_of(root), Arc::new(RealFs::new()))
         .unwrap()
         .frame_count()
@@ -555,15 +555,15 @@ fn commit_rejects_unknown_parent() {
 }
 
 /// The store root of this process, if it is a child one of this file's tests spawned.
-fn child_root() -> Option<Utf8PathBuf> {
-    std::env::var(CHILD_ROOT).ok().map(Utf8PathBuf::from)
+fn child_root() -> Option<PathBuf> {
+    std::env::var(CHILD_ROOT).ok().map(PathBuf::from)
 }
 
 /// Runs test `test` again in a child process on the store at `root`, the child's k-th
 /// filesystem call aborting it (`SWARMOPS_TEST_CRASH_AT=k`) and every call before it checked
 /// against the store's write-ordering rules (`SWARMOPS_TEST_ORDER_CHECK=1`).
 #[cfg(feature = "test-hooks")]
-fn crash_child(test: &str, root: &Utf8Path, k: u64) -> Output {
+fn crash_child(test: &str, root: &Path, k: u64) -> Output {
     run(this_test(&test_name!(test))
         .env(CHILD_ROOT, root)
         .env(CRASH_AT_ENV, k.to_string())
@@ -621,11 +621,11 @@ fn sweep(run: impl Fn(u64) -> bool + Sync) -> u64 {
 /// crash under the order checker ([`checked`]), as the child ran. Returns whether the child
 /// finished (k was past its last call), and whether the changeset was committed.
 #[cfg(feature = "test-hooks")]
-fn commit_crashing_at(template: &Utf8Path, want: ChangesetId, k: u64) -> (bool, bool) {
+fn commit_crashing_at(template: &Path, want: ChangesetId, k: u64) -> (bool, bool) {
     let dir = tempfile::tempdir().unwrap();
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+    let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
     // A fresh store from the template, faster than creating one (which syncs a dozen times).
-    copy_dir(template.as_std_path(), root.as_std_path());
+    copy_dir(template, &root);
     let child = crash_child(
         "commit_never_inserts_record_before_objects_are_durable",
         &root,
@@ -771,7 +771,7 @@ mod advance {
     }
 
     /// A store with changeset `c0` (a file `a`) and main at it.
-    fn with_main() -> (tempfile::TempDir, Utf8PathBuf, LocalRepo, ChangesetId) {
+    fn with_main() -> (tempfile::TempDir, PathBuf, LocalRepo, ChangesetId) {
         let (dir, root, repo) = new_repo();
         let c0 = commit(&repo, &[], vec![put("a", b"a")]).id;
         repo.cas_ref("main", None, Some(c0), ACTOR).unwrap();
@@ -780,7 +780,7 @@ mod advance {
 
     /// The records of the frames past the first `frames` of the store at `root`: each frame's
     /// seq, the record's kind and its key.
-    fn records_past(root: &Utf8Path, frames: u64) -> Vec<(u64, &'static str, Vec<u8>)> {
+    fn records_past(root: &Path, frames: u64) -> Vec<(u64, &'static str, Vec<u8>)> {
         let meta = MetaStore::open(root).unwrap();
         let entries: Vec<JournalEntry> = meta
             .read()
@@ -819,11 +819,14 @@ mod advance {
         let version = repo.get_ref("main").unwrap().unwrap().version;
         drop(repo);
         let (fs, calls) = RecordingFs::new();
-        let fs = fs.naming_paths_in(root.as_std_path().to_path_buf());
+        let fs = fs.naming_paths_in(root.clone());
         let repo = LocalRepo::open_with_fs(&root, Arc::new(fs)).unwrap();
         // The journal's name in the store's format: `journal.log`, or `journal2.log`.
         let log = layout_of(&root).journal_log();
-        let append = format!("append_durable meta/{}", log.file_name().unwrap());
+        let append = format!(
+            "append_durable meta/{}",
+            utf8_path::file_name(&log).unwrap()
+        );
         let appends = |calls: Vec<String>| (calls.iter()).filter(|call| **call == append).count();
         let frames = journal_frames(&root);
         calls();
@@ -1061,11 +1064,7 @@ mod advance {
     /// Whether the store at `root` holds changeset `want`, a commit on main's head `base` that
     /// advances main: `Err` unless it holds both the changeset and main's move to it, or neither
     /// (main still at `base`), and verifies clean. The crash sweep's check of every crash.
-    fn both_or_neither(
-        root: &Utf8Path,
-        base: ChangesetId,
-        want: ChangesetId,
-    ) -> Result<bool, String> {
+    fn both_or_neither(root: &Path, base: ChangesetId, want: ChangesetId) -> Result<bool, String> {
         let repo = LocalRepo::open(root).unwrap();
         let committed = repo.changeset(want).unwrap().is_some();
         let main = repo.get_ref("main").unwrap().map(|state| state.target);
@@ -1126,14 +1125,14 @@ mod advance {
     /// and whether the changeset was committed.
     #[cfg(feature = "test-hooks")]
     fn advancing_commit_crashing_at(
-        template: &Utf8Path,
+        template: &Path,
         base: ChangesetId,
         want: ChangesetId,
         k: u64,
     ) -> (bool, bool) {
         let dir = tempfile::tempdir().unwrap();
-        let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
-        copy_dir(template.as_std_path(), root.as_std_path());
+        let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
+        copy_dir(template, &root);
         let child = crash_child(
             "advance::an_advancing_commit_crashing_at_any_call_leaves_both_or_neither",
             &root,
@@ -1190,8 +1189,8 @@ mod advance {
         drop(repo);
         let want = {
             let dir = tempfile::tempdir().unwrap();
-            let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
-            copy_dir(template.as_std_path(), root.as_std_path());
+            let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
+            copy_dir(&template, &root);
             let repo = LocalRepo::open(&root).unwrap();
             repo.commit(advancing_crash_request(base)).unwrap().id
         };
@@ -1339,7 +1338,7 @@ fn commit_records_only_what_changes() {
 fn a_failed_object_flush_fails_the_commit_and_inserts_nothing() {
     let (_dir, root, repo) = new_repo();
     drop(repo);
-    let objects = root.join("objects").into_std_path_buf();
+    let objects = root.join("objects");
     // The fan-out directories' fsyncs fail: the objects' names would not survive a power
     // loss, so the changeset must not be recorded.
     let fs = FailingFs::new(move |method, p| {
@@ -1402,7 +1401,7 @@ fn put_objects_are_made_durable_by_the_next_commit() {
     let (_dir, root, repo) = new_repo_as(StoreFormat::V1);
     drop(repo);
     let (fs, calls) = RecordingFs::new();
-    let fs = fs.naming_paths_in(root.as_std_path().to_path_buf());
+    let fs = fs.naming_paths_in(root.clone());
     let repo = LocalRepo::open_with_fs(&root, Arc::new(fs)).unwrap();
     calls();
 
@@ -1523,9 +1522,9 @@ fn a_commit_outside(dir: &str) -> CommitRequest {
 /// A [`RecordingFs`] naming each call `"<method> <path in the store at root>"`, and the function
 /// that returns the calls made since it last ran.
 #[cfg(feature = "test-hooks")]
-fn recording_in(root: &Utf8Path) -> (RecordingFs, impl Fn() -> Vec<String>) {
+fn recording_in(root: &Path) -> (RecordingFs, impl Fn() -> Vec<String>) {
     let (fs, calls) = RecordingFs::new();
-    (fs.naming_paths_in(root.as_std_path().to_path_buf()), calls)
+    (fs.naming_paths_in(root.to_path_buf()), calls)
 }
 
 /// Asserts that `calls` has call `first`, and has it before call `then`.
@@ -1646,7 +1645,7 @@ fn a_persistent_eio_on_a_fanout_fsync_fails_every_later_commit_on_the_handle() {
     let second = a_commit_outside(&dir);
     let (_dir, root, repo) = new_repo();
     drop(repo);
-    let failing = root.join(&dir).into_std_path_buf();
+    let failing = root.join(&dir);
     let fs = FailingFs::new(move |method, p| method == "fsync_dir" && p == failing.as_path());
     let repo = LocalRepo::open_with_fs(&root, checked(fs)).unwrap();
     let commits = [
@@ -1745,8 +1744,8 @@ fn newest_id(repo: &LocalRepo) -> OpId {
 /// The repository at `root`, its listings in `journal.off` failing: a commit or a ref move made
 /// through it commits, its frame whole and durable in `journal.log` but not listed, with one
 /// warning, and nothing materialized.
-fn listing_fails(root: &Utf8Path) -> LocalRepo {
-    let off = layout_of(root).journal_off().into_std_path_buf();
+fn listing_fails(root: &Path) -> LocalRepo {
+    let off = layout_of(root).journal_off();
     let fs = FailingFs::new(move |method, p| method == "append_durable" && p == off);
     LocalRepo::open_with_fs(root, Arc::new(fs)).unwrap()
 }
@@ -1831,7 +1830,7 @@ fn commit_and_cas_outcomes_carry_their_write_s_recovery() {
 }
 
 /// Waits until the parent says go, so that the children commit at the same time.
-fn wait_for_go(root: &Utf8Path) {
+fn wait_for_go(root: &Path) {
     let deadline = Instant::now() + Duration::from_secs(60);
     while !root.join("go").exists() {
         assert!(Instant::now() < deadline, "the parent never said go");
@@ -1842,7 +1841,7 @@ fn wait_for_go(root: &Utf8Path) {
 /// A child of `commits_from_many_processes_all_land`: a chain of [`PER_CHILD`] commits off
 /// `main`, each adding a file of its own; every child also puts the same `shared.txt`, so
 /// that identical objects race between processes too. Reports the chain's head.
-fn commit_child(root: &Utf8Path, number: u64) {
+fn commit_child(root: &Path, number: u64) {
     let repo = LocalRepo::open(root).unwrap();
     let mut parent = repo.resolve("main").unwrap();
     wait_for_go(root);
@@ -1949,7 +1948,7 @@ mod objects_once {
         let base = commit(&repo, &[], vec![put("a.txt", b"a"), put("d/b.txt", b"b")]);
         drop(repo);
         let (fs, calls) = RecordingFs::new();
-        let fs = fs.naming_paths_in(root.as_std_path().to_path_buf());
+        let fs = fs.naming_paths_in(root.clone());
         let repo = LocalRepo::open_with_fs(&root, Arc::new(fs)).unwrap();
         calls();
 
@@ -1993,11 +1992,8 @@ mod objects_once {
         };
         let raced = format!("exists {}", object_file(blob(RACED).0));
         let (fs, _calls) = RecordingFs::new();
-        let fs = (fs.naming_paths_in(root.as_std_path().to_path_buf())).with_hook((
-            raced,
-            When::After,
-            Box::new(place),
-        ));
+        let fs =
+            (fs.naming_paths_in(root.clone())).with_hook((raced, When::After, Box::new(place)));
         let repo = LocalRepo::open_with_fs(&root, Arc::new(fs)).unwrap();
 
         let a = commit(
@@ -2156,7 +2152,7 @@ mod blob_by_id {
         drop(repo);
 
         let (fs, calls) = RecordingFs::new();
-        let fs = fs.naming_paths_in(root.as_std_path().to_path_buf());
+        let fs = fs.naming_paths_in(root.clone());
         let repo = LocalRepo::open_with_fs(&root, checked(fs)).unwrap();
         calls();
         let out = repo.commit(req.clone()).unwrap();
@@ -2198,7 +2194,7 @@ mod blob_by_id {
         let (_dir, root, repo) = new_repo_as(StoreFormat::V1);
         drop(repo);
         let (fs, calls) = RecordingFs::new();
-        let fs = fs.naming_paths_in(root.as_std_path().to_path_buf());
+        let fs = fs.naming_paths_in(root.clone());
         let repo = LocalRepo::open_with_fs(&root, checked(fs)).unwrap();
         calls();
 
@@ -2230,7 +2226,7 @@ mod blob_by_id {
         let c1 = commit(&repo, &[], vec![put("a.txt", b"a")]);
         drop(repo);
         let (fs, calls) = RecordingFs::new();
-        let fs = fs.naming_paths_in(root.as_std_path().to_path_buf());
+        let fs = fs.naming_paths_in(root.clone());
         let repo = LocalRepo::open_with_fs(&root, checked(fs)).unwrap();
         let (objects, frames) = (object_files(&root), journal_frames(&root));
         let named = [

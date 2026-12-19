@@ -910,7 +910,7 @@ fn run_range(first: &SortedView<32>) -> Range<u64> {
 /// Whether the run file at `path` fails the CRC of its sections, which its last 4 bytes hold:
 /// streamed past its header a window of `READ_WINDOW` entries at a time. A file gone, or shorter
 /// than a header and a CRC, is not looked at: a merge replaced it, or the index's open reports it.
-fn crc_fails(store: &MetaStore, path: &camino::Utf8Path) -> Result<bool, StoreError> {
+fn crc_fails(store: &MetaStore, path: &std::path::Path) -> Result<bool, StoreError> {
     let failed = |op, e| StoreError::from(store.fs.locate(op, path, e));
     let file = match fs_ops::open_regular(path) {
         Ok(file) => file,
@@ -958,7 +958,7 @@ fn open_journal(store: &MetaStore) -> Result<Result<Journal, String>, StoreError
     match Journal::open_in(&store.layout, store.fs.clone()) {
         Ok(journal) => Ok(Ok(journal)),
         Err(StoreError::Io(e)) if e.kind() == io::ErrorKind::NotFound => Ok(Err(match &e.file {
-            Some(file) => format!("{file} is missing"),
+            Some(file) => format!("{file} is missing", file = file.display()),
             None => format!("the journal does not open ({e})"),
         })),
         Err(e) => Err(e),

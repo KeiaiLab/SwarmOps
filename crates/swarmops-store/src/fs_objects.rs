@@ -21,9 +21,9 @@
 use std::collections::BTreeSet;
 use std::io::{self, Read};
 use std::os::unix::fs::FileExt;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use camino::{Utf8Path, Utf8PathBuf};
 use rayon::ThreadPool;
 use rayon::prelude::*;
 use swarmops_core::{Hashed, ObjectHasher, ObjectId, ObjectKind, bytes};
@@ -199,9 +199,7 @@ impl TmpOnce {
         // true to what happened; poisoning carries no information here.
         let mut made = self.made.lock().unwrap_or_else(PoisonError::into_inner);
         if !*made {
-            store
-                .fs
-                .create_dir_all(store.layout.objects_tmp().as_std_path())?;
+            store.fs.create_dir_all(store.layout.objects_tmp())?;
             *made = true;
         }
         Ok(())
@@ -228,7 +226,7 @@ pub struct FsObjectStore {
     fs: StoreFs,
     /// Directories `flush` must fsync: the fan-out directory of every object put or retained
     /// since the last flush, and `objects/` if one of those fan-out directories was created.
-    touched: Mutex<BTreeSet<Utf8PathBuf>>,
+    touched: Mutex<BTreeSet<PathBuf>>,
     /// Held by `flush` from taking the touched set through its last fsync, so that no
     /// flush returns while an earlier one is still fsyncing directories the caller's
     /// objects rely on. Lock order: `flush_lock`, then `touched`; `put` and `retain` take only
@@ -312,7 +310,7 @@ impl FsObjectStore {
         self.pool = Some(pool);
     }
 
-    fn touched(&self) -> MutexGuard<'_, BTreeSet<Utf8PathBuf>> {
+    fn touched(&self) -> MutexGuard<'_, BTreeSet<PathBuf>> {
         // Every update is a single insert or take, so the set is valid even if a holder
         // panicked; poisoning carries no information here.
         self.touched.lock().unwrap_or_else(PoisonError::into_inner)
@@ -325,8 +323,8 @@ impl FsObjectStore {
         &self,
         kind: ObjectKind,
         payload: &[u8],
-        path: &Utf8Path,
-        fanout: &Utf8Path,
+        path: &Path,
+        fanout: &Path,
         tmp_dir: &TmpOnce,
     ) -> Result<bool, StoreError> {
         // The test seam writes raw files; a build without it always compresses what shrinks.
@@ -360,7 +358,7 @@ impl FsObjectStore {
         let fanout = path
             .parent()
             .expect("an object path has a fan-out directory");
-        let placed = if self.fs.exists(path.as_std_path())? {
+        let placed = if self.fs.exists(&path)? {
             false
         } else {
             self.write_new(kind, payload, &path, fanout, tmp_dir)?
@@ -408,7 +406,7 @@ impl FsObjectStore {
         if std::fs::metadata(&path).is_ok_and(|meta| meta.is_file() && meta.len() > longest) {
             return Err(StoreError::BadHeader { id });
         }
-        Ok(self.fs.read(path.as_std_path())?)
+        Ok(self.fs.read(path)?)
     }
 
     /// Creates fan-out directory `fanout` if it is missing. A new directory's own entry
@@ -417,10 +415,10 @@ impl FsObjectStore {
     /// The set stays locked from the check to the mark: no concurrent flush can fsync
     /// `objects/` between the mkdir and the mark, and no other put can see the new
     /// directory before the mark is in.
-    fn ensure_fanout(&self, fanout: &Utf8Path) -> Result<(), StoreError> {
+    fn ensure_fanout(&self, fanout: &Path) -> Result<(), StoreError> {
         let mut touched = self.touched();
-        if !self.fs.exists(fanout.as_std_path())? {
-            self.fs.create_dir_all(fanout.as_std_path())?;
+        if !self.fs.exists(fanout)? {
+            self.fs.create_dir_all(fanout)?;
             touched.insert(self.layout.objects_dir());
         }
         Ok(())
@@ -476,7 +474,7 @@ impl ObjectStore for FsObjectStore {
     }
 
     fn contains(&self, id: ObjectId) -> Result<bool, StoreError> {
-        Ok(self.fs.exists(self.layout.object_path(id).as_std_path())?)
+        Ok(self.fs.exists(self.layout.object_path(id))?)
     }
 
     /// Opens the object's file as every store file is read on a handle of its own
@@ -568,7 +566,7 @@ impl ObjectStore for FsObjectStore {
             .flush_lock
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let pending: Vec<Utf8PathBuf> = std::mem::take(&mut *self.touched()).into_iter().collect();
+        let pending: Vec<PathBuf> = std::mem::take(&mut *self.touched()).into_iter().collect();
         // `flush_lock` is held meanwhile, and nothing on the pool takes it.
         let results = fsync_dirs(&self.fs, self.pool.as_ref(), &pending);
         let mut first_error = None;
@@ -612,12 +610,12 @@ fn within_object_limit(payload: &[u8]) -> Result<(), StoreError> {
 /// not two copies.
 pub(crate) fn link_new_file(
     fs: &StoreFs,
-    tmp_dir: &Utf8Path,
+    tmp_dir: &Path,
     bytes: &[u8],
-    path: &Utf8Path,
+    path: &Path,
 ) -> Result<LinkOutcome, StoreError> {
-    let temp = fs.write_durable_temp(tmp_dir.as_std_path(), bytes)?;
-    fs.link_noclobber(&temp, path.as_std_path()).map_err(|err| {
+    let temp = fs.write_durable_temp(tmp_dir, bytes)?;
+    fs.link_noclobber(&temp, path).map_err(|err| {
         let _ = fs.remove(&temp);
         err.into()
     })
@@ -632,9 +630,9 @@ pub(crate) fn link_new_file(
 pub(crate) fn fsync_dirs(
     fs: &StoreFs,
     pool: Option<&ThreadPool>,
-    dirs: &[Utf8PathBuf],
+    dirs: &[PathBuf],
 ) -> Vec<Result<(), IoFailure>> {
-    let fsync = |dir: &Utf8PathBuf| fs.fsync_dir(dir.as_std_path());
+    let fsync = |dir: &PathBuf| fs.fsync_dir(dir);
     let threads = pool.map_or_else(rayon::current_num_threads, ThreadPool::current_num_threads);
     if threads <= 1 || dirs.len() <= 1 {
         return dirs.iter().map(fsync).collect();
@@ -774,7 +772,7 @@ fn decode_capped(
 fn stream_failure(id: ObjectId, e: io::Error) -> StoreError {
     match e.kind() {
         io::ErrorKind::OutOfMemory => {
-            let file = Layout::new(Utf8PathBuf::new()).object_path(id);
+            let file = Layout::new(PathBuf::new()).object_path(id);
             IoFailure::new(FileOp::Fs(FsMethod::Read), Some(file), e).into()
         }
         _ => StoreError::Corrupt { id },
@@ -960,7 +958,7 @@ mod tests {
     fn a_stream_the_host_cannot_hold_is_a_failed_read_not_damage() {
         let id = swarmops_core::hash_object(ObjectKind::Blob, b"a payload");
         let hex = id.to_hex();
-        let file = Utf8PathBuf::from(format!("objects/{}/{}", &hex[..2], &hex[2..]));
+        let file = PathBuf::from(format!("objects/{}/{}", &hex[..2], &hex[2..]));
         match stream_failure(id, io::Error::from(io::ErrorKind::OutOfMemory)) {
             StoreError::Io(failure) => {
                 assert_eq!(failure.kind(), io::ErrorKind::OutOfMemory);

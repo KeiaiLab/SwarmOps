@@ -8,13 +8,14 @@
 //! Every test owns a fresh store (`tempfile::tempdir()`).
 
 use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Barrier};
 use std::thread;
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_core::ChangesetId;
 use swarmops_repo::{Depth, LocalRepo, RepoError, StoreError, UpgradeReport};
 use swarmops_store::meta::upgrade;
+use swarmops_store::utf8_path;
 use swarmops_store::{
     CrashAtFs, FailAt, FailAtFs, FailMode, FsOps, InjectedError, Layout, MaintLease, MetaStore,
     RealFs, RefMoveEntry, RefState, StoreFormat,
@@ -43,7 +44,7 @@ struct View {
 }
 
 /// The view of the repository at `root`, opened afresh.
-fn view(root: &Utf8Path) -> View {
+fn view(root: &Path) -> View {
     let repo = LocalRepo::open(root).unwrap();
     let main = repo.get_ref("main").unwrap().unwrap().target;
     let log = repo.log_first_parent(main, usize::MAX).unwrap();
@@ -62,16 +63,16 @@ fn view(root: &Utf8Path) -> View {
 
 /// Whether the repository at `root` verifies clean, to `depth`.
 #[track_caller]
-fn assert_verifies(root: &Utf8Path, depth: Depth, what: &str) {
+fn assert_verifies(root: &Path, depth: Depth, what: &str) {
     let report = LocalRepo::open(root).unwrap().verify(depth).unwrap();
     assert!(report.problems.is_empty(), "{what}: {:?}", report.problems);
 }
 
 /// A FORMAT 1 repository: five commits that `main` advances to, `release/1` made at the second
 /// and moved to the fourth.
-fn template() -> (TempDir, Utf8PathBuf) {
+fn template() -> (TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+    let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
     let repo = LocalRepo::create_as(&root, "test", StoreFormat::V1).unwrap();
     let mut parent: Option<ChangesetId> = None;
     for n in 0..5 {
@@ -97,10 +98,10 @@ fn template() -> (TempDir, Utf8PathBuf) {
 }
 
 /// A copy of the repository at `template`, in a temp dir of its own.
-fn copy_of(template: &Utf8Path) -> (TempDir, Utf8PathBuf) {
+fn copy_of(template: &Path) -> (TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
-    copy_dir(template.as_std_path(), root.as_std_path());
+    let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
+    copy_dir(template, &root);
     (dir, root)
 }
 
@@ -234,7 +235,7 @@ fn opens_finish_an_upgrade_stopped_after_its_poison() {
 
 /// How many calls through the filesystem seam an upgrade of a copy of the repository at
 /// `template` makes.
-fn upgrade_calls(template: &Utf8Path) -> u64 {
+fn upgrade_calls(template: &Path) -> u64 {
     let (_dir, root) = copy_of(template);
     let counter = Arc::new(CrashAtFs::new(RealFs::new(), 0));
     upgrade::upgrade(&Layout::new(&root), Arc::clone(&counter) as Arc<dyn FsOps>).unwrap();

@@ -3,10 +3,9 @@
 
 use std::collections::BTreeMap;
 use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-
-use camino::{Utf8Path, Utf8PathBuf};
 
 use swarmops_api::{
     ChangeOp, ContentInput, DiffFormat, DiffReq, ErrorCode, ModeInput, OpError, ReadTreeReq,
@@ -27,7 +26,7 @@ fn commit_of(name: &str, message: &str) -> WsCommitReq {
 }
 
 /// The pending record's path in workspace `dir`.
-fn pending_of(dir: &camino::Utf8Path) -> camino::Utf8PathBuf {
+fn pending_of(dir: &std::path::Path) -> std::path::PathBuf {
     dir.join(SWARMWS_DIR).join("journal/pending.json")
 }
 
@@ -169,7 +168,7 @@ struct EditAfterRead {
     /// The host under it.
     inner: RealHost,
     /// The file rewritten.
-    path: Utf8PathBuf,
+    path: PathBuf,
     /// What it holds after.
     text: &'static str,
     /// Whether it was rewritten yet.
@@ -178,7 +177,7 @@ struct EditAfterRead {
 
 impl EditAfterRead {
     /// A host rewriting `path` with `text` after its first read.
-    fn new(path: &Utf8Path, text: &'static str) -> EditAfterRead {
+    fn new(path: &Path, text: &'static str) -> EditAfterRead {
         EditAfterRead {
             inner: RealHost::default(),
             path: path.to_owned(),
@@ -189,19 +188,19 @@ impl EditAfterRead {
 }
 
 impl HostFs for EditAfterRead {
-    fn write_file(&self, root: &Utf8Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
+    fn write_file(&self, root: &Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
         self.inner.write_file(root, rel, bytes)
     }
 
-    fn symlink(&self, root: &Utf8Path, rel: &str, target: &str) -> io::Result<()> {
+    fn symlink(&self, root: &Path, rel: &str, target: &str) -> io::Result<()> {
         self.inner.symlink(root, rel, target)
     }
 
-    fn symlink_metadata(&self, path: &Utf8Path) -> io::Result<Option<HostMeta>> {
+    fn symlink_metadata(&self, path: &Path) -> io::Result<Option<HostMeta>> {
         self.inner.symlink_metadata(path)
     }
 
-    fn read_file(&self, path: &Utf8Path) -> io::Result<Vec<u8>> {
+    fn read_file(&self, path: &Path) -> io::Result<Vec<u8>> {
         // The bytes as read; the file rewritten after its first read.
         let bytes = self.inner.read_file(path)?;
         if path == self.path && !self.done.swap(true, Ordering::SeqCst) {
@@ -210,31 +209,31 @@ impl HostFs for EditAfterRead {
         Ok(bytes)
     }
 
-    fn read_dir(&self, path: &Utf8Path) -> io::Result<Vec<String>> {
+    fn read_dir(&self, path: &Path) -> io::Result<Vec<String>> {
         self.inner.read_dir(path)
     }
 
-    fn remove_file(&self, root: &Utf8Path, rel: &str) -> io::Result<()> {
+    fn remove_file(&self, root: &Path, rel: &str) -> io::Result<()> {
         self.inner.remove_file(root, rel)
     }
 
-    fn remove_dir_if_empty(&self, root: &Utf8Path, rel: &str) -> io::Result<bool> {
+    fn remove_dir_if_empty(&self, root: &Path, rel: &str) -> io::Result<bool> {
         self.inner.remove_dir_if_empty(root, rel)
     }
 
-    fn create_dir_all(&self, root: &Utf8Path, rel: &str) -> io::Result<()> {
+    fn create_dir_all(&self, root: &Path, rel: &str) -> io::Result<()> {
         self.inner.create_dir_all(root, rel)
     }
 
-    fn rename(&self, root: &Utf8Path, from: &str, to: &str) -> io::Result<()> {
+    fn rename(&self, root: &Path, from: &str, to: &str) -> io::Result<()> {
         self.inner.rename(root, from, to)
     }
 
-    fn read_link(&self, path: &Utf8Path) -> io::Result<String> {
+    fn read_link(&self, path: &Path) -> io::Result<String> {
         self.inner.read_link(path)
     }
 
-    fn set_mode(&self, root: &Utf8Path, rel: &str, mode: u32) -> io::Result<()> {
+    fn set_mode(&self, root: &Path, rel: &str, mode: u32) -> io::Result<()> {
         self.inner.set_mode(root, rel, mode)
     }
 }
@@ -505,7 +504,7 @@ fn ws_diff_matches_store_diff_after_commit() {
 }
 
 /// The head and prefixes of workspace `dir`'s state, which a refusal leaves as they were.
-fn standing(dir: &Utf8Path) -> (String, Vec<String>) {
+fn standing(dir: &Path) -> (String, Vec<String>) {
     let saved = state::read(&RealFs::new(), dir).unwrap();
     (saved.head, saved.prefixes)
 }
@@ -1046,57 +1045,59 @@ struct FoldingHost {
 }
 
 /// `path` with each component that names [`SWARMWS_DIR`] under any ASCII case spelled as it.
-fn folded(path: &Utf8Path) -> Utf8PathBuf {
+fn folded(path: &Path) -> PathBuf {
     (path.components())
-        .map(|part| match part.as_str() {
-            name if name.eq_ignore_ascii_case(SWARMWS_DIR) => SWARMWS_DIR,
-            name => name,
-        })
+        .map(
+            |part| match swarmops_store::utf8_path::part(part.as_os_str()) {
+                name if name.eq_ignore_ascii_case(SWARMWS_DIR) => SWARMWS_DIR,
+                name => name,
+            },
+        )
         .collect()
 }
 
 impl HostFs for FoldingHost {
-    fn write_file(&self, root: &Utf8Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
+    fn write_file(&self, root: &Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
         self.inner.write_file(root, rel, bytes)
     }
 
-    fn symlink(&self, root: &Utf8Path, rel: &str, target: &str) -> io::Result<()> {
+    fn symlink(&self, root: &Path, rel: &str, target: &str) -> io::Result<()> {
         self.inner.symlink(root, rel, target)
     }
 
-    fn symlink_metadata(&self, path: &Utf8Path) -> io::Result<Option<HostMeta>> {
+    fn symlink_metadata(&self, path: &Path) -> io::Result<Option<HostMeta>> {
         self.inner.symlink_metadata(&folded(path))
     }
 
-    fn read_file(&self, path: &Utf8Path) -> io::Result<Vec<u8>> {
+    fn read_file(&self, path: &Path) -> io::Result<Vec<u8>> {
         self.inner.read_file(path)
     }
 
-    fn read_dir(&self, path: &Utf8Path) -> io::Result<Vec<String>> {
+    fn read_dir(&self, path: &Path) -> io::Result<Vec<String>> {
         self.inner.read_dir(path)
     }
 
-    fn remove_file(&self, root: &Utf8Path, rel: &str) -> io::Result<()> {
+    fn remove_file(&self, root: &Path, rel: &str) -> io::Result<()> {
         self.inner.remove_file(root, rel)
     }
 
-    fn remove_dir_if_empty(&self, root: &Utf8Path, rel: &str) -> io::Result<bool> {
+    fn remove_dir_if_empty(&self, root: &Path, rel: &str) -> io::Result<bool> {
         self.inner.remove_dir_if_empty(root, rel)
     }
 
-    fn create_dir_all(&self, root: &Utf8Path, rel: &str) -> io::Result<()> {
+    fn create_dir_all(&self, root: &Path, rel: &str) -> io::Result<()> {
         self.inner.create_dir_all(root, rel)
     }
 
-    fn rename(&self, root: &Utf8Path, from: &str, to: &str) -> io::Result<()> {
+    fn rename(&self, root: &Path, from: &str, to: &str) -> io::Result<()> {
         self.inner.rename(root, from, to)
     }
 
-    fn read_link(&self, path: &Utf8Path) -> io::Result<String> {
+    fn read_link(&self, path: &Path) -> io::Result<String> {
         self.inner.read_link(path)
     }
 
-    fn set_mode(&self, root: &Utf8Path, rel: &str, mode: u32) -> io::Result<()> {
+    fn set_mode(&self, root: &Path, rel: &str, mode: u32) -> io::Result<()> {
         self.inner.set_mode(root, rel, mode)
     }
 }

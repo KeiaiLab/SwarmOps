@@ -37,7 +37,6 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use camino::Utf8PathBuf;
 use swarmops_api::{ErrorCode, Identity, OpError};
 use swarmops_git::MemoKey;
 use swarmops_git::serve::child::Service;
@@ -105,7 +104,7 @@ pub type MemoKeys = Box<dyn Fn(&str) -> Result<Option<MemoKey>, OpError> + Send 
 #[non_exhaustive]
 pub struct ServeInvocation {
     /// `--root`: the directory whose subdirectories are the stores served, by name.
-    pub root: Utf8PathBuf,
+    pub root: PathBuf,
     /// How the connection came.
     pub entry: Entry,
     /// Who the caller is.
@@ -128,7 +127,7 @@ impl ServeInvocation {
     /// The run of `entry` under `root` for the caller `identity`, with no protocol, binary, hook
     /// variable or `GIT_DIR` named yet.
     pub fn new(
-        root: Utf8PathBuf,
+        root: PathBuf,
         entry: Entry,
         identity: IdentitySource,
         memo_keys: MemoKeys,
@@ -209,7 +208,7 @@ pub(crate) fn reply_then_step<T>(
 }
 
 /// One step of the view work of the store at `store`, opened for it.
-pub(crate) fn step_store(store: &camino::Utf8Path) -> Result<(), OpError> {
+pub(crate) fn step_store(store: &std::path::Path) -> Result<(), OpError> {
     crate::LocalOps::open(store)?.step_views().map(|_| ())
 }
 
@@ -281,7 +280,7 @@ mod tests {
         // 1. A root whose `acme` is not a store.
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("srv");
-        let store = camino::Utf8PathBuf::try_from(root.join("acme")).unwrap();
+        let store = swarmops_store::utf8_path::from_path_buf(root.join("acme")).unwrap();
         std::fs::create_dir_all(&store).unwrap();
 
         // 2. Its step fails, and the error names the store's path.

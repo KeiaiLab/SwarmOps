@@ -252,7 +252,7 @@ pub(crate) fn enable(layout: &Layout, fs: &StoreFs, kinds: &[FactKind]) -> Resul
         )));
     }
     let path = layout.features_file();
-    fs.atomic_replace(path.as_std_path(), &features.encode())?;
+    fs.atomic_replace(path, &features.encode())?;
     Ok(())
 }
 

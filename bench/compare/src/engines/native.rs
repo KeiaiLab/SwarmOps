@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use camino::Utf8Path;
+use swarmops_store::utf8_path;
 use swarmops_core::{ChangesetId, ObjectId};
 use swarmops_store::{CasResult, ChangesetMeta, InsertOutcome, MetaRead, MetaStore, StoreError};
 
@@ -39,8 +39,8 @@ impl Engine for Native {
     }
 }
 
-fn utf8(dir: &Path) -> Result<&Utf8Path> {
-    Utf8Path::from_path(dir).ok_or_else(|| other(format!("{} is not UTF-8", dir.display())))
+fn utf8(dir: &Path) -> Result<&Path> {
+    utf8_path::from_path(dir).ok_or_else(|| other(format!("{} is not UTF-8", dir.display())))
 }
 
 impl From<StoreError> for Error {

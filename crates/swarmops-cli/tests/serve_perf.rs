@@ -28,10 +28,10 @@ use std::sync::Barrier;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use camino::Utf8Path;
 use swarmops_git::serve::repo::ServeRepo;
 use swarmops_ops::LocalOps;
 use swarmops_ops::serve::refresh::{Freshness, freshness};
+use swarmops_store::utf8_path;
 use swarmops_testkit::accounting::{Accounting, Peak, Spent, ledger_dir, spent_since};
 use swarmops_testkit::remote::{GitServer, SshMode};
 use swarmops_testkit::serve::ServeSite;
@@ -379,7 +379,7 @@ fn settle(root: &Path, seed: Option<&Path>) {
     }
 
     // 2. Nothing marked, serve.git current, serve.lock free.
-    let root = Utf8Path::from_path(root).expect("a UTF-8 store path");
+    let root = utf8_path::from_path(root).expect("a UTF-8 store path");
     let ops = LocalOps::open(root).expect("open the store");
     let repo = ServeRepo::open(root).expect("open serve.git");
     let idle = || {
@@ -1148,7 +1148,7 @@ fn seeded_bench_waits_for_its_preparation() {
     let bench = Bench::build(seeded::COMMITS, Start::Seeded);
     drop(turn);
     let root = bench.store();
-    let root = Utf8Path::from_path(&root).expect("a UTF-8 store path");
+    let root = utf8_path::from_path(&root).expect("a UTF-8 store path");
     assert!(
         !root.join(SERVE_DIRTY).exists(),
         "a preparation mark is left"

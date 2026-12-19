@@ -14,7 +14,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Barrier};
 use std::thread;
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_core::{ChangesetId, ObjectId, ObjectKind, hash_object};
 use swarmops_store::{
     ChangesetMeta, DerivedSlot, DerivedStore, FileOp, FsMethod, FsObjectStore, InsertOutcome,
@@ -60,7 +59,7 @@ fn new_store() -> (TempDir, Layout, DerivedStore) {
 /// Where `slot`'s file must be, relative to the store root, worked out here from storage spec
 /// §3: `meta/derived/<name>/<version>/<2 hex>/<62 hex>`, the subject's hex digits, then
 /// `.<16 hex>`, the first 8 bytes of BLAKE3 of the key, when the key is not empty.
-fn slot_file(slot: &DerivedSlot<'_>) -> Utf8PathBuf {
+fn slot_file(slot: &DerivedSlot<'_>) -> PathBuf {
     let hex = slot.subject.to_hex();
     let mut name = hex[2..].to_owned();
     if !slot.key.is_empty() {
@@ -69,7 +68,7 @@ fn slot_file(slot: &DerivedSlot<'_>) -> Utf8PathBuf {
             write!(name, "{byte:02x}").unwrap();
         }
     }
-    Utf8PathBuf::from(format!(
+    PathBuf::from(format!(
         "meta/derived/{}/{}/{}/{name}",
         slot.name,
         slot.version,
@@ -96,7 +95,7 @@ fn trailer(slot: &DerivedSlot<'_>, value: &[u8]) -> [u8; 32] {
 
 /// Every file under `dir`, `meta/derived/tmp/` aside, relative to `root`, sorted; empty if `dir`
 /// does not exist.
-fn files_under(root: &Utf8Path, dir: &Path) -> Vec<Utf8PathBuf> {
+fn files_under(root: &Path, dir: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     let mut dirs = vec![dir.to_path_buf()];
     while let Some(dir) = dirs.pop() {
@@ -112,7 +111,7 @@ fn files_under(root: &Utf8Path, dir: &Path) -> Vec<Utf8PathBuf> {
                     dirs.push(path);
                 }
             } else {
-                let path = Utf8PathBuf::try_from(path).unwrap();
+                let path = swarmops_store::utf8_path::from_path_buf(path).unwrap();
                 files.push(path.strip_prefix(root).unwrap().to_owned());
             }
         }
@@ -144,7 +143,7 @@ fn a_value_reads_back_from_its_slot() {
         assert_eq!(store.get(&slot).unwrap(), None, "nothing stored yet");
         assert!(store.put(&slot, &value).unwrap(), "the first put places it");
         let file = layout.root().join(slot_file(&slot));
-        assert!(file.is_file(), "{file}");
+        assert!(file.is_file(), "{file}", file = file.display());
         assert_eq!(layout.derived_path(&slot), file);
         assert_eq!(store.get(&slot).unwrap().as_deref(), Some(&value[..]));
 
@@ -175,9 +174,9 @@ fn a_slot_is_name_version_subject_and_key() {
     for (seed, slot) in (0..).zip(&slots) {
         assert_eq!(store.get(slot).unwrap(), Some(value(10, seed)), "{slot:?}");
     }
-    let mut want: Vec<Utf8PathBuf> = slots.iter().map(slot_file).collect();
+    let mut want: Vec<PathBuf> = slots.iter().map(slot_file).collect();
     want.sort();
-    let files = files_under(layout.root(), layout.derived_dir().as_std_path());
+    let files = files_under(layout.root(), &layout.derived_dir());
     assert_eq!(files, want);
 }
 
@@ -526,7 +525,7 @@ fn racing_puts_place_one_file() {
         1,
         "{placed:?}"
     );
-    let files = files_under(layout.root(), layout.derived_dir().as_std_path());
+    let files = files_under(layout.root(), &layout.derived_dir());
     assert_eq!(files, [slot_file(&slot)]);
     assert_eq!(
         temp_files(&layout),
@@ -546,7 +545,7 @@ fn racing_puts_place_one_file() {
 fn a_put_never_syncs() {
     let (_dir, layout) = new_root();
     let (fs, calls) = RecordingFs::new();
-    let fs = fs.naming_paths_in(layout.root().as_std_path().to_path_buf());
+    let fs = fs.naming_paths_in(layout.root().to_path_buf());
     let store = DerivedStore::open(layout.clone(), Arc::new(fs));
     assert_eq!(calls(), Vec::<String>::new(), "opening touches nothing");
     let flushing: BTreeSet<&str> = FsMethod::ALL
@@ -561,10 +560,14 @@ fn a_put_never_syncs() {
         assert!(store.put(&slot, &value).unwrap());
         let put = calls();
         let method = |call: &String| call.split(' ').next().unwrap().to_owned();
-        assert_eq!(put.first(), Some(&format!("exists {file}")), "{put:?}");
+        assert_eq!(
+            put.first(),
+            Some(&format!("exists {file}", file = file.display())),
+            "{put:?}"
+        );
         assert_eq!(
             put.last(),
-            Some(&format!("link_noclobber {file}")),
+            Some(&format!("link_noclobber {file}", file = file.display())),
             "{put:?}"
         );
         let methods: BTreeSet<String> = put.iter().map(method).collect();
@@ -596,9 +599,9 @@ fn a_put_never_syncs() {
         );
 
         assert!(!store.put(&slot, &value).unwrap());
-        assert_eq!(calls(), [format!("exists {file}")]);
+        assert_eq!(calls(), [format!("exists {file}", file = file.display())]);
         assert_eq!(store.get(&slot).unwrap(), Some(value));
-        assert_eq!(calls(), [format!("read {file}")]);
+        assert_eq!(calls(), [format!("read {file}", file = file.display())]);
     }
 }
 
@@ -676,7 +679,11 @@ fn a_failure_names_the_derived_file() {
     let append = failure(failing(FsMethod::Append).put(&slot, b"value"));
     assert_eq!(append.op, FileOp::Fs(FsMethod::Append));
     let temp = append.file.unwrap();
-    assert!(temp.starts_with("meta/derived/tmp"), "{temp}");
+    assert!(
+        temp.starts_with("meta/derived/tmp"),
+        "{temp}",
+        temp = temp.display()
+    );
     assert!(!layout.derived_path(&slot).exists(), "no file in the slot");
     assert_eq!(
         temp_files(&layout),
@@ -779,7 +786,7 @@ fn derived_writes_pass_the_order_checker() {
         assert!(derived.put(&zstd, &value(5 << 10, n)).unwrap());
     }
     meta.flush().unwrap();
-    let mut want: Vec<Utf8PathBuf> = (0..2_u8)
+    let mut want: Vec<PathBuf> = (0..2_u8)
         .flat_map(|n| {
             [
                 slot("depth", 1, n.into(), b""),
@@ -789,6 +796,6 @@ fn derived_writes_pass_the_order_checker() {
         .map(|slot| slot_file(&slot))
         .collect();
     want.sort();
-    let files = files_under(layout.root(), layout.derived_dir().as_std_path());
+    let files = files_under(layout.root(), &layout.derived_dir());
     assert_eq!(files, want);
 }

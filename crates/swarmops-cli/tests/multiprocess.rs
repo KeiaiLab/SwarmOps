@@ -15,12 +15,11 @@ use std::fs;
 use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::panic::{self, AssertUnwindSafe};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use camino::{Utf8Path, Utf8PathBuf};
 use serde_json::{Value, json};
 use swarmops_core::{LeafKind, ObjectKind, RepoPath, Signature, hash_object};
 use swarmops_repo::{Change, ChangeOp, CommitRequest, LocalRepo};
@@ -159,10 +158,15 @@ fn blob_write_idempotent_across_processes() {
     );
 
     let blob = hash_object(ObjectKind::Blob, content.as_bytes());
-    let file = Layout::new(Utf8PathBuf::from(store.path())).object_path(blob);
+    let file = Layout::new(PathBuf::from(store.path())).object_path(blob);
     let meta = fs::metadata(&file).unwrap();
-    assert!(meta.is_file(), "{file}");
-    assert_eq!(meta.nlink(), 1, "no temp file still links to {file}");
+    assert!(meta.is_file(), "{file}", file = file.display());
+    assert_eq!(
+        meta.nlink(),
+        1,
+        "no temp file still links to {file}",
+        file = file.display()
+    );
     assert_eq!(
         store.object_files(),
         2 + COMMITTERS,
@@ -636,7 +640,7 @@ fn panic_message(panic: Box<dyn Any + Send>) -> String {
 /// Holds `store`'s writer lock, as a writer in another process would: a commit then waits, for
 /// as long as the lock's timeout (10 s), for the lock.
 fn hold_the_lock(store: &Store) -> MetaLock {
-    let layout = Layout::new(Utf8PathBuf::from(store.path()));
+    let layout = Layout::new(PathBuf::from(store.path()));
     MetaLock::acquire(&layout, Duration::from_secs(10)).unwrap()
 }
 
@@ -801,12 +805,12 @@ fn the_next_commit_repairs_an_index_cut_back_after_a_failed_sync() {
     for n in 0..BEFORE {
         store.commit(&agent(0), &format!("f{n}.txt"), &format!("{n}\n"), None);
     }
-    let layout = Layout::new(Utf8PathBuf::from(store.path()));
+    let layout = Layout::new(PathBuf::from(store.path()));
     let ids_col = layout.meta_path("idx/ids.col");
     assert_eq!(fs::metadata(&ids_col).unwrap().len(), BEFORE * 32);
 
     let failing = Arc::new(FailFirstSync::of("ids.col"));
-    let repo = LocalRepo::open_with_fs(Utf8Path::new(store.path()), Arc::clone(&failing) as _);
+    let repo = LocalRepo::open_with_fs(Path::new(store.path()), Arc::clone(&failing) as _);
     let outcome = repo
         .unwrap()
         .commit(one_file_commit("in-process.txt", "x\n"))

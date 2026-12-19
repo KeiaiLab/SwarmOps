@@ -9,9 +9,11 @@
 //! swarmops serve --stdio 'acme'  ─▶  Native { store: acme }, the path read as above
 //! ```
 
-use camino::{Utf8Path, Utf8PathBuf};
+use std::path::{Path, PathBuf};
+
 use swarmops_api::{ErrorCode, OpError};
 use swarmops_git::serve::child::Service;
+use swarmops_store::utf8_path;
 
 use super::refused;
 
@@ -133,7 +135,7 @@ pub fn parse_ssh(command: &str) -> Result<SshRequest, OpError> {
 /// The directory of the store named `name` under `root`, which must stay under it: its
 /// canonical path. A name the remote-name grammar refuses, or a link out of the root, is
 /// `E_INVALID_ARG` `bad_path`; no such directory `E_NOT_A_REPO`. No error names a host path.
-pub fn store_under(root: &Utf8Path, name: &str) -> Result<Utf8PathBuf, OpError> {
+pub fn store_under(root: &Path, name: &str) -> Result<PathBuf, OpError> {
     // 1. A store's name: one or two segments of the grammar, no `..`.
     if !is_store_name(name) {
         return Err(bad_path("the path names no store"));
@@ -147,11 +149,11 @@ pub fn store_under(root: &Utf8Path, name: &str) -> Result<Utf8PathBuf, OpError> 
         )
         .with_hint("ask the server's operator for the store's name")
     };
-    let root = root.canonicalize_utf8().map_err(|_| {
+    let root = utf8_path::canonicalize(root).map_err(|_| {
         OpError::new(ErrorCode::NotARepo, "the served root is not there")
             .with_hint("the server's operator names an existing directory in --root")
     })?;
-    let store = root.join(name).canonicalize_utf8().map_err(|_| missing())?;
+    let store = utf8_path::canonicalize(&root.join(name)).map_err(|_| missing())?;
     if store == root || !store.starts_with(&root) {
         return Err(bad_path("the store leaves the served root"));
     }
@@ -219,9 +221,9 @@ fn bad_path(why: &str) -> OpError {
 mod tests {
     use std::os::unix::fs::symlink;
 
-    use camino::Utf8PathBuf;
     use swarmops_api::OpError;
     use swarmops_git::serve::child::Service;
+    use swarmops_store::utf8_path;
 
     use super::{SshCommand, SshRequest, parse_command, parse_ssh, store_under};
 
@@ -368,7 +370,7 @@ mod tests {
     fn store_under_stays_under_the_root() {
         // 1. The root, a store in it, a link inside it, a link out of it, a store outside it.
         let dir = tempfile::tempdir().unwrap();
-        let base = Utf8PathBuf::from_path_buf(dir.path().to_owned()).unwrap();
+        let base = utf8_path::from_path_buf(dir.path().to_owned()).unwrap();
         let root = base.join("root");
         let outside = base.join("outside");
         for store in [
@@ -382,14 +384,10 @@ mod tests {
         symlink(&outside, root.join("escape")).unwrap();
 
         // 2. The store, through its name and through the link that stays.
-        let canonical = root.join("acme").canonicalize_utf8().unwrap();
+        let canonical = utf8_path::canonicalize(&root.join("acme")).unwrap();
         assert_eq!(store_under(&root, "acme").unwrap(), canonical);
         assert_eq!(store_under(&root, "alias").unwrap(), canonical);
-        let inner = root
-            .join("owner")
-            .join("inner")
-            .canonicalize_utf8()
-            .unwrap();
+        let inner = utf8_path::canonicalize(&root.join("owner").join("inner")).unwrap();
         assert_eq!(store_under(&root, "owner/inner").unwrap(), inner);
 
         // 3. The refusals.
@@ -407,7 +405,7 @@ mod tests {
         assert_eq!(inner.code.as_str(), "E_NOT_A_REPO", "{inner:?}");
         for error in [escape, missing, invalid, inner] {
             let text = serde_json::to_string(&error).unwrap();
-            assert!(!text.contains(base.as_str()), "{text}");
+            assert!(!text.contains(utf8_path::text(&base)), "{text}");
         }
     }
 }

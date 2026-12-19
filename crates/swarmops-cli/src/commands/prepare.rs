@@ -22,7 +22,6 @@ use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command as Process, Stdio};
 
-use camino::Utf8Path;
 use swarmops_ops::serve::prepare::{Claim, claim};
 
 use crate::cli::{Command, GitCommand};
@@ -120,7 +119,7 @@ pub(crate) fn spawn(after: &After) -> Option<Child> {
 
     // 1b. One run per free serve.lock: a held one is marked for its holder. Any other outcome
     //     spawns as before, since the run itself marks or prepares.
-    if matches!(claim(Utf8Path::new(&after.store)), Ok(Claim::Marked)) {
+    if matches!(claim(Path::new(&after.store)), Ok(Claim::Marked)) {
         return None;
     }
 
@@ -160,6 +159,7 @@ mod tests {
     use std::time::Duration;
 
     use swarmops_git::serve::repo::ServeRepo;
+    use swarmops_store::utf8_path;
 
     use super::*;
 
@@ -176,10 +176,10 @@ mod tests {
     fn a_held_lock_is_marked_not_spawned() {
         // 1. A served store: `access.toml` and its serving repository.
         let dir = tempfile::tempdir().expect("a temp dir");
-        let root = Utf8Path::from_path(dir.path()).expect("a UTF-8 temp dir");
+        let root = utf8_path::from_path(dir.path()).expect("a UTF-8 temp dir");
         fs::write(root.join(ACCESS_FILE), "").expect("write access.toml");
         let repo = ServeRepo::open(root).expect("open serve.git");
-        let after = After::new(root.to_string(), None);
+        let after = After::new(root.display().to_string(), None);
 
         // 2. Held: no child, the mark there.
         let held = repo.lock(Duration::ZERO).expect("take serve.lock");
@@ -198,14 +198,14 @@ mod tests {
     fn an_unsound_repo_held_is_marked_at_once() {
         // 1. A served store whose serve.git lost its marker, serve.lock held.
         let dir = tempfile::tempdir().expect("a temp dir");
-        let root = Utf8Path::from_path(dir.path()).expect("a UTF-8 temp dir");
+        let root = utf8_path::from_path(dir.path()).expect("a UTF-8 temp dir");
         fs::write(root.join(ACCESS_FILE), "").expect("write access.toml");
         let repo = ServeRepo::open(root).expect("open serve.git");
         fs::remove_file(root.join(SERVE_MARKER)).expect("remove the marker");
         let held = repo.lock(Duration::ZERO).expect("take serve.lock");
 
         // 2. No child, the mark there.
-        let after = After::new(root.to_string(), None);
+        let after = After::new(root.display().to_string(), None);
         assert!(
             spawn(&after).is_none(),
             "an unsound serve.git spawned a run"
@@ -219,12 +219,12 @@ mod tests {
     fn a_lock_that_fails_spawns() {
         // 1. A served store whose serve.lock is a directory.
         let dir = tempfile::tempdir().expect("a temp dir");
-        let root = Utf8Path::from_path(dir.path()).expect("a UTF-8 temp dir");
+        let root = utf8_path::from_path(dir.path()).expect("a UTF-8 temp dir");
         fs::write(root.join(ACCESS_FILE), "").expect("write access.toml");
         fs::create_dir_all(root.join(SERVE_LOCK)).expect("serve.lock as a directory");
 
         // 2. A child, reaped here (the test harness rejects its arguments and ends).
-        let after = After::new(root.to_string(), None);
+        let after = After::new(root.display().to_string(), None);
         let mut child = spawn(&after).expect("a failed lock spawned no run");
         child.wait().expect("reap the run");
     }

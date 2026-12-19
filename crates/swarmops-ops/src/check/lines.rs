@@ -17,9 +17,10 @@
 use std::ffi::OsStr;
 use std::io;
 use std::os::unix::fs::DirBuilderExt as _;
+use std::path::{Path, PathBuf};
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_api::{CheckOutcome, CheckRunLine, CheckRunOut, CheckStage, ErrorCode, OpError};
+use swarmops_store::utf8_path;
 
 use super::file::is_check_name;
 use super::run::RUNS_DIR_MODE;
@@ -63,16 +64,16 @@ const TREE_HEX: usize = 64;
 ///
 /// `E_INVALID_ARG` with `details.reason` `run_lines_dir` for a variable that is not an absolute
 /// UTF-8 path, or a flag that cannot be made one.
-pub fn named(flag: Option<&Utf8Path>, var: Option<&OsStr>) -> Result<Option<Utf8PathBuf>, OpError> {
+pub fn named(flag: Option<&Path>, var: Option<&OsStr>) -> Result<Option<PathBuf>, OpError> {
     // 1. The flag, made absolute.
     if let Some(flag) = flag {
         let absolute = std::path::absolute(flag)
             .ok()
-            .and_then(|path| Utf8PathBuf::from_path_buf(path).ok());
+            .and_then(|path| utf8_path::from_path_buf(path).ok());
         return absolute.map(Some).ok_or_else(|| {
             refused_dir(format!(
                 "--run-lines {:?} names no directory",
-                flag.as_str()
+                utf8_path::text(flag)
             ))
         });
     }
@@ -82,7 +83,7 @@ pub fn named(flag: Option<&Utf8Path>, var: Option<&OsStr>) -> Result<Option<Utf8
         return Ok(None);
     };
     let shown = var.to_string_lossy();
-    match var.to_str().map(Utf8Path::new) {
+    match var.to_str().map(Path::new) {
         Some(dir) if dir.is_absolute() => Ok(Some(dir.to_owned())),
         _ => Err(refused_dir(format!(
             "{RUN_LINES_DIR_ENV} is {shown:?}: give an absolute directory"
@@ -109,7 +110,7 @@ pub(crate) fn refused_dir(what: String) -> OpError {
 #[non_exhaustive]
 pub struct Sink {
     /// The directory of the files.
-    dir: Utf8PathBuf,
+    dir: PathBuf,
     /// Whether the caller named it ([`named`]); else it is the form's own place.
     named: bool,
     /// Whether an append failed: no later one is tried.
@@ -118,7 +119,7 @@ pub struct Sink {
 
 impl Sink {
     /// The lines' directory: the one the caller `named`, else `own`, the form's own place.
-    pub fn resolve(named: Option<&Utf8Path>, own: &Utf8Path) -> Sink {
+    pub fn resolve(named: Option<&Path>, own: &Path) -> Sink {
         Sink {
             dir: named.unwrap_or(own).to_owned(),
             named: named.is_some(),
@@ -127,7 +128,7 @@ impl Sink {
     }
 
     /// The directory of the files.
-    pub fn dir(&self) -> &Utf8Path {
+    pub fn dir(&self) -> &Path {
         &self.dir
     }
 
@@ -152,13 +153,16 @@ impl Sink {
         let e = appended.err()?;
         self.failed = true;
         let file = self.dir.join(RUN_LINES_FILE);
-        Some(error::one_line(format!("{file}: {e}")))
+        Some(error::one_line(format!(
+            "{file}: {e}",
+            file = file.display()
+        )))
     }
 }
 
 /// Makes the directory `dir` a caller named, if nothing is there: one level, readable by its
 /// owner alone, as a run's directories are. What is there already is left as it is.
-fn make_named(dir: &Utf8Path) -> io::Result<()> {
+fn make_named(dir: &Path) -> io::Result<()> {
     match std::fs::DirBuilder::new().mode(RUNS_DIR_MODE).create(dir) {
         Err(e) if e.kind() != io::ErrorKind::AlreadyExists => Err(e),
         _ => Ok(()),
@@ -166,8 +170,8 @@ fn make_named(dir: &Utf8Path) -> io::Result<()> {
 }
 
 /// Appends `line` to the run lines in `dir`, rotating past `bound` bytes.
-pub(crate) fn append_within(dir: &Utf8Path, line: &CheckRunLine, bound: u64) -> io::Result<()> {
-    records::append(dir.as_std_path(), &RUN_LINES, line, bound)
+pub(crate) fn append_within(dir: &Path, line: &CheckRunLine, bound: u64) -> io::Result<()> {
+    records::append(dir, &RUN_LINES, line, bound)
 }
 
 /// The run a line is of: what every check of it shares.
@@ -186,7 +190,7 @@ pub(crate) struct Of<'a> {
     /// The workspace's name, in the workspace form.
     pub(crate) workspace: Option<&'a str>,
     /// The run's directory.
-    pub(crate) run_dir: &'a Utf8Path,
+    pub(crate) run_dir: &'a Path,
 }
 
 /// What the runner measured of one check, which its result does not carry.
@@ -221,7 +225,7 @@ pub(crate) fn line_of(of: &Of<'_>, out: &CheckRunOut, times: &Times) -> CheckRun
     line.exit_code = out.exit_code;
     line.findings = out.findings_total;
     line.peak_rss_kib = times.peak_rss_kib;
-    let dir = of.run_dir.as_str();
+    let dir = utf8_path::text(of.run_dir);
     line.run_dir = (dir.len() <= MAX_RUN_LINE_DIR_BYTES).then(|| dir.to_owned());
     line
 }
@@ -237,8 +241,7 @@ pub(crate) fn line_of(of: &Of<'_>, out: &CheckRunOut, times: &Times) -> CheckRun
 pub fn valid(line: &CheckRunLine) -> bool {
     let hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
     let tree = |tree: &String| tree.len() == TREE_HEX && tree.bytes().all(hex);
-    let dir =
-        |dir: &String| dir.len() <= MAX_RUN_LINE_DIR_BYTES && Utf8Path::new(dir).is_absolute();
+    let dir = |dir: &String| dir.len() <= MAX_RUN_LINE_DIR_BYTES && Path::new(dir).is_absolute();
     is_run_id(&line.run)
         && is_check_name(&line.check)
         && line.tree.as_ref().is_none_or(tree)

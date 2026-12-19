@@ -26,7 +26,7 @@ pub(crate) fn run(ops: &Recording<'_>, req: UpgradeReq) -> Result<UpgradeResp, O
 
 #[cfg(test)]
 mod tests {
-    use camino::Utf8PathBuf;
+
     use swarmops_api::{ErrorCode, InfoReq, StoreOps, UpgradeReq, UpgradeResp};
     use swarmops_store::{Layout, MaintLease};
 
@@ -38,7 +38,7 @@ mod tests {
     #[test]
     fn upgrade_reports_formats_and_leaves_old_handles_failing_closed() {
         let dir = tempfile::tempdir().unwrap();
-        let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+        let root = swarmops_store::utf8_path::from_path_buf(dir.path().join("store")).unwrap();
         let (ops, info) = LocalOps::init_as(&root, "test", Some(1)).unwrap();
         assert_eq!(info.store_version, 1);
 

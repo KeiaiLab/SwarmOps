@@ -64,16 +64,10 @@ impl MaintLease {
             "lock order: meta/maint.lock is taken before meta/lock, never while it is held"
         );
         let path = layout.meta_path(LEASE_FILE);
-        let failed = |op, e| {
-            IoFailure::new(
-                op,
-                fs_ops::store_relative(layout.root(), path.as_std_path()),
-                e,
-            )
-        };
+        let failed = |op, e| IoFailure::new(op, fs_ops::store_relative(layout.root(), &path), e);
 
         // 1. Open the file as meta/lock is opened, then try its lock once.
-        let file = open_lease_file(path.as_std_path()).map_err(|e| failed(FileOp::Open, e))?;
+        let file = open_lease_file(&path).map_err(|e| failed(FileOp::Open, e))?;
         match file.try_lock() {
             Ok(()) => Ok(MaintLease { file }),
             Err(TryLockError::WouldBlock) => Err(StoreError::MaintenanceBusy),

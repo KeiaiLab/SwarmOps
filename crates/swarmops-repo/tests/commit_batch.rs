@@ -31,12 +31,12 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_core::{ChangesetId, Signature};
 use swarmops_repo::land::{LandOutcome, LandRequest, LandStatus};
 use swarmops_repo::{Advance, Change, CommitOutcome, CommitRequest, LocalRepo, RepoError};
 #[cfg(feature = "test-hooks")]
 use swarmops_repo::{Advanced, Depth};
+use swarmops_store::utf8_path;
 #[cfg(feature = "test-hooks")]
 use swarmops_store::{CRASH_AT_ENV, LEAD_WAIT_ENV, ORDER_CHECK_ENV};
 use swarmops_store::{FsMethod, InsertOutcome, Journal, MetaStore, RealFs};
@@ -59,9 +59,9 @@ const ACTOR: &str = "test/agent";
 const PATIENCE: Duration = Duration::from_secs(10);
 
 /// A fresh store, its writes checked against the store's ordering rules.
-fn new_store() -> (TempDir, Utf8PathBuf, LocalRepo) {
+fn new_store() -> (TempDir, PathBuf, LocalRepo) {
     let dir = tempfile::tempdir().unwrap();
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+    let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
     let repo = LocalRepo::create_with_fs(&root, "test", checked(RealFs::new())).unwrap();
     (dir, root, repo)
 }
@@ -108,7 +108,7 @@ fn first_parent(repo: &LocalRepo, id: ChangesetId) -> Option<ChangesetId> {
 }
 
 /// How many frames the journal of the store at `root` lists.
-fn frame_count(root: &Utf8Path) -> u64 {
+fn frame_count(root: &Path) -> u64 {
     Journal::open(&layout_of(root), Arc::new(RealFs::new()))
         .unwrap()
         .frame_count()
@@ -116,9 +116,9 @@ fn frame_count(root: &Utf8Path) -> u64 {
 }
 
 /// The names in the store's `meta/queue/`, sorted; none if it does not exist.
-fn queue_files(root: &Utf8Path) -> Vec<String> {
+fn queue_files(root: &Path) -> Vec<String> {
     let dir = layout_of(root).queue_dir();
-    let Ok(entries) = fs::read_dir(dir.as_std_path()) else {
+    let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
     };
     let mut names: Vec<String> = entries
@@ -129,7 +129,7 @@ fn queue_files(root: &Utf8Path) -> Vec<String> {
 }
 
 /// The requests waiting in the store's queue: its `.req` files.
-fn requests(root: &Utf8Path) -> Vec<String> {
+fn requests(root: &Path) -> Vec<String> {
     let mut names = queue_files(root);
     names.retain(|name| {
         !name.starts_with('.') && Path::new(name).extension().is_some_and(|e| e == "req")
@@ -139,7 +139,7 @@ fn requests(root: &Utf8Path) -> Vec<String> {
 
 /// Waits until the store's queue holds `n` requests; their names.
 #[track_caller]
-fn wait_requests(root: &Utf8Path, n: usize) -> Vec<String> {
+fn wait_requests(root: &Path, n: usize) -> Vec<String> {
     let limit = Instant::now() + PATIENCE;
     loop {
         let found = requests(root);
@@ -295,7 +295,7 @@ struct Ran {
 /// members, queued in order, while the test holds the lock and then the leader's first call
 /// under it (the module documentation). Every member opens a handle of its own, its calls
 /// checked against the store's ordering rules.
-fn run_batch(root: &Utf8Path, jobs: Vec<Job>) -> Ran {
+fn run_batch(root: &Path, jobs: Vec<Job>) -> Ran {
     let log = Arc::new(Log::default());
     let gate = Arc::new(Gate::new());
     let fs_of = |who: usize| {
@@ -363,14 +363,14 @@ impl Ran {
     }
 
     /// How many calls of `method` on `path` the members made.
-    fn count(&self, method: FsMethod, path: &Utf8Path) -> usize {
+    fn count(&self, method: FsMethod, path: &Path) -> usize {
         (self.calls.iter())
-            .filter(|made| made.method == method && made.path == path.as_std_path())
+            .filter(|made| made.method == method && made.path == path)
             .count()
     }
 
     /// How many times `journal.log` was appended and synced: one per batch.
-    fn log_syncs(&self, root: &Utf8Path) -> usize {
+    fn log_syncs(&self, root: &Path) -> usize {
         self.count(FsMethod::AppendDurable, &layout_of(root).journal_log())
     }
 }
@@ -576,7 +576,7 @@ fn commit_as_child() -> bool {
     if std::env::var(CHILD_ROLE).is_err() {
         return false;
     }
-    let root = Utf8PathBuf::from(std::env::var(CHILD_ROOT).unwrap());
+    let root = PathBuf::from(std::env::var(CHILD_ROOT).unwrap());
     let n: usize = std::env::var(CHILD_N).unwrap().parse().unwrap();
     let made = LocalRepo::open(&root).and_then(|repo| {
         let t0 = target(&repo, "main");
@@ -591,7 +591,7 @@ fn commit_as_child() -> bool {
 
 /// A child of the sweep, `role`, making commit `n` on the store at `root` with `hooks` set.
 #[cfg(feature = "test-hooks")]
-fn sweep_child(role: &str, root: &Utf8Path, n: usize, hooks: &[(&str, &str)]) -> Command {
+fn sweep_child(role: &str, root: &Path, n: usize, hooks: &[(&str, &str)]) -> Command {
     let mut command = this_test(&test_name!(
         "a_batch_of_commits_crashing_at_any_call_commits_each_once"
     ));
@@ -617,7 +617,7 @@ struct Seeded {
 /// Builds the sweep's template: `t0`, its refs, and the request of each waiter's commit, which
 /// a child queued behind the lock this test held and was killed in.
 #[cfg(feature = "test-hooks")]
-fn seeded_template() -> (TempDir, Utf8PathBuf, Seeded) {
+fn seeded_template() -> (TempDir, PathBuf, Seeded) {
     let (dir, root, repo) = new_store();
     let t0 = base(&repo);
     for n in 0..=WAITERS {
@@ -633,8 +633,8 @@ fn seeded_template() -> (TempDir, Utf8PathBuf, Seeded) {
         let name = wait_requests(&root, 1).remove(0);
         drop(waiter);
         let path = layout_of(&root).queue_dir().join(&name);
-        requests.push((name, fs::read(path.as_std_path()).unwrap()));
-        fs::remove_file(path.as_std_path()).unwrap();
+        requests.push((name, fs::read(&path).unwrap()));
+        fs::remove_file(path).unwrap();
         drop(taken);
     }
     (dir, root, Seeded { t0, requests })
@@ -653,20 +653,20 @@ struct Swept {
 /// filesystem call aborts it. Then the waiters are let die, and every commit is made again:
 /// each ref names its own commit, keyed once, on `t0`, and the store verifies clean.
 #[cfg(feature = "test-hooks")]
-fn batch_crashing_at(template: &Utf8Path, seeded: &Seeded, k: u64) -> Swept {
+fn batch_crashing_at(template: &Path, seeded: &Seeded, k: u64) -> Swept {
     let dir = tempfile::tempdir().unwrap();
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
-    copy_dir(template.as_std_path(), root.as_std_path());
+    let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
+    copy_dir(template, &root);
     let what = format!("k={k}");
 
     // 1. The waiters, alive: their requests in place, flocked.
     let queue = layout_of(&root).queue_dir();
-    fs::create_dir_all(queue.as_std_path()).unwrap();
+    fs::create_dir_all(&queue).unwrap();
     let alive: Vec<fs::File> = (seeded.requests.iter())
         .map(|(name, bytes)| {
             let path = queue.join(name);
-            fs::write(path.as_std_path(), bytes).unwrap();
-            let file = fs::File::open(path.as_std_path()).unwrap();
+            fs::write(&path, bytes).unwrap();
+            let file = fs::File::open(path).unwrap();
             file.lock().unwrap();
             file
         })

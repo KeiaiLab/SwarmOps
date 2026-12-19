@@ -7,13 +7,14 @@
 
 use std::fs::{self, File};
 use std::panic::{self, AssertUnwindSafe};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
-use camino::Utf8Path;
 use swarmops_core::{ChangesetId, ObjectKind, hash_object};
 use swarmops_store::gc::{self, LeftoverKind};
 use swarmops_store::meta::upgrade;
+use swarmops_store::utf8_path;
 use swarmops_store::{
     ChangesetMeta, FsOps, GC_TEMP_GRACE, Layout, Leftover, MaintLease, MetaStore, RealFs,
     StoreError, StoreFormat, StoreFs, UPGRADE_POISON, UPGRADE_POISON_V3,
@@ -33,14 +34,14 @@ fn new_store() -> (TempDir, Layout) {
 }
 
 /// Writes `bytes` to `rel` under `root`, its parents made.
-fn write(root: &Utf8Path, rel: &str, bytes: &[u8]) {
+fn write(root: &Path, rel: &str, bytes: &[u8]) {
     let path = root.join(rel);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, bytes).unwrap();
 }
 
 /// Sets the mtime of `rel` under `root` to `age` before now.
-fn age(root: &Utf8Path, rel: &str, age: Duration) {
+fn age(root: &Path, rel: &str, age: Duration) {
     let file = File::options().write(true).open(root.join(rel)).unwrap();
     file.set_modified(SystemTime::now() - age).unwrap();
 }
@@ -49,7 +50,7 @@ fn age(root: &Utf8Path, rel: &str, age: Duration) {
 fn names(leftovers: &[Leftover]) -> Vec<(LeftoverKind, String)> {
     leftovers
         .iter()
-        .map(|leftover| (leftover.kind, leftover.rel.to_string()))
+        .map(|leftover| (leftover.kind, leftover.rel.display().to_string()))
         .collect()
 }
 
@@ -67,7 +68,7 @@ fn remove_all(layout: &Layout, leftovers: &[Leftover]) {
 }
 
 /// Whether `rel` is there under `root` (not following a symlink).
-fn exists(root: &Utf8Path, rel: &str) -> bool {
+fn exists(root: &Path, rel: &str) -> bool {
     fs::symlink_metadata(root.join(rel)).is_ok()
 }
 
@@ -177,7 +178,7 @@ fn superseded_derived_versions_are_removed_unknown_names_kept() {
 
 /// Lays out what an upgrade leaves of FORMAT 1 in the FORMAT 2 store at `root`: `FORMAT` says 2,
 /// FORMAT 1's journal and ref files are still there, and its checkpoint is `ckpt`.
-fn upgraded_leaving(root: &Utf8Path, ckpt: &[u8]) -> Layout {
+fn upgraded_leaving(root: &Path, ckpt: &[u8]) -> Layout {
     let layout = Layout::with_format(root, StoreFormat::V2);
     fs::create_dir_all(layout.meta_dir()).unwrap();
     fs::write(layout.format_file(), StoreFormat::V2.marker()).unwrap();
@@ -196,7 +197,7 @@ fn upgraded_leaving(root: &Utf8Path, ckpt: &[u8]) -> Layout {
 #[test]
 fn upgrade_residue_goes_poisoned_checkpoint_last() {
     let (dir, _) = new_root();
-    let root = Utf8Path::from_path(dir.path()).unwrap();
+    let root = utf8_path::from_path(dir.path()).unwrap();
     let layout = upgraded_leaving(root, UPGRADE_POISON);
 
     let found = listed(&layout, &[]);
@@ -219,7 +220,7 @@ fn upgrade_residue_goes_poisoned_checkpoint_last() {
 
     // Not the poison (8 bytes: a FORMAT 1 checkpoint): nothing of it is touched.
     let (other, _) = new_root();
-    let other = Utf8Path::from_path(other.path()).unwrap();
+    let other = utf8_path::from_path(other.path()).unwrap();
     let layout = upgraded_leaving(other, &[0; 8]);
     assert_eq!(names(&listed(&layout, &[])), []);
 }
@@ -271,7 +272,7 @@ fn a_gc_cut_after_journal_log_finishes_on_the_next_run() {
     use swarmops_store::{FailAt, FailAtFs, FailMode, InjectedError};
 
     let (dir, _) = new_root();
-    let root = Utf8Path::from_path(dir.path()).unwrap();
+    let root = utf8_path::from_path(dir.path()).unwrap();
     let layout = upgraded_leaving(root, UPGRADE_POISON);
 
     // A file's removal is two calls, the remove and its directory's fsync: call 3 is the
@@ -344,10 +345,7 @@ fn a_lease_file_that_is_no_regular_file_is_refused() {
         panic!("a directory taken as the lease file");
     };
     assert_eq!(failure.source.kind(), std::io::ErrorKind::InvalidData);
-    assert_eq!(
-        failure.file.as_deref(),
-        Some(Utf8Path::new("meta/maint.lock"))
-    );
+    assert_eq!(failure.file.as_deref(), Some(Path::new("meta/maint.lock")));
 }
 
 /// The order is the lease, then `meta/lock`: taken so, both are held at once; a lease asked for
@@ -428,17 +426,17 @@ fn gc_keeps_the_v3_poison_and_the_live_journal() {
 
 /// Every file at or under `rel` of `root`, by its path relative to `root`, with its bytes.
 #[cfg(feature = "test-hooks")]
-fn files_under(root: &Utf8Path, rel: &str) -> Vec<(String, Vec<u8>)> {
+fn files_under(root: &Path, rel: &str) -> Vec<(String, Vec<u8>)> {
     let mut files = Vec::new();
     let mut stack = vec![root.join(rel)];
     while let Some(dir) = stack.pop() {
-        for entry in dir.read_dir_utf8().unwrap() {
+        for entry in utf8_path::read_dir(&dir).unwrap() {
             let path = entry.unwrap().into_path();
             if fs::symlink_metadata(&path).unwrap().is_dir() {
                 stack.push(path);
                 continue;
             }
-            let rel = path.strip_prefix(root).unwrap().to_string();
+            let rel = path.strip_prefix(root).unwrap().display().to_string();
             files.push((rel, fs::read(&path).unwrap()));
         }
     }
@@ -450,7 +448,7 @@ fn files_under(root: &Utf8Path, rel: &str) -> Vec<(String, Vec<u8>)> {
 fn kinds(leftovers: &[Leftover]) -> Vec<(&'static str, String)> {
     leftovers
         .iter()
-        .map(|leftover| (leftover.kind.as_str(), leftover.rel.to_string()))
+        .map(|leftover| (leftover.kind.as_str(), leftover.rel.display().to_string()))
         .collect()
 }
 
@@ -543,7 +541,7 @@ fn gc_reports_and_resumes_after_a_failed_removal() {
     for old in [STRAY_RUN, STRAY_TMP, NAMED_RUN] {
         age(root, old, GC_TEMP_GRACE + STALE);
     }
-    let live = |root: &Utf8Path| {
+    let live = |root: &Path| {
         let mut files = files_under(root, "meta/sorted3");
         files.retain(|(rel, _)| rel != STRAY_RUN && rel != STRAY_TMP);
         files
@@ -573,7 +571,7 @@ fn gc_reports_and_resumes_after_a_failed_removal() {
     let Err(StoreError::Io(failure)) = &cut else {
         panic!("{cut:?}");
     };
-    assert_eq!(failure.file.as_deref(), Some(Utf8Path::new(STRAY_TMP)));
+    assert_eq!(failure.file.as_deref(), Some(Path::new(STRAY_TMP)));
     assert!(!exists(root, STRAY_RUN));
     assert!(exists(root, STRAY_TMP));
     assert_eq!(live(root), views);

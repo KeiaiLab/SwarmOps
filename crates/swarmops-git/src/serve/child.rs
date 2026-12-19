@@ -24,6 +24,8 @@ use crate::sink::SinkError;
 use crate::source::GitSource as _;
 use crate::transport::{GitCli, TransportError};
 
+use swarmops_store::utf8_path;
+
 /// What `upload-pack` serves: no partial clone filter (the M14 serve design's scope), and, to
 /// a client of protocol v0 or v1, no object by an id that no served ref advertises.
 ///
@@ -121,7 +123,7 @@ pub fn run(
     env: &ChildEnv,
 ) -> Result<ExitStatus, ServeError> {
     // 1. The configuration: the service's, the hooks, then the caller's.
-    let hooks = OsString::from(repo.hooks_dir().as_str());
+    let hooks = OsString::from(utf8_path::text(repo.hooks_dir()));
     let fixed = service_config(service)
         .into_iter()
         .map(|(key, value)| (key, OsStr::new(value)));
@@ -198,7 +200,7 @@ pub fn check_tips(repo: &ServeRepo, wants: &[GitOid]) -> Result<Wants, ServeErro
     }
 
     // 2. Each a commit, by its header; a repository or an object not read is not known.
-    let Ok(source) = GixSource::open(repo.git_dir().as_std_path()) else {
+    let Ok(source) = GixSource::open(repo.git_dir()) else {
         return Ok(Wants::Unknown);
     };
     let commits = wants
@@ -296,9 +298,9 @@ fn masks(repo: &ServeRepo) -> Vec<String> {
     let Some(store) = repo.git_dir().ancestors().nth(STORE_DEPTH) else {
         return Vec::new();
     };
-    let mut masks = vec![store.as_str().to_owned()];
-    if let Ok(canonical) = store.canonicalize_utf8() {
-        masks.push(canonical.into_string());
+    let mut masks = vec![utf8_path::text(store).to_owned()];
+    if let Ok(canonical) = utf8_path::canonicalize(store) {
+        masks.push(utf8_path::into_string(canonical));
     }
     masks.retain(|mask| mask.len() > 1);
     masks.sort_by_key(|mask| std::cmp::Reverse(mask.len()));
@@ -339,7 +341,7 @@ fn serve_command(
     repo: &ServeRepo,
     config: &[(&str, &OsStr)],
 ) -> Result<Command, ServeError> {
-    git.serve_command(repo.git_dir().as_std_path(), config)
+    git.serve_command(repo.git_dir(), config)
         .map_err(|e| refused(&e))
 }
 
@@ -373,6 +375,8 @@ mod tests {
     use crate::serve::repo::{ServeError, ServeRepo};
     use crate::transport::GitCli;
     use crate::{GitSink as _, GixSink, RawKind};
+
+    use swarmops_store::utf8_path;
 
     /// Each service's configuration: upload-pack's for reading, receive-pack's for pushing,
     /// both and `http.receivepack` behind a web server.
@@ -418,7 +422,7 @@ mod tests {
     #[test]
     fn an_old_git_serves_nothing() {
         let root = tempfile::tempdir().unwrap();
-        let repo = ServeRepo::open(camino::Utf8Path::from_path(root.path()).unwrap()).unwrap();
+        let repo = ServeRepo::open(utf8_path::from_path(root.path()).unwrap()).unwrap();
         let old = GitCli::reporting(root.path(), "2.30.0");
         let want = "0123456789abcdef0123456789abcdef01234567".parse().unwrap();
 
@@ -441,7 +445,7 @@ mod tests {
     #[test]
     fn a_git_that_does_not_start_is_no_file_error() {
         let root = tempfile::tempdir().unwrap();
-        let repo = ServeRepo::open(camino::Utf8Path::from_path(root.path()).unwrap()).unwrap();
+        let repo = ServeRepo::open(utf8_path::from_path(root.path()).unwrap()).unwrap();
         let git = GitCli::unrunnable(root.path());
 
         let refused = run(&git, Service::UploadPack, &repo, &ChildEnv::new());
@@ -457,8 +461,8 @@ mod tests {
     fn only_commit_tips_are_served() {
         // 1. serve.git with a commit on main, its tree on another ref, and a commit no ref names.
         let root = tempfile::tempdir().unwrap();
-        let repo = ServeRepo::open(camino::Utf8Path::from_path(root.path()).unwrap()).unwrap();
-        let mut sink = GixSink::open(repo.git_dir().as_std_path()).unwrap();
+        let repo = ServeRepo::open(utf8_path::from_path(root.path()).unwrap()).unwrap();
+        let mut sink = GixSink::open(repo.git_dir()).unwrap();
         let tree = sink.write_object(RawKind::Tree, b"").unwrap();
         let commit = |message: &str| {
             let bytes = format!(

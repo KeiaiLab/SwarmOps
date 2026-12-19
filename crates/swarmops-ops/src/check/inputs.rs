@@ -28,8 +28,8 @@
 use std::collections::BTreeSet;
 use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt as _;
+use std::path::PathBuf;
 
-use camino::Utf8PathBuf;
 use swarmops_api::{EntryKindOut, ErrorCode, OpError, ReadTreeReq, StoreOps};
 use swarmops_core::RepoPath;
 
@@ -258,12 +258,12 @@ impl Tree for StoreTree<'_> {
 #[non_exhaustive]
 pub struct HostTree {
     /// The directory.
-    root: Utf8PathBuf,
+    root: PathBuf,
 }
 
 impl HostTree {
     /// The tree of the files below `dir`.
-    pub fn new(dir: impl Into<Utf8PathBuf>) -> HostTree {
+    pub fn new(dir: impl Into<PathBuf>) -> HostTree {
         HostTree { root: dir.into() }
     }
 }

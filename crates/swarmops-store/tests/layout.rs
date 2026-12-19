@@ -1,6 +1,7 @@
 //! Store layout: where each piece of a store lives, and the native-filesystem check.
 
-use camino::Utf8Path;
+use std::path::Path;
+
 use swarmops_core::{ObjectKind, hash_object};
 use swarmops_store::{Layout, StoreFormat, is_native_linux_fs};
 
@@ -8,28 +9,40 @@ use swarmops_store::{Layout, StoreFormat, is_native_linux_fs};
 fn layout_paths_follow_the_store_spec() {
     let layout = Layout::new("/srv/store");
     assert_eq!(layout.root(), "/srv/store");
-    assert_eq!(layout.format_file(), "/srv/store/FORMAT");
-    assert_eq!(layout.repo_file(), "/srv/store/REPO");
-    assert_eq!(layout.meta_dir(), "/srv/store/meta");
-    assert_eq!(layout.meta_path("index/v1"), "/srv/store/meta/index/v1");
-    assert_eq!(layout.meta_lock(), "/srv/store/meta/lock");
-    assert_eq!(layout.journal_log(), "/srv/store/meta/journal.log");
-    assert_eq!(layout.journal_off(), "/srv/store/meta/journal.off");
-    assert_eq!(layout.journal_ckpt(), "/srv/store/meta/journal.ckpt");
-    assert_eq!(layout.objects_dir(), "/srv/store/objects");
-    assert_eq!(layout.objects_tmp(), "/srv/store/objects/tmp");
+    assert_eq!(layout.format_file(), Path::new("/srv/store/FORMAT"));
+    assert_eq!(layout.repo_file(), Path::new("/srv/store/REPO"));
+    assert_eq!(layout.meta_dir(), Path::new("/srv/store/meta"));
+    assert_eq!(
+        layout.meta_path("index/v1"),
+        Path::new("/srv/store/meta/index/v1")
+    );
+    assert_eq!(layout.meta_lock(), Path::new("/srv/store/meta/lock"));
+    assert_eq!(
+        layout.journal_log(),
+        Path::new("/srv/store/meta/journal.log")
+    );
+    assert_eq!(
+        layout.journal_off(),
+        Path::new("/srv/store/meta/journal.off")
+    );
+    assert_eq!(
+        layout.journal_ckpt(),
+        Path::new("/srv/store/meta/journal.ckpt")
+    );
+    assert_eq!(layout.objects_dir(), Path::new("/srv/store/objects"));
+    assert_eq!(layout.objects_tmp(), Path::new("/srv/store/objects/tmp"));
 
     let id = hash_object(ObjectKind::Blob, b"x");
     let hex = id.to_hex();
     let expected = format!("/srv/store/objects/{}/{}", &hex[..2], &hex[2..]);
-    assert_eq!(layout.object_path(id), expected.as_str());
+    assert_eq!(layout.object_path(id), Path::new(expected.as_str()));
 }
 
 #[test]
 fn mnt_paths_are_not_native_linux_fs() {
     for windows_drive in ["/mnt/c", "/mnt/c/Users/me/store", "/mnt/d/repos"] {
         assert!(
-            !is_native_linux_fs(Utf8Path::new(windows_drive)),
+            !is_native_linux_fs(Path::new(windows_drive)),
             "{windows_drive}"
         );
     }
@@ -40,7 +53,7 @@ fn mnt_paths_are_not_native_linux_fs() {
         "/mntx/store",
         "/srv/mnt/c",
     ] {
-        assert!(is_native_linux_fs(Utf8Path::new(native)), "{native}");
+        assert!(is_native_linux_fs(Path::new(native)), "{native}");
     }
 }
 
@@ -51,17 +64,20 @@ fn layout_names_files_per_format() {
     let v1 = Layout::new("/srv/store");
     assert_eq!(v1.format(), StoreFormat::V1);
     assert_eq!(v1, Layout::with_format("/srv/store", StoreFormat::V1));
-    assert_eq!(v1.journal_log(), "/srv/store/meta/journal.log");
-    assert_eq!(v1.journal_off(), "/srv/store/meta/journal.off");
-    assert_eq!(v1.journal_ckpt(), "/srv/store/meta/journal.ckpt");
-    assert_eq!(v1.refs_dir(), "/srv/store/meta/refs");
+    assert_eq!(v1.journal_log(), Path::new("/srv/store/meta/journal.log"));
+    assert_eq!(v1.journal_off(), Path::new("/srv/store/meta/journal.off"));
+    assert_eq!(v1.journal_ckpt(), Path::new("/srv/store/meta/journal.ckpt"));
+    assert_eq!(v1.refs_dir(), Path::new("/srv/store/meta/refs"));
 
     let v2 = Layout::with_format("/srv/store", StoreFormat::V2);
     assert_eq!(v2.format(), StoreFormat::V2);
-    assert_eq!(v2.journal_log(), "/srv/store/meta/journal2.log");
-    assert_eq!(v2.journal_off(), "/srv/store/meta/journal2.off");
-    assert_eq!(v2.journal_ckpt(), "/srv/store/meta/journal2.ckpt");
-    assert_eq!(v2.refs_dir(), "/srv/store/meta/refs2");
+    assert_eq!(v2.journal_log(), Path::new("/srv/store/meta/journal2.log"));
+    assert_eq!(v2.journal_off(), Path::new("/srv/store/meta/journal2.off"));
+    assert_eq!(
+        v2.journal_ckpt(),
+        Path::new("/srv/store/meta/journal2.ckpt")
+    );
+    assert_eq!(v2.refs_dir(), Path::new("/srv/store/meta/refs2"));
 
     // Everything else is where FORMAT 1 has it.
     for (a, b) in [
@@ -83,14 +99,17 @@ fn layout_v3_names_journal2_and_journal3_ckpt() {
     let v2 = Layout::with_format("/srv/store", StoreFormat::V2);
     let v3 = Layout::with_format("/srv/store", StoreFormat::V3);
     assert_eq!(v3.format(), StoreFormat::V3);
-    assert_eq!(v3.journal_log(), "/srv/store/meta/journal2.log");
-    assert_eq!(v3.journal_off(), "/srv/store/meta/journal2.off");
-    assert_eq!(v3.journal_ckpt(), "/srv/store/meta/journal3.ckpt");
-    assert_eq!(v3.refs_dir(), "/srv/store/meta/refs2");
-    assert_eq!(v3.views_dir(), "/srv/store/meta/sorted3");
-    assert_eq!(v3.views_lock(), "/srv/store/meta/views.lock");
-    assert_eq!(v3.features_file(), "/srv/store/meta/features");
-    assert_eq!(v3.facts_col(), "/srv/store/meta/idx/facts.col");
+    assert_eq!(v3.journal_log(), Path::new("/srv/store/meta/journal2.log"));
+    assert_eq!(v3.journal_off(), Path::new("/srv/store/meta/journal2.off"));
+    assert_eq!(
+        v3.journal_ckpt(),
+        Path::new("/srv/store/meta/journal3.ckpt")
+    );
+    assert_eq!(v3.refs_dir(), Path::new("/srv/store/meta/refs2"));
+    assert_eq!(v3.views_dir(), Path::new("/srv/store/meta/sorted3"));
+    assert_eq!(v3.views_lock(), Path::new("/srv/store/meta/views.lock"));
+    assert_eq!(v3.features_file(), Path::new("/srv/store/meta/features"));
+    assert_eq!(v3.facts_col(), Path::new("/srv/store/meta/idx/facts.col"));
     assert_ne!(v3.journal_ckpt(), v2.journal_ckpt());
 
     // The queue's directory, and everything else, is where FORMAT 2 has it.
@@ -103,5 +122,5 @@ fn layout_v3_names_journal2_and_journal3_ckpt() {
     ] {
         assert_eq!(a, b);
     }
-    assert_eq!(v3.queue_dir(), "/srv/store/meta/queue");
+    assert_eq!(v3.queue_dir(), Path::new("/srv/store/meta/queue"));
 }

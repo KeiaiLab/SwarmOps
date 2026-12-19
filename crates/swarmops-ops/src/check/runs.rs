@@ -27,12 +27,13 @@ use std::fmt;
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufRead, BufReader};
 use std::os::unix::fs::OpenOptionsExt as _;
+use std::path::Path;
 
-use camino::Utf8Path;
 use swarmops_api::{
     CheckOutcome, CheckRunLine, CheckRunsReq, CheckRunsResp, CheckSelection, ErrorCode,
     MAX_CHECK_RUNS_LIMIT, OpError,
 };
+use swarmops_store::utf8_path;
 use swarmops_ws::registry::Registry;
 use swarmops_ws::workspace::{self, Locate};
 
@@ -390,9 +391,9 @@ fn each_line(mut reader: impl BufRead, take: &mut impl FnMut(Option<&[u8]>)) {
 /// `E_INVALID_ARG` for a `dir` that is no directory, a host with no runs root, or a request
 /// that does not read ([`Filter::of`]); `E_IO` for a lines file that cannot be read.
 pub fn runs_dir(
-    dir: &Utf8Path,
-    runs_root: Option<&Utf8Path>,
-    named: Option<&Utf8Path>,
+    dir: &Path,
+    runs_root: Option<&Path>,
+    named: Option<&Path>,
     req: &CheckRunsReq,
 ) -> Result<CheckRunsResp, OpError> {
     let own = match named {
@@ -412,7 +413,7 @@ pub fn runs_dir(
 pub fn runs_ws(
     ctx: &swarmops_ws::Ctx<'_>,
     req: &CheckRunsReq,
-    named: Option<&Utf8Path>,
+    named: Option<&Path>,
 ) -> Result<CheckRunsResp, OpError> {
     let registry = Registry::open(&ctx.store_root, ctx.fs.clone());
     let locate = Locate::Name(req.workspace.clone());
@@ -430,7 +431,7 @@ pub fn runs_ws(
 /// something other than a directory; `E_IO` with `details.path` for a lines file that does not
 /// open or is no regular file.
 pub fn runs_at(
-    lines_dir: &Utf8Path,
+    lines_dir: &Path,
     vouched: bool,
     req: &CheckRunsReq,
 ) -> Result<CheckRunsResp, OpError> {
@@ -438,7 +439,8 @@ pub fn runs_at(
     let (filter, limit) = Filter::of(req)?;
     if std::fs::metadata(lines_dir).is_ok_and(|meta| !meta.is_dir()) {
         return Err(lines::refused_dir(format!(
-            "the run lines' directory {lines_dir} is not a directory"
+            "the run lines' directory {lines_dir} is not a directory",
+            lines_dir = lines_dir.display()
         )));
     }
 
@@ -448,7 +450,7 @@ pub fn runs_at(
 
     // 3. The page.
     let read = page(reader(older), reader(current), &filter, limit);
-    let mut resp = CheckRunsResp::new(vouched, lines_dir.as_str());
+    let mut resp = CheckRunsResp::new(vouched, utf8_path::text(lines_dir));
     resp.runs = read.runs;
     resp.cursor = read.cursor;
     resp.scanned = read.scanned;
@@ -468,7 +470,7 @@ fn reader(file: Option<File>) -> Box<dyn BufRead> {
 /// The lines file at `path`, opened to read if it is a regular file: none when it is not there.
 /// A link is not followed and a FIFO does not block the open (`O_NOFOLLOW | O_NONBLOCK`), as a
 /// log is opened: the directory may be another account's.
-fn open_lines(path: &Utf8Path) -> Result<Option<File>, OpError> {
+fn open_lines(path: &Path) -> Result<Option<File>, OpError> {
     let opened = (OpenOptions::new().read(true))
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path);
@@ -486,16 +488,17 @@ fn open_lines(path: &Utf8Path) -> Result<Option<File>, OpError> {
 }
 
 /// `E_IO` for a lines file at `path` that is not a regular file.
-fn not_lines(path: &Utf8Path) -> OpError {
+fn not_lines(path: &Path) -> OpError {
     let mut error = error::error(
         ErrorCode::Io,
         error::one_line(format!(
-            "{path} is not a regular file: no run wrote it as its run lines"
+            "{path} is not a regular file: no run wrote it as its run lines",
+            path = path.display()
         )),
     );
     error
         .details
-        .insert("path".to_owned(), path.as_str().into());
+        .insert("path".to_owned(), utf8_path::text(path).into());
     error
 }
 
@@ -507,14 +510,14 @@ fn invalid(what: String, reason: &str) -> OpError {
 }
 
 /// `E_IO` for `path`, which failed with `e`.
-fn io_failed(path: &Utf8Path, e: &io::Error) -> OpError {
+fn io_failed(path: &Path, e: &io::Error) -> OpError {
     let mut error = error::error(
         ErrorCode::Io,
-        error::one_line(format!("{path}: {}", e.kind())),
+        error::one_line(format!("{path}: {}", e.kind(), path = path.display())),
     );
     error
         .details
-        .insert("path".to_owned(), path.as_str().into());
+        .insert("path".to_owned(), utf8_path::text(path).into());
     error
 }
 

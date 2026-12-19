@@ -10,8 +10,8 @@ use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Debug;
 use std::fs;
+use std::path::Path;
 
-use camino::Utf8Path;
 use swarmops_core::{ChangesetId, LeafKind, ObjectKind, Tree, TreeEntry, TreeId};
 use swarmops_repo::ancestry::{Ancestry, MAX_MERGE_BASES};
 use swarmops_repo::{LocalRepo, RawChangeset, RepoError, StoreError};
@@ -325,7 +325,7 @@ fn a_bad_generation_is_corrupt() {
 
 /// Writes generation `now` over record `record`'s in `idx/gen.col`, after checking that it is
 /// `was`.
-fn set_generation(root: &Utf8Path, record: usize, was: u64, now: u64) {
+fn set_generation(root: &Path, record: usize, was: u64, now: u64) {
     let file = Layout::new(root).meta_path("idx/gen.col");
     let mut content = fs::read(&file).unwrap();
     let place = 8 * record..8 * record + 8;

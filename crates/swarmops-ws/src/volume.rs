@@ -12,8 +12,7 @@
 //! the probe sees.
 
 use std::io;
-
-use camino::Utf8Path;
+use std::path::Path;
 
 use crate::hostfs::{self, HostFs, HostKind};
 use crate::state::Volume;
@@ -37,7 +36,7 @@ pub(crate) const EXEC_BITS: u32 = 0o111;
 /// the probe's files are removed afterwards, and ones a killed probe left first. Every write
 /// names the workspace's directory as its root and `.swarmws/<file>` below it, so a `.swarmws`
 /// that is a link is refused as swapped and nothing is written or removed through it.
-pub fn probe(host: &dyn HostFs, swarmws: &Utf8Path) -> io::Result<Volume> {
+pub fn probe(host: &dyn HostFs, swarmws: &Path) -> io::Result<Volume> {
     // 1. The workspace's directory is the root: `.swarmws` itself is walked without following.
     let (root, name) = hostfs::split_root(swarmws)?;
     let file_rel = format!("{name}/{PROBE}");
@@ -77,7 +76,7 @@ pub fn probe(host: &dyn HostFs, swarmws: &Utf8Path) -> io::Result<Volume> {
 }
 
 /// Removes the file or symlink `rel` below `root` if one is there.
-fn remove_if_there(host: &dyn HostFs, root: &Utf8Path, rel: &str) -> io::Result<()> {
+fn remove_if_there(host: &dyn HostFs, root: &Path, rel: &str) -> io::Result<()> {
     match host.remove_file(root, rel) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
@@ -90,13 +89,15 @@ mod tests {
     use super::*;
     use crate::hostfs::RealHost;
 
+    use swarmops_store::utf8_path;
+
     /// This host's volume (Linux, ext4 or tmpfs) is case-sensitive and holds the bit and
     /// symlinks; the probe leaves nothing behind.
     #[test]
     #[cfg(target_os = "linux")]
     fn a_linux_volume_holds_case_the_bit_and_links() {
         let tmp = tempfile::tempdir().unwrap();
-        let dir = Utf8Path::from_path(tmp.path()).unwrap();
+        let dir = utf8_path::from_path(tmp.path()).unwrap();
         let volume = probe(&RealHost, dir).unwrap();
         assert_eq!(
             volume,
@@ -117,7 +118,7 @@ mod tests {
     fn probe_never_follows_a_swarmws_link() {
         // 1. A workspace directory whose `.swarmws` links to a directory outside it.
         let tmp = tempfile::tempdir().unwrap();
-        let root = Utf8Path::from_path(tmp.path()).unwrap();
+        let root = utf8_path::from_path(tmp.path()).unwrap();
         let outside = root.join("outside");
         let swarmws = root.join("ws").join(".swarmws");
         std::fs::create_dir(&outside).unwrap();

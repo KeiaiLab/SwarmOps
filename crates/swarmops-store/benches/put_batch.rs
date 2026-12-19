@@ -36,11 +36,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use camino::Utf8PathBuf;
 use criterion::{
     BenchmarkId, Criterion, SamplingMode, Throughput, criterion_group, criterion_main,
 };
 use swarmops_core::ObjectKind;
+use swarmops_store::utf8_path;
 use swarmops_store::{FsObjectStore, Layout, ObjectStore, RealFs};
 use swarmops_testkit::measure::{base_dir, mix};
 use tempfile::{NamedTempFile, TempDir};
@@ -73,7 +73,7 @@ fn new_payloads(next_object: &mut u64) -> Vec<(ObjectKind, Vec<u8>)> {
 /// `objects/tmp/` and the 256 fan-out directories in place and synced.
 fn fresh_store(base: &Path, threads: usize) -> (TempDir, FsObjectStore) {
     let dir = tempfile::tempdir_in(base).expect("create store dir");
-    let root = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).expect("UTF-8 store dir");
+    let root = utf8_path::from_path_buf(dir.path().to_path_buf()).expect("UTF-8 store dir");
     let layout = Layout::new(root);
     fs::create_dir_all(layout.objects_tmp()).expect("create objects/tmp");
     for byte in 0..=u8::MAX {

@@ -48,7 +48,7 @@ pub(crate) fn sync_key(target: &str, change: ChangesetId) -> String {
 
 #[cfg(test)]
 mod tests {
-    use camino::Utf8PathBuf;
+
     use serde_json::json;
     use swarmops_api::{
         ChangeInput, ChangeOp, CommitReq, ContentInput, Identity, LandReq, LandStatus, Rev,
@@ -93,7 +93,7 @@ mod tests {
 
         // 2. A land of a change under its key, twice.
         let dir = tempfile::tempdir().unwrap();
-        let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+        let root = swarmops_store::utf8_path::from_path_buf(dir.path().join("store")).unwrap();
         let (ops, _) = LocalOps::init(&root, "acme").unwrap();
         let who = Identity::parse("agent/worker-17").unwrap();
         let base = put(&ops, &who, None, "a", Some("main"));

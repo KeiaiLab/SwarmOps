@@ -135,7 +135,7 @@ mod tests {
     use std::fs;
     use std::os::unix::fs::PermissionsExt as _;
 
-    use camino::Utf8Path;
+    use swarmops_store::utf8_path;
     use tempfile::TempDir;
 
     use super::*;
@@ -160,12 +160,12 @@ mod tests {
     /// A login file holding `text`, mode 0600, and the environment that names it.
     fn logins(text: &str) -> (TempDir, impl Fn(&str) -> Option<OsString>) {
         let dir = tempfile::tempdir().expect("a temp dir");
-        let path = Utf8Path::from_path(dir.path())
+        let path = utf8_path::from_path(dir.path())
             .expect("UTF-8")
             .join("auth.toml");
         fs::write(&path, text).expect("write the file");
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("set the mode");
-        let named = path.into_string();
+        let named = utf8_path::into_string(path);
         let env = move |name: &str| (name == AUTH_FILE_ENV).then(|| OsString::from(&named));
         (dir, env)
     }

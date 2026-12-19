@@ -36,11 +36,11 @@ use std::sync::{Barrier, Mutex, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_core::{ChangesetId, ObjectId};
 use swarmops_git::serve::repo::ServeRepo;
 use swarmops_ops::LocalOps;
 use swarmops_ops::serve::refresh::{Freshness, freshness};
+use swarmops_store::utf8_path;
 use swarmops_testkit::landing::{
     Change, CliLander, LandRecord, Outcome, Stats, Workload, base_files, check_invariants, flagged,
     load1, open_loop_lands, slot,
@@ -349,7 +349,7 @@ fn prepare_once(args: &[&str]) {
 
 /// Waits, at most [`PREPARED_WITHIN`], until the store at `root` holds no preparation mark and
 /// its `serve.git` is current.
-fn wait_prepared(root: &Utf8Path) {
+fn wait_prepared(root: &Path) {
     let deadline = Instant::now() + PREPARED_WITHIN;
     let current = || {
         let ops = LocalOps::open(root).expect("open the store");
@@ -378,7 +378,7 @@ type Progress = Mutex<Option<(usize, Instant)>>;
 fn drive(
     clients: &mut [GitClient<'_>],
     shape: &Shape,
-    root: Option<&Utf8Path>,
+    root: Option<&Path>,
 ) -> (Vec<Traffic>, Duration) {
     let start = Barrier::new(clients.len() + 1);
     let progress: Vec<Progress> = clients.iter().map(|_| Mutex::new(None)).collect();
@@ -439,7 +439,7 @@ fn watch(
     finished: &mpsc::Receiver<()>,
     deadline: Instant,
     progress: &[Progress],
-    root: Option<&Utf8Path>,
+    root: Option<&Path>,
 ) {
     let left = deadline.saturating_duration_since(Instant::now());
     if !matches!(
@@ -467,7 +467,7 @@ fn watch(
 
 /// Who holds `serve.lock` of the store at `root`: each process `/proc/locks` names on its file,
 /// with its command line; `free` when none.
-fn lock_holder(root: &Utf8Path) -> String {
+fn lock_holder(root: &Path) -> String {
     let Ok(meta) = fs::metadata(root.join(SERVE_LOCK)) else {
         return "no lock file".to_owned();
     };
@@ -628,7 +628,7 @@ struct Served {
     /// serve's side: the root of stores.
     site: ServeSite,
     /// The served store's root.
-    root: Utf8PathBuf,
+    root: PathBuf,
     /// The agents' handle on it: a link to [`Served::root`].
     store: Store,
     /// The agents' base, in full hex.
@@ -663,7 +663,7 @@ impl Served {
             bare_path,
         ];
         prepare_once(&prepare);
-        let root = Utf8PathBuf::from(store_path);
+        let root = PathBuf::from(store_path);
         wait_prepared(&root);
 
         // 3. The agents' handle on the store, and their base on main, prepared too.
@@ -723,7 +723,7 @@ impl Served {
         // 1. The pushes, as a last connection sees them; then one preparation after it, so
         //    that no mark a connection's hold left stays and no detached one outlives the case.
         assert_acknowledged(clients);
-        let prepare = ["--repo", self.root.as_str(), "serve", "--prepare"];
+        let prepare = ["--repo", utf8_path::text(&self.root), "serve", "--prepare"];
         prepare_once(&prepare);
         wait_prepared(&self.root);
 

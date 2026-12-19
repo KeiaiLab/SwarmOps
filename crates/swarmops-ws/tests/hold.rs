@@ -3,10 +3,10 @@
 //! These tests read the record's JSON by its path.
 
 use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use camino::{Utf8Path, Utf8PathBuf};
 use serde_json::Value;
 use swarmops_api::{
     Side, StatusAfter, WsCommitReq, WsDeleteReq, WsDiffReq, WsDiscardReq, WsInfoReq, WsLandReq,
@@ -14,6 +14,7 @@ use swarmops_api::{
     WsStatusReq,
 };
 use swarmops_store::FsMethod;
+use swarmops_store::utf8_path;
 use swarmops_ws::hostfs::HostMeta;
 use swarmops_ws::registry::Registry;
 use swarmops_ws::state;
@@ -31,7 +32,7 @@ const LOCK_HELD: std::time::Duration = std::time::Duration::from_millis(300);
 const CHILD: &str = "SWARMOPS_TEST_HOLD_CHILD";
 
 /// The hold record of workspace `name` of the store at `root`.
-fn hold_path(root: &Utf8Path, name: &str) -> Utf8PathBuf {
+fn hold_path(root: &Path, name: &str) -> PathBuf {
     root.join("workspaces/hold").join(format!("{name}.json"))
 }
 
@@ -86,56 +87,56 @@ struct NoHoldHost(RealHost);
 
 impl NoHoldHost {
     /// Whether a write names the hold directory: `<store>/workspaces`, then `hold/…`.
-    fn refuses(root: &Utf8Path, rel: &str) -> bool {
-        root.file_name() == Some("workspaces") && rel.starts_with("hold/")
+    fn refuses(root: &Path, rel: &str) -> bool {
+        utf8_path::file_name(root) == Some("workspaces") && rel.starts_with("hold/")
     }
 }
 
 impl HostFs for NoHoldHost {
-    fn write_file(&self, root: &Utf8Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
+    fn write_file(&self, root: &Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
         if NoHoldHost::refuses(root, rel) {
             return Err(io::Error::other("refused by the test"));
         }
         self.0.write_file(root, rel, bytes)
     }
 
-    fn symlink(&self, root: &Utf8Path, rel: &str, target: &str) -> io::Result<()> {
+    fn symlink(&self, root: &Path, rel: &str, target: &str) -> io::Result<()> {
         self.0.symlink(root, rel, target)
     }
 
-    fn symlink_metadata(&self, path: &Utf8Path) -> io::Result<Option<HostMeta>> {
+    fn symlink_metadata(&self, path: &Path) -> io::Result<Option<HostMeta>> {
         self.0.symlink_metadata(path)
     }
 
-    fn read_file(&self, path: &Utf8Path) -> io::Result<Vec<u8>> {
+    fn read_file(&self, path: &Path) -> io::Result<Vec<u8>> {
         self.0.read_file(path)
     }
 
-    fn read_dir(&self, path: &Utf8Path) -> io::Result<Vec<String>> {
+    fn read_dir(&self, path: &Path) -> io::Result<Vec<String>> {
         self.0.read_dir(path)
     }
 
-    fn remove_file(&self, root: &Utf8Path, rel: &str) -> io::Result<()> {
+    fn remove_file(&self, root: &Path, rel: &str) -> io::Result<()> {
         self.0.remove_file(root, rel)
     }
 
-    fn remove_dir_if_empty(&self, root: &Utf8Path, rel: &str) -> io::Result<bool> {
+    fn remove_dir_if_empty(&self, root: &Path, rel: &str) -> io::Result<bool> {
         self.0.remove_dir_if_empty(root, rel)
     }
 
-    fn create_dir_all(&self, root: &Utf8Path, rel: &str) -> io::Result<()> {
+    fn create_dir_all(&self, root: &Path, rel: &str) -> io::Result<()> {
         self.0.create_dir_all(root, rel)
     }
 
-    fn rename(&self, root: &Utf8Path, from: &str, to: &str) -> io::Result<()> {
+    fn rename(&self, root: &Path, from: &str, to: &str) -> io::Result<()> {
         self.0.rename(root, from, to)
     }
 
-    fn read_link(&self, path: &Utf8Path) -> io::Result<String> {
+    fn read_link(&self, path: &Path) -> io::Result<String> {
         self.0.read_link(path)
     }
 
-    fn set_mode(&self, root: &Utf8Path, rel: &str, mode: u32) -> io::Result<()> {
+    fn set_mode(&self, root: &Path, rel: &str, mode: u32) -> io::Result<()> {
         self.0.set_mode(root, rel, mode)
     }
 }
@@ -269,7 +270,7 @@ fn a_hold_write_makes_no_sync() {
         let base = f.commit(None, &[Put::File("src/a.txt", "a\n")]);
         let (recorder, calls) = swarmops_testkit::fs::RecordingFs::new();
         let tmp = f.root.parent().unwrap().to_owned();
-        let recorder = recorder.naming_paths_in(tmp.into_std_path_buf());
+        let recorder = recorder.naming_paths_in(tmp);
         let ctx = f.ctx_with(host, Arc::new(recorder));
         f.create_in(&ctx, "w", &base, &[]).unwrap();
         write(&f.beside("w"), "src/a.txt", "mine\n");
@@ -415,7 +416,7 @@ fn no_write_or_sync_names_the_hold() {
     let base = f.commit(None, &[Put::File("src/a.txt", "a\n")]);
     let (recorder, calls) = swarmops_testkit::fs::RecordingFs::new();
     let tmp = f.root.parent().unwrap().to_owned();
-    let recorder = recorder.naming_paths_in(tmp.into_std_path_buf());
+    let recorder = recorder.naming_paths_in(tmp);
     let ctx = f.ctx_with(Arc::new(RealHost::default()), Arc::new(recorder));
     f.create_in(&ctx, "w", &base, &[]).unwrap();
     write(&f.beside("w"), "src/a.txt", "mine\n");

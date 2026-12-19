@@ -1,8 +1,8 @@
 //! The context every workspace operation runs with.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use camino::Utf8PathBuf;
 use swarmops_api::{
     Identity, OpError, QueuePublishReq, QueuePublishResp, QueueRoundReq, QueueRoundResp,
     QueueVerdictReq, StoreOps,
@@ -19,7 +19,7 @@ pub struct Ctx<'a> {
     /// The store's operations.
     pub store: &'a dyn StoreOps,
     /// The store's root on the host, where the registry is: `StoreOps` carries no path.
-    pub store_root: Utf8PathBuf,
+    pub store_root: PathBuf,
     /// The caller's identity, if any; a mutation without one acts as the workspace's
     /// `created_by`.
     pub who: Option<Identity>,
@@ -77,7 +77,7 @@ impl<'a> Ctx<'a> {
     /// durable files' `fs` and the materialised tree's `host`.
     pub fn new(
         store: &'a dyn StoreOps,
-        store_root: Utf8PathBuf,
+        store_root: PathBuf,
         who: Option<Identity>,
         fs: Arc<dyn FsOps>,
         host: Arc<dyn HostFs>,

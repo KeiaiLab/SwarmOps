@@ -12,12 +12,13 @@
 //! `ws delete --force` removes.
 
 use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use camino::{Utf8Path, Utf8PathBuf};
 use serde_json::{Map, Value};
 use swarmops_api::{ErrorCode, OpError, StatusAfter, WsCommitReq, WsDeleteReq, WsDeleteResp};
 use swarmops_store::FsMethod;
+use swarmops_store::utf8_path;
 
 use crate::hold;
 use crate::hostfs::{self, HostFs, HostKind};
@@ -84,9 +85,9 @@ pub fn delete(ctx: &Ctx<'_>, req: WsDeleteReq) -> Result<WsDeleteResp, OpError> 
     remove_below(host, &ws.dir, ROOT, &keep)?;
     remove_below(host, &ws.dir, SWARMWS_DIR, &[WORKSPACE_JSON, LOCK_FILE])?;
     let state_file = state::path_in(&ws.dir);
-    (ctx.fs.remove(state_file.as_std_path()))
+    (ctx.fs.remove(&state_file))
         .map_err(|e| io_error::io_failed(FsMethod::Remove, &shown(WORKSPACE_JSON), &e))?;
-    (ctx.fs.fsync_dir(swarmws.as_std_path()))
+    (ctx.fs.fsync_dir(&swarmws))
         .map_err(|e| io_error::io_failed(FsMethod::FsyncDir, SWARMWS_DIR, &e))?;
 
     // 5. The lock dropped, then what is left of the directory, then the entry (WS4).
@@ -126,7 +127,7 @@ fn orphan(ctx: &Ctx<'_>, name: &str, gone: OpError) -> Result<WsDeleteResp, OpEr
 
     // 2. The directory, when only a `.swarmws/` (or nothing) is left in it.
     let host = ctx.host.as_ref();
-    let dir = Utf8Path::new(&entry.path);
+    let dir = Path::new(&entry.path);
     match host.read_dir(dir) {
         Ok(names) if names.iter().all(|n| n == SWARMWS_DIR) => {
             remove_below(host, dir, ROOT, &[])?;
@@ -145,17 +146,12 @@ fn orphan(ctx: &Ctx<'_>, name: &str, gone: OpError) -> Result<WsDeleteResp, OpEr
 
 /// Removes everything below directory `rel` of `root` (the root itself for [`ROOT`]) but the
 /// names `keep` directly in it; a symlink is removed, never followed.
-fn remove_below(
-    host: &dyn HostFs,
-    root: &Utf8Path,
-    rel: &str,
-    keep: &[&str],
-) -> Result<(), OpError> {
+fn remove_below(host: &dyn HostFs, root: &Path, rel: &str, keep: &[&str]) -> Result<(), OpError> {
     let dir = full(root, rel);
     let names = match host.read_dir(&dir) {
         Ok(names) => names,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(materialize::host_failed(dir.as_str(), &e)),
+        Err(e) => return Err(materialize::host_failed(utf8_path::text(&dir), &e)),
     };
     for name in names {
         if keep.contains(&name.as_str()) {
@@ -173,35 +169,35 @@ fn remove_below(
 
 /// Removes `rel` below `root` and, when it is a directory (not a symlink to one), everything
 /// below it.
-fn remove_all(host: &dyn HostFs, root: &Utf8Path, rel: &str) -> Result<(), OpError> {
+fn remove_all(host: &dyn HostFs, root: &Path, rel: &str) -> Result<(), OpError> {
     let path = full(root, rel);
-    let meta =
-        (host.symlink_metadata(&path)).map_err(|e| materialize::host_failed(path.as_str(), &e))?;
+    let meta = (host.symlink_metadata(&path))
+        .map_err(|e| materialize::host_failed(utf8_path::text(&path), &e))?;
     let Some(meta) = meta else {
         return Ok(());
     };
     if meta.kind != HostKind::Dir {
         return (host.remove_file(root, rel))
-            .map_err(|e| materialize::host_failed(path.as_str(), &e));
+            .map_err(|e| materialize::host_failed(utf8_path::text(&path), &e));
     }
     remove_below(host, root, rel, &[])?;
     remove_dir(host, root, rel)
 }
 
 /// Removes the workspace's directory `dir` itself, emptied before, from its parent.
-fn remove_root(host: &dyn HostFs, dir: &Utf8Path) -> Result<(), OpError> {
+fn remove_root(host: &dyn HostFs, dir: &Path) -> Result<(), OpError> {
     let (parent, name) =
-        hostfs::split_root(dir).map_err(|e| materialize::host_failed(dir.as_str(), &e))?;
+        hostfs::split_root(dir).map_err(|e| materialize::host_failed(utf8_path::text(dir), &e))?;
     match host.remove_dir_if_empty(parent, name) {
         Ok(true) => Ok(()),
         Ok(false) => Err(written_to(dir)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(materialize::root_failed(dir.as_str(), &e)),
+        Err(e) => Err(materialize::root_failed(utf8_path::text(dir), &e)),
     }
 }
 
 /// `rel` below `root`, the root itself for [`ROOT`].
-fn full(root: &Utf8Path, rel: &str) -> Utf8PathBuf {
+fn full(root: &Path, rel: &str) -> PathBuf {
     if rel == ROOT {
         root.to_owned()
     } else {
@@ -211,21 +207,24 @@ fn full(root: &Utf8Path, rel: &str) -> Utf8PathBuf {
 
 /// Removes the directory `rel` below `root`, emptied before: `E_IO` when something was put in
 /// it meanwhile.
-fn remove_dir(host: &dyn HostFs, root: &Utf8Path, rel: &str) -> Result<(), OpError> {
+fn remove_dir(host: &dyn HostFs, root: &Path, rel: &str) -> Result<(), OpError> {
     let path = full(root, rel);
     match host.remove_dir_if_empty(root, rel) {
         Ok(true) => Ok(()),
         Ok(false) => Err(written_to(&path)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(materialize::host_failed(path.as_str(), &e)),
+        Err(e) => Err(materialize::host_failed(utf8_path::text(&path), &e)),
     }
 }
 
 /// `E_IO` for the directory at `path`, emptied before, that holds something again.
-fn written_to(path: &Utf8Path) -> OpError {
+fn written_to(path: &Path) -> OpError {
     OpError::new(
         ErrorCode::Io,
-        format!("{path} was written to while it was deleted"),
+        format!(
+            "{path} was written to while it was deleted",
+            path = path.display()
+        ),
     )
 }
 
@@ -265,7 +264,7 @@ mod tests {
 
         // 1. A file where the workspace's directory was.
         let tmp = tempfile::tempdir().unwrap();
-        let dir = Utf8Path::from_path(tmp.path()).unwrap().join("w");
+        let dir = utf8_path::from_path(tmp.path()).unwrap().join("w");
         std::fs::write(&dir, "in the way").unwrap();
 
         // 2. Its removal: refused, naming the root.

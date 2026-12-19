@@ -39,14 +39,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
+use std::path::{Path, PathBuf};
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_core::{ChangesetId, ObjectId};
 
 use crate::error::{FileOp, StoreError};
 use crate::format::{JournalFamily, StoreFormat};
 use crate::fs_ops::{FsMethod, StoreFs};
 use crate::layout::Layout;
+use crate::utf8_path;
 
 /// The most bytes a ref name may take: its length is one byte of a `RefMove` record.
 const MAX_NAME_LEN: usize = 255;
@@ -405,7 +406,7 @@ fn read_each_v2(layout: &Layout, fs: &StoreFs) -> Result<Vec<RefFile>, StoreErro
 
 /// The entries of `dir` that name a FORMAT 2 ref file: 32 lowercase hex digits. Temp files and
 /// anything else are skipped. A failure to list the directory is located by `fs`.
-fn file_stems(fs: &StoreFs, dir: &Utf8Path) -> Result<Vec<String>, StoreError> {
+fn file_stems(fs: &StoreFs, dir: &Path) -> Result<Vec<String>, StoreError> {
     let listing_failed = |e| fs.locate(FileOp::ReadDir, dir, e);
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -520,7 +521,7 @@ pub(crate) fn rebuild(
     }
 
     // 2. Every other ref file: a ref no move leaves, or a file under a name it does not hold.
-    let listed: Vec<Utf8PathBuf> = match layout.format().journal_family() {
+    let listed: Vec<PathBuf> = match layout.format().journal_family() {
         JournalFamily::One => {
             let mut names = vec!["main".to_owned()];
             names.extend(release_names(layout, fs)?);
@@ -548,7 +549,7 @@ fn put(
     layout: &Layout,
     fs: &StoreFs,
     name: &str,
-    path: &Utf8Path,
+    path: &Path,
     state: RefState,
 ) -> Result<(), StoreError> {
     let refs = layout.refs_dir();
@@ -563,20 +564,20 @@ fn put(
         JournalFamily::One => format!("{}\n{}\n", state.target, state.version),
         JournalFamily::Two => format!("{name}\n{}\n{}\n", state.target, state.version),
     };
-    fs.atomic_replace(path.as_std_path(), bytes.as_bytes())?;
+    fs.atomic_replace(path, bytes.as_bytes())?;
     Ok(())
 }
 
 /// Removes the ref file at `path`, then makes its removal durable.
-fn remove(fs: &StoreFs, path: &Utf8Path) -> Result<(), StoreError> {
-    fs.remove(path.as_std_path())?;
+fn remove(fs: &StoreFs, path: &Path) -> Result<(), StoreError> {
+    fs.remove(path)?;
     let dir = path.parent().expect("a ref file lies in meta/refs/");
-    fs.fsync_dir(dir.as_std_path())?;
+    fs.fsync_dir(dir)?;
     Ok(())
 }
 
 /// The file of ref `name`: `refs/<name>`, or in FORMAT 2 `refs2/<file_stem(name)>`.
-fn path(layout: &Layout, name: &str) -> Utf8PathBuf {
+fn path(layout: &Layout, name: &str) -> PathBuf {
     match layout.format().journal_family() {
         JournalFamily::One => layout.refs_dir().join(name),
         JournalFamily::Two => layout.refs_dir().join(file_stem(name)),
@@ -601,10 +602,10 @@ fn file_stem(name: &str) -> String {
 }
 
 /// Creates `dir` if it is missing, and makes its entry in `parent` durable.
-fn make_dir(fs: &StoreFs, dir: &Utf8Path, parent: &Utf8Path) -> Result<(), StoreError> {
+fn make_dir(fs: &StoreFs, dir: &Path, parent: &Path) -> Result<(), StoreError> {
     if !dir.is_dir() {
-        fs.create_dir_all(dir.as_std_path())?;
-        fs.fsync_dir(parent.as_std_path())?;
+        fs.create_dir_all(dir)?;
+        fs.fsync_dir(parent)?;
     }
     Ok(())
 }
@@ -621,7 +622,7 @@ fn make_dir(fs: &StoreFs, dir: &Utf8Path, parent: &Utf8Path) -> Result<(), Store
 fn read_file(
     format: StoreFormat,
     fs: &StoreFs,
-    path: &Utf8Path,
+    path: &Path,
 ) -> Result<Option<(Option<String>, RefState)>, StoreError> {
     let refused = |why: String| {
         let e = io::Error::new(io::ErrorKind::InvalidData, why);
@@ -639,7 +640,7 @@ fn read_file(
             meta.len()
         )));
     }
-    let Some(bytes) = fs.read(path.as_std_path())? else {
+    let Some(bytes) = fs.read(path)? else {
         return Ok(None);
     };
     let parsed = std::str::from_utf8(&bytes).ok().and_then(|text| {
@@ -648,7 +649,8 @@ fn read_file(
             JournalFamily::One => (None, text),
             JournalFamily::Two => {
                 let (name, rest) = text.split_once('\n')?;
-                let named = ref_kind(name).is_some() && path.file_name() == Some(&file_stem(name));
+                let named = ref_kind(name).is_some()
+                    && utf8_path::file_name(path) == Some(&file_stem(name));
                 (Some(named.then(|| name.to_owned())?), rest)
             }
         };
@@ -780,7 +782,7 @@ mod tests {
     /// A FORMAT 2 store in a temp dir: its layout and its `fs`, `meta/` made.
     fn v2_store() -> (tempfile::TempDir, Layout, StoreFs) {
         let dir = tempfile::tempdir().unwrap();
-        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let root = utf8_path::from_path(dir.path()).unwrap();
         let layout = Layout::with_format(root, StoreFormat::V2);
         std::fs::create_dir_all(layout.meta_dir()).unwrap();
         let fs = StoreFs::new(std::sync::Arc::new(crate::RealFs), root);

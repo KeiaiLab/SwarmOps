@@ -13,9 +13,9 @@
 //! at once have one winner. It is removed by an unlink and a directory sync.
 
 use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use camino::{Utf8Path, Utf8PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use swarmops_api::{ErrorCode, OpError};
@@ -87,14 +87,14 @@ pub enum Linked {
 #[non_exhaustive]
 pub struct Registry {
     /// `<store>/workspaces`.
-    dir: Utf8PathBuf,
+    dir: PathBuf,
     /// The file primitives the entries are read and written through.
     fs: Arc<dyn FsOps>,
 }
 
 impl Registry {
     /// The registry of the store at `store_root`, read and written through `fs`. No I/O.
-    pub fn open(store_root: &Utf8Path, fs: Arc<dyn FsOps>) -> Registry {
+    pub fn open(store_root: &Path, fs: Arc<dyn FsOps>) -> Registry {
         Registry {
             dir: store_root.join(REGISTRY_DIR),
             fs,
@@ -110,8 +110,8 @@ impl Registry {
         // 2. The entry's bytes, if it exists.
         let file = entry_file(name);
         let path = self.path(name);
-        let Some(bytes) = (self.fs.read(path.as_std_path()))
-            .map_err(|e| io_error::io_failed(FsMethod::Read, &file, &e))?
+        let Some(bytes) =
+            (self.fs.read(&path)).map_err(|e| io_error::io_failed(FsMethod::Read, &file, &e))?
         else {
             return Ok(None);
         };
@@ -149,18 +149,16 @@ impl Registry {
         // 3. The registry's directories; their names are made durable in step 5.
         let tmp = self.dir.join(TMP_DIR);
         let tmp_file = format!("{REGISTRY_DIR}/{TMP_DIR}");
-        (self.fs.create_dir_all(tmp.as_std_path()))
+        (self.fs.create_dir_all(&tmp))
             .map_err(|e| io_error::io_failed(FsMethod::CreateDirAll, &tmp_file, &e))?;
 
         // 4. A synced temp, linked no-clobber onto the entry's name.
         let bytes = serde_json::to_vec(entry).expect("a registry entry serializes");
-        let staged = (self.fs.write_durable_temp(tmp.as_std_path(), &bytes))
+        let staged = (self.fs.write_durable_temp(&tmp, &bytes))
             .map_err(|e| io_error::io_failed(FsMethod::WriteDurableTemp, &tmp_file, &e))?;
         let file = entry_file(&entry.name);
-        let outcome = (self
-            .fs
-            .link_noclobber(&staged, self.path(&entry.name).as_std_path()))
-        .map_err(|e| io_error::io_failed(FsMethod::LinkNoclobber, &file, &e))?;
+        let outcome = (self.fs.link_noclobber(&staged, &self.path(&entry.name)))
+            .map_err(|e| io_error::io_failed(FsMethod::LinkNoclobber, &file, &e))?;
 
         // 5. The names made durable, whichever create linked it: the entry's in the registry,
         //    the registry's in the store root (a create cut earlier may have made it unsynced).
@@ -222,14 +220,14 @@ impl Registry {
         // 1. The unlink; nothing to unlink is done already.
         check_name(name)?;
         let file = entry_file(name);
-        match self.fs.remove(self.path(name).as_std_path()) {
+        match self.fs.remove(&self.path(name)) {
             Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => return Err(io_error::io_failed(FsMethod::Remove, &file, &e)),
         }
 
         // 2. The removal made durable; a registry never written has nothing to sync.
-        match self.fs.fsync_dir(self.dir.as_std_path()) {
+        match self.fs.fsync_dir(&self.dir) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(io_error::io_failed(FsMethod::FsyncDir, REGISTRY_DIR, &e)),
@@ -237,14 +235,13 @@ impl Registry {
     }
 
     /// The entry file of workspace `name`.
-    fn path(&self, name: &str) -> Utf8PathBuf {
+    fn path(&self, name: &str) -> PathBuf {
         self.dir.join(format!("{name}.json"))
     }
 
     /// Syncs directory `dir`, named `shown` in an error.
-    fn sync(&self, dir: &Utf8Path, shown: &str) -> Result<(), OpError> {
-        (self.fs.fsync_dir(dir.as_std_path()))
-            .map_err(|e| io_error::io_failed(FsMethod::FsyncDir, shown, &e))
+    fn sync(&self, dir: &Path, shown: &str) -> Result<(), OpError> {
+        (self.fs.fsync_dir(dir)).map_err(|e| io_error::io_failed(FsMethod::FsyncDir, shown, &e))
     }
 
     /// Syncs `workspaces/`, then the store root: an entry's name, then the registry's.

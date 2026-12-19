@@ -10,25 +10,25 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_core::{BlobId, ChangesetId, EntryTarget, LeafKind, ObjectKind, hash_object};
 use swarmops_repo::merge::tree_diff::PathFilter;
 use swarmops_repo::{
     Change, Depth, Derivation, LastModified, LastTouch, LocalRepo, PathEvent, PathKey, RepoError,
 };
 use swarmops_store::FsOps;
+use swarmops_store::utf8_path;
 use swarmops_testkit::fs::{Call, NoSyncFs, Watch, Watched};
 use swarmops_testkit::repo::{blob, delete, new_repo, path, put, put_as, request};
 use tempfile::TempDir;
 
 /// A fresh store in a temp dir of its own, on a filesystem that never syncs.
-fn unsynced_repo() -> (TempDir, Utf8PathBuf, LocalRepo) {
+fn unsynced_repo() -> (TempDir, PathBuf, LocalRepo) {
     let dir = tempfile::tempdir().expect("create a temp dir");
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).expect("temp dir is UTF-8");
+    let root = utf8_path::from_path_buf(dir.path().join("store")).expect("temp dir is UTF-8");
     let repo = LocalRepo::create_with_fs(&root, "test", Arc::new(NoSyncFs)).expect("create");
     (dir, root, repo)
 }
@@ -380,7 +380,7 @@ impl Watch for ValueCalls {
 
 /// The changesets whose `last_modified` values the store at `root` holds, by id (the file names'
 /// key suffix left out).
-fn stored_subjects(root: &Utf8Path) -> BTreeSet<String> {
+fn stored_subjects(root: &Path) -> BTreeSet<String> {
     let dir = root.join("meta/derived/last_modified/1");
     let mut subjects = BTreeSet::new();
     for fanout in fs::read_dir(&dir).unwrap() {
@@ -424,7 +424,7 @@ fn a_long_quiet_stretch_is_walked_once() {
     // `open` names the store by the path it is given, where `create` makes it canonical (macOS
     // keeps its temp dirs behind a symlink, `/var`): the calls are named by `root`.
     let calls = Arc::new(ValueCalls {
-        dir: root.join("meta/derived/last_modified").into_std_path_buf(),
+        dir: root.join("meta/derived/last_modified"),
         reads: AtomicU64::new(0),
         puts: AtomicU64::new(0),
     });

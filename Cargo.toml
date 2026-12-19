@@ -31,7 +31,6 @@ imara-diff = "0.2.0"
 # The three-way text merge's in-process oracle (swarmops-merge's tests only; storage §9).
 diffy = "0.5.2"
 rayon = "1.12.0"
-camino = "1.2.6"
 crc32fast = "1.5.2"
 # The flags `meta/lock` is opened with, `O_NOFOLLOW` and `O_NONBLOCK` (swarmops-store only): its
 # constants, which std does not name; no call. The version tempfile already brings in.

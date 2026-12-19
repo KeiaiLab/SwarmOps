@@ -14,10 +14,9 @@
 
 use std::collections::BTreeMap;
 use std::io::{self, Read as _, Write as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use camino::{Utf8Path, Utf8PathBuf};
 use serde::Serialize;
 use serde_json::{Value, json};
 use swarmops_api::{
@@ -27,6 +26,7 @@ use swarmops_api::{
     WsSnapshotReq, WsStatusReq,
 };
 use swarmops_ops::LocalOps;
+use swarmops_ops::utf8_path;
 use swarmops_ws::hook::{self, Bootstrap, HookRemove, MAX_HOOK_INPUT, opencode};
 use swarmops_ws::workspace::{self, Locate, Workspace};
 use swarmops_ws::{Ctx as WsCtx, RealFs, RealHost, bootstrap};
@@ -293,12 +293,12 @@ fn run_tree(ctx: &Ctx<'_>, op: &'static str, command: WsCommand) -> Printed {
 /// caller's identity if there is one, and the host's two file layers.
 pub(crate) fn context<'a>(
     store: &'a dyn StoreOps,
-    root: &Utf8Path,
+    root: &Path,
     who: Option<&Identity>,
 ) -> WsCtx<'a> {
-    let absolute = std::path::absolute(root.as_std_path())
+    let absolute = std::path::absolute(root)
         .ok()
-        .and_then(|path| Utf8PathBuf::from_path_buf(path).ok())
+        .and_then(|path| utf8_path::from_path_buf(path).ok())
         .unwrap_or_else(|| root.to_owned());
     WsCtx::new(
         store,
@@ -320,7 +320,7 @@ pub(crate) fn create_bootstrapped(
     // 0. No `path`: NAME in the working directory, as `so ws create` has it; the workspace
     //    crate reads no working directory.
     if req.path.is_none() {
-        req.path = Some(default_path(&req.name)?.into_string());
+        req.path = Some(utf8_path::into_string(default_path(&req.name)?));
     }
 
     // 1. `from` is checked before anything is made, so that a bad one leaves nothing.
@@ -337,7 +337,7 @@ pub(crate) fn create_bootstrapped(
     }
 
     // 3. Its bootstrap; a failure leaves the workspace for inspection.
-    let ws = Workspace::open(ctx, Locate::Path(Utf8PathBuf::from(&made.path)))?;
+    let ws = Workspace::open(ctx, Locate::Path(PathBuf::from(&made.path)))?;
     bootstrap::run(ctx, &ws, from.as_deref())?;
     Ok(made)
 }
@@ -370,11 +370,11 @@ fn create(
             let from = from.map(|from| absolute(&from)).transpose()?;
             let how = context::bootstrap(ctx.env)?;
             let mut req = WsCreateReq::new(name);
-            req.path = dir.map(Utf8PathBuf::into_string);
+            req.path = dir.map(utf8_path::into_string);
             req.base = base.into();
             req.prefixes = prefixes;
             req.all = all;
-            req.from = from.map(Utf8PathBuf::into_string);
+            req.from = from.map(utf8_path::into_string);
             req.status_after = status_after(after);
             Ok((req, how))
         },
@@ -464,7 +464,7 @@ fn name_at(ctx: &WsCtx<'_>, at: Option<Locate>) -> Result<String, OpError> {
 }
 
 /// `path` as the absolute path the workspace crate takes: relative to the working directory.
-fn absolute(path: &str) -> Result<Utf8PathBuf, OpError> {
+fn absolute(path: &str) -> Result<PathBuf, OpError> {
     let given = Path::new(path);
     if given.is_absolute() {
         return workspace::host_path(given);
@@ -475,12 +475,12 @@ fn absolute(path: &str) -> Result<Utf8PathBuf, OpError> {
             format!("{path:?} is relative and the working directory is not UTF-8"),
         ));
     };
-    workspace::host_path(here.join(path).as_std_path())
+    workspace::host_path(&here.join(path))
 }
 
 /// The directory of workspace `name` that names none: `name` in the working directory. A
 /// working directory that is not UTF-8 is `E_INVALID_ARG` naming the workspace, not a path.
-fn default_path(name: &str) -> Result<Utf8PathBuf, OpError> {
+fn default_path(name: &str) -> Result<PathBuf, OpError> {
     let Some(here) = context::here() else {
         return Err(OpError::new(
             ErrorCode::InvalidArg,
@@ -494,7 +494,7 @@ fn default_path(name: &str) -> Result<Utf8PathBuf, OpError> {
             name.into(),
         )])));
     };
-    workspace::host_path(here.join(name).as_std_path())
+    workspace::host_path(&here.join(name))
 }
 
 /// `--status-after`, as the request has it.
@@ -591,7 +591,7 @@ fn hook_create(ctx: &Ctx<'_>) -> Result<Said, OpError> {
     let path = on_store(ctx, &store, |wctx| {
         hook::worktree_create(wctx, &input, &ws_root, how)
     })?;
-    Ok(Said::Stdout(path.to_string()))
+    Ok(Said::Stdout(path.display().to_string()))
 }
 
 /// `worktree-remove`: a directory that is no workspace of ours is left alone (exit 0, a note).
@@ -601,7 +601,7 @@ fn hook_remove(ctx: &Ctx<'_>) -> Result<Said, OpError> {
     let Some(found) = hook::ours(&input, &RealFs::new())? else {
         let note = format!(
             "swarmops: {} is not a SwarmOps workspace; left alone",
-            input.worktree_path
+            input.worktree_path.display()
         );
         return Ok(Said::Stderr(note));
     };
@@ -625,7 +625,7 @@ fn hook_remove(ctx: &Ctx<'_>) -> Result<Said, OpError> {
 
 /// The store of a hook standing in `dir`: the one `dir`'s workspace names (a subagent inherits
 /// its parent's), else `--repo` / `SWARMOPS_REPO`; both naming different stores is refused.
-fn store_from(ctx: &Ctx<'_>, dir: &Utf8Path) -> Result<String, OpError> {
+fn store_from(ctx: &Ctx<'_>, dir: &Path) -> Result<String, OpError> {
     // 1. The two places a store can come from.
     let parent = match workspace::find(&Locate::Cwd(dir.to_owned()), None, &RealFs::new()) {
         Ok(found) => Some(found.file),
@@ -664,7 +664,7 @@ fn host_create(ctx: &Ctx<'_>) -> Result<Value, OpError> {
     let store = store_from(ctx, &input.source)?;
     let how = context::bootstrap(ctx.env)?;
     let made = on_store(ctx, &store, |wctx| opencode::create(wctx, &input, how))?;
-    Ok(json!({"path": made.path.as_str(), "name": made.name, "head": made.head}))
+    Ok(json!({"path": utf8_path::text(&made.path), "name": made.name, "head": made.head}))
 }
 
 /// `opencode-remove`: a directory that is no workspace is left alone (`removed: false`, exit 0);
@@ -694,7 +694,7 @@ fn host_list(ctx: &Ctx<'_>) -> Result<Value, OpError> {
     let shown = on_store(ctx, &store, |wctx| opencode::list(wctx, &source))?;
     let mut entries = Vec::with_capacity(shown.len());
     for one in shown {
-        entries.push(json!({"path": one.path.as_str(), "kind": kind_name(one.kind)?}));
+        entries.push(json!({"path": utf8_path::text(&one.path), "kind": kind_name(one.kind)?}));
     }
     Ok(json!({ "entries": entries }))
 }
@@ -717,7 +717,7 @@ fn refuse_other_store(repo_id: &str, repo: &str, named: &str) -> Result<(), OpEr
     if repo == named {
         return Ok(());
     }
-    let ops = LocalOps::open(Utf8Path::new(named))?;
+    let ops = LocalOps::open(Path::new(named))?;
     let store_repo_id = ops.repo_info(InfoReq::default())?.repo_id;
     if store_repo_id == repo_id {
         return Ok(());
@@ -748,7 +748,7 @@ fn on_store<T>(
     // 2. The store opened, and the call on it. The context is the hook's own `Ctx` naming that
     //    store, so that `meta.repo` and a panic's envelope say which.
     ctx.used.repo.replace(Some(store.to_owned()));
-    let root = Utf8Path::new(store);
+    let root = Path::new(store);
     let local = LocalOps::open(root)?.with_memo_key_source(super::serve::memo_keys(ctx.env));
     let recording = local.recording(&ctx.used.resolved);
     call(&context(&recording, root, who.as_ref()))
@@ -763,7 +763,7 @@ mod tests {
     fn a_path_is_absolute_from_the_working_directory() {
         let here = context::here().expect("a UTF-8 working directory");
         assert_eq!(absolute("x/y").unwrap(), here.join("x/y"));
-        assert_eq!(absolute("/a/b").unwrap(), Utf8PathBuf::from("/a/b"));
+        assert_eq!(absolute("/a/b").unwrap(), PathBuf::from("/a/b"));
     }
 
     /// The workspace crate reads no working directory: a create without `path` is refused
@@ -771,7 +771,7 @@ mod tests {
     #[test]
     fn the_library_create_still_needs_a_path() {
         let tmp = tempfile::tempdir().expect("a temp dir");
-        let root = Utf8Path::from_path(tmp.path())
+        let root = utf8_path::from_path(tmp.path())
             .expect("UTF-8")
             .join("store");
         let (store, _) = LocalOps::init(&root, "acme").expect("a store");

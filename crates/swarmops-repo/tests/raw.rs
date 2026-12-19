@@ -10,15 +10,15 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_core::{
     Changeset, ChangesetId, CodecError, DeltaEntry, DeltaOp, LeafKind, ObjectKind, Signature, Tree,
     TreeEntry, TreeId, hash_object,
 };
 use swarmops_repo::{Depth, InsertOutcome, LocalRepo, RawChangeset, RawOutcome, RepoError};
+use swarmops_store::utf8_path;
 use swarmops_store::{
     Frame, FsObjectStore, Journal, LimitKind, ObjectStore, RealFs, Record, StoreError, StoreFormat,
 };
@@ -29,9 +29,9 @@ use swarmops_testkit::store::layout_of;
 use tempfile::TempDir;
 
 /// A fresh store, written through the order checker in a build with the test hooks.
-fn new_repo() -> (TempDir, Utf8PathBuf, LocalRepo) {
+fn new_repo() -> (TempDir, PathBuf, LocalRepo) {
     let dir = tempfile::tempdir().expect("a temp dir");
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).expect("UTF-8 temp paths");
+    let root = utf8_path::from_path_buf(dir.path().join("store")).expect("UTF-8 temp paths");
     let repo = LocalRepo::create_with_fs(&root, "test", checked(RealFs::new())).expect("create");
     (dir, root, repo)
 }
@@ -120,7 +120,7 @@ fn delta(repo: &LocalRepo, id: ChangesetId) -> Vec<DeltaEntry> {
 }
 
 /// The journal's frames, as a reader reads them.
-fn frames(root: &Utf8Path) -> Vec<Frame> {
+fn frames(root: &Path) -> Vec<Frame> {
     let journal =
         Journal::open(&layout_of(root), Arc::new(RealFs::new())).expect("open the journal");
     journal.tail_frames_from(0).expect("read the journal")
@@ -128,7 +128,7 @@ fn frames(root: &Utf8Path) -> Vec<Frame> {
 
 /// What the store at `root` holds that a write changes: its object files, by path, and the
 /// bytes of `journal.log`.
-fn on_disk(root: &Utf8Path) -> (Vec<PathBuf>, Vec<u8>) {
+fn on_disk(root: &Path) -> (Vec<PathBuf>, Vec<u8>) {
     let mut files = Vec::new();
     for fanout in fs::read_dir(root.join("objects")).expect("objects/") {
         let fanout = fanout.expect("a fan-out directory");
@@ -146,7 +146,7 @@ fn on_disk(root: &Utf8Path) -> (Vec<PathBuf>, Vec<u8>) {
 /// `repo.commit_raw_batch(raws)`, which must be refused, leaving the store at `root` as it was:
 /// its error.
 #[track_caller]
-fn refused(repo: &LocalRepo, root: &Utf8Path, raws: Vec<RawChangeset>) -> RepoError {
+fn refused(repo: &LocalRepo, root: &Path, raws: Vec<RawChangeset>) -> RepoError {
     let before = on_disk(root);
     let err = repo.commit_raw_batch(raws).expect_err("refused");
     assert_eq!(on_disk(root), before, "{err:?}: something was written");
@@ -620,7 +620,7 @@ fn a_root_another_handle_stored_is_synced_before_the_frame() {
     let other = LocalRepo::open(&root_dir).expect("open");
     let root = store_tree(&other, &[("f", b"stored by another handle")]);
     let (fs, calls) = RecordingFs::new();
-    let fs = fs.naming_paths_in(root_dir.clone().into_std_path_buf());
+    let fs = fs.naming_paths_in(root_dir.clone());
     let repo = LocalRepo::open_with_fs(&root_dir, Arc::new(fs)).expect("open");
     calls();
 
@@ -633,7 +633,7 @@ fn a_root_another_handle_stored_is_synced_before_the_frame() {
         let dir = file.parent().expect("a fan-out directory");
         format!(
             "fsync_dir {}",
-            dir.strip_prefix(&root_dir).expect("in the store")
+            dir.strip_prefix(&root_dir).expect("in the store").display()
         )
     };
     let (root_fanout, changeset_fanout) = (fanout(root.0), fanout(outcome.outcomes[0].id.0));

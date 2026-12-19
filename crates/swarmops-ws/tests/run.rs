@@ -7,11 +7,12 @@
 
 use std::ffi::OsString;
 use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use camino::{Utf8Path, Utf8PathBuf};
+use swarmops_store::utf8_path;
 use swarmops_ws::run::{Env, Measure, Output, Run, Spec, Stream, TAIL_BYTES, run, run_with};
 
 /// `sh -c <script>`, as an argv.
@@ -20,9 +21,9 @@ fn sh(script: &str) -> Vec<String> {
 }
 
 /// A temporary directory to run in, and its path.
-fn workdir() -> (tempfile::TempDir, Utf8PathBuf) {
+fn workdir() -> (tempfile::TempDir, PathBuf) {
     let tmp = tempfile::tempdir().unwrap();
-    let dir = Utf8Path::from_path(tmp.path()).unwrap().to_owned();
+    let dir = utf8_path::from_path(tmp.path()).unwrap().to_owned();
     (tmp, dir)
 }
 
@@ -38,7 +39,7 @@ impl Output for Kept {
 }
 
 /// Runs `argv` in `dir` as `spec` says, its output kept: the run, and every byte of each stream.
-fn kept(argv: &[String], dir: &Utf8Path, spec: &Spec<'_>) -> (Run, Vec<u8>, Vec<u8>) {
+fn kept(argv: &[String], dir: &Path, spec: &Spec<'_>) -> (Run, Vec<u8>, Vec<u8>) {
     let output = Arc::new(Mutex::new(Kept::default()));
     let shared: Arc<Mutex<dyn Output>> = output.clone();
     let ran = run_with(argv, dir, spec, &shared, &dir.join("out")).unwrap();
@@ -54,7 +55,7 @@ fn kept(argv: &[String], dir: &Utf8Path, spec: &Spec<'_>) -> (Run, Vec<u8>, Vec<
 
 /// The pid a script wrote into `file` of `dir`, waiting up to 60 s for the file to hold one: a
 /// shell's `>` makes the file before it writes the number.
-fn pid_in(dir: &Utf8Path, file: &str) -> rustix::process::Pid {
+fn pid_in(dir: &Path, file: &str) -> rustix::process::Pid {
     let path = dir.join(file);
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
@@ -63,7 +64,11 @@ fn pid_in(dir: &Utf8Path, file: &str) -> rustix::process::Pid {
         {
             return rustix::process::Pid::from_raw(pid).unwrap();
         }
-        assert!(Instant::now() < deadline, "no pid in {path}");
+        assert!(
+            Instant::now() < deadline,
+            "no pid in {path}",
+            path = path.display()
+        );
         std::thread::sleep(Duration::from_millis(10));
     }
 }

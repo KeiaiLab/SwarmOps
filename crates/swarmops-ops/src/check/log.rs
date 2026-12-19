@@ -21,11 +21,12 @@
 //! The format is SwarmOps' own and provisional: nothing outside this release reads it.
 
 use std::io::{self, Write};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
-use camino::Utf8Path;
 use serde_json::{Map, Value, json};
 use swarmops_api::{CheckOutcome, CheckSectionOut};
+use swarmops_store::utf8_path;
 pub use swarmops_ws::run::{Output, Stream};
 
 /// The most bytes a check's log holds: 64 MiB. Past it one `run cut` line is written, and later
@@ -528,10 +529,10 @@ pub(crate) fn parse_line(n: u64, line: &str) -> Line {
 
 /// The key of a directory's runs: the first 32 hex digits of the BLAKE3 hash of its canonical
 /// absolute path, after a domain of its own. Two spellings of one directory give one key.
-pub fn dir_key(canonical: &Utf8Path) -> String {
+pub fn dir_key(canonical: &Path) -> String {
     let mut hasher = blake3::Hasher::new();
     hasher.update(DIR_KEY_DOMAIN);
-    hasher.update(canonical.as_str().as_bytes());
+    hasher.update(utf8_path::text(canonical).as_bytes());
     let mut key = hasher.finalize().to_hex().to_string();
     key.truncate(32);
     key

@@ -16,6 +16,7 @@ use std::ffi::OsString;
 
 use serde_json::Value;
 use swarmops_api::{ErrorCode, OpError};
+use swarmops_store::utf8_path;
 
 use crate::error;
 
@@ -90,8 +91,8 @@ impl Pinned {
         stage: &str,
         tree: Option<&str>,
         run: &str,
-        own: &camino::Utf8Path,
-        (workspace, changed): (Option<&str>, Option<&camino::Utf8Path>),
+        own: &std::path::Path,
+        (workspace, changed): (Option<&str>, Option<&std::path::Path>),
     ) -> Pinned {
         let mut vars = vec![
             (ENV_NAME, name.to_owned()),
@@ -99,13 +100,16 @@ impl Pinned {
             (ENV_TREE, tree.unwrap_or_default().to_owned()),
             (ENV_ATTEMPT, "1".to_owned()),
             (ENV_RUN, run.to_owned()),
-            (ENV_REPORT, own.join(REPORT_FILE).into_string()),
-            (ENV_OUTPUTS, own.join("outputs").into_string()),
-            (ENV_SUMMARY, own.join("summary.md").into_string()),
-            (ENV_ARTIFACTS, format!("{}/", own.join("artifacts"))),
+            (ENV_REPORT, utf8_path::into_string(own.join(REPORT_FILE))),
+            (ENV_OUTPUTS, utf8_path::into_string(own.join("outputs"))),
+            (ENV_SUMMARY, utf8_path::into_string(own.join("summary.md"))),
+            (
+                ENV_ARTIFACTS,
+                format!("{}/", own.join("artifacts").display()),
+            ),
             (
                 ENV_CHANGED,
-                changed.map_or_else(String::new, camino::Utf8Path::to_string),
+                changed.map_or_else(String::new, |path| utf8_path::text(path).to_owned()),
             ),
         ];
         if let Some(workspace) = workspace {

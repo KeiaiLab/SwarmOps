@@ -3,13 +3,14 @@
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::PermissionsExt as _;
+use std::path::PathBuf;
 
-use camino::Utf8PathBuf;
 use proptest::prelude::*;
 use swarmops_api::{
     ChangeInput, ChangeOp, CommitReq, ContentInput, EntryKindOut, ErrorCode, Identity, ModeInput,
     OpError, ResolveRevReq, StoreOps,
 };
+use swarmops_store::utf8_path;
 
 use super::{Entry, HostTree, Inputs, Resolved, StoreTree, Tree, parse, resolve, resolve_one};
 use crate::LocalOps;
@@ -38,7 +39,7 @@ fn inputs(patterns: &[&str]) -> Inputs {
 /// A store whose main holds `files`, and the full id of its head.
 fn store_with(files: &[(&str, &str, ModeInput)]) -> (tempfile::TempDir, LocalOps, String) {
     let dir = tempfile::tempdir().unwrap();
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+    let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
     let (ops, _) = LocalOps::init(&root, "test").unwrap();
     let who = Identity::parse("agent/test").unwrap();
     let changes = (files.iter())
@@ -57,9 +58,9 @@ fn store_with(files: &[(&str, &str, ModeInput)]) -> (tempfile::TempDir, LocalOps
 }
 
 /// A directory of the host that holds `files`, each as what it is.
-fn dir_with(files: &[(&str, &str, ModeInput)]) -> (tempfile::TempDir, Utf8PathBuf) {
+fn dir_with(files: &[(&str, &str, ModeInput)]) -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("tree")).unwrap();
+    let root = utf8_path::from_path_buf(dir.path().join("tree")).unwrap();
     std::fs::create_dir(&root).unwrap();
     for (path, content, mode) in files {
         let at = root.join(path);

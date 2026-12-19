@@ -12,6 +12,7 @@ use std::io;
 use std::sync::Arc;
 
 use swarmops_core::{ChangesetId, ObjectId};
+use swarmops_store::utf8_path;
 use swarmops_store::{
     ChangesetMeta, FsOps, Journal, Layout, MetaStore, MetaWrite, Record, StoreError, StoreFormat,
 };
@@ -229,7 +230,10 @@ fn frames_carry_their_seq_and_the_crc_of_the_frame_before() {
         let frame = journal.append_frame(records).unwrap();
         assert_eq!(frame.seq, seq);
     }
-    assert_eq!(layout.journal_log().file_name(), Some("journal2.log"));
+    assert_eq!(
+        utf8_path::file_name(&layout.journal_log()),
+        Some("journal2.log")
+    );
     assert!(
         !layout.meta_dir().join("journal.log").exists(),
         "no FORMAT 1 file"
@@ -597,7 +601,10 @@ fn recovery_reads_only_the_entries_from_the_checkpoints_seq() {
 fn the_checkpoint_holds_offset_and_seq_and_its_entry_must_agree() {
     let (_dir, layout) = v2_root();
     let journal = journal_of(&layout, 3);
-    assert_eq!(layout.journal_ckpt().file_name(), Some("journal2.ckpt"));
+    assert_eq!(
+        utf8_path::file_name(&layout.journal_ckpt()),
+        Some("journal2.ckpt")
+    );
     assert_eq!(journal.ckpt().unwrap(), 0);
     for (offset, seq) in [(0, 0), (COMPACTED_FRAME, 1), (3 * COMPACTED_FRAME, 3)] {
         journal.set_ckpt(offset).unwrap();
@@ -776,7 +783,6 @@ mod hooks {
     use std::panic::{self, AssertUnwindSafe};
     use std::path::Path;
 
-    use camino::Utf8PathBuf;
     use swarmops_store::{CRASH_AT_ENV, CrashAtFs, OrderCheckFs, RealFs};
     use swarmops_testkit::child::{SIGABRT, run, this_test};
     use swarmops_testkit::faults::checked;
@@ -833,10 +839,10 @@ mod hooks {
         let fs = OrderCheckFs::new(RealFs::new());
         let (log, off) = (layout.journal_log(), layout.journal_off());
         let frame = frame2(&payload(&[compacted(0)]), 0, 0);
-        fs.append(log.as_std_path(), &frame).unwrap();
+        fs.append(&log, &frame).unwrap();
         let crc = crc32fast::hash(&payload(&[compacted(0)]));
         let listed = panic_message(|| {
-            let _ = fs.append_durable(off.as_std_path(), &entry2(0, 0, crc));
+            let _ = fs.append_durable(&off, &entry2(0, 0, crc));
         });
         let listed = listed.expect("listing a frame not durable panics");
         assert!(listed.starts_with("order check: W1 violated"), "{listed}");
@@ -845,24 +851,22 @@ mod hooks {
         ckpt.extend(1u64.to_le_bytes());
         ckpt.extend(crc32fast::hash(&ckpt).to_le_bytes());
         let moved = panic_message(|| {
-            let _ = fs.atomic_replace(layout.journal_ckpt().as_std_path(), &ckpt);
+            let _ = fs.atomic_replace(&layout.journal_ckpt(), &ckpt);
         });
         let moved = moved.expect("a checkpoint past the durable journal panics");
         assert!(moved.starts_with("order check: W3 violated"), "{moved}");
 
         // Synced, the same frame is listed, and the checkpoint moves past it.
-        fs.sync_data(log.as_std_path()).unwrap();
-        fs.append_durable(off.as_std_path(), &entry2(0, 0, crc))
-            .unwrap();
-        fs.atomic_replace(layout.journal_ckpt().as_std_path(), &ckpt)
-            .unwrap();
+        fs.sync_data(&log).unwrap();
+        fs.append_durable(&off, &entry2(0, 0, crc)).unwrap();
+        fs.atomic_replace(&layout.journal_ckpt(), &ckpt).unwrap();
     }
 
     /// One transaction in a child process, on the FORMAT 2 store at `root`, through a
     /// `CrashAtFs` that aborts on its k-th call, under the order checker.
     fn crash_child(root: OsString) {
         let k = std::env::var(CRASH_AT_ENV).unwrap().parse().unwrap();
-        let root = Utf8PathBuf::from_path_buf(root.into()).unwrap();
+        let root = utf8_path::from_path_buf(root.into()).unwrap();
         let layout = Layout::with_format(&root, StoreFormat::V2);
         let fs = checked(CrashAtFs::new(NoSyncFs, k));
         let mut store = MetaStore::open_in(layout, fs).unwrap();
@@ -962,11 +966,11 @@ mod hooks {
     fn record() -> (TempDir, Recorded) {
         let dir = tempfile::tempdir().unwrap();
         let base = dir.path().canonicalize().unwrap();
-        let root = Utf8PathBuf::from_path_buf(base.join("store")).unwrap();
+        let root = utf8_path::from_path_buf(base.join("store")).unwrap();
         let layout = Layout::with_format(&root, StoreFormat::V2);
         let fs = Arc::new(ImageRecordingFs::new());
         // The store root made durable first, as a repository's init makes it.
-        fs.create_dir_all(root.as_std_path()).unwrap();
+        fs.create_dir_all(&root).unwrap();
         fs.fsync_dir(&base).unwrap();
         let mut store =
             MetaStore::create_in(layout.clone(), Arc::clone(&fs) as Arc<dyn FsOps>).unwrap();
@@ -981,7 +985,7 @@ mod hooks {
         }
         let calls = fs.calls();
         let timeline = Timeline::new(&base, &calls);
-        let log = layout.journal_log().into_std_path_buf();
+        let log = layout.journal_log();
         let begun = (calls.iter().enumerate())
             .filter(|(_, call)| {
                 matches!(call, RecordedCall::AppendDurable { path, bytes }
@@ -1006,7 +1010,7 @@ mod hooks {
 
     /// The changesets a power-loss image of the store recovers to, or why it does not.
     fn recovered(base: &Path) -> Result<u64, String> {
-        let root = Utf8PathBuf::from_path_buf(base.join("store")).unwrap();
+        let root = utf8_path::from_path_buf(base.join("store")).unwrap();
         let layout = Layout::with_format(&root, StoreFormat::V2);
         let mut store = MetaStore::open_in(layout.clone(), checked(NoSyncFs))
             .map_err(|e| format!("open: {e}"))?;

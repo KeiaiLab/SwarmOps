@@ -150,7 +150,7 @@ pub fn read_format(layout: &Layout, fs: &StoreFs) -> Result<StoreFormat, StoreEr
     let file = layout.format_file();
 
     // 1. Refuse a long file unread; a missing one, or no regular file, reaches the read.
-    if let Ok(meta) = std::fs::metadata(file.as_std_path())
+    if let Ok(meta) = std::fs::metadata(&file)
         && meta.is_file()
         && meta.len() > bytes::to_u64(MAX_MARKER_LEN)
     {
@@ -161,7 +161,7 @@ pub fn read_format(layout: &Layout, fs: &StoreFs) -> Result<StoreFormat, StoreEr
     }
 
     // 2. Read it and name its format.
-    let Some(bytes) = fs.read(file.as_std_path())? else {
+    let Some(bytes) = fs.read(file)? else {
         return Err(StoreError::Format("no FORMAT file: not a store".to_owned()));
     };
     StoreFormat::from_marker(&bytes).ok_or_else(|| unread(&bytes))
@@ -174,7 +174,7 @@ pub fn read_format(layout: &Layout, fs: &StoreFs) -> Result<StoreFormat, StoreEr
 /// [`MAX_MARKER_LEN`] + 1 bytes are read.
 pub(crate) fn read_format_or_v1(layout: &Layout, fs: &StoreFs) -> Result<StoreFormat, StoreError> {
     let file = layout.format_file();
-    let opened = match std::fs::File::open(file.as_std_path()) {
+    let opened = match std::fs::File::open(&file) {
         Ok(opened) => opened,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(StoreFormat::V1),
         Err(e) => return Err(fs.locate(FileOp::Open, &file, e).into()),

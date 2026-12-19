@@ -265,7 +265,6 @@ mod perf {
     use std::path::Path;
     use std::time::{Duration, Instant};
 
-    use camino::Utf8Path;
     use serde_json::Value;
     use swarmops_api::{
         ChangeInput, ChangeOp, CommitReq, ContentInput, Identity, ModeInput, StoreOps,
@@ -328,7 +327,7 @@ mod perf {
         path: impl Fn(usize) -> String,
         text: impl Fn(usize) -> String,
     ) -> LocalOps {
-        let ops = LocalOps::open(Utf8Path::new(repo)).unwrap();
+        let ops = LocalOps::open(Path::new(repo)).unwrap();
         let mut head = None;
         for start in (0..files).step_by(chunk) {
             let end = files.min(start + chunk);
@@ -565,7 +564,7 @@ mod perf {
     fn perf_checked_land_overhead_on_12000_changesets() {
         // 1. The history: one changeset after another, a small tree.
         let store = Store::init();
-        let ops = LocalOps::open(Utf8Path::new(store.path())).unwrap();
+        let ops = LocalOps::open(Path::new(store.path())).unwrap();
         let mut head = None;
         for i in 0..LONG_HISTORY {
             let changes = vec![change(format!("src/f{}.rs", i % 100), content_of(i, 0))];

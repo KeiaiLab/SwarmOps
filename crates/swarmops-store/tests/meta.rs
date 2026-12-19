@@ -10,14 +10,15 @@
 use std::fs::{self, OpenOptions};
 use std::io;
 use std::os::unix::process::ExitStatusExt;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_core::{ChangesetId, ObjectId, ObjectKind, hash_object};
+use swarmops_store::utf8_path;
 #[cfg(feature = "test-hooks")]
 use swarmops_store::{CRASH_AT_ENV, CrashAtFs, FailAt, FailAtFs, FailMode, InjectedError};
 use swarmops_store::{
@@ -104,7 +105,7 @@ const CREATE_CALLS: [&str; 24] = [
 ];
 
 /// A fresh store; its directory lives as long as the `TempDir`.
-fn new_store() -> (TempDir, Utf8PathBuf, MetaStore) {
+fn new_store() -> (TempDir, PathBuf, MetaStore) {
     let (dir, root) = new_root();
     let store = create_checked(&root).unwrap();
     (dir, root, store)
@@ -112,12 +113,12 @@ fn new_store() -> (TempDir, Utf8PathBuf, MetaStore) {
 
 /// [`MetaStore::create`], the store's writes checked against its ordering rules
 /// ([`checked`]): every test here runs under the order checker, but where it says otherwise.
-fn create_checked(root: &Utf8Path) -> Result<MetaStore, StoreError> {
+fn create_checked(root: &Path) -> Result<MetaStore, StoreError> {
     MetaStore::create_with_fs(root, checked(RealFs::new()))
 }
 
 /// [`MetaStore::open`], the store's writes checked against its ordering rules ([`checked`]).
-fn open_checked(root: &Utf8Path) -> Result<MetaStore, StoreError> {
+fn open_checked(root: &Path) -> Result<MetaStore, StoreError> {
     MetaStore::open_with_fs(root, checked(RealFs::new()))
 }
 
@@ -179,30 +180,30 @@ fn ref_state(target: u64, version: u64) -> RefState {
 }
 
 /// A journal handle of its own on the store at `root`, as another process would open it.
-fn journal(root: &Utf8Path) -> Journal {
+fn journal(root: &Path) -> Journal {
     Journal::open(&Layout::new(root), Arc::new(RealFs::new())).unwrap()
 }
 
 /// An index handle of its own on the store at `root`.
-fn index(root: &Utf8Path) -> Index {
+fn index(root: &Path) -> Index {
     Index::open(&Layout::new(root), Arc::new(RealFs::new())).unwrap()
 }
 
 /// Every frame of the journal at `root`.
-fn frames(root: &Utf8Path) -> Vec<Frame> {
+fn frames(root: &Path) -> Vec<Frame> {
     journal(root).tail_frames_from(0).unwrap()
 }
 
-fn ckpt(root: &Utf8Path) -> u64 {
+fn ckpt(root: &Path) -> u64 {
     journal(root).ckpt().unwrap()
 }
 
-fn log_len(root: &Utf8Path) -> u64 {
+fn log_len(root: &Path) -> u64 {
     file_len(Layout::new(root).journal_log())
 }
 
 /// The content of the file of ref `name`, if there is one.
-fn ref_file(root: &Utf8Path, name: &str) -> Option<String> {
+fn ref_file(root: &Path, name: &str) -> Option<String> {
     fs::read_to_string(Layout::new(root).meta_path(&format!("refs/{name}"))).ok()
 }
 
@@ -239,7 +240,7 @@ fn ref_move(name: &str, old: Option<u64>, new: Option<u64>, actor: &str, ts: i64
 /// Appends `records` as one frame through a journal handle of its own, under the lock, and
 /// stops there: what a writer that died right after its commit point leaves behind (no
 /// index records, no ref files, the checkpoint where it was).
-fn append_unmaterialized(root: &Utf8Path, records: &[Record]) -> Frame {
+fn append_unmaterialized(root: &Path, records: &[Record]) -> Frame {
     let layout = Layout::new(root);
     let _lock = MetaLock::acquire(&layout, Duration::from_secs(10)).unwrap();
     let journal = Journal::open(&layout, Arc::new(RealFs::new())).unwrap();
@@ -1064,7 +1065,7 @@ fn a_malformed_checkpoint_or_ref_file_is_reported_without_the_store_path() {
             panic!("{want}: expected InvalidData, got {got:?}");
         };
         assert_eq!(e.kind(), io::ErrorKind::InvalidData, "{e}");
-        assert!(!e.to_string().contains(root.as_str()), "{e}");
+        assert!(!e.to_string().contains(utf8_path::text(&root)), "{e}");
         assert_eq!(e.to_string(), want);
     };
     let layout = Layout::new(&root);
@@ -1147,10 +1148,10 @@ fn resolve_prefix_unique_and_ambiguous() {
 mod damaged_index {
     use std::fmt::Debug;
     use std::fs;
+    use std::path::Path;
     use std::sync::Arc;
     use std::time::Duration;
 
-    use camino::Utf8Path;
     use swarmops_store::{Index, Layout, MetaLock, MetaStore, RealFs, StoreError};
 
     use super::{ACTOR, cs, delta, id, index, insert, new_store, stored};
@@ -1158,7 +1159,7 @@ mod damaged_index {
     /// Commits c1 ← c2 ← c3 ← c4 to `store` at `root`, a frame each, then checkpoints them and
     /// compacts the index under the writer lock: the sorted views cover every record and no frame
     /// lies past the checkpoint, so that the index answers every lookup on its own.
-    fn checkpointed_chain(store: &MetaStore, root: &Utf8Path) {
+    fn checkpointed_chain(store: &MetaStore, root: &Path) {
         for n in 1..=4 {
             let parents: Vec<u64> = (n > 1).then_some(n - 1).into_iter().collect();
             insert(store, &[cs(n, &parents)]);
@@ -1172,7 +1173,7 @@ mod damaged_index {
 
     /// Points the entry of sorted view `view` (`ids` or `dh`) whose key is `key` at record `rec`,
     /// in its `.rec` file.
-    fn repoint(root: &Utf8Path, view: &str, key: [u8; 32], rec: u64) {
+    fn repoint(root: &Path, view: &str, key: [u8; 32], rec: u64) {
         let layout = Layout::new(root);
         let keys = fs::read(layout.meta_path(&format!("sorted/{view}.key"))).unwrap();
         let at = (keys.as_chunks::<32>().0.iter())
@@ -1686,14 +1687,14 @@ fn compaction_triggered_past_threshold() {
 }
 
 /// The store root and number of this process, if it is a child a multi-process test spawned.
-fn child_env() -> Option<(Utf8PathBuf, u64)> {
+fn child_env() -> Option<(PathBuf, u64)> {
     let root = std::env::var(CHILD_ROOT).ok()?;
     let number = std::env::var(CHILD_NUMBER).unwrap().parse().unwrap();
     Some((root.into(), number))
 }
 
 /// Waits until the parent says go, so that the children start their writes together.
-fn wait_for_go(root: &Utf8Path) {
+fn wait_for_go(root: &Path) {
     let deadline = Instant::now() + Duration::from_secs(60);
     while !root.join("go").exists() {
         assert!(Instant::now() < deadline, "the parent never said go");
@@ -1704,7 +1705,7 @@ fn wait_for_go(root: &Utf8Path) {
 /// Runs the test named `test` again in [`CHILDREN`] child processes on the store at `root`,
 /// lets them go together, and returns what each one printed and how it ended; each must end
 /// within [`CHILD_TIMEOUT`] of the go.
-fn run_children(test: &str, root: &Utf8Path) -> Vec<Output> {
+fn run_children(test: &str, root: &Path) -> Vec<Output> {
     let children: Vec<Child> = (0..CHILDREN)
         .map(|number| {
             Child::spawn(
@@ -1746,7 +1747,7 @@ fn child_changeset(child: u64, j: u64) -> u64 {
 
 /// A child of `multi_process_inserts_all_persist`: [`PER_CHILD`] write transactions, each
 /// inserting the next changeset of its own chain off changeset 0.
-fn insert_child(root: &Utf8Path, child: u64) {
+fn insert_child(root: &Path, child: u64) {
     let store = open_checked(root).unwrap();
     wait_for_go(root);
     let mut parent = 0;
@@ -1809,7 +1810,7 @@ fn multi_process_inserts_all_persist() {
 
 /// A child of `multi_process_cas_exactly_one_wins`: one try at moving main from changeset 0
 /// to its own changeset.
-fn cas_child(root: &Utf8Path, child: u64) {
+fn cas_child(root: &Path, child: u64) {
     let store = open_checked(root).unwrap();
     wait_for_go(root);
     let mut write = store.write().unwrap();
@@ -2013,7 +2014,7 @@ fn index_records_a_power_loss_zero_filled_are_not_counted_and_replay_replaces_th
         for lost in files.iter().map(|file| vec![*file]).chain([files.to_vec()]) {
             let what = format!("checkpoint past {checkpointed} records, zeros in {lost:?}");
             let (_dir, root) = new_root();
-            copy_dir(template.as_std_path(), root.as_std_path());
+            copy_dir(&template, &root);
             let meta = Layout::new(&root).meta_dir();
             for (file, width) in &lost {
                 // The last three records' bytes (each has one parent, but a first root).
@@ -2180,7 +2181,7 @@ fn a_fifo_at_meta_lock_fails_a_write_at_once_instead_of_blocking() {
         });
         match rx.recv_timeout(Duration::from_secs(5)) {
             Ok(Err(StoreError::Io(e))) => {
-                let file = e.file.as_ref().map(|file| file.as_str());
+                let file = e.file.as_ref().map(|file| utf8_path::text(file));
                 assert_eq!(
                     (e.kind(), file),
                     (io::ErrorKind::InvalidData, Some("meta/lock")),
@@ -2424,7 +2425,7 @@ fn an_empty_write_reports_its_housekeeping_errors_plainly() {
 /// A store on a [`RecordingFs`], under the order checker, and what makes its calls fail. Its
 /// write transactions sync the index one file after another, in write order (parallelism 1), so
 /// that a failure lands at the same point of the same call sequence in every run.
-fn failing_store(root: &Utf8Path) -> (MetaStore, Failing) {
+fn failing_store(root: &Path) -> (MetaStore, Failing) {
     let (fs, _calls) = RecordingFs::new();
     let fail = fs.failing();
     let mut store = MetaStore::create_with_fs(root, checked(fs)).unwrap();
@@ -2436,7 +2437,7 @@ fn failing_store(root: &Utf8Path) -> (MetaStore, Failing) {
 /// checker rightly refuses (W3: a checkpoint past index records a failed sync may have lost,
 /// once cutting them back failed too), which storage spec §3 documents as open until the next
 /// successful sync.
-fn unchecked_failing_store(root: &Utf8Path) -> (MetaStore, Failing) {
+fn unchecked_failing_store(root: &Path) -> (MetaStore, Failing) {
     let (fs, _calls) = RecordingFs::new();
     let fail = fs.failing();
     let mut store = MetaStore::create_with_fs(root, Arc::new(fs)).unwrap();
@@ -2461,7 +2462,7 @@ fn chained_stored(n: u64) -> ChangesetMeta {
 }
 
 /// The lengths of the index columns and `parents.log` at `root`.
-fn chained_lens(root: &Utf8Path) -> [(&'static str, u64); 5] {
+fn chained_lens(root: &Path) -> [(&'static str, u64); 5] {
     let meta = Layout::new(root).meta_dir();
     [
         "idx/ids.col",
@@ -2648,7 +2649,7 @@ fn a_cut_that_fails_after_a_failed_sync_is_reported_with_it() {
                 (failure.op, failure.file.as_deref()),
                 (
                     swarmops_store::FileOp::Fs(swarmops_store::FsMethod::SyncData),
-                    Some(Utf8Path::new("meta/idx/ids.col"))
+                    Some(Path::new("meta/idx/ids.col"))
                 ),
                 "{failure}"
             );
@@ -2894,7 +2895,7 @@ fn a_snapshot_whose_index_a_writer_cuts_after_it_opened_fails_with_an_io_error()
 /// none of the changesets past the checkpoint among its last records walks the journal back
 /// from the checkpoint to its last changeset, meets frame 2, and counts the records by their
 /// lengths.
-fn chain_past_a_damaged_frame(writer: &MetaStore, root: &Utf8Path) {
+fn chain_past_a_damaged_frame(writer: &MetaStore, root: &Path) {
     for n in 0..3 {
         insert(writer, &[chained(n)]);
     }
@@ -3016,7 +3017,7 @@ fn counting_by_length_in_the_middle_of_a_cut_counts_the_records_the_cut_keeps() 
 }
 
 /// How many frames `journal.off` at `root` lists.
-fn listed(root: &Utf8Path) -> u64 {
+fn listed(root: &Path) -> u64 {
     file_len(Layout::new(root).journal_off()) / 8
 }
 
@@ -3088,7 +3089,7 @@ impl Watch for Fails {
 }
 
 /// A store at `root` on `fails`, under the order checker, its index synced one file at a time.
-fn store_on(root: &Utf8Path, fails: &Arc<Watched<Fails>>) -> MetaStore {
+fn store_on(root: &Path, fails: &Arc<Watched<Fails>>) -> MetaStore {
     let mut store = MetaStore::create_with_fs(root, checked(Arc::clone(fails))).unwrap();
     store.set_parallelism(1);
     store
@@ -3100,7 +3101,7 @@ const ABORT_ROOT: &str = "SWARMOPS_TEST_META_ABORT_ROOT";
 
 /// The child of [`a_failed_log_sync_cuts_the_frame_and_reports_not_committed`] that aborts: a
 /// commit whose frame's fdatasync fails, and so does the cut that would take the frame back.
-fn cut_fails_child(root: &Utf8Path) {
+fn cut_fails_child(root: &Path) {
     let mut fails = Fails::new("append_durable journal.log", Strike::After);
     fails.cut = Some("truncate journal.log");
     let fails = Arc::new(Watched(fails, RealFs::new()));
@@ -3126,7 +3127,7 @@ fn cut_fails_child(root: &Utf8Path) {
 #[test]
 fn a_failed_log_sync_cuts_the_frame_and_reports_not_committed() {
     if let Ok(root) = std::env::var(ABORT_ROOT) {
-        cut_fails_child(Utf8Path::new(&root));
+        cut_fails_child(Path::new(&root));
         return;
     }
     for strike in [Strike::After, Strike::Before] {
@@ -3243,7 +3244,7 @@ fn a_failed_off_append_after_the_log_sync_is_post_commit() {
                     (failure.op, failure.file.as_deref()),
                     (
                         swarmops_store::FileOp::Fs(swarmops_store::FsMethod::AppendDurable),
-                        Some(Utf8Path::new("meta/journal.off"))
+                        Some(Path::new("meta/journal.off"))
                     ),
                     "{failure}"
                 );
@@ -3412,7 +3413,7 @@ fn a_failed_listing_in_the_tail_check_is_not_committed() {
                 (source.op, source.file.as_deref()),
                 (
                     FileOp::Fs(FsMethod::AppendDurable),
-                    Some(Utf8Path::new("meta/journal.off"))
+                    Some(Path::new("meta/journal.off"))
                 ),
                 "{source}"
             ),
@@ -3464,7 +3465,7 @@ fn a_failed_listing_in_read_committeds_tail_check_is_not_committed() {
                 (source.op, source.file.as_deref()),
                 (
                     FileOp::Fs(FsMethod::AppendDurable),
-                    Some(Utf8Path::new("meta/journal.off"))
+                    Some(Path::new("meta/journal.off"))
                 ),
                 "{source}"
             ),
@@ -3508,7 +3509,7 @@ fn recovered_by_a_write(store: &MetaStore) -> Recovered {
 fn committed_then_failed(
     failing: &'static str,
     moves: bool,
-) -> (TempDir, Utf8PathBuf, MetaStore, Failing) {
+) -> (TempDir, PathBuf, MetaStore, Failing) {
     let (dir, root) = new_root();
     let (store, fail) = failing_store(&root);
     insert(&store, &[cs(0, &[])]);
@@ -3749,7 +3750,7 @@ fn an_injected_failure_names_the_call_it_struck() {
         };
         assert_eq!(
             (failure.op, failure.file.as_deref()),
-            (FileOp::Fs(method), Some(Utf8Path::new(file))),
+            (FileOp::Fs(method), Some(Path::new(file))),
             "{call}: {failure}"
         );
         let text = failure.to_string();
@@ -3757,7 +3758,10 @@ fn an_injected_failure_names_the_call_it_struck() {
             text.starts_with(&format!("{method} {file}: injected: {call}")),
             "{text}"
         );
-        assert!(!text.contains(root.as_str()), "no host path: {text}");
+        assert!(
+            !text.contains(utf8_path::text(&root)),
+            "no host path: {text}"
+        );
     }
 }
 
@@ -3765,15 +3769,15 @@ fn an_injected_failure_names_the_call_it_struck() {
 /// runs on the store, and the failure it expects (the operation, the file, the error's kind).
 struct DirectRead {
     what: &'static str,
-    damage: fn(&Utf8Path),
-    run: fn(&Utf8Path) -> Result<(), StoreError>,
+    damage: fn(&Path),
+    run: fn(&Path) -> Result<(), StoreError>,
     op: swarmops_store::FileOp,
     file: &'static str,
     kind: io::ErrorKind,
 }
 
 /// Puts an empty directory where the file `meta/<file>` was.
-fn a_directory_for(meta: &Utf8Path, file: &str) {
+fn a_directory_for(meta: &Path, file: &str) {
     fs::remove_file(meta.join(file)).unwrap();
     fs::create_dir(meta.join(file)).unwrap();
 }
@@ -3794,13 +3798,13 @@ fn a_direct_read_that_fails_names_its_file() {
     let moved = cas(&store, "main", None, Some(0));
     assert_eq!(moved, CasResult::Applied { old: None });
     drop(store);
-    let damaged = |damage: &dyn Fn(&Utf8Path)| {
+    let damaged = |damage: &dyn Fn(&Path)| {
         let (dir, root) = new_root();
-        copy_dir(template.as_std_path(), root.as_std_path());
+        copy_dir(&template, &root);
         damage(&Layout::new(&root).meta_dir());
         (dir, root)
     };
-    let read: fn(&Utf8Path) -> Result<(), StoreError> =
+    let read: fn(&Path) -> Result<(), StoreError> =
         |root| open_checked(root).and_then(|store| store.read().map(drop));
     let cases = [
         DirectRead {
@@ -3852,12 +3856,16 @@ fn a_direct_read_that_fails_names_its_file() {
         };
         assert_eq!(
             (failure.op, failure.file.as_deref(), failure.kind()),
-            (case.op, Some(Utf8Path::new(case.file)), case.kind),
+            (case.op, Some(Path::new(case.file)), case.kind),
             "{}: {failure}",
             case.what
         );
         let text = failure.to_string();
-        assert!(!text.contains(root.as_str()), "{}: {text}", case.what);
+        assert!(
+            !text.contains(utf8_path::text(&root)),
+            "{}: {text}",
+            case.what
+        );
         if case.what == "journal.ckpt of three bytes" {
             assert_eq!(text, "read meta/journal.ckpt: holds 3 bytes, not a u64le");
         }
@@ -3898,7 +3906,7 @@ fn a_listing_or_an_open_that_fails_names_its_file() {
     let (_dir, template, store) = new_store();
     insert(&store, &[cs(0, &[])]);
     drop(store);
-    let index: fn(&Utf8Path) -> Result<(), StoreError> =
+    let index: fn(&Path) -> Result<(), StoreError> =
         |root| Index::open(&Layout::new(root), Arc::new(RealFs::new())).map(drop);
     let cases = [
         DirectRead {
@@ -3942,7 +3950,7 @@ fn a_listing_or_an_open_that_fails_names_its_file() {
     ];
     for case in cases {
         let (_dir, root) = new_root();
-        copy_dir(template.as_std_path(), root.as_std_path());
+        copy_dir(&template, &root);
         (case.damage)(&Layout::new(&root).meta_dir());
         let failure = match (case.run)(&root) {
             Err(StoreError::Io(failure)) => failure,
@@ -3950,12 +3958,16 @@ fn a_listing_or_an_open_that_fails_names_its_file() {
         };
         assert_eq!(
             (failure.op, failure.file.as_deref(), failure.kind()),
-            (case.op, Some(Utf8Path::new(case.file)), case.kind),
+            (case.op, Some(Path::new(case.file)), case.kind),
             "{}: {failure}",
             case.what
         );
         let text = failure.to_string();
-        assert!(!text.contains(root.as_str()), "{}: {text}", case.what);
+        assert!(
+            !text.contains(utf8_path::text(&root)),
+            "{}: {text}",
+            case.what
+        );
     }
 }
 
@@ -4017,7 +4029,7 @@ fn fail_at_every_store_call_reports_honestly(format) {
                     let [(method, path)] = failed.as_slice() else {
                         panic!("{what}: one call failed: {failed:?}");
                     };
-                    let file = path.strip_prefix(&root).ok().and_then(Utf8Path::from_path);
+                    let file = path.strip_prefix(&root).ok().and_then(utf8_path::from_path);
                     let named = io_failure(e).map(|failure| {
                         (failure.op, failure.file.as_deref(), failure.raw_os_error())
                     });
@@ -4057,7 +4069,7 @@ per_format! {
 fn persistent_failures_at_every_store_call_report_honestly(format) {
     let test = swarmops_testkit::formats::test_of(format);
     if let (Ok(root), Ok(plan)) = (std::env::var(SWEEP_ROOT), std::env::var(SWEEP_PLAN)) {
-        sweep_child(Utf8Path::new(&root), &plan);
+        sweep_child(Path::new(&root), &plan);
         return;
     }
     let mut aborted = 0;
@@ -4102,7 +4114,7 @@ fn errors_during_recovery_leave_the_store_openable(format) {
     const NEXT: u64 = 1000;
     let test = swarmops_testkit::formats::test_of(format);
     if let (Ok(root), Ok(plan)) = (std::env::var(SWEEP_ROOT), std::env::var(SWEEP_PLAN)) {
-        sweep_child(Utf8Path::new(&root), &plan);
+        sweep_child(Path::new(&root), &plan);
         return;
     }
     let next = |store: &MetaStore| -> Result<CommitInfo, StoreError> {
@@ -4257,7 +4269,7 @@ fn replay_checks_ref_names_before_appending_to_the_index() {
 /// Asserts that the store at `root` holds a fresh `meta/`, every file there, and nothing
 /// left of the staging; and that a reader of it writes nothing.
 #[track_caller]
-fn assert_fresh_meta(root: &Utf8Path) {
+fn assert_fresh_meta(root: &Path) {
     let meta = Layout::new(root).meta_dir();
     let files = [
         ("journal.log", 0),
@@ -4306,11 +4318,11 @@ fn assert_fresh_meta(root: &Utf8Path) {
 /// filesystem the hooks ask for, the calls the hook in its environment acts on, and reports
 /// what each returned.
 #[cfg(feature = "test-hooks")]
-fn hooks_child(dir: &Utf8Path) {
+fn hooks_child(dir: &Path) {
     let hooked = swarmops_store::HookedFs::from_env().expect("a hook is set");
     println!("{REPORT}counts calls: {}", hooked.counts_calls());
     let fs = hooked.into_fs();
-    let meta = Layout::new(dir).meta_dir().into_std_path_buf();
+    let meta = Layout::new(dir).meta_dir();
     std::fs::create_dir_all(&meta).unwrap();
     let (log, off) = (meta.join("journal.log"), meta.join("journal.off"));
     if std::env::var_os(swarmops_store::FAIL_AT_ENV).is_some() {
@@ -4349,7 +4361,7 @@ fn hooks_child(dir: &Utf8Path) {
 fn the_test_hooks_build_the_filesystem_they_name() {
     const TEST: &str = "the_test_hooks_build_the_filesystem_they_name";
     if let Some(dir) = std::env::var_os(HOOKS_ROOT) {
-        hooks_child(&Utf8PathBuf::from_path_buf(dir.into()).unwrap());
+        hooks_child(&utf8_path::from_path_buf(dir.into()).unwrap());
         return;
     }
     let (_dir, root) = new_root();
@@ -4388,7 +4400,7 @@ fn crash_at_any_create_call_leaves_a_store_open_or_create_takes() {
     if let Ok(root) = std::env::var(CREATE_CRASH_ROOT) {
         let k = std::env::var(CRASH_AT_ENV).unwrap().parse().unwrap();
         let fs = checked(CrashAtFs::new(RealFs::new(), k));
-        MetaStore::create_with_fs(Utf8Path::new(&root), fs).unwrap();
+        MetaStore::create_with_fs(Path::new(&root), fs).unwrap();
         return;
     }
     let calls = u64::try_from(CREATE_CALLS.len()).unwrap();
@@ -4465,7 +4477,7 @@ fn create_fails_where_a_crashed_creates_staging_cannot_go() {
             (failure.op, failure.file.as_deref(), failure.kind()),
             (
                 FileOp::RemoveDirAll,
-                Some(Utf8Path::new("meta.tmp")),
+                Some(Path::new("meta.tmp")),
                 io::ErrorKind::PermissionDenied
             ),
             "{failure}"
@@ -4822,9 +4834,9 @@ fn commit_one_on_zero(store: &MetaStore) -> Result<CommitInfo, StoreError> {
 /// [`commit_one_on_zero`]'s listing of its frame in `journal.off`, that call included: counted on
 /// a copy of the store, through a [`RecordingFs`], under the order checker as the real runs are.
 #[cfg(feature = "test-hooks")]
-fn calls_to_the_listing(root: &Utf8Path) -> u64 {
+fn calls_to_the_listing(root: &Path) -> u64 {
     let (_dir, dry) = new_root();
-    copy_dir(root.as_std_path(), dry.as_std_path());
+    copy_dir(root, &dry);
     let (fs, calls) = RecordingFs::new();
     let store = MetaStore::open_with_fs(&dry, checked(fs)).unwrap();
     commit_one_on_zero(&store).unwrap();
@@ -4840,7 +4852,7 @@ fn calls_to_the_listing(root: &Utf8Path) -> u64 {
 /// changeset and move, `journal.off` lists the frame afterwards, and the repair says so.
 #[cfg(feature = "test-hooks")]
 #[track_caller]
-fn assert_read_committed_lists_it(store: &MetaStore, root: &Utf8Path, what: &str) {
+fn assert_read_committed_lists_it(store: &MetaStore, root: &Path, what: &str) {
     use swarmops_store::TailRepair;
 
     let (read, repair) = store.read_committed().unwrap();
@@ -4873,7 +4885,7 @@ fn read_committed_lists_and_returns_a_frame_committed_but_not_listed() {
     if let Ok(root) = std::env::var(COMMITTED_CRASH_ROOT) {
         let k = std::env::var(CRASH_AT_ENV).unwrap().parse().unwrap();
         let fs = checked(CrashAtFs::new(RealFs::new(), k));
-        let store = MetaStore::open_with_fs(Utf8Path::new(&root), fs).unwrap();
+        let store = MetaStore::open_with_fs(Path::new(&root), fs).unwrap();
         // Call k is the listing: the process aborts there.
         let _ = commit_one_on_zero(&store);
         return;
@@ -4895,7 +4907,7 @@ fn read_committed_lists_and_returns_a_frame_committed_but_not_listed() {
         matches!(committed, Err(StoreError::PostCommit { frame_seq: 1, .. })),
         "{committed:?}"
     );
-    let listing = Layout::new(&root).journal_off().into_std_path_buf();
+    let listing = Layout::new(&root).journal_off();
     assert_eq!(
         failing.failed_calls(),
         [(FsMethod::AppendDurable, listing)],
@@ -5215,7 +5227,7 @@ impl Watch for CommitBeforeReadingMain {
 /// A store holding changeset 1 with `main` at it (version 1), and a reader of it that, before
 /// each of its reads of `main`'s file, `commits` times, commits changeset n on n - 1 and moves
 /// `main` to it, n counting up from 2 ([`CommitBeforeReadingMain`]).
-fn reader_racing_commits(commits: u32) -> (TempDir, Utf8PathBuf, MetaStore) {
+fn reader_racing_commits(commits: u32) -> (TempDir, PathBuf, MetaStore) {
     let (dir, root, store) = new_store();
     insert(&store, &[cs(1, &[])]); // frame 0
     cas(&store, "main", None, Some(1)); // frame 1
@@ -5813,7 +5825,7 @@ const REPLAY_CRASH_ROOT: &str = "SWARMOPS_TEST_META_REPLAY_CRASH_ROOT";
 /// changesets 2..=4 on changeset 1, main moved from 1 to 4, release/new created and
 /// release/old deleted. Everything before them is materialized and checkpointed.
 #[cfg(feature = "test-hooks")]
-fn unreplayed_store(root: &Utf8Path) {
+fn unreplayed_store(root: &Path) {
     let store = MetaStore::create_with_fs(root, checked(NoSyncFs)).unwrap();
     insert(&store, &[cs(1, &[])]);
     cas(&store, "main", None, Some(1));
@@ -5865,7 +5877,7 @@ fn crash_at_any_replay_call_recovers_to_the_journal() {
     if let Ok(root) = std::env::var(REPLAY_CRASH_ROOT) {
         let k = std::env::var(CRASH_AT_ENV).unwrap().parse().unwrap();
         let fs = checked(CrashAtFs::new(RealFs::new(), k));
-        let mut store = MetaStore::open_with_fs(Utf8Path::new(&root), fs).unwrap();
+        let mut store = MetaStore::open_with_fs(Path::new(&root), fs).unwrap();
         // One file at a time, in write order, as the dry run: call k is the same call.
         store.set_parallelism(1);
         store.write().unwrap().commit().unwrap();
@@ -5877,7 +5889,7 @@ fn crash_at_any_replay_call_recovers_to_the_journal() {
     // A dry run counts the calls: the tail check and the snapshot of the journal, then the
     // replay's.
     let (_dry_dir, dry) = new_root();
-    copy_dir(template.as_std_path(), dry.as_std_path());
+    copy_dir(&template, &dry);
     let (fs, calls) = RecordingFs::new();
     let mut store = MetaStore::open_with_fs(&dry, checked(fs)).unwrap();
     store.set_parallelism(1);
@@ -5890,7 +5902,7 @@ fn crash_at_any_replay_call_recovers_to_the_journal() {
 
     for k in 1..=total + 1 {
         let (_dir, root) = new_root();
-        copy_dir(template.as_std_path(), root.as_std_path());
+        copy_dir(&template, &root);
         let child = run(this_test(&test_name!(
             "crash_at_any_replay_call_recovers_to_the_journal"
         ))
@@ -6032,7 +6044,7 @@ fn write_and_commit_make_the_documented_fs_calls() {
 /// transactions at the default parallelism, the last of which syncs the index after its commit
 /// point, while RLIMIT_NPROC leaves no thread to spawn.
 #[cfg(target_os = "linux")]
-fn commit_with_no_thread_to_spare(root: &Utf8Path) {
+fn commit_with_no_thread_to_spare(root: &Path) {
     if thread::Builder::new().spawn(|| ()).is_ok() {
         // The limit does not bind (root, say): nothing to check here.
         println!("{REPORT}threads can be spawned");
@@ -6069,7 +6081,7 @@ fn commit_with_no_thread_to_spare(root: &Utf8Path) {
 fn a_batched_sync_with_no_thread_to_spare_syncs_on_the_committer() {
     const TEST: &str = "a_batched_sync_with_no_thread_to_spare_syncs_on_the_committer";
     if let Some(root) = std::env::var_os(NO_THREADS_ROOT) {
-        let root = Utf8PathBuf::from_path_buf(root.into()).unwrap();
+        let root = utf8_path::from_path_buf(root.into()).unwrap();
         commit_with_no_thread_to_spare(&root);
         return;
     }
@@ -6100,20 +6112,18 @@ const FSIZE_DIR: &str = "SWARMOPS_TEST_META_FSIZE_DIR";
 /// temp file and of a replacement that `RealFs` could not write past one block: each one's errno,
 /// and whether its text names `dir`.
 #[cfg(target_os = "linux")]
-fn temp_write_failures(dir: &Utf8Path) {
+fn temp_write_failures(dir: &Path) {
     let bytes = vec![0; 64 * 1024];
     let reported = [
-        RealFs::new()
-            .write_durable_temp(dir.as_std_path(), &bytes)
-            .map(drop),
-        RealFs::new().atomic_replace(dir.join("f").as_std_path(), &bytes),
+        RealFs::new().write_durable_temp(dir, &bytes).map(drop),
+        RealFs::new().atomic_replace(&dir.join("f"), &bytes),
     ]
     .map(|result| match result {
         Ok(()) => "written".to_owned(),
         Err(e) => format!(
             "{:?} {}",
             e.raw_os_error(),
-            e.to_string().contains(dir.as_str())
+            e.to_string().contains(utf8_path::text(dir))
         ),
     });
     println!("{REPORT}{}", reported.join(", "));
@@ -6130,7 +6140,7 @@ fn temp_write_failures(dir: &Utf8Path) {
 fn a_temp_file_write_that_fails_keeps_the_os_error() {
     const TEST: &str = "a_temp_file_write_that_fails_keeps_the_os_error";
     if let Some(dir) = std::env::var_os(FSIZE_DIR) {
-        temp_write_failures(&Utf8PathBuf::from_path_buf(dir.into()).unwrap());
+        temp_write_failures(&utf8_path::from_path_buf(dir.into()).unwrap());
         return;
     }
     let (_dir, root) = new_root();

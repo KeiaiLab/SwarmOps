@@ -3,11 +3,11 @@
 
 use std::io::{BufReader, Cursor as Bytes};
 
-use camino::Utf8PathBuf;
 use swarmops_api::{
     CheckOutcome, CheckRunLine, CheckRunsReq, CheckSelection, CheckSelectionOut, CheckStage,
     OpError,
 };
+use swarmops_store::utf8_path;
 
 use super::*;
 use crate::check::lines::{RUN_LINES_FILE, RUN_LINES_OLDER_FILE};
@@ -479,11 +479,14 @@ fn a_long_line_is_never_held() {
 fn the_files_of_a_directory_are_read() {
     // 1. No directory, then an empty one: an empty page.
     let tmp = tempfile::tempdir().unwrap();
-    let base = Utf8PathBuf::from_path_buf(std::fs::canonicalize(tmp.path()).unwrap()).unwrap();
+    let base = utf8_path::from_path_buf(std::fs::canonicalize(tmp.path()).unwrap()).unwrap();
     let dir = base.join("lines");
     let none = runs_at(&dir, true, &all()).unwrap();
     assert_eq!((none.runs.len(), none.scanned, &none.cursor), (0, 0, &None));
-    assert_eq!((none.dir.as_str(), none.vouched), (dir.as_str(), true));
+    assert_eq!(
+        (none.dir.as_str(), none.vouched),
+        (utf8_path::text(&dir), true)
+    );
     assert!(!dir.exists(), "reading makes nothing");
     std::fs::create_dir(&dir).unwrap();
     assert_eq!(runs_at(&dir, false, &all()).unwrap().runs.len(), 0);
@@ -509,7 +512,7 @@ fn the_files_of_a_directory_are_read() {
     let linked = runs_at(&dir, false, &all()).unwrap_err();
     assert_eq!(
         (linked.code.as_str(), &linked.details["path"]),
-        ("E_IO", &current.as_str().into())
+        ("E_IO", &utf8_path::text(&current).into())
     );
     std::fs::remove_file(&current).unwrap();
     std::fs::create_dir(&current).unwrap();

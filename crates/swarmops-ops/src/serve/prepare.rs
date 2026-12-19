@@ -27,9 +27,9 @@
 
 use std::fs::{OpenOptions, TryLockError};
 use std::io;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_api::OpError;
 use swarmops_core::ChangesetId;
 use swarmops_git::serve::repo::{ServeError, ServeLock, ServeRepo};
@@ -72,7 +72,7 @@ pub enum Seed {
     None,
     /// The git repository an import read (`git import`'s source): the objects of `main`'s
     /// imported tip are fetched from it.
-    GitDir(Utf8PathBuf),
+    GitDir(PathBuf),
 }
 
 /// How long a preparation waits for `serve.lock`.
@@ -120,13 +120,13 @@ pub enum Claim {
 /// Tries `serve.lock` of the store at `root` once, without waiting, and without opening
 /// `serve.git` (which waits for the lock to make or repair it): held, the mark is left for its
 /// holder ([`Claim::Marked`]); free, or not made yet, it is let go again ([`Claim::Free`]).
-pub fn claim(root: &Utf8Path) -> Result<Claim, OpError> {
+pub fn claim(root: &Path) -> Result<Claim, OpError> {
     // 1. The lock file; none yet is a free lock, which the preparation makes.
     let git = root.join(GIT_DIR);
     let opened = OpenOptions::new()
         .read(true)
         .write(true)
-        .open(git.join(LOCK_FILE).as_std_path());
+        .open(git.join(LOCK_FILE));
     let file = match opened {
         Ok(file) => file,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Claim::Free),
@@ -146,7 +146,7 @@ pub fn claim(root: &Utf8Path) -> Result<Claim, OpError> {
 
 /// The serving repository of the store at `root`, made when it is missing
 /// ([`ServeRepo::open`]), its failures as the operations spec's errors.
-pub fn serve_repo(root: &Utf8Path) -> Result<ServeRepo, OpError> {
+pub fn serve_repo(root: &Path) -> Result<ServeRepo, OpError> {
     ServeRepo::open(root).map_err(serve_error)
 }
 
@@ -194,9 +194,7 @@ pub fn prepare(
     if let (Seed::GitDir(source), Some(head)) = (seed, main)
         && let Some(tip) = imported_tip(&read, head)?
     {
-        let fetched = GitCli::find().and_then(|git| {
-            git.fetch_objects(repo.git_dir().as_std_path(), source.as_std_path(), tip)
-        });
+        let fetched = GitCli::find().and_then(|git| git.fetch_objects(repo.git_dir(), source, tip));
         match fetched {
             Ok(()) => prepared.seeded = 1,
             Err(e) => {
@@ -249,7 +247,7 @@ pub fn prepare(
 /// layer holds the commits). What failed, as a warning.
 fn graph(repo: &ServeRepo) -> Option<String> {
     let held = lock(repo, LockWait::Zero).ok()?;
-    let graph = GitCli::find().and_then(|git| git.write_commit_graph(repo.git_dir().as_std_path()));
+    let graph = GitCli::find().and_then(|git| git.write_commit_graph(repo.git_dir()));
     drop(held);
     let e = graph.err()?;
     Some(format!("commit_graph_failed: {}", git_error(e).message))
@@ -258,7 +256,7 @@ fn graph(repo: &ServeRepo) -> Option<String> {
 /// One full repack with a bitmap, then a commit-graph layer, once the seed's export moved the
 /// refs onto the fetched objects: what failed, as warnings (the refs are right without them).
 fn repack(repo: &ServeRepo) -> Vec<String> {
-    let git_dir = repo.git_dir().as_std_path();
+    let git_dir = repo.git_dir();
     let packed = GitCli::find().and_then(|git| {
         git.repack_full(git_dir)?;
         git.write_commit_graph(git_dir)
@@ -313,7 +311,7 @@ fn imported_tip(
 }
 
 /// `git/serve.dirty`.
-fn dirty_file(repo: &ServeRepo) -> Utf8PathBuf {
+fn dirty_file(repo: &ServeRepo) -> PathBuf {
     let git_dir = repo.git_dir();
     git_dir.parent().unwrap_or(git_dir).join(DIRTY_FILE)
 }
@@ -324,11 +322,8 @@ fn mark_dirty(repo: &ServeRepo) -> io::Result<()> {
 }
 
 /// Makes the mark `file`, unsynced: one already there is enough.
-fn mark(file: &Utf8Path) -> io::Result<()> {
-    let made = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(file.as_std_path());
+fn mark(file: &Path) -> io::Result<()> {
+    let made = OpenOptions::new().write(true).create_new(true).open(file);
     match made {
         Err(e) if e.kind() != io::ErrorKind::AlreadyExists => Err(e),
         _ => Ok(()),
@@ -337,12 +332,12 @@ fn mark(file: &Utf8Path) -> io::Result<()> {
 
 /// Whether the mark is there.
 fn dirty(repo: &ServeRepo) -> bool {
-    dirty_file(repo).as_std_path().exists()
+    dirty_file(repo).exists()
 }
 
 /// Removes the mark, if it is there.
 fn clear_dirty(repo: &ServeRepo) -> io::Result<()> {
-    std::fs::remove_file(dirty_file(repo).as_std_path())
+    std::fs::remove_file(dirty_file(repo))
 }
 
 /// The error of a file of `git/` that could not be written.
@@ -360,9 +355,8 @@ fn git_error(e: TransportError) -> OpError {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
 
-    use camino::Utf8PathBuf;
+    use std::time::Duration;
 
     use super::{Claim, claim, dirty, serve_repo};
     use crate::LocalOps;
@@ -373,7 +367,8 @@ mod tests {
     #[test]
     fn claim_marks_a_held_lock() {
         let dir = tempfile::tempdir().expect("a temp dir");
-        let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).expect("UTF-8");
+        let root =
+            swarmops_store::utf8_path::from_path_buf(dir.path().join("store")).expect("UTF-8");
         LocalOps::init_as(&root, "acme", Some(2)).expect("init");
 
         // 1. Not made yet: free, and still not made.

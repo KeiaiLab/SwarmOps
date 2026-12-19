@@ -293,8 +293,8 @@ fn emit(printed: &Printed) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use std::ffi::OsString;
+    use std::path::Path;
 
-    use camino::Utf8Path;
     use serde_json::{Value, json};
     use swarmops_api::{
         ChangeInput, ChangeOp, CommitReq, ContentInput, Identity, OpError, ShowReq, StoreOps,
@@ -345,7 +345,7 @@ mod tests {
     fn a_panic_keeps_the_store_named_and_what_it_resolved() {
         let dir = tempfile::tempdir().unwrap();
         let store = format!("{}/store", dir.path().to_str().unwrap());
-        let (ops, _) = LocalOps::init(Utf8Path::new(&store), "acme").unwrap();
+        let (ops, _) = LocalOps::init(Path::new(&store), "acme").unwrap();
         let who = Identity::parse("agent/worker-1").unwrap();
         let mut change = ChangeInput::new("a.txt", ChangeOp::Put);
         change.content = Some(ContentInput::Inline("a".to_owned()));

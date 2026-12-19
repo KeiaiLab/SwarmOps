@@ -12,7 +12,6 @@ use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use camino::Utf8Path;
 use serde_json::Value;
 use swarmops_core::{Changeset, ChangesetId, ObjectId};
 use swarmops_repo::LocalRepo;
@@ -95,7 +94,7 @@ impl Signed {
 
     /// The stored changeset `id`.
     fn changeset(&self, id: &str) -> Changeset {
-        let repo = LocalRepo::open(Utf8Path::new(self.store.path())).expect("open the store");
+        let repo = LocalRepo::open(Path::new(self.store.path())).expect("open the store");
         let id = changeset_id(id);
         repo.changeset(id)
             .unwrap()
@@ -466,7 +465,7 @@ fn op_undo_moves_a_marked_release_back_without_a_tool() {
 
 /// How many changeset objects the store at `path` holds: every object file read for its kind.
 fn changeset_objects(path: &str) -> usize {
-    let repo = LocalRepo::open(Utf8Path::new(path)).expect("open the store");
+    let repo = LocalRepo::open(Path::new(path)).expect("open the store");
     let mut count = 0;
     for fanout in std::fs::read_dir(Path::new(path).join("objects")).expect("objects/") {
         let fanout = fanout.expect("an entry");
@@ -510,7 +509,7 @@ fn the_entry_lost_after_the_frame_is_recorded_by_the_export() {
     assert!(warnings.contains("external id entry"), "{landed}");
     let id = landed["landed"].as_str().unwrap();
     let oid = meta(&s.changeset(id), "git.oid").unwrap();
-    let repo = LocalRepo::open(Utf8Path::new(s.store.path())).unwrap();
+    let repo = LocalRepo::open(Path::new(s.store.path())).unwrap();
     let key = swarmops_git::GitOid::from_hex(oid.as_bytes()).unwrap();
     assert_eq!(
         repo.external_id("git", &key.0).unwrap(),
@@ -534,7 +533,6 @@ mod openpgp {
     use std::process::Command;
     use std::thread;
 
-    use camino::Utf8Path;
     use swarmops_core::Changeset;
     use swarmops_repo::LocalRepo;
     use swarmops_testkit::gpg::{BEGIN, FakeGpg, fingerprint};
@@ -637,7 +635,7 @@ mod openpgp {
 
         /// The stored changeset `id`.
         fn changeset(&self, id: &str) -> Changeset {
-            let repo = LocalRepo::open(Utf8Path::new(self.store.path())).expect("open the store");
+            let repo = LocalRepo::open(Path::new(self.store.path())).expect("open the store");
             let stored = repo.changeset(changeset_id(id)).unwrap();
             stored.expect("the changeset").changeset
         }

@@ -1,8 +1,10 @@
 //! Tests of the statfs allow-list (the M6 design, section 9).
 
-use camino::Utf8Path;
+use std::path::Path;
+
 use swarmops_store::check_supported_fs;
 use swarmops_store::fs_kind::{FsClass, classify, classify_macos};
+use swarmops_store::utf8_path;
 
 const ALLOWED: [(&str, i64); 7] = [
     ("ext2/3/4", 0xEF53),
@@ -43,14 +45,14 @@ fn network_fuse_9p_and_unknown_magics_are_refused() {
 #[test]
 fn the_test_temp_dir_is_on_the_list() {
     let dir = tempfile::tempdir().unwrap();
-    let path = Utf8Path::from_path(dir.path()).unwrap();
+    let path = utf8_path::from_path(dir.path()).unwrap();
     check_supported_fs(path).unwrap();
 }
 
 #[test]
 fn a_path_not_yet_created_is_measured_at_its_nearest_ancestor() {
     let dir = tempfile::tempdir().unwrap();
-    let path = Utf8Path::from_path(dir.path()).unwrap().join("a/b/store");
+    let path = utf8_path::from_path(dir.path()).unwrap().join("a/b/store");
     check_supported_fs(&path).unwrap();
 }
 
@@ -58,7 +60,7 @@ fn a_path_not_yet_created_is_measured_at_its_nearest_ancestor() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_filesystem_off_the_list_is_refused() {
-    let err = check_supported_fs(Utf8Path::new("/proc/self")).unwrap_err();
+    let err = check_supported_fs(Path::new("/proc/self")).unwrap_err();
     assert!(
         matches!(err, swarmops_store::StoreError::UnsupportedFs(_)),
         "{err:?}"
@@ -90,11 +92,11 @@ fn macos_accepts_apfs_and_journaled_hfs_only() {
 #[test]
 fn a_macos_volume_off_the_list_is_refused() {
     for path in ["/dev", "/dev/swarmops-store/repo"] {
-        let err = check_supported_fs(Utf8Path::new(path)).unwrap_err();
+        let err = check_supported_fs(Path::new(path)).unwrap_err();
         assert!(
             matches!(err, swarmops_store::StoreError::UnsupportedFs(_)),
             "{path}: {err:?}"
         );
     }
-    assert!(!Utf8Path::new("/dev/swarmops-store").exists());
+    assert!(!Path::new("/dev/swarmops-store").exists());
 }

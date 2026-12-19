@@ -23,13 +23,13 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use camino::Utf8PathBuf;
 use proptest::prelude::*;
 use swarmops_core::{ChangesetId, ObjectId};
 #[cfg(feature = "test-hooks")]
 use swarmops_store::MetaStore;
 #[cfg(feature = "test-hooks")]
 use swarmops_store::meta::upgrade;
+use swarmops_store::utf8_path;
 use swarmops_store::{
     BadRecord, Frame, FsMethod, FsOps, Journal, Layout, LimitKind, LogCut, MetaLock, RealFs,
     Record, StoreError, StoreFormat, TailRepair,
@@ -2105,7 +2105,7 @@ fn real_fs_appends_truncates_and_replaces_durably() {
 #[cfg(feature = "test-hooks")]
 fn crash_child(root: OsString) {
     let k = std::env::var(CRASH_AT_ENV).unwrap().parse().unwrap();
-    let layout = Layout::new(Utf8PathBuf::from_path_buf(root.into()).unwrap());
+    let layout = Layout::new(utf8_path::from_path_buf(root.into()).unwrap());
     let journal = Journal::open(&layout, checked(CrashAtFs::new(RealFs::new(), k))).unwrap();
     journal.truncate_torn_tail().unwrap();
     journal.append_frame(&[compacted(7)]).unwrap();
@@ -2255,7 +2255,7 @@ fn crash_while_recovery_lists_a_frame_recovers_to_whole_frames() {
 fn the_fsync_failure_model_keeps_lost_bytes_lost() {
     let (_root, layout) = new_root();
     fs::create_dir_all(layout.meta_dir()).unwrap();
-    let path = layout.journal_log().into_std_path_buf();
+    let path = layout.journal_log();
     // The model's sync-class calls: 1 the first append, 2 the second (it fails), 3 a sync, 4 the
     // third append, 5 the cut, 6 the last append.
     let model = FsyncModelFs::new().failing(|call| call.n == 2);
@@ -2292,7 +2292,7 @@ fn the_fsync_failure_model_keeps_lost_bytes_lost() {
 
     let image = tempfile::tempdir().unwrap();
     let image_root = image.path().join("store");
-    model.write_durable_image(layout.root().as_std_path(), &image_root);
+    model.write_durable_image(layout.root(), &image_root);
     assert_eq!(
         fs::read(image_root.join("meta/journal.log")).unwrap(),
         b"durable again"
@@ -2373,7 +2373,7 @@ fn fsync_failure_semantics_never_list_a_frame_not_on_disk() {
             continue; // the journal's creation failed: no frame to judge
         };
         let failed = model.failed();
-        let log = layout.journal_log().into_std_path_buf();
+        let log = layout.journal_log();
         for (start, end) in listed_frames(&layout) {
             assert!(
                 model.is_durable(&log, start, end),
@@ -2382,9 +2382,8 @@ fn fsync_failure_semantics_never_list_a_frame_not_on_disk() {
             );
         }
         let image_dir = tempfile::tempdir().unwrap();
-        let image =
-            Layout::new(Utf8PathBuf::from_path_buf(image_dir.path().join("store")).unwrap());
-        model.write_durable_image(layout.root().as_std_path(), image.root().as_std_path());
+        let image = Layout::new(utf8_path::from_path_buf(image_dir.path().join("store")).unwrap());
+        model.write_durable_image(layout.root(), image.root());
         let journal = Journal::open(&image, real_fs()).unwrap();
         if let Err(e) = journal.truncate_torn_tail() {
             panic!("k={k}, {failed:?} failed: the journal a power loss leaves is damaged: {e}");
@@ -2410,8 +2409,8 @@ fn recovered_after_a_power_loss<F: FsOps>(
     model: &FsyncModelFs<F>,
 ) -> Vec<Vec<Record>> {
     let image_dir = tempfile::tempdir().unwrap();
-    let image = Layout::new(Utf8PathBuf::from_path_buf(image_dir.path().join("store")).unwrap());
-    model.write_durable_image(layout.root().as_std_path(), image.root().as_std_path());
+    let image = Layout::new(utf8_path::from_path_buf(image_dir.path().join("store")).unwrap());
+    model.write_durable_image(layout.root(), image.root());
     let journal = Journal::open(&image, real_fs()).unwrap();
     if let Err(e) = journal.truncate_torn_tail() {
         panic!("the journal a power loss leaves is damaged: {e}");
@@ -2423,7 +2422,7 @@ fn recovered_after_a_power_loss<F: FsOps>(
 /// Every frame `journal.off` at `layout` lists is durable, as `model` says.
 #[track_caller]
 fn assert_listed_frames_durable<F: FsOps>(layout: &Layout, model: &FsyncModelFs<F>) {
-    let log = layout.journal_log().into_std_path_buf();
+    let log = layout.journal_log();
     for (start, end) in listed_frames(layout) {
         assert!(
             model.is_durable(&log, start, end),
@@ -2470,7 +2469,7 @@ fn a_tail_check_whose_sync_fails_never_lists_a_frame_not_on_disk() {
     let model_fs = model(false);
     let journal = Journal::create(&layout, checked(Arc::clone(&model_fs))).unwrap();
     journal.append_frame(&[compacted(0)]).unwrap();
-    let log = layout.journal_log().into_std_path_buf();
+    let log = layout.journal_log();
     let frame = frame_bytes(&[&[1, 0][..], &encoded(&compacted(1))].concat());
     model_fs.append(&log, &frame).unwrap();
     let first = journal.truncate_torn_tail(); // its sync fails
@@ -2528,7 +2527,7 @@ fn crashed_with_unlisted_frames(
 ) -> (Journal, u64) {
     let journal = Journal::create(layout, fs).unwrap();
     journal.append_frame(&[compacted(0)]).unwrap();
-    let log = layout.journal_log().into_std_path_buf();
+    let log = layout.journal_log();
     let first = file_len(layout.journal_log());
     for n in 1..=unlisted {
         let frame = frame_bytes(&[&[1, 0][..], &encoded(&compacted(n))].concat());
@@ -2738,9 +2737,7 @@ fn landing_cut_fails_child(layout: &Layout) {
 fn a_rewrite_that_lands_elsewhere_and_cannot_be_cut_back_aborts() {
     const TEST: &str = "a_rewrite_that_lands_elsewhere_and_cannot_be_cut_back_aborts";
     if let Some(root) = std::env::var_os(LANDING_CHILD_ROOT) {
-        landing_cut_fails_child(&Layout::new(
-            Utf8PathBuf::from_path_buf(root.into()).unwrap(),
-        ));
+        landing_cut_fails_child(&Layout::new(utf8_path::from_path_buf(root.into()).unwrap()));
         return;
     }
     let (_root, layout) = new_root();
@@ -2900,7 +2897,7 @@ fn repair_tail_reports_exactly_what_it_changed() {
         }));
         let journal = Journal::create(&layout, checked(Arc::clone(&model))).unwrap();
         journal.append_frame(&[root_changeset()]).unwrap(); // bytes 0..84
-        let log = layout.journal_log().into_std_path_buf();
+        let log = layout.journal_log();
         let frame = frame_bytes(
             &[
                 &[2, 0][..],

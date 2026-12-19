@@ -3,9 +3,9 @@
 //! writes nothing: no object, no frame, no lock.
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_core::{ChangesetId, Signature};
 use swarmops_repo::land::{
     LandCheckRequest, LandRequest, LandStatus, NothingToLandReason, PathChange, PlanItem,
@@ -13,6 +13,7 @@ use swarmops_repo::land::{
 };
 use swarmops_repo::{Advance, Change, LocalRepo, RepoError};
 use swarmops_store::RealFs;
+use swarmops_store::utf8_path;
 use swarmops_testkit::faults::checked;
 use swarmops_testkit::fs::NoSyncFs;
 use swarmops_testkit::repo::{delete, path, put, request};
@@ -32,9 +33,9 @@ const FILES: usize = 3;
 const LINES: usize = 4;
 
 /// A fresh store, its writes checked against the store's ordering rules.
-fn new_store() -> (TempDir, Utf8PathBuf, LocalRepo) {
+fn new_store() -> (TempDir, PathBuf, LocalRepo) {
     let dir = tempfile::tempdir().unwrap();
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+    let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
     let repo = LocalRepo::create_with_fs(&root, "test", checked(RealFs::new())).unwrap();
     (dir, root, repo)
 }
@@ -86,18 +87,18 @@ fn check_of(items: Vec<PlanItem>) -> LandCheckRequest {
 }
 
 /// Every file of the store at `root` below `meta/` and `objects/`, with its bytes.
-fn store_files(root: &Utf8Path) -> BTreeMap<String, Vec<u8>> {
+fn store_files(root: &Path) -> BTreeMap<String, Vec<u8>> {
     let mut found = BTreeMap::new();
     let mut dirs = vec![root.join("meta"), root.join("objects")];
     while let Some(dir) = dirs.pop() {
         for entry in std::fs::read_dir(&dir).unwrap() {
             let entry = entry.unwrap();
-            let at = Utf8PathBuf::from_path_buf(entry.path()).unwrap();
+            let at = utf8_path::from_path_buf(entry.path()).unwrap();
             if entry.file_type().unwrap().is_dir() {
                 dirs.push(at);
                 continue;
             }
-            let name = at.strip_prefix(root).unwrap().to_string();
+            let name = at.strip_prefix(root).unwrap().display().to_string();
             found.insert(name, std::fs::read(&at).unwrap());
         }
     }
@@ -225,7 +226,7 @@ fn edits(rng: &mut Seeded, files: &[Vec<String>]) -> Vec<Change> {
 #[test]
 fn a_check_equals_the_land() {
     let dir = tempfile::tempdir().unwrap();
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+    let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
     let repo = LocalRepo::create_with_fs(&root, "test", Arc::new(NoSyncFs)).unwrap();
     let mut rng = Seeded(0x5eed);
     let mut agreed = BTreeMap::<&str, usize>::new();

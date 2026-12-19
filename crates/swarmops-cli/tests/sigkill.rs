@@ -1051,7 +1051,7 @@ fn batch_land_args(store: &Store, head: &str, n: usize) -> Vec<String> {
 
 /// The names in `store`'s queue; none if it has no queue.
 fn queue_names(store: &Store) -> Vec<String> {
-    let Ok(entries) = fs::read_dir(store.layout().queue_dir().as_std_path()) else {
+    let Ok(entries) = fs::read_dir(store.layout().queue_dir()) else {
         return Vec::new();
     };
     let mut names: Vec<String> = (entries.flatten())
@@ -2033,7 +2033,7 @@ fn queue_runner_sigkilled_mid_check_resumes() {
     assert_eq!(check_pids(&runs, 2).len(), 2, "the check ran again");
 
     // 4. No cancel counted, one landing, a clean store.
-    let repo = LocalRepo::open(camino::Utf8Path::new(store.path())).expect("open the store");
+    let repo = LocalRepo::open(std::path::Path::new(store.path())).expect("open the store");
     let fold = repo.queue_fold(TARGET).expect("the queue");
     let id = EntryId::from_hex(&entries[0]).expect("an entry id");
     let entry = fold.entry(id).expect("the entry");

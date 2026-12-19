@@ -1,14 +1,15 @@
 //! The check file's reader, its digest, and `check list` in both forms.
 
 use std::fmt::Write as _;
+use std::path::PathBuf;
 
-use camino::Utf8PathBuf;
 use proptest::prelude::*;
 use serde_json::{Value, json};
 use swarmops_api::{
     ChangeInput, ChangeOp, CheckGroupScope, CheckListReq, CheckReportFormat, CheckStage, CommitReq,
     ContentInput, ErrorCode, Identity, ModeInput, OpError, StoreOps,
 };
+use swarmops_store::utf8_path;
 
 use super::*;
 use crate::LocalOps;
@@ -1680,7 +1681,7 @@ fn reports_are_part_of_the_definition_digest() {
 /// A store whose main holds `files` (path, content), one of them maybe a link.
 fn store_with(files: &[(&str, &str, ModeInput)]) -> (tempfile::TempDir, LocalOps) {
     let dir = tempfile::tempdir().unwrap();
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+    let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
     let (ops, _) = LocalOps::init(&root, "test").unwrap();
     let who = Identity::parse("agent/test").unwrap();
     let mut changes = vec![{
@@ -1811,9 +1812,9 @@ fn the_store_form_refuses_a_file_over_the_limit() {
 }
 
 /// A directory holding `files` (path, content), below a temp directory.
-fn dir_with(files: &[(&str, &[u8])]) -> (tempfile::TempDir, Utf8PathBuf) {
+fn dir_with(files: &[(&str, &[u8])]) -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("tree")).unwrap();
+    let root = utf8_path::from_path_buf(dir.path().join("tree")).unwrap();
     std::fs::create_dir(&root).unwrap();
     for (path, content) in files {
         let at = root.join(path);
@@ -1881,7 +1882,7 @@ fn the_directory_form_needs_a_directory() {
         assert_eq!(error.code, ErrorCode::InvalidArg.as_str());
         assert_eq!(error.details["reason"], "dir");
     }
-    let error = error_of(list_dir(camino::Utf8Path::new(""), None));
+    let error = error_of(list_dir(std::path::Path::new(""), None));
     assert_eq!(error.message, "--dir \"\" names no directory");
     let (_dir, root) = dir_with(&[(".swarmops", b"a file")]);
     assert_eq!(list_dir(&root, None).unwrap().checks, []);
@@ -1917,7 +1918,11 @@ fn the_directory_form_refuses_a_file_over_the_limit() {
     let error = error_of(list_dir(&root, None));
     assert_eq!(error.details["reason"], "too_large");
     assert_eq!(error.details["bytes"], MAX_CHECK_FILE_BYTES + 1);
-    assert!(!error.message.contains(root.as_str()), "{}", error.message);
+    assert!(
+        !error.message.contains(utf8_path::text(&root)),
+        "{}",
+        error.message
+    );
 }
 
 // The round trip.

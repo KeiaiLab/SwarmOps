@@ -11,7 +11,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_core::ChangesetId;
 use swarmops_git::{
     DivergedReason, ExportError, ExportOid, ExportReport, ExportRequest, GitOid, GitSink,
@@ -19,6 +18,7 @@ use swarmops_git::{
     TagError, TagRefusal, TagTaken, export, git_hash, import, register, take_tag, take_tags,
 };
 use swarmops_repo::{LocalRepo, RepoError, StoreFormat, TagKind, TagObject};
+use swarmops_store::utf8_path;
 use swarmops_store::{ExternalEntry, Layout, SYSTEM_GIT};
 use swarmops_testkit::fs::NoSyncFs;
 use swarmops_testkit::git::{self, EmptyRepository};
@@ -36,14 +36,14 @@ const V1: &str = "tags/v1";
 /// A store of its own on a filesystem that never flushes, `ExportOid` registered.
 struct Store {
     _dir: TempDir,
-    root: Utf8PathBuf,
+    root: PathBuf,
     repo: LocalRepo,
 }
 
 /// A store of `format`: FORMAT 3 is a FORMAT 2 one upgraded (no `init` makes FORMAT 3 yet).
 fn store(format: StoreFormat) -> Store {
     let dir = tempfile::tempdir().expect("a temp dir");
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).expect("a UTF-8 temp dir");
+    let root = utf8_path::from_path_buf(dir.path().join("store")).expect("a UTF-8 temp dir");
     let made = LocalRepo::create_with_fs_as(&root, "tags", StoreFormat::V2, Arc::new(NoSyncFs));
     let mut repo = made.expect("create the store");
 
@@ -186,9 +186,9 @@ fn refused(taken: &Result<TagTaken, TagError>, reason: &str) -> bool {
 }
 
 /// Every file of the store at `root`, by its path in the store, with its bytes.
-fn files(root: &Utf8Path) -> Files {
+fn files(root: &Path) -> Files {
     let mut files = BTreeMap::new();
-    let mut dirs = vec![root.as_std_path().to_path_buf()];
+    let mut dirs = vec![root.to_path_buf()];
     while let Some(dir) = dirs.pop() {
         for entry in fs::read_dir(&dir).unwrap() {
             let path = entry.unwrap().path();
@@ -218,7 +218,7 @@ fn changed(before: &Files, after: &Files) -> Vec<PathBuf> {
 type Files = BTreeMap<PathBuf, Vec<u8>>;
 
 /// How many object files the store at `root` holds.
-fn objects(root: &Utf8Path) -> usize {
+fn objects(root: &Path) -> usize {
     (files(root).keys())
         .filter(|path| path.starts_with("objects") && !path.starts_with("objects/tmp"))
         .count()

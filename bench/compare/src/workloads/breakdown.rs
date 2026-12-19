@@ -14,13 +14,13 @@
 //! checkpoint's `atomic_replace` among them) goes to `RealFs` itself.
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use camino::Utf8Path;
+use swarmops_store::utf8_path;
 use swarmops_core::{ChangesetId, ObjectId};
 use swarmops_store::{CasResult, ChangesetMeta, FsOps, LinkOutcome, MetaStore, RealFs};
 
@@ -202,7 +202,7 @@ pub fn run(base: &Path, warmup: u64, txns: u64) -> Result<Values> {
         root: root.clone(),
         calls: Mutex::default(),
     });
-    let utf8 = Utf8Path::from_path(&root).ok_or_else(|| other("a non-UTF-8 dir"))?;
+    let utf8 = utf8_path::from_path(&root).ok_or_else(|| other("a non-UTF-8 dir"))?;
     let store = MetaStore::create_with_fs(utf8, Arc::clone(&fs) as Arc<dyn FsOps>)?;
     let mut main = None;
     let mut commit = |n: u64| -> Result<()> {

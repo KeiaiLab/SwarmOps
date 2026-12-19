@@ -18,10 +18,10 @@
 //! file exists.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use camino::Utf8PathBuf;
 use swarmops_api::{AncestryReq, AncestryResp, MergeBaseReq, MergeBaseResp};
 use swarmops_api::{
     BlobGetReq, BlobGetResp, BlobHasReq, BlobHasResp, BlobPutReq, BlobPutResp, ChangeInput,
@@ -35,6 +35,7 @@ use swarmops_api::{
     RepoInfo, ResolveRevReq, ResolvedRev, ShowReq, StoreOps, TreeListing, UndoReq, UndoResp,
     VerdictState, VerifyReport, VerifyReq,
 };
+use swarmops_store::utf8_path;
 use swarmops_ws::probe::{self, End, Known};
 use swarmops_ws::queue::{self, CANCEL_LIMIT, RunReq, RunResp};
 use swarmops_ws::{Ctx, LaneGuard, QueueDriver};
@@ -505,8 +506,8 @@ fn who() -> Identity {
 /// marker go.
 struct Setup {
     f: Fixture,
-    stamps: Utf8PathBuf,
-    marker: Utf8PathBuf,
+    stamps: PathBuf,
+    marker: PathBuf,
     base: String,
 }
 
@@ -516,8 +517,8 @@ impl Setup {
         let stamps = f.beside("stamps");
         let marker = f.beside("marker");
         let script = CHECK
-            .replace("STAMPS", stamps.as_str())
-            .replace("MARKER", marker.as_str())
+            .replace("STAMPS", utf8_path::text(&stamps))
+            .replace("MARKER", utf8_path::text(&marker))
             .replace("SLEEP", pause);
         let config = serde_json::json!({ "check": { "argv": ["sh", "-c", script] } });
         let base = f.commit(

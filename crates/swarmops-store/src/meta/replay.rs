@@ -274,10 +274,10 @@ fn ref_targets(
 
 #[cfg(test)]
 mod tests {
+
     use std::slice;
     use std::sync::Arc;
 
-    use camino::Utf8Path;
     use swarmops_core::ObjectId;
 
     use super::super::index::tail_checks;
@@ -286,7 +286,7 @@ mod tests {
     /// A store of `format` in a temp dir, with an index: what replay needs.
     fn store(format: StoreFormat) -> (tempfile::TempDir, Layout, StoreFs, Index) {
         let dir = tempfile::tempdir().unwrap();
-        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let root = crate::utf8_path::from_path(dir.path()).unwrap();
         let layout = Layout::with_format(root, format);
         std::fs::create_dir_all(layout.meta_dir()).unwrap();
         let fs = StoreFs::new(Arc::new(crate::RealFs), root);

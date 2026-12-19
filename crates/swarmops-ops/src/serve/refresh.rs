@@ -40,9 +40,9 @@
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Write as _};
+use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
-use camino::Utf8PathBuf;
 use swarmops_api::{ErrorCode, OpError};
 use swarmops_core::{ChangesetId, ObjectId};
 use swarmops_git::export::{export, export_in};
@@ -321,7 +321,7 @@ fn housekeep(repo: &ServeRepo, refreshed: &mut Refreshed) {
     if refreshed.objects == 0 {
         return;
     }
-    let gc = GitCli::find().and_then(|git| git.gc_auto(repo.git_dir().as_std_path()));
+    let gc = GitCli::find().and_then(|git| git.gc_auto(repo.git_dir()));
     if let Err(e) = gc {
         // The phase only labels the details of a remote that did not answer, which this
         // warning drops: housekeeping is no push, and its message never says one.
@@ -659,8 +659,8 @@ pub(super) fn export_one(
     let mut attempt = 0;
     loop {
         attempt += 1;
-        let mut sink = GixSink::open(repo.git_dir().as_std_path())
-            .map_err(|e| serve_error(ServeError::Sink(e)))?;
+        let mut sink =
+            GixSink::open(repo.git_dir()).map_err(|e| serve_error(ServeError::Sink(e)))?;
 
         // serve.git's main holds its history: a ref new there stops at its fork, not at the
         // first packed commit (a walk as long as the loose history, under serve.lock).
@@ -766,14 +766,14 @@ pub(crate) fn write_state_covered(
         }
     };
     let temp = dir.join(STATE_TEMP);
-    let mut file = File::create(temp.as_std_path()).map_err(failed(STATE_TEMP))?;
+    let mut file = File::create(&temp).map_err(failed(STATE_TEMP))?;
     file.write_all(text.as_bytes())
         .map_err(failed(STATE_TEMP))?;
     file.sync_data().map_err(failed(STATE_TEMP))?;
     drop(file);
     let path = dir.join(STATE_FILE);
-    fs::rename(temp.as_std_path(), path.as_std_path()).map_err(failed(STATE_FILE))?;
-    File::open(dir.as_std_path())
+    fs::rename(temp, path).map_err(failed(STATE_FILE))?;
+    File::open(dir)
         .and_then(|dir| dir.sync_all())
         .map_err(failed(""))
 }
@@ -816,7 +816,7 @@ fn read_state(repo: &ServeRepo) -> Option<StateFile> {
 }
 
 /// `git/`, which holds `serve.git` and the state.
-fn state_dir(repo: &ServeRepo) -> Utf8PathBuf {
+fn state_dir(repo: &ServeRepo) -> PathBuf {
     let git_dir = repo.git_dir();
     git_dir.parent().unwrap_or(git_dir).to_owned()
 }
@@ -857,13 +857,12 @@ pub(crate) fn serve_error(e: ServeError) -> OpError {
 #[cfg(test)]
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::sync::Arc;
     use std::sync::mpsc;
     use std::thread;
     use std::time::Duration;
 
-    use camino::{Utf8Path, Utf8PathBuf};
     use swarmops_api::{
         ChangeInput, ChangeOp, CommitReq, ContentInput, Identity, OpLogReq, RefDeleteReq,
         RefSetReq, StoreOps as _, UndoReq,
@@ -905,7 +904,7 @@ mod tests {
     /// A FORMAT 2 store holding [`SERVED`]'s refs, and its serving repository.
     struct Site {
         dir: TempDir,
-        root: Utf8PathBuf,
+        root: PathBuf,
         ops: LocalOps,
         repo: ServeRepo,
         who: Identity,
@@ -916,7 +915,8 @@ mod tests {
         /// commit past `main`.
         fn new() -> Site {
             let dir = tempfile::tempdir().expect("a temp dir");
-            let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).expect("UTF-8");
+            let root =
+                swarmops_store::utf8_path::from_path_buf(dir.path().join("store")).expect("UTF-8");
             let (ops, _) = LocalOps::init_as(&root, "acme", Some(2)).expect("init");
             let repo = ServeRepo::open(&root).expect("open serve.git");
             let who = Identity::parse(AGENT).expect("an identity");
@@ -1026,7 +1026,7 @@ mod tests {
     fn a_second_refresh_writes_nothing() {
         let site = Site::new();
         refresh(&site.ops, &site.repo, &Scope::All).expect("refresh");
-        let before = files(site.repo.git_dir().as_std_path());
+        let before = files(site.repo.git_dir());
 
         let again = refresh(&site.ops, &site.repo, &Scope::All).expect("refresh again");
         assert_eq!(
@@ -1034,7 +1034,7 @@ mod tests {
             (0, 0, 0),
             "{again:?}"
         );
-        assert_eq!(files(site.repo.git_dir().as_std_path()), before);
+        assert_eq!(files(site.repo.git_dir()), before);
     }
 
     /// A store ref moved back (`op undo`, which never takes `main` back) moves back in
@@ -1208,7 +1208,7 @@ mod tests {
         let journal = Layout::with_format(&site.root, StoreFormat::V2).journal_log();
         let (fs, held) = HoldThenFail::new(journal, RealFs::new());
         let writer = LocalRepo::open_with_fs(&site.root, Arc::new(fs)).expect("open");
-        let root: &Utf8Path = &site.root;
+        let root: &Path = &site.root;
         thread::scope(|scope| {
             let writing = scope
                 .spawn(|| writer.cas_ref("main", Some(main.target), Some(ahead.target), AGENT));
@@ -1244,7 +1244,7 @@ mod tests {
     #[test]
     fn concurrent_refreshes_agree() {
         let site = Site::new();
-        let root: &Utf8Path = &site.root;
+        let root: &Path = &site.root;
         thread::scope(|scope| {
             let runs: Vec<_> = (0..4)
                 .map(|_| {
@@ -1388,7 +1388,7 @@ mod tests {
 
         let site = Site::new();
         let layout = Layout::with_format(&site.root, StoreFormat::V2);
-        let root: &Utf8Path = &site.root;
+        let root: &Path = &site.root;
         let before = MetaStore::read_committed_calls();
         let writer = MetaLock::acquire(&layout, WITHIN).expect("the writer lock");
         thread::scope(|scope| {
@@ -1519,7 +1519,7 @@ mod tests {
         let (older, repaired) = site.ops.repo.snapshot_committed().expect("a snapshot");
         site.commit("d", Some("main"));
         refresh(&site.ops, &site.repo, &Scope::All).expect("the newer refresh");
-        let files_before = files(site.repo.git_dir().as_std_path());
+        let files_before = files(site.repo.git_dir());
         let (served, state) = (site.served(), site.state());
 
         let lock = site.repo.lock(Duration::ZERO).expect("serve.lock");
@@ -1542,7 +1542,7 @@ mod tests {
         );
         assert_eq!(site.served(), served);
         assert_eq!(site.state(), state);
-        assert_eq!(files(site.repo.git_dir().as_std_path()), files_before);
+        assert_eq!(files(site.repo.git_dir()), files_before);
     }
 
     /// The `covered` line of `git/serve.state`.

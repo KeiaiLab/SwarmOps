@@ -73,7 +73,7 @@ the crates give.
 | `proptest` | proptest 1.12 | its own package's tests (`shims/proptest/tests`) | draws values and does not shrink a failure; its own distributions and seeds; the forms SwarmOps' tests use |
 | `rayon` | rayon 1.12 | `swarmops-store` | no standing workers: a call starts its threads, and a call made inside one runs in line |
 
-Still to come from outside: `camino`, `zstd`, `rustix`, `postcard`,
+Still to come from outside: `zstd`, `rustix`, `postcard`,
 `serde` and `serde_json`, `ignore`, `gix`, `toml`, `quick-xml`, `schemars`, `clap` and
 `signal-hook`, and for the tests `insta`, `assert_cmd`, `diffy` and `criterion`.
 

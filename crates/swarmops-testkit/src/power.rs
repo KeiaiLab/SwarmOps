@@ -1217,9 +1217,10 @@ fn to_usize(n: u64) -> usize {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
     use std::sync::Arc;
 
-    use camino::Utf8Path;
+    use swarmops_store::utf8_path;
     use swarmops_store::{MetaStore, StoreError};
 
     use super::*;
@@ -1262,7 +1263,7 @@ mod tests {
             recorder.fsync_dir(synced).unwrap();
         }
         recorder.mark("crashed");
-        let store = Utf8Path::from_path(&root).unwrap();
+        let store = utf8_path::from_path(&root).unwrap();
         MetaStore::create_with_fs(store, Arc::clone(&recorder) as Arc<dyn FsOps>).unwrap();
 
         // 2. The removal's steps follow the mark, in this order.
@@ -1297,7 +1298,7 @@ mod tests {
                 let after = tempfile::tempdir().unwrap();
                 image.materialize(after.path()).unwrap();
                 let root = after.path().join("store");
-                let store = Utf8Path::from_path(&root).unwrap();
+                let store = utf8_path::from_path(&root).unwrap();
                 let what = format!("cut {cut}, seed {seed}:\n{}", image.describe());
                 let made: Result<MetaStore, StoreError> = if root.join("meta").exists() {
                     MetaStore::open_with_fs(store, Arc::new(NoSyncFs))

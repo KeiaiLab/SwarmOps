@@ -25,10 +25,10 @@ use std::fs::File;
 use std::io;
 use std::ops::Range;
 use std::os::unix::fs::FileExt;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_core::bytes;
 
 use crate::error::{FileOp, IoFailure, StoreError};
@@ -72,8 +72,8 @@ pub struct SortedView<const K: usize> {
 struct ViewFiles {
     keys: Arc<File>,
     recs: Arc<File>,
-    key_path: Utf8PathBuf,
-    rec_path: Utf8PathBuf,
+    key_path: PathBuf,
+    rec_path: PathBuf,
     /// Where key 0 and rec 0 lie in their files: 0 for `meta/sorted/`, a section's offsets in a
     /// run file.
     key_base: u64,
@@ -139,7 +139,7 @@ impl<const K: usize> SortedView<K> {
     pub(crate) fn section(
         fs: &StoreFs,
         file: &Arc<File>,
-        path: &Utf8Path,
+        path: &Path,
         bases: (u64, u64),
         len: u64,
         covers: Range<u64>,
@@ -439,7 +439,7 @@ impl Views {
     /// Counts that grow along the rename order are [`StoreError::IndexCorrupt`], and so is
     /// a file that ends in a partial entry, or one that is missing: the store's creation
     /// made all four ([`crate::Index::create`]), and a compaction only renames over them.
-    pub(crate) fn open(fs: &StoreFs, dir: &Utf8Path) -> Result<Views, StoreError> {
+    pub(crate) fn open(fs: &StoreFs, dir: &Path) -> Result<Views, StoreError> {
         // The reverse of the rename order: once a file is seen new, every file opened after
         // it was renamed before it and is seen new too, so the counts seen never grow along
         // the rename order, however many compactions run meanwhile.
@@ -577,10 +577,10 @@ pub(crate) struct Rebuild<'a> {
 /// [`StoreError::IndexCorrupt`]; nothing is renamed then.
 pub(crate) fn rebuild(
     fs: &StoreFs,
-    dir: &Utf8Path,
+    dir: &Path,
     rebuilds: &[Rebuild<'_>],
 ) -> Result<(), StoreError> {
-    let mut renames: Vec<(Utf8PathBuf, Utf8PathBuf)> = Vec::with_capacity(2 * rebuilds.len());
+    let mut renames: Vec<(PathBuf, PathBuf)> = Vec::with_capacity(2 * rebuilds.len());
     for rebuild in rebuilds {
         let (key_name, rec_name) = rebuild.view.files();
         let key_tmp = dir.join(format!("{key_name}.tmp"));
@@ -603,17 +603,17 @@ pub(crate) fn rebuild(
         renames.push((rec_tmp, dir.join(rec_name)));
     }
     for (temp, _) in &renames {
-        fs.sync_data(temp.as_std_path())?;
+        fs.sync_data(temp)?;
     }
     for (temp, path) in &renames {
-        fs.rename_durable(temp.as_std_path(), path.as_std_path())?;
+        fs.rename_durable(temp, path)?;
     }
     Ok(())
 }
 
 /// Removes `path` if it exists.
-fn remove_stale(fs: &StoreFs, path: &Utf8Path) -> Result<(), StoreError> {
-    match fs.remove(path.as_std_path()) {
+fn remove_stale(fs: &StoreFs, path: &Path) -> Result<(), StoreError> {
+    match fs.remove(path) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e.into()),
         _ => Ok(()),
     }
@@ -705,8 +705,8 @@ impl<'a, const K: usize> Entries<'a, K> {
 /// Writes a view's entries to its two temp files, a block at a time.
 struct Writer<'a, const K: usize> {
     fs: &'a StoreFs,
-    key_path: &'a Utf8Path,
-    rec_path: &'a Utf8Path,
+    key_path: &'a Path,
+    rec_path: &'a Path,
     /// Whether each key may appear once only (the ids view).
     unique_keys: bool,
     keys: Vec<u8>,
@@ -743,8 +743,8 @@ impl<const K: usize> Writer<'_, K> {
     }
 
     fn flush(&mut self) -> Result<(), StoreError> {
-        self.fs.append(self.key_path.as_std_path(), &self.keys)?;
-        self.fs.append(self.rec_path.as_std_path(), &self.recs)?;
+        self.fs.append(self.key_path, &self.keys)?;
+        self.fs.append(self.rec_path, &self.recs)?;
         self.keys.clear();
         self.recs.clear();
         self.flushed = true;
@@ -763,7 +763,7 @@ impl<const K: usize> Writer<'_, K> {
 /// A view file, opened by [`open_entries`].
 struct ViewFile {
     file: File,
-    path: Utf8PathBuf,
+    path: PathBuf,
     /// Its length, in entries.
     count: u64,
 }
@@ -773,7 +773,7 @@ struct ViewFile {
 /// `missing` saying which.
 fn open_entries(
     fs: &StoreFs,
-    path: Utf8PathBuf,
+    path: PathBuf,
     width: usize,
     missing: &'static str,
 ) -> Result<ViewFile, StoreError> {
@@ -800,7 +800,7 @@ fn open_entries(
 /// open's failure, located by `fs`.
 pub(crate) fn index_file_error(
     fs: &StoreFs,
-    path: &Utf8Path,
+    path: &Path,
     e: io::Error,
     missing: &'static str,
 ) -> StoreError {

@@ -16,11 +16,11 @@ use std::sync::{Arc, Barrier, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
 
-#[cfg(feature = "test-hooks")]
-use camino::Utf8PathBuf;
 use proptest::prelude::Rng;
 use proptest::test_runner::{RngAlgorithm, TestRng};
 use swarmops_core::{ObjectId, ObjectKind, hash_object};
+#[cfg(feature = "test-hooks")]
+use swarmops_store::utf8_path;
 #[cfg(feature = "test-hooks")]
 use swarmops_store::{CRASH_AT_ENV, CrashAtFs, FS_CALLS_ENV, FsOps};
 use swarmops_store::{FsMethod, FsObjectStore, Layout, ObjectStore, RealFs, StoreError};
@@ -83,8 +83,8 @@ fn files_in(dir: &Path) -> Vec<PathBuf> {
 
 /// Every visible object: the files in each `objects/<2hex>/` directory (not `objects/tmp`).
 fn object_files(layout: &Layout) -> Vec<PathBuf> {
-    let tmp = layout.objects_tmp().into_std_path_buf();
-    files_in(layout.objects_dir().as_std_path())
+    let tmp = layout.objects_tmp();
+    files_in(&layout.objects_dir())
         .into_iter()
         .filter(|dir| *dir != tmp)
         .flat_map(|dir| files_in(&dir))
@@ -235,7 +235,7 @@ fn get_damaged(
 
 fn fanout_dir(layout: &Layout, blob: &[u8]) -> PathBuf {
     let object = layout.object_path(hash_object(ObjectKind::Blob, blob));
-    object.parent().unwrap().as_std_path().to_path_buf()
+    object.parent().unwrap().to_path_buf()
 }
 
 #[test]
@@ -325,10 +325,7 @@ fn put_is_idempotent_and_skips_rewrite() {
     let batch = vec![(ObjectKind::Blob, b"same bytes".to_vec())];
     assert_eq!(store.put_batch(batch).unwrap(), vec![first]);
     assert_eq!(calls.temps(), 1, "put_batch skips existing objects too");
-    assert_eq!(
-        object_files(&layout),
-        vec![layout.object_path(first).into_std_path_buf()]
-    );
+    assert_eq!(object_files(&layout), vec![layout.object_path(first)]);
 }
 
 #[test]
@@ -357,11 +354,11 @@ fn concurrent_identical_puts_converge() {
     );
     assert_eq!(
         object_files(&layout),
-        vec![layout.object_path(id).into_std_path_buf()],
+        vec![layout.object_path(id)],
         "exactly one object file"
     );
     assert_eq!(
-        files_in(layout.objects_tmp().as_std_path()),
+        files_in(&layout.objects_tmp()),
         Vec::<PathBuf>::new(),
         "every temp file is removed, the losers' included"
     );
@@ -612,7 +609,10 @@ fn an_object_file_longer_than_any_the_store_writes_is_bad_header_before_it_is_re
     let id = store.put(ObjectKind::Blob, &[7; 100]).unwrap();
     let path = layout.object_path(id);
     assert_eq!(fs::read(&path).unwrap()[5], ENC_RAW);
-    let read = format!("read {}", path.file_name().unwrap());
+    let read = format!(
+        "read {}",
+        swarmops_store::utf8_path::file_name(&path).unwrap()
+    );
     failing.set(Box::leak(read.clone().into_boxed_str()));
     calls();
 
@@ -747,7 +747,7 @@ fn flush_fsyncs_objects_dir_for_a_new_fanout_dir() {
     first.sort();
     assert_eq!(
         first,
-        vec![layout.objects_dir().into_std_path_buf(), fanout.clone()],
+        vec![layout.objects_dir(), fanout.clone()],
         "the new fan-out dir's own entry in objects/ is made durable too"
     );
 
@@ -784,7 +784,7 @@ fn put_creating_one_fanout_dir(
     let items = blobs.iter().map(|blob| (ObjectKind::Blob, blob.clone()));
     store.put_batch(items.collect()).unwrap();
     let mut dirs: Vec<PathBuf> = blobs.iter().map(|blob| fanout_dir(layout, blob)).collect();
-    dirs.push(layout.objects_dir().into_std_path_buf());
+    dirs.push(layout.objects_dir());
     dirs.sort();
     dirs
 }
@@ -796,7 +796,7 @@ fn flush_at_parallelism_1_fsyncs_the_dirs_one_after_another_in_path_order() {
     store.set_parallelism(1);
     let blobs = blobs_in_distinct_fanout_dirs(&layout, 4);
     let dirs = put_creating_one_fanout_dir(&store, &layout, &blobs);
-    assert_eq!(dirs[0], layout.objects_dir().as_std_path());
+    assert_eq!(dirs[0], layout.objects_dir());
     store.flush().unwrap();
     assert_eq!(
         calls.fsynced(),
@@ -826,7 +826,7 @@ fn flush_at_parallelism_8_fsyncs_the_same_dirs_at_once_and_any_failure_fails_it(
                 (failure.op, failure.file.as_deref()),
                 (
                     swarmops_store::FileOp::Fs(FsMethod::FsyncDir),
-                    camino::Utf8Path::from_path(fanout)
+                    swarmops_store::utf8_path::from_path(fanout)
                 ),
                 "the first failure in path order is the one reported, by its directory in the \
                  store: {failure}"
@@ -1003,7 +1003,8 @@ fn list_returns_every_stored_object_in_id_order() {
 /// the store's root. Root-safe: no file mode is involved.
 #[test]
 fn list_names_a_fanout_directory_it_cannot_list() {
-    use camino::Utf8Path;
+    use std::path::Path;
+
     use swarmops_store::FileOp;
 
     let (_root, layout) = new_root();
@@ -1016,13 +1017,16 @@ fn list_names_a_fanout_directory_it_cannot_list() {
                 (failure.op, failure.file.as_deref(), failure.kind()),
                 (
                     FileOp::ReadDir,
-                    Some(Utf8Path::new("objects/ab")),
+                    Some(Path::new("objects/ab")),
                     io::ErrorKind::NotADirectory
                 ),
                 "{failure}"
             );
             let text = failure.to_string();
-            assert!(!text.contains(layout.root().as_str()), "{text}");
+            assert!(
+                !text.contains(swarmops_store::utf8_path::text(layout.root())),
+                "{text}"
+            );
         }
         other => panic!("expected the listing's failure, got {other:?}"),
     }
@@ -1041,7 +1045,7 @@ fn one_at_a_time_batch() -> Vec<(ObjectKind, Vec<u8>)> {
 fn open_default_under_crash_at_puts_one_object_at_a_time() {
     const TEST: &str = "open_default_under_crash_at_puts_one_object_at_a_time";
     if let Some(root) = std::env::var_os(ONE_AT_A_TIME_ROOT) {
-        let root = Utf8PathBuf::from_path_buf(root.into()).expect("UTF-8 store root");
+        let root = utf8_path::from_path_buf(root.into()).expect("UTF-8 store root");
         let store = FsObjectStore::open_default(Layout::new(root));
         let outcome = store.put_batch(one_at_a_time_batch());
         panic!("the crash hook did not fire: put_batch returned {outcome:?}");
@@ -1088,7 +1092,7 @@ fn crash_at_fs_aborts_child_at_call_k() {
     if let Some(root) = std::env::var_os(CRASH_CHILD_ROOT) {
         // Child: SWARMOPS_TEST_CRASH_AT is set, so `open_default` wraps RealFs in
         // CrashAtFs and this put aborts the process on its second FsOps call.
-        let root = Utf8PathBuf::from_path_buf(root.into()).expect("UTF-8 store root");
+        let root = utf8_path::from_path_buf(root.into()).expect("UTF-8 store root");
         let store = FsObjectStore::open_default(Layout::new(root));
         let outcome = store.put(ObjectKind::Blob, CRASH_PAYLOAD);
         panic!("the crash hook did not fire: put returned {outcome:?}");
@@ -1160,9 +1164,9 @@ fn crash_at_k_aborts_before_call_k_runs() {
 #[cfg(feature = "test-hooks")]
 fn crash_at_fs_counts_its_calls_and_reports_them_when_dropped() {
     let (_root, layout) = new_root();
-    let report = layout.root().join("calls").into_std_path_buf();
+    let report = layout.root().join("calls");
     let fs = CrashAtFs::new(RealFs::new(), 0).reporting_calls_to(report.clone());
-    let dir = layout.root().join("d").into_std_path_buf();
+    let dir = layout.root().join("d");
     fs.create_dir_all(&dir).unwrap();
     assert!(fs.exists(&dir).unwrap());
     assert_eq!(fs.read(&dir.join("none")).unwrap(), None);
@@ -1179,7 +1183,7 @@ fn crash_at_fs_counts_its_calls_and_reports_them_when_dropped() {
 #[cfg(feature = "test-hooks")]
 fn fs_calls_hook_reports_how_many_calls_a_process_made() {
     if let Some(root) = std::env::var_os(COUNT_CHILD_ROOT) {
-        let root = Utf8PathBuf::from_path_buf(root.into()).expect("UTF-8 store root");
+        let root = utf8_path::from_path_buf(root.into()).expect("UTF-8 store root");
         let mut store = FsObjectStore::open_default(Layout::new(root));
         // One directory fsync at a time, in path order: the k-th call is the same call.
         store.set_parallelism(1);
@@ -1199,7 +1203,7 @@ fn fs_calls_hook_reports_how_many_calls_a_process_made() {
 
     for crash_at in [None, Some(calls)] {
         let (_root, layout) = new_root();
-        let report = layout.root().join("calls").into_std_path_buf();
+        let report = layout.root().join("calls");
         let mut child = this_test(&test_name!(
             "fs_calls_hook_reports_how_many_calls_a_process_made"
         ));
@@ -1319,7 +1323,7 @@ mod hashed {
             placed, 1,
             "exactly one thread placed the file: {outcomes:?}"
         );
-        let file = layout.object_path(id).into_std_path_buf();
+        let file = layout.object_path(id);
         assert_eq!(
             object_files(&layout),
             std::slice::from_ref(&file),
@@ -1331,7 +1335,7 @@ mod hashed {
             "no temp file names it"
         );
         assert_eq!(
-            files_in(layout.objects_tmp().as_std_path()),
+            files_in(&layout.objects_tmp()),
             Vec::<PathBuf>::new(),
             "every temp file is removed, the losers' included"
         );
@@ -1341,7 +1345,7 @@ mod hashed {
     fn put_hashed_batch_makes_objects_tmp_at_most_once() {
         let (_root, layout) = new_root();
         let (fs, calls) = RecordingFs::new();
-        let fs = fs.naming_paths_in(layout.root().as_std_path().to_path_buf());
+        let fs = fs.naming_paths_in(layout.root().to_path_buf());
         let mut store = FsObjectStore::open(layout.clone(), Box::new(fs));
         store.set_parallelism(4);
         let made = |calls: Vec<String>| {
@@ -1413,10 +1417,10 @@ mod hashed {
     fn a_failed_objects_tmp_is_made_again_by_the_next_put() {
         let (_root, layout) = new_root();
         let items = hashed(ObjectKind::Blob, &[b"one", b"two"]);
-        let object = |i: usize| layout.object_path(items[i].id()).into_std_path_buf();
+        let object = |i: usize| layout.object_path(items[i].id());
         let watch = Arc::new(TmpFailsOnce {
             objects: [object(0), object(1)],
-            tmp: layout.objects_tmp().into_std_path_buf(),
+            tmp: layout.objects_tmp(),
             both: Rendezvous::default(),
             made: AtomicUsize::new(0),
         });
@@ -1458,7 +1462,7 @@ mod stat {
     /// and the function that returns the calls made since it last ran.
     fn recording_store(layout: &Layout) -> (FsObjectStore, impl Fn() -> Vec<String>) {
         let (fs, calls) = RecordingFs::new();
-        let fs = fs.naming_paths_in(layout.root().as_std_path().to_path_buf());
+        let fs = fs.naming_paths_in(layout.root().to_path_buf());
         (FsObjectStore::open(layout.clone(), Box::new(fs)), calls)
     }
 

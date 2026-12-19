@@ -395,6 +395,8 @@ mod tests {
     use crate::transport::GitCli;
     use crate::{GitOid, GitSink as _, GitSource as _, GixSink, GixSource, RawKind, SourceError};
 
+    use swarmops_store::utf8_path;
+
     const OID: &str = "0123456789abcdef0123456789abcdef01234567";
 
     fn oid() -> GitOid {
@@ -477,8 +479,8 @@ mod tests {
     #[test]
     fn an_old_git_is_refused_by_its_version() {
         let root = tempfile::tempdir().unwrap();
-        let repo = ServeRepo::open(camino::Utf8Path::from_path(root.path()).unwrap()).unwrap();
-        let git_dir = repo.git_dir().as_std_path();
+        let repo = ServeRepo::open(utf8_path::from_path(root.path()).unwrap()).unwrap();
+        let git_dir = repo.git_dir();
         let old = GitCli::reporting(root.path(), "2.30.0");
 
         let refs = GixSource::open(git_dir).unwrap();
@@ -497,8 +499,8 @@ mod tests {
     fn cat_file_refuses_a_packed_damaged_object() {
         // 1. A repository whose one blob is in a pack alone, and reads back.
         let root = tempfile::tempdir().unwrap();
-        let repo = ServeRepo::open(camino::Utf8Path::from_path(root.path()).unwrap()).unwrap();
-        let git_dir = repo.git_dir().as_std_path();
+        let repo = ServeRepo::open(utf8_path::from_path(root.path()).unwrap()).unwrap();
+        let git_dir = repo.git_dir();
         let mut sink = GixSink::open(git_dir).unwrap();
         let id = sink.write_object(RawKind::Blob, CONTENT).unwrap();
         sink.sync(&[id]).unwrap();

@@ -8,10 +8,10 @@
 //! with the test hooks' `supported_for_tests`.
 
 use std::os::unix::process::ExitStatusExt;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_core::{ChangesetId, Signature};
 use swarmops_repo::land::{ExactPublish, ExactPublished};
 use swarmops_repo::queue::{
@@ -20,6 +20,7 @@ use swarmops_repo::queue::{
 };
 use swarmops_repo::verify::Depth;
 use swarmops_repo::{LocalRepo, RepoError, StoreError, StoreFormat};
+use swarmops_store::utf8_path;
 use swarmops_store::{CRASH_AT_ENV, Guard, ORDER_CHECK_ENV, seed_nonces, supported_for_tests};
 use swarmops_testkit::child::{SIGABRT, run, this_test};
 use swarmops_testkit::fs::copy_dir;
@@ -45,7 +46,7 @@ const AT_ONCE: u64 = 8;
 /// A store set up for the queue: its directory, its root, the repo, and the seams it holds.
 struct Store {
     _dir: TempDir,
-    root: Utf8PathBuf,
+    root: PathBuf,
     repo: LocalRepo,
     _seams: [Guard; 2],
 }
@@ -69,7 +70,7 @@ fn seams() -> [Guard; 2] {
 fn v3_store() -> (Store, ChangesetId) {
     let seams = seams();
     let dir = tempfile::tempdir().expect("a temp dir");
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).expect("UTF-8");
+    let root = utf8_path::from_path_buf(dir.path().join("store")).expect("UTF-8");
     let repo = LocalRepo::create_as(&root, "exact", StoreFormat::V2).expect("create");
     let base = commit(&repo, &[], vec![put("f.txt", b"base\n")]);
     repo.cas_ref(MAIN, None, Some(base), ACTOR).expect("main");
@@ -273,13 +274,13 @@ fn assert_landed(repo: &LocalRepo, items: &[RoundItem]) {
 }
 
 /// The store root of this process, if it is a child the crash sweep spawned.
-fn child_root() -> Option<Utf8PathBuf> {
-    std::env::var(CHILD_ROOT).ok().map(Utf8PathBuf::from)
+fn child_root() -> Option<PathBuf> {
+    std::env::var(CHILD_ROOT).ok().map(PathBuf::from)
 }
 
 /// A child's publish: every open entry of `main`, in enqueue order, onto `main`'s head, the
 /// target to the last one's candidate, each at the version the fold gives it.
-fn child_publish(root: &Utf8Path) {
+fn child_publish(root: &Path) {
     let _seams = seams();
     let repo = LocalRepo::open(root).expect("open");
     let fold = fold(&repo);
@@ -302,15 +303,15 @@ fn child_publish(root: &Utf8Path) {
 /// with both landed, and the store verifies clean. Returns whether the child finished, and
 /// whether the publish was committed.
 fn publish_crashing_at(
-    template: &Utf8Path,
+    template: &Path,
     head: ChangesetId,
     items: &[RoundItem],
     k: u64,
 ) -> (bool, bool) {
     // 1. A child on a copy, crashing at its k-th call.
     let dir = tempfile::tempdir().expect("a temp dir");
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).expect("UTF-8");
-    copy_dir(template.as_std_path(), root.as_std_path());
+    let root = utf8_path::from_path_buf(dir.path().join("store")).expect("UTF-8");
+    copy_dir(template, &root);
     let test = test_name!("an_exact_publish_crashing_at_any_call_lands_all_or_nothing");
     let child = run(this_test(&test)
         .env(CHILD_ROOT, &root)

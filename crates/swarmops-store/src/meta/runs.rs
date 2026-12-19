@@ -14,9 +14,9 @@
 //! merge replaced it ([`open_views`]). [`super::views::step`] builds and merges them.
 
 use std::io::{self, Read};
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use camino::Utf8PathBuf;
 use swarmops_core::bytes;
 
 use super::index::Index;
@@ -401,12 +401,12 @@ fn open_run(layout: &Layout, fs: &StoreFs, run: &Run) -> Result<Option<Pair>, St
 }
 
 /// The path of `run`'s file in `layout`.
-pub(crate) fn run_path(layout: &Layout, run: &Run) -> Utf8PathBuf {
+pub(crate) fn run_path(layout: &Layout, run: &Run) -> PathBuf {
     layout.views_dir().join(run.name())
 }
 
 /// The path of `name` in `meta/sorted3/tmp/`.
-pub(crate) fn tmp_path(layout: &Layout, name: &str) -> Utf8PathBuf {
+pub(crate) fn tmp_path(layout: &Layout, name: &str) -> PathBuf {
     layout.views_dir().join(TMP).join(name)
 }
 
@@ -435,7 +435,6 @@ fn u64_at(bytes: &[u8], at: usize) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use camino::Utf8Path;
 
     use super::*;
 
@@ -519,7 +518,7 @@ mod tests {
     #[test]
     fn a_reader_reads_the_manifest_again_after_a_merge() {
         let dir = tempfile::tempdir().unwrap();
-        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let root = crate::utf8_path::from_path(dir.path()).unwrap();
         let layout = Layout::with_format(root, crate::StoreFormat::V3);
         let fs = StoreFs::new(Arc::new(crate::RealFs::new()), root);
         let views = layout.views_dir();

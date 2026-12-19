@@ -10,18 +10,19 @@
 use std::io;
 #[cfg(feature = "test-hooks")]
 use std::os::unix::process::ExitStatusExt;
+use std::path::{Path, PathBuf};
 #[cfg(feature = "test-hooks")]
 use std::process::Output;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
-use camino::{Utf8Path, Utf8PathBuf};
 #[cfg(feature = "test-hooks")]
 use swarmops_core::ObjectId;
 use swarmops_core::{ChangesetId, Signature};
 use swarmops_repo::land::{LandGroup, LandGroupRequest, PlanItem, PlanOutcome};
 use swarmops_repo::{Advance, Change, Depth, LocalRepo, OpRecord};
+use swarmops_store::utf8_path;
 #[cfg(feature = "test-hooks")]
 use swarmops_store::{CRASH_AT_ENV, ORDER_CHECK_ENV};
 use swarmops_store::{Journal, RealFs};
@@ -48,9 +49,9 @@ const TEN: usize = 10;
 const FOURTH: usize = 3;
 
 /// A fresh store, its writes checked against the store's ordering rules.
-fn new_store() -> (TempDir, Utf8PathBuf, LocalRepo) {
+fn new_store() -> (TempDir, PathBuf, LocalRepo) {
     let dir = tempfile::tempdir().unwrap();
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+    let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
     let repo = LocalRepo::create_with_fs(&root, "test", checked(RealFs::new())).unwrap();
     (dir, root, repo)
 }
@@ -108,7 +109,7 @@ fn parents(repo: &LocalRepo, id: ChangesetId) -> Vec<ChangesetId> {
 }
 
 /// How many frames the journal of the store at `root` lists.
-fn frame_count(root: &Utf8Path) -> u64 {
+fn frame_count(root: &Path) -> u64 {
     Journal::open(&layout_of(root), Arc::new(RealFs::new()))
         .unwrap()
         .frame_count()
@@ -151,7 +152,7 @@ fn outcomes(group: &LandGroup) -> Vec<&'static str> {
 
 /// A store whose `main` is `t0` and then a change of `f`, and ten changes on `t0`, each adding
 /// a file of its own; the fourth also edits `f`'s line that `main` changed.
-fn ten_changes() -> (TempDir, Utf8PathBuf, LocalRepo, Vec<ChangesetId>) {
+fn ten_changes() -> (TempDir, PathBuf, LocalRepo, Vec<ChangesetId>) {
     let (dir, root, repo) = new_store();
     let t0 = commit(&repo, &[], vec![put("f", b"1\n2\n3\n")], Moves::Main);
     let heads: Vec<ChangesetId> = (0..TEN)
@@ -260,7 +261,7 @@ fn a_group_rerun_with_its_keys_replays() {
 /// A racer that acts once on the store, through a handle of its own, after the group's
 /// snapshot: at its first flush of objects, or at its first read of one, as it plans.
 struct Racer {
-    root: Utf8PathBuf,
+    root: PathBuf,
     when: When,
     raced: AtomicBool,
     act: Box<dyn Fn(&LocalRepo) + Send + Sync>,
@@ -278,7 +279,7 @@ enum When {
 impl Racer {
     /// A handle on the store at `root` whose group meets `act` `when` says.
     fn open(
-        root: &Utf8Path,
+        root: &Path,
         when: When,
         act: impl Fn(&LocalRepo) + Send + Sync + 'static,
     ) -> LocalRepo {
@@ -439,27 +440,27 @@ struct Swept {
 
 /// The store and the heads this process lands, if it is a child the sweep spawned.
 #[cfg(feature = "test-hooks")]
-fn child() -> Option<(Utf8PathBuf, Vec<ChangesetId>)> {
+fn child() -> Option<(PathBuf, Vec<ChangesetId>)> {
     let root = std::env::var(CHILD_ROOT).ok()?;
     let heads = std::env::var(CHILD_HEADS).expect("the heads to land");
     let heads = (heads.split(' '))
         .map(|hex| ChangesetId::new(ObjectId::from_hex(hex).expect("a full id")))
         .collect();
-    Some((Utf8PathBuf::from(root), heads))
+    Some((PathBuf::from(root), heads))
 }
 
 /// A fresh copy of `template`, in a temp dir of its own.
 #[cfg(feature = "test-hooks")]
-fn copy_of(template: &Utf8Path) -> (TempDir, Utf8PathBuf) {
+fn copy_of(template: &Path) -> (TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
-    copy_dir(template.as_std_path(), root.as_std_path());
+    let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
+    copy_dir(template, &root);
     (dir, root)
 }
 
 /// The sweep's template, and the chain its group makes, landed on a copy.
 #[cfg(feature = "test-hooks")]
-fn swept_template() -> (TempDir, Utf8PathBuf, Swept) {
+fn swept_template() -> (TempDir, PathBuf, Swept) {
     let (dir, template, repo) = new_store();
     let t0 = commit(&repo, &[], vec![put("f", b"f\n")], Moves::Main);
     let heads: Vec<ChangesetId> = (0..SWEPT)
@@ -507,7 +508,7 @@ fn swept_landed(repo: &LocalRepo, swept: &Swept, what: &str) -> bool {
 /// verifies clean, and the same group again ends with it whole on `main`. Returns whether the
 /// child finished, and whether the crash left the group on `main`.
 #[cfg(feature = "test-hooks")]
-fn group_crashing_at(template: &Utf8Path, swept: &Swept, k: u64) -> (bool, bool) {
+fn group_crashing_at(template: &Path, swept: &Swept, k: u64) -> (bool, bool) {
     let (_dir, root) = copy_of(template);
     let heads: Vec<String> = swept.heads.iter().map(ToString::to_string).collect();
     let crash_at = k.to_string();
@@ -543,7 +544,7 @@ fn group_crashing_at(template: &Utf8Path, swept: &Swept, k: u64) -> (bool, bool)
 
 /// The child of one run: this test again, on `root`, with `heads`, crashing at call `crash_at`.
 #[cfg(feature = "test-hooks")]
-fn group_child(root: &Utf8Path, heads: &str, crash_at: &str) -> Output {
+fn group_child(root: &Path, heads: &str, crash_at: &str) -> Output {
     let test = "a_group_land_crashing_at_any_call_lands_all_or_none";
     let mut command = this_test(&test_name!(test));
     command

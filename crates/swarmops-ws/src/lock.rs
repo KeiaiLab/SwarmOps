@@ -8,10 +8,10 @@
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
+use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use camino::Utf8Path;
 use serde_json::{Map, Value};
 use swarmops_api::{ErrorCode, OpError};
 
@@ -44,7 +44,7 @@ impl Drop for WsLock {
 
 /// Takes the lock of the workspace at `dir`, waiting up to [`LOCK_WAIT`] for a mutation that
 /// holds it; `E_WS_LOCKED` (retryable) when it never lets go.
-pub fn acquire(dir: &Utf8Path) -> Result<WsLock, OpError> {
+pub fn acquire(dir: &Path) -> Result<WsLock, OpError> {
     // 1. The lock file, made if missing, never written.
     let shown = format!("{SWARMWS_DIR}/{LOCK_FILE}");
     let file = OpenOptions::new()

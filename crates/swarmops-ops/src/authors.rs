@@ -7,8 +7,8 @@
 
 use std::collections::BTreeSet;
 use std::io;
+use std::path::Path;
 
-use camino::Utf8Path;
 use serde::Deserialize;
 use swarmops_api::{ErrorCode, OpError};
 
@@ -52,7 +52,7 @@ struct Entry {
 /// `None` if there is no file or no entry for the family. `E_STORE_CORRUPT`
 /// `{store_file: "authors.toml"}` if the file does not parse, has another version, gives a family
 /// twice, or holds a value with `<`, `>`, a line break or a NUL.
-pub(crate) fn author_of(store: &Utf8Path, family: &str) -> Result<Option<Author>, OpError> {
+pub(crate) fn author_of(store: &Path, family: &str) -> Result<Option<Author>, OpError> {
     // 1. No file is the common case: signatures stay as they were.
     let text = match std::fs::read_to_string(store.join(FILE)) {
         Ok(text) => text,

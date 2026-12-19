@@ -20,11 +20,10 @@
 //! gate only builds it.
 
 use std::hint::black_box;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use camino::{Utf8Path, Utf8PathBuf};
 use criterion::{Criterion, criterion_group, criterion_main};
 use swarmops_api::{
     ChangeInput, ChangeOp, CommitReq, ContentInput, Identity, ModeInput, StatusAfter, StoreOps,
@@ -32,6 +31,7 @@ use swarmops_api::{
 };
 use swarmops_core::ObjectKind;
 use swarmops_ops::LocalOps;
+use swarmops_store::utf8_path;
 use swarmops_testkit::fs::NoSyncFs;
 use swarmops_testkit::measure::{base_dir, percentile};
 use swarmops_testkit::ws::{TREE_DIRS, TREE_FILES, content_of, path_of, rewrite_first};
@@ -57,9 +57,9 @@ struct Fixture {
     /// The directory of both, removed when the fixture is dropped.
     _dir: tempfile::TempDir,
     /// The store's root.
-    root: Utf8PathBuf,
+    root: PathBuf,
     /// The workspace's root.
-    ws: Utf8PathBuf,
+    ws: PathBuf,
     /// The store's operations.
     ops: LocalOps,
 }
@@ -69,7 +69,7 @@ impl Fixture {
     fn build() -> Fixture {
         // 1. The store, under the bench directory.
         let dir = tempfile::tempdir_in(base_dir()).expect("a temp dir");
-        let at = Utf8Path::from_path(dir.path()).expect("UTF-8");
+        let at = utf8_path::from_path(dir.path()).expect("UTF-8");
         let root = at.join("store");
         let (ops, _) = LocalOps::init(&root, "bench").expect("init");
 
@@ -94,7 +94,7 @@ impl Fixture {
             ops,
         };
         let mut req = WsCreateReq::new(WS.to_owned());
-        req.path = Some(fixture.ws.to_string());
+        req.path = Some(fixture.ws.display().to_string());
         req.all = true;
         req.status_after = StatusAfter::None;
         swarmops_ws::create(&fixture.ctx(), req).expect("create");
@@ -117,7 +117,7 @@ impl Fixture {
     /// Rewrites the first `files` files at `version` (untimed), then commits them: how long the
     /// commit took.
     fn commit(&self, files: usize, version: u32) -> Duration {
-        rewrite_first(self.ws.as_std_path(), TREE_DIRS, files, version).expect("rewrite");
+        rewrite_first(&self.ws, TREE_DIRS, files, version).expect("rewrite");
         let mut req = WsCommitReq::new(WS.to_owned(), "a bench commit".to_owned());
         req.status_after = StatusAfter::None;
         let ctx = self.ctx();
@@ -177,7 +177,7 @@ fn ws_commit(c: &mut Criterion) {
         });
 
         // 2. The hashing of those files alone.
-        let root = fixture.ws.as_std_path();
+        let root = &fixture.ws;
         group.bench_function(format!("hashing/{files}"), |b| {
             b.iter(|| hash_first(root, files));
         });

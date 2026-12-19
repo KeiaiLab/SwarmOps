@@ -51,17 +51,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{self, Write as _};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use camino::{Utf8Path, Utf8PathBuf};
 use serde_json::{Value, json};
 use swarmops_api::{
     CheckListReq, CheckListResp, CheckNotStarted, CheckOut, CheckOutcome, CheckPlanState,
     CheckRunOut, CheckRunReq, CheckRunResp, CheckStage, ErrorCode, OpError,
 };
+use swarmops_store::utf8_path;
 use swarmops_ws::run::{self, Env, Measure, Output, Spec, Stream};
 use swarmops_ws::workspace::Locate;
 
@@ -116,13 +117,13 @@ pub struct RunOpts<'a> {
     /// The caller's environment.
     pub lookup: &'a dyn Fn(&str) -> Option<OsString>,
     /// Where a directory's runs go (the directory form); none when the host gives no place.
-    pub runs_root: Option<Utf8PathBuf>,
+    pub runs_root: Option<PathBuf>,
     /// The directory the caller named for the run lines ([`lines::named`]); none: beside the
     /// directory's runs, or in the workspace's.
-    pub lines: Option<Utf8PathBuf>,
+    pub lines: Option<PathBuf>,
     /// The directory of the host's group locks ([`group::named`]); none when the caller names
     /// none, which refuses a run that has a check naming a group.
-    pub group_locks: Option<Utf8PathBuf>,
+    pub group_locks: Option<PathBuf>,
     /// How a wait for a group pauses: `thread::sleep`; a seam, so that no test sleeps.
     pub(crate) pause: &'a dyn Fn(Duration),
     /// Run in shadow mode (`--shadow`), in the directory form: the workspace form's is
@@ -165,7 +166,7 @@ impl<'a> RunOpts<'a> {
 /// as `check::list_dir` reads them, run there. `vouched`: only the caller stands behind the
 /// files. The runs go below `opts.runs_root`, keyed by the directory's canonical path.
 pub fn run_dir(
-    dir: &Utf8Path,
+    dir: &Path,
     stage: CheckStage,
     names: &[String],
     opts: &RunOpts<'_>,
@@ -173,7 +174,13 @@ pub fn run_dir(
     // 1. The request, then the checks, read from the directory.
     env::check_pass(&opts.pass)?;
     let listed = list_dir(dir, None).map_err(rehint_dir)?;
-    let selected = select(&listed, stage, names, dir.as_str(), &format!("--dir {dir}"))?;
+    let selected = select(
+        &listed,
+        stage,
+        names,
+        utf8_path::text(dir),
+        &format!("--dir {dir}", dir = dir.display()),
+    )?;
     group::preflight(opts.group_locks.as_deref(), &selected)?;
     let root = canonical(dir)?;
     let shadow = opts.shadow.then(|| {
@@ -201,14 +208,15 @@ pub fn run_dir(
     make_dir(&runs)?;
     let which = runs.join(DIR_FILE);
     if !which.exists() {
-        std::fs::write(&which, format!("{root}\n")).map_err(|e| io_failed(&which, &e))?;
+        std::fs::write(&which, format!("{root}\n", root = root.display()))
+            .map_err(|e| io_failed(&which, &e))?;
     }
 
     // 3. The runs of directories that are gone, then the run.
     forget_gone(runs_root, &runs);
     let mut subject = Subject::new(true, root, stage, runs);
     subject.shadow = shadow;
-    subject.hint_at = format!("--dir {dir}");
+    subject.hint_at = format!("--dir {dir}", dir = dir.display());
     run_checks(&subject, &listed, &selected, opts)
 }
 
@@ -262,11 +270,11 @@ struct Subject {
     /// Whether only the caller stands behind the files.
     vouched: bool,
     /// The directory the checks' `dir`s are below.
-    root: Utf8PathBuf,
+    root: PathBuf,
     /// The stage run.
     stage: CheckStage,
     /// The directory the run's own goes in, beside the runs kept.
-    runs: Utf8PathBuf,
+    runs: PathBuf,
     /// The workspace's name, in the workspace form.
     workspace: Option<String>,
     /// The changeset its files stand for, in the workspace form.
@@ -281,7 +289,7 @@ struct Subject {
 
 impl Subject {
     /// A run of `stage` on `root`, kept below `runs`.
-    fn new(vouched: bool, root: Utf8PathBuf, stage: CheckStage, runs: Utf8PathBuf) -> Subject {
+    fn new(vouched: bool, root: PathBuf, stage: CheckStage, runs: PathBuf) -> Subject {
         Subject {
             vouched,
             root,
@@ -599,10 +607,16 @@ fn new_resp(
     subject: &Subject,
     listed: &CheckListResp,
     selected: &[CheckOut],
-    (id, dir): (&str, &Utf8Path),
+    (id, dir): (&str, &Path),
 ) -> CheckRunResp {
     let file = listed.file.clone().unwrap_or_default();
-    let mut resp = CheckRunResp::new(subject.vouched, id, subject.stage, &file, dir.as_str());
+    let mut resp = CheckRunResp::new(
+        subject.vouched,
+        id,
+        subject.stage,
+        &file,
+        utf8_path::text(dir),
+    );
     resp.workspace.clone_from(&subject.workspace);
     resp.changeset.clone_from(&subject.changeset);
     resp.tree.clone_from(&subject.tree);
@@ -628,7 +642,7 @@ fn new_resp(
 /// on stderr, once, and the changed paths the plan knows written to `changed` in the run's `dir`,
 /// sorted, one a line, which each check's `SWARMOPS_CHECK_CHANGED` names. A file that cannot be
 /// written is left out, and the variable stays empty: a diagnostic, as the run lines.
-fn start_shadow(shadow: &Shadow, dir: &Utf8Path) {
+fn start_shadow(shadow: &Shadow, dir: &Path) {
     if let Some(error) = &shadow.error {
         let _ = writeln!(io::stderr(), "warning: shadow plan: {}", error.message);
     }
@@ -675,7 +689,7 @@ struct Reached {
     /// The check as it ran.
     ran: Ran,
     /// The directory it ran in.
-    cwd: Utf8PathBuf,
+    cwd: PathBuf,
     /// Its declared reports as they were before it started.
     before: intake::Before,
 }
@@ -686,7 +700,7 @@ struct Reached {
 /// its group stayed held. None when a stop came while it waited.
 fn reach(
     subject: &Subject,
-    (id, dir): (&str, &Utf8Path),
+    (id, dir): (&str, &Path),
     check: &CheckOut,
     (inherited, legacy): (&[(String, OsString)], bool),
     opts: &RunOpts<'_>,
@@ -743,7 +757,7 @@ enum Waited {
 
 /// Takes the group `check` names, if it names one and its directory `cwd` is a directory: the
 /// lock's file opened afresh, then waited for as [`group::acquire`] says.
-fn wait_for_group(check: &CheckOut, cwd: &Utf8Path, opts: &RunOpts<'_>) -> Waited {
+fn wait_for_group(check: &CheckOut, cwd: &Path, opts: &RunOpts<'_>) -> Waited {
     let Some(named) = &check.group else {
         return Waited::Free(None);
     };
@@ -846,7 +860,7 @@ struct Ran {
 fn run_one(
     subject: &Subject,
     id: &str,
-    dir: &Utf8Path,
+    dir: &Path,
     check: &CheckOut,
     held: (&[(String, OsString)], Option<&GroupTaken>, Option<&Guard>),
     legacy: bool,
@@ -863,7 +877,7 @@ fn run_one(
     };
     let mut out = not_started_out(check, group);
     let log_path = dir.join("logs").join(format!("{}.log", check.name));
-    out.log = Some(log_path.to_string());
+    out.log = Some(log_path.display().to_string());
     let own = dir.join("checks").join(&check.name);
     let log = match start_log(subject, id, check, (&log_path, at_ms, group), &own) {
         Ok(log) => log,
@@ -963,7 +977,7 @@ fn run_one(
 }
 
 /// The directory `check` runs in: its `dir` below `subject`'s root.
-fn cwd_of(subject: &Subject, check: &CheckOut) -> Utf8PathBuf {
+fn cwd_of(subject: &Subject, check: &CheckOut) -> PathBuf {
     if check.dir == super::ROOT_DIR {
         subject.root.clone()
     } else {
@@ -978,9 +992,9 @@ fn cwd_of(subject: &Subject, check: &CheckOut) -> Utf8PathBuf {
 /// one that never ran.
 fn take_findings(
     out: &mut CheckRunOut,
-    dir: &Utf8Path,
+    dir: &Path,
     check: &CheckOut,
-    (cwd, before): (&Utf8Path, &intake::Before),
+    (cwd, before): (&Path, &intake::Before),
     budget: &mut Budget,
 ) {
     let ended = [
@@ -1006,9 +1020,9 @@ fn start_log(
     subject: &Subject,
     id: &str,
     check: &CheckOut,
-    (path, at_ms, group): (&Utf8Path, u64, Option<&GroupTaken>),
-    own: &Utf8Path,
-) -> Result<LineLog<File>, (Utf8PathBuf, io::Error)> {
+    (path, at_ms, group): (&Path, u64, Option<&GroupTaken>),
+    own: &Path,
+) -> Result<LineLog<File>, (PathBuf, io::Error)> {
     let mut start = Start::new(&check.name, id, subject.stage.as_str());
     if let Some(group) = group {
         start.group = Some(group.name.clone());
@@ -1055,10 +1069,10 @@ impl Slot {
     /// says, the log back, and the first write to it that failed.
     fn run(
         argv: &[String],
-        cwd: &Utf8Path,
+        cwd: &Path,
         spec: &Spec<'_>,
         log: LineLog<File>,
-        path: &Utf8Path,
+        path: &Path,
     ) -> (
         Result<run::Run, OpError>,
         Option<LineLog<File>>,
@@ -1090,8 +1104,11 @@ impl Output for Slot {
 }
 
 /// Why a check's log at `path` could not be written: `e`, in one line.
-fn unwritten(path: &Utf8Path, e: &io::Error) -> String {
-    error::one_line(format!("its log could not be written: {path}: {e}"))
+fn unwritten(path: &Path, e: &io::Error) -> String {
+    error::one_line(format!(
+        "its log could not be written: {path}: {e}",
+        path = path.display()
+    ))
 }
 
 /// `e`, an `E_IO` writing the record of the run `resp`, with the run in `details.run` and a hint:
@@ -1196,7 +1213,7 @@ fn why(check: &CheckRunOut) -> String {
 
 /// Replaces `run.json` of the run in `dir` with `resp` in `state`: written beside it, then
 /// renamed over it. Not synced: a diagnostic.
-fn write_record(dir: &Utf8Path, state: &str, resp: &CheckRunResp) -> Result<(), OpError> {
+fn write_record(dir: &Path, state: &str, resp: &CheckRunResp) -> Result<(), OpError> {
     let record = json!({"format": RUN_FILE_FORMAT, "state": state, "result": resp});
     let path = dir.join(RUN_FILE);
     let next = dir.join(format!("{RUN_FILE}.next"));
@@ -1209,8 +1226,8 @@ fn write_record(dir: &Utf8Path, state: &str, resp: &CheckRunResp) -> Result<(), 
 
 /// Removes the runs in `runs` past the newest [`KEPT_CHECK_RUNS`], counting `current`, which
 /// stays; a run whose lock is held stays too. A removal that fails is passed over.
-fn prune(runs: &Utf8Path, current: &str) {
-    let Ok(entries) = runs.read_dir_utf8() else {
+fn prune(runs: &Path, current: &str) {
+    let Ok(entries) = utf8_path::read_dir(runs) else {
         return;
     };
     let mut names: Vec<String> = (entries.flatten())
@@ -1234,8 +1251,8 @@ fn prune(runs: &Utf8Path, current: &str) {
 /// is not there any more and none of whose runs may hold its lock ([`held`]). One whose `dir`
 /// file does not read, or whose directory cannot be looked at, stays; a removal that fails is
 /// passed over.
-fn forget_gone(root: &Utf8Path, current: &Utf8Path) {
-    let Ok(entries) = root.read_dir_utf8() else {
+fn forget_gone(root: &Path, current: &Path) {
+    let Ok(entries) = utf8_path::read_dir(root) else {
         return;
     };
     for entry in entries.flatten() {
@@ -1255,7 +1272,7 @@ fn forget_gone(root: &Utf8Path, current: &Utf8Path) {
         }
 
         // 2. None of its runs running: it goes.
-        let Ok(runs) = key.read_dir_utf8() else {
+        let Ok(runs) = utf8_path::read_dir(key) else {
             continue;
         };
         let running = (runs.flatten())
@@ -1271,7 +1288,7 @@ fn forget_gone(root: &Utf8Path, current: &Utf8Path) {
 /// is taken and let go at once. It is opened to read, which a lock needs no more than (the
 /// file may be another account's, or read-only); a lock that cannot be opened or tried is
 /// taken as held, so that a follower keeps following and the run is never pruned.
-pub(crate) fn held(path: &Utf8Path) -> bool {
+pub(crate) fn held(path: &Path) -> bool {
     let file = match File::open(path) {
         Ok(file) => file,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return false,
@@ -1287,9 +1304,9 @@ pub(crate) fn held(path: &Utf8Path) -> bool {
 }
 
 /// `dir`, canonical: links resolved, absolute.
-fn canonical(dir: &Utf8Path) -> Result<Utf8PathBuf, OpError> {
+fn canonical(dir: &Path) -> Result<PathBuf, OpError> {
     let real = std::fs::canonicalize(dir).map_err(|e| io_failed(dir, &e))?;
-    Utf8PathBuf::from_path_buf(real).map_err(|path| {
+    utf8_path::from_path_buf(real).map_err(|path| {
         invalid(
             format!("the directory {} is not UTF-8", path.display()),
             "dir",
@@ -1298,13 +1315,13 @@ fn canonical(dir: &Utf8Path) -> Result<Utf8PathBuf, OpError> {
 }
 
 /// Makes `dir` and its parents ([`private_dirs`]), or `E_IO`.
-fn make_dir(dir: &Utf8Path) -> Result<(), OpError> {
+fn make_dir(dir: &Path) -> Result<(), OpError> {
     private_dirs(dir).map_err(|e| io_failed(dir, &e))
 }
 
 /// Makes `dir` and its parents, each made here readable by its owner alone ([`RUNS_DIR_MODE`]):
 /// a check's log can hold whatever it printed, secrets among them.
-fn private_dirs(dir: &Utf8Path) -> io::Result<()> {
+fn private_dirs(dir: &Path) -> io::Result<()> {
     use std::os::unix::fs::DirBuilderExt as _;
     (std::fs::DirBuilder::new()
         .recursive(true)
@@ -1328,14 +1345,14 @@ fn rehint_dir(e: OpError) -> OpError {
 }
 
 /// `E_IO` for `path`, which failed with `e`.
-fn io_failed(path: &Utf8Path, e: &io::Error) -> OpError {
+fn io_failed(path: &Path, e: &io::Error) -> OpError {
     let mut error = error::error(
         ErrorCode::Io,
-        error::one_line(format!("{path}: {}", e.kind())),
+        error::one_line(format!("{path}: {}", e.kind(), path = path.display())),
     );
     error
         .details
-        .insert("path".to_owned(), path.as_str().into());
+        .insert("path".to_owned(), utf8_path::text(path).into());
     error
 }
 

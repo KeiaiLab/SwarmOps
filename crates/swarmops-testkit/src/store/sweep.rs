@@ -8,10 +8,10 @@
 
 use std::ops::RangeInclusive;
 use std::os::unix::process::ExitStatusExt;
+use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::sync::Arc;
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_core::{ChangesetId, ObjectKind};
 use swarmops_store::{
     ChangesetMeta, CommitInfo, CrashAtFs, FailAt, FailAtFs, FailMode, FsOps, Index, InjectedError,
@@ -59,7 +59,7 @@ fn insert(store: &MetaStore, n: u64) {
 }
 
 /// The checkpoint of the store at `root`.
-fn ckpt(root: &Utf8Path) -> u64 {
+fn ckpt(root: &Path) -> u64 {
     Journal::open(&super::layout_of(root), Arc::new(RealFs::new()))
         .unwrap()
         .ckpt()
@@ -67,12 +67,12 @@ fn ckpt(root: &Utf8Path) -> u64 {
 }
 
 /// The length of the journal of the store at `root`.
-fn log_len(root: &Utf8Path) -> u64 {
+fn log_len(root: &Path) -> u64 {
     super::file_len(super::layout_of(root).journal_log())
 }
 
 /// An index handle of its own on the store at `root`.
-fn index(root: &Utf8Path) -> Index {
+fn index(root: &Path) -> Index {
     Index::open(&super::layout_of(root), Arc::new(RealFs::new())).unwrap()
 }
 
@@ -142,7 +142,7 @@ pub enum Template {
 /// (durability is not their subject): changesets `0..n` past the checkpoint, `n` returned, so
 /// that the swept transaction `n` does what `template` names. Its root holds the `FORMAT` of
 /// `format`, which every open of it reads, as a repository's root does.
-pub fn sweep_template(template: Template, format: StoreFormat) -> (TempDir, Utf8PathBuf, u64) {
+pub fn sweep_template(template: Template, format: StoreFormat) -> (TempDir, PathBuf, u64) {
     let (dir, root) = super::temp_dir();
     std::fs::write(root.join("FORMAT"), format.marker()).unwrap();
     let layout = Layout::with_format(&root, format);
@@ -168,9 +168,9 @@ pub fn sweep_template(template: Template, format: StoreFormat) -> (TempDir, Utf8
 }
 
 /// A copy of the store at `template`, in a temp dir of its own.
-pub fn copy_of(template: &Utf8Path) -> (TempDir, Utf8PathBuf) {
+pub fn copy_of(template: &Path) -> (TempDir, PathBuf) {
     let (dir, root) = super::temp_dir();
-    fs::copy_dir(template.as_std_path(), root.as_std_path());
+    fs::copy_dir(template, &root);
     (dir, root)
 }
 
@@ -197,7 +197,7 @@ pub fn part_of(ks: RangeInclusive<u64>, part: u64, parts: u64) -> RangeInclusive
 
 /// How many filesystem calls `run` makes on a copy of the store at `template`, one index file
 /// synced at a time, no call failing.
-pub fn calls_of(template: &Utf8Path, run: impl FnOnce(&MetaStore)) -> u64 {
+pub fn calls_of(template: &Path, run: impl FnOnce(&MetaStore)) -> u64 {
     let (_dir, root) = copy_of(template);
     let counter = Arc::new(CrashAtFs::new(NoSyncFs, 0));
     let mut store = MetaStore::open_with_fs(&root, Arc::clone(&counter) as Arc<dyn FsOps>).unwrap();
@@ -214,7 +214,7 @@ pub fn calls_of(template: &Utf8Path, run: impl FnOnce(&MetaStore)) -> u64 {
 /// it committed (either, after an abort), the swept one's ref with it; and the index holds each
 /// changeset once, the checkpoint at the journal's end.
 #[track_caller]
-pub fn assert_recovers(root: &Utf8Path, template: u64, outcomes: &[(u64, Said)], what: &str) {
+pub fn assert_recovers(root: &Path, template: u64, outcomes: &[(u64, Said)], what: &str) {
     let store = MetaStore::open_with_fs(root, faults::checked(NoSyncFs))
         .unwrap_or_else(|e| panic!("{what}: the store does not open: {e}"));
     store
@@ -262,7 +262,7 @@ pub fn assert_recovers(root: &Utf8Path, template: u64, outcomes: &[(u64, Said)],
 
 /// What a child of the store-level sweeps does: the swept transaction `n` on the store at
 /// `root`, its calls failing or crashing as `plan` says; reports what it said.
-pub fn sweep_child(root: &Utf8Path, plan: &str) {
+pub fn sweep_child(root: &Path, plan: &str) {
     let parts: Vec<&str> = plan.split(':').collect();
     let k: u64 = parts[1].parse().unwrap();
     let (fs, n): (Arc<dyn FsOps>, u64) = match parts[0] {
@@ -293,7 +293,7 @@ pub fn sweep_child(root: &Utf8Path, plan: &str) {
 /// test's own module, which runs [`sweep_child`]), and returns what its transaction said:
 /// aborted only by the documented abort (a cut after a failed journal append that fails too),
 /// which says why on stderr, or by a planned crash.
-pub fn run_sweep_child(test: &str, root: &Utf8Path, plan: &str) -> Said {
+pub fn run_sweep_child(test: &str, root: &Path, plan: &str) -> Said {
     let child = child::run(
         child::this_test(test)
             .env(SWEEP_ROOT, root)

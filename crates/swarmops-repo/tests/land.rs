@@ -15,6 +15,7 @@ use std::convert::Infallible;
 use std::io;
 #[cfg(feature = "test-hooks")]
 use std::os::unix::process::ExitStatusExt;
+use std::path::{Path, PathBuf};
 #[cfg(feature = "test-hooks")]
 use std::process::Output;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -23,7 +24,6 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_core::{Changeset, ChangesetId, CodecError, ObjectId, RepoPath, Signature, Tree};
 use swarmops_repo::land::{
     Gated, LandOutcome, LandRequest, LandStatus, NothingToLandReason, Seal, SealFn, SealRefused,
@@ -31,6 +31,7 @@ use swarmops_repo::land::{
 };
 use swarmops_repo::merge::tree_diff::{PathFilter, delta_of};
 use swarmops_repo::{Advance, Change, CommitRequest, Depth, LocalRepo, OpId, RepoError};
+use swarmops_store::utf8_path;
 #[cfg(feature = "test-hooks")]
 use swarmops_store::{CRASH_AT_ENV, FAIL_AT_ENV, FS_CALLS_ENV, HookedFs, ORDER_CHECK_ENV};
 use swarmops_store::{FsOps, Journal, MetaStore, RealFs, Recovered, StoreError};
@@ -56,9 +57,9 @@ const OTHER: &str = "test/other";
 const LANDER: &str = "test/lander";
 
 /// A fresh store, its writes checked against the store's ordering rules.
-fn new_store() -> (TempDir, Utf8PathBuf, LocalRepo) {
+fn new_store() -> (TempDir, PathBuf, LocalRepo) {
     let dir = tempfile::tempdir().unwrap();
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+    let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
     let repo = LocalRepo::create_with_fs(&root, "test", checked(RealFs::new())).unwrap();
     (dir, root, repo)
 }
@@ -125,7 +126,7 @@ fn main_head(repo: &LocalRepo) -> ChangesetId {
 }
 
 /// How many object files the store at `root` holds: the files of its fan-out directories.
-fn object_count(root: &Utf8Path) -> usize {
+fn object_count(root: &Path) -> usize {
     let fanouts = std::fs::read_dir(root.join("objects")).unwrap();
     let fanouts = fanouts
         .map(Result::unwrap)
@@ -135,7 +136,7 @@ fn object_count(root: &Utf8Path) -> usize {
 }
 
 /// How many frames the journal of the store at `root` lists.
-fn frame_count(root: &Utf8Path) -> u64 {
+fn frame_count(root: &Path) -> u64 {
     Journal::open(&layout_of(root), Arc::new(RealFs::new()))
         .unwrap()
         .frame_count()
@@ -144,7 +145,7 @@ fn frame_count(root: &Utf8Path) -> u64 {
 
 /// The records of the frames past the first `frames` of the store at `root`: each frame's seq,
 /// the record's kind and its key.
-fn records_past(root: &Utf8Path, frames: u64) -> Vec<(u64, &'static str, Vec<u8>)> {
+fn records_past(root: &Path, frames: u64) -> Vec<(u64, &'static str, Vec<u8>)> {
     let meta = MetaStore::open(root).unwrap();
     let entries = meta
         .read()
@@ -1157,9 +1158,9 @@ struct ObjectReads {
 
 impl ObjectReads {
     /// Watches the object file of changeset `id` in the store at `root`.
-    fn watch(&self, root: &Utf8Path, id: ChangesetId) {
+    fn watch(&self, root: &Path, id: ChangesetId) {
         let file = layout_of(root).object_path(id.0);
-        let named = last_two(file.as_std_path());
+        let named = last_two(&file);
         self.watched.lock().unwrap().insert(named);
     }
 }
@@ -1221,7 +1222,7 @@ enum OtherRef {
 /// asserts the reads of the target's changesets.
 fn keyed_land_reads(other_ref: OtherRef) {
     let dir = tempfile::tempdir().unwrap();
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+    let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
     let repo = LocalRepo::create_with_fs(&root, "test", Arc::new(NoSyncFs)).unwrap();
     let mut chain = vec![commit_by(&repo, ACTOR, &[], vec![put("f", b"0\n")])];
     while chain.len() < 1_000 {
@@ -1331,7 +1332,7 @@ type Act = dyn Fn(&LocalRepo, usize) -> ChangesetId + Send + Sync;
 /// head through a handle of its own on the real filesystem, which the land does not see, until it
 /// has run `races` races. [`Racer::acting`] moves `main` its own way instead.
 struct Racer {
-    root: Utf8PathBuf,
+    root: PathBuf,
     /// The n-th race's move of `main` through the racer's handle: what `main` names after it.
     act: Box<Act>,
     races: usize,
@@ -1344,7 +1345,7 @@ struct Racer {
 
 impl Racer {
     /// A racer of the store at `root`, which runs `races` races.
-    fn new(root: &Utf8Path, races: usize, change: fn(usize) -> Vec<Change>) -> Arc<Racer> {
+    fn new(root: &Path, races: usize, change: fn(usize) -> Vec<Change>) -> Arc<Racer> {
         Racer::acting(root, races, move |other, n| {
             let head = main_head(other);
             advance(other, OTHER, &[head], change(n))
@@ -1354,7 +1355,7 @@ impl Racer {
     /// A racer of the store at `root` whose n-th race is `act(handle, n)`, which returns what
     /// `main` names after it.
     fn acting(
-        root: &Utf8Path,
+        root: &Path,
         races: usize,
         act: impl Fn(&LocalRepo, usize) -> ChangesetId + Send + Sync + 'static,
     ) -> Arc<Racer> {
@@ -1877,7 +1878,7 @@ fn an_exact_land_s_mismatch_reports_its_recovery() {
 
     // 1. The racer moves main through a handle whose listing in `journal.off` fails.
     let racer_root = root.clone();
-    let off = layout_of(&root).journal_off().into_std_path_buf();
+    let off = layout_of(&root).journal_off();
     let racer = Racer::acting(&root, 1, move |other, _| {
         let off = off.clone();
         let unlisting = FailingFs::new(move |method, p| method == "append_durable" && p == off);
@@ -1904,7 +1905,7 @@ fn an_exact_land_s_mismatch_reports_its_recovery() {
 /// A land that loses its first race to `main` (the racer edits the land's file past the in-lock
 /// merge's bound), for the gate tests below: the store's root, a handle the racer races, the
 /// racer, and the change's head.
-fn gated_race() -> (TempDir, Utf8PathBuf, LocalRepo, Arc<Racer>, ChangesetId) {
+fn gated_race() -> (TempDir, PathBuf, LocalRepo, Arc<Racer>, ChangesetId) {
     let (dir, root, repo) = new_store();
     let t0 = advance(
         &repo,
@@ -2786,7 +2787,7 @@ fn a_replay_is_decided_under_the_lock_after_the_tail_check() {
     let t0 = advance(&repo, ACTOR, &[], vec![put("a", b"a\n")]);
     let head = commit_by(&repo, ACTOR, &[t0], vec![put("b", b"b\n")]);
     drop(repo);
-    let off = layout_of(&root).journal_off().into_std_path_buf();
+    let off = layout_of(&root).journal_off();
     let unlisting = FailingFs::new(move |method, at| method == "append_durable" && at == off);
     let repo = LocalRepo::open_with_fs(&root, Arc::new(unlisting)).unwrap();
     let first = repo.land(keyed(head, "key-1")).unwrap();
@@ -2841,18 +2842,18 @@ const REPORT: &str = "land-child: ";
 
 /// The store and the head this process lands, if it is a child one of the sweeps spawned.
 #[cfg(feature = "test-hooks")]
-fn child() -> Option<(Utf8PathBuf, ChangesetId)> {
+fn child() -> Option<(PathBuf, ChangesetId)> {
     let root = std::env::var(CHILD_ROOT).ok()?;
     let head = std::env::var(CHILD_HEAD).expect("the head to land");
     let head = ChangesetId::new(ObjectId::from_hex(&head).expect("a full id"));
-    Some((Utf8PathBuf::from(root), head))
+    Some((PathBuf::from(root), head))
 }
 
 /// A child's part of the sweeps: lands `head` with [`SWEPT_KEY`] on the store at `root`, opened
 /// with the test hooks the environment sets (a call that crashes, or fails, and the order
 /// checker), and reports how the land ended: `landed <id> warnings <n>`, or `failed <error>`.
 #[cfg(feature = "test-hooks")]
-fn land_as_child(root: &Utf8Path, head: ChangesetId) {
+fn land_as_child(root: &Path, head: ChangesetId) {
     let landed = LocalRepo::open(root).and_then(|repo| repo.land(keyed(head, SWEPT_KEY)));
     match landed {
         Ok(out) => println!(
@@ -2867,7 +2868,7 @@ fn land_as_child(root: &Utf8Path, head: ChangesetId) {
 /// The sweeps' template: a store whose `main` is `t0`, with an agent's commit on it; and what the
 /// land of that commit makes, landed on a copy.
 #[cfg(feature = "test-hooks")]
-fn swept_template() -> (TempDir, Utf8PathBuf, Swept) {
+fn swept_template() -> (TempDir, PathBuf, Swept) {
     let (dir, template, repo) = new_store();
     let t0 = advance(
         &repo,
@@ -2883,8 +2884,8 @@ fn swept_template() -> (TempDir, Utf8PathBuf, Swept) {
     );
     drop(repo);
     let copy = tempfile::tempdir().unwrap();
-    let root = Utf8PathBuf::from_path_buf(copy.path().join("store")).unwrap();
-    copy_dir(template.as_std_path(), root.as_std_path());
+    let root = utf8_path::from_path_buf(copy.path().join("store")).unwrap();
+    copy_dir(&template, &root);
     let repo = LocalRepo::open_with_fs(&root, checked(RealFs::new())).unwrap();
     let want = repo.land(keyed(head, SWEPT_KEY)).unwrap().landed;
     (dir, template, Swept { t0, head, want })
@@ -2892,10 +2893,10 @@ fn swept_template() -> (TempDir, Utf8PathBuf, Swept) {
 
 /// A fresh copy of `template`, in a temp dir of its own.
 #[cfg(feature = "test-hooks")]
-fn copy_of(template: &Utf8Path) -> (TempDir, Utf8PathBuf) {
+fn copy_of(template: &Path) -> (TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
-    copy_dir(template.as_std_path(), root.as_std_path());
+    let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
+    copy_dir(template, &root);
     (dir, root)
 }
 
@@ -2971,7 +2972,7 @@ fn sweep(run: impl Fn(u64) -> bool + Sync) -> u64 {
 /// Runs the land of `test`'s child again in a child process on the store at `root`, with
 /// `hooks` set, and every call checked against the store's write-ordering rules.
 #[cfg(feature = "test-hooks")]
-fn land_child(test: &str, root: &Utf8Path, head: ChangesetId, hooks: &[(&str, &str)]) -> Output {
+fn land_child(test: &str, root: &Path, head: ChangesetId, hooks: &[(&str, &str)]) -> Output {
     let mut command = this_test(&test_name!(test));
     command
         .env(CHILD_ROOT, root)
@@ -2989,7 +2990,7 @@ fn land_child(test: &str, root: &Utf8Path, head: ChangesetId, hooks: &[(&str, &s
 /// `main` once ([`land_again`]). Returns whether the child finished, and whether the crash left
 /// the land on `main`.
 #[cfg(feature = "test-hooks")]
-fn land_crashing_at(template: &Utf8Path, swept: &Swept, k: u64) -> (bool, bool) {
+fn land_crashing_at(template: &Path, swept: &Swept, k: u64) -> (bool, bool) {
     let (_dir, root) = copy_of(template);
     let crash_at = k.to_string();
     let child = land_child(
@@ -3058,7 +3059,7 @@ struct Raced {
 /// The racer of the relocated crash sweep, on the store at `root`: one race, a change of a path
 /// the swept land does not touch.
 #[cfg(feature = "test-hooks")]
-fn sweep_racer(root: &Utf8Path) -> Arc<Racer> {
+fn sweep_racer(root: &Path) -> Arc<Racer> {
     Racer::new(root, 1, |_| vec![put("race/0", b"theirs\n")])
 }
 
@@ -3066,7 +3067,7 @@ fn sweep_racer(root: &Utf8Path) -> Arc<Racer> {
 /// test hooks the environment sets inside the [`sweep_racer`], whose own handle runs on the real
 /// filesystem, so that its calls are not counted.
 #[cfg(feature = "test-hooks")]
-fn land_raced_as_child(root: &Utf8Path, head: ChangesetId) {
+fn land_raced_as_child(root: &Path, head: ChangesetId) {
     let hooked = HookedFs::from_env().expect("the sweep sets a hook");
     let fs: Arc<dyn FsOps> = Arc::new(Watched(sweep_racer(root), hooked.into_fs()));
     let landed =
@@ -3084,7 +3085,7 @@ fn land_raced_as_child(root: &Utf8Path, head: ChangesetId) {
 /// The relocated sweep's template ([`swept_template`]'s store), with what the raced land makes,
 /// landed on a copy: relocated, in one attempt.
 #[cfg(feature = "test-hooks")]
-fn raced_template() -> (TempDir, Utf8PathBuf, Raced) {
+fn raced_template() -> (TempDir, PathBuf, Raced) {
     let (dir, template, swept) = swept_template();
     let (_copy, root) = copy_of(&template);
     let racer = sweep_racer(&root);
@@ -3138,7 +3139,7 @@ fn raced_landed(repo: &LocalRepo, raced: &Raced, what: &str) -> bool {
 /// replays `L'`, or lands: onto the racer's changeset as `L'` itself, the change a lander would
 /// make there. Returns whether the child finished, and whether the crash left `L'` on `main`.
 #[cfg(feature = "test-hooks")]
-fn relocated_crashing_at(template: &Utf8Path, raced: &Raced, k: u64) -> (bool, bool) {
+fn relocated_crashing_at(template: &Path, raced: &Raced, k: u64) -> (bool, bool) {
     let (_dir, root) = copy_of(template);
     let crash_at = k.to_string();
     let child = land_child(
@@ -3246,7 +3247,7 @@ enum Ended {
 /// How many filesystem calls the swept land makes, the child's opening of the store included: a
 /// dry run's count ([`FS_CALLS_ENV`]).
 #[cfg(feature = "test-hooks")]
-fn dry_run_calls(template: &Utf8Path, swept: &Swept) -> u64 {
+fn dry_run_calls(template: &Path, swept: &Swept) -> u64 {
     let (dir, root) = copy_of(template);
     let count = dir.path().join("calls");
     let child = land_child(
@@ -3266,7 +3267,7 @@ fn dry_run_calls(template: &Utf8Path, swept: &Swept) -> u64 {
 /// never a land behind an error. The same land again ends with it on `main` once. Returns how the
 /// child ended.
 #[cfg(feature = "test-hooks")]
-fn land_failing_at(template: &Utf8Path, swept: &Swept, k: u64, failure: &str) -> Ended {
+fn land_failing_at(template: &Path, swept: &Swept, k: u64, failure: &str) -> Ended {
     let (_dir, root) = copy_of(template);
     let fail_at = format!("{k}:{failure}");
     let child = land_child(

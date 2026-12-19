@@ -10,9 +10,9 @@ use std::fs::File;
 use std::io;
 use std::ops::ControlFlow;
 use std::os::unix::fs::FileExt;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_core::bytes;
 
 use super::{READ_WINDOW, sorted};
@@ -21,7 +21,7 @@ use crate::fs_ops::{self, StoreFs};
 
 /// See the module documentation.
 pub(crate) struct AppendOnlyColumn<const W: usize> {
-    path: Utf8PathBuf,
+    path: PathBuf,
     /// Read-only.
     file: File,
     /// What the column changes the file through, and locates its failures with.
@@ -38,7 +38,7 @@ impl<const W: usize> AppendOnlyColumn<W> {
     /// its creation.
     pub(crate) fn open(
         fs: &StoreFs,
-        path: Utf8PathBuf,
+        path: PathBuf,
         missing: &'static str,
     ) -> Result<Self, StoreError> {
         let file = fs_ops::open_regular(&path)
@@ -52,7 +52,7 @@ impl<const W: usize> AppendOnlyColumn<W> {
         })
     }
 
-    pub(crate) fn path(&self) -> &Utf8Path {
+    pub(crate) fn path(&self) -> &Path {
         &self.path
     }
 
@@ -165,7 +165,7 @@ impl<const W: usize> AppendOnlyColumn<W> {
     /// must hold exactly `at` entries until then, as the caller counts them: one that does not
     /// changed under the caller, [`StoreError::IndexCorrupt`].
     pub(crate) fn append(&self, entries: &[u8], at: u64) -> Result<(), StoreError> {
-        if self.fs.append(self.path.as_std_path(), entries)? == at * bytes::to_u64(W) {
+        if self.fs.append(&self.path, entries)? == at * bytes::to_u64(W) {
             Ok(())
         } else {
             Err(StoreError::IndexCorrupt {
@@ -182,7 +182,7 @@ impl<const W: usize> AppendOnlyColumn<W> {
         if len <= keep_len {
             return Ok(0);
         }
-        self.fs.truncate(self.path.as_std_path(), keep_len)?;
+        self.fs.truncate(&self.path, keep_len)?;
         Ok(len.div_ceil(bytes::to_u64(W)) - keep)
     }
 

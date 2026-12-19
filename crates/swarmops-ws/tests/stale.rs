@@ -3,7 +3,8 @@
 //! onto any target and `ws rebase --continue` answer `E_WS_STALE` and change nothing; a base
 //! made off the target never is.
 
-use camino::{Utf8Path, Utf8PathBuf};
+use std::path::Path;
+
 use serde_json::{Value, json};
 use swarmops_api::{
     GitImportReq, Identity, StatusAfter, StoreOps, UndoReq, WsCommitReq, WsDiffReq, WsLandReq,
@@ -114,7 +115,7 @@ fn details(base: &str, head: &str, base_op: u64, moved_op: Option<u64>) -> Value
 }
 
 /// The bytes of workspace `name`'s `workspace.json`.
-fn state_bytes(dir: &Utf8Path) -> Vec<u8> {
+fn state_bytes(dir: &Path) -> Vec<u8> {
     std::fs::read(state::path_in(dir)).unwrap()
 }
 
@@ -361,7 +362,7 @@ fn a_workspace_without_base_op_is_checked_as_before() {
 }
 
 /// Rewrites the `workspace.json` at `dir` without `base_op`, as an older binary writes it.
-fn drop_base_op(dir: &Utf8PathBuf) {
+fn drop_base_op(dir: &Path) {
     let path = state::path_in(dir);
     let mut wire: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     wire.as_object_mut().unwrap().remove("base_op");

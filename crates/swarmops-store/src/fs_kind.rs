@@ -3,7 +3,9 @@
 //! A filesystem not on the list (NFS, SMB, FUSE, 9p among them) is refused, fail-closed. On
 //! macOS the list is APFS and journaled HFS+, by the volume's type name (M12).
 
-use camino::Utf8Path;
+use std::path::Path;
+
+use crate::utf8_path;
 
 use crate::error::StoreError;
 
@@ -46,11 +48,11 @@ pub fn classify(f_type: i64) -> FsClass {
 /// the directory a create makes (a path not yet there is measured at its nearest ancestor).
 ///
 #[cfg(target_os = "linux")]
-pub fn check_supported_fs(path: &Utf8Path) -> Result<(), StoreError> {
+pub fn check_supported_fs(path: &Path) -> Result<(), StoreError> {
     // 1. The nearest ancestor that exists carries the filesystem the path will be on.
     let mut probe = path;
     let stat = loop {
-        match rustix::fs::statfs(probe.as_std_path()) {
+        match rustix::fs::statfs(probe) {
             Ok(stat) => break stat,
             Err(rustix::io::Errno::NOENT) => {}
             // Unreadable: not provably supported, so refused.
@@ -58,7 +60,7 @@ pub fn check_supported_fs(path: &Utf8Path) -> Result<(), StoreError> {
         }
 
         match probe.parent() {
-            Some(parent) if !parent.as_str().is_empty() => probe = parent,
+            Some(parent) if !utf8_path::text(parent).is_empty() => probe = parent,
             _ => return Err(StoreError::UnsupportedFs(path.to_path_buf())),
         }
     };
@@ -87,7 +89,7 @@ pub fn classify_macos(fstypename: &[u8], journaled: bool) -> FsClass {
 /// not support: on macOS, any volume but APFS and journaled HFS+ ([`classify_macos`]). `path`
 /// is measured at its nearest existing ancestor, and nothing is made.
 #[cfg(target_os = "macos")]
-pub fn check_supported_fs(path: &Utf8Path) -> Result<(), StoreError> {
+pub fn check_supported_fs(path: &Path) -> Result<(), StoreError> {
     use rustix::io::Errno;
 
     let refused = || StoreError::UnsupportedFs(path.to_path_buf());
@@ -95,7 +97,7 @@ pub fn check_supported_fs(path: &Utf8Path) -> Result<(), StoreError> {
     // 1. The nearest ancestor that exists carries the volume the path will be on.
     let mut probe = path;
     let stat = loop {
-        match rustix::fs::statfs(probe.as_std_path()) {
+        match rustix::fs::statfs(probe) {
             Ok(stat) => break stat,
             Err(Errno::NOENT | Errno::NOTDIR) => {}
             // Unreadable: not provably supported, so refused.
@@ -103,7 +105,7 @@ pub fn check_supported_fs(path: &Utf8Path) -> Result<(), StoreError> {
         }
 
         match probe.parent() {
-            Some(parent) if !parent.as_str().is_empty() => probe = parent,
+            Some(parent) if !utf8_path::text(parent).is_empty() => probe = parent,
             _ => return Err(refused()),
         }
     };
@@ -123,7 +125,7 @@ pub fn check_supported_fs(path: &Utf8Path) -> Result<(), StoreError> {
 
 /// Other platforms keep their own checks, and every path passes here.
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-pub fn check_supported_fs(path: &Utf8Path) -> Result<(), StoreError> {
+pub fn check_supported_fs(path: &Path) -> Result<(), StoreError> {
     let _ = path;
     Ok(())
 }

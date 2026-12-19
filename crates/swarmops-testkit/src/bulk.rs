@@ -25,12 +25,12 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use camino::Utf8PathBuf;
 use swarmops_core::{
     BlobId, ChangesetId, LeafKind, ObjectId, ObjectKind, RepoPath, Signature, Tree, TreeEntry,
     hash_object,
 };
 use swarmops_repo::{LocalRepo, RawChangeset};
+use swarmops_store::utf8_path;
 use swarmops_store::{DEFAULT_INIT_FORMAT, FsOps, StoreFormat};
 
 use crate::measure;
@@ -179,7 +179,7 @@ impl Spec {
 #[derive(Debug, Clone)]
 pub struct Fixture {
     /// The store's path.
-    pub store: Utf8PathBuf,
+    pub store: PathBuf,
     /// What it holds.
     pub spec: Spec,
     /// The last changeset, on `main`.
@@ -310,7 +310,7 @@ fn open_in(base: &Path, spec: Spec) -> Option<Fixture> {
     if !whole {
         return None;
     }
-    let store = Utf8PathBuf::from_path_buf(dir.join("store")).expect("a UTF-8 bench path");
+    let store = utf8_path::from_path_buf(dir.join("store")).expect("a UTF-8 bench path");
     Some(Fixture {
         store,
         spec,
@@ -463,8 +463,8 @@ impl Builder {
     }
 
     /// The store's path.
-    fn store_path(&self) -> Utf8PathBuf {
-        Utf8PathBuf::from_path_buf(self.dir.join("store")).expect("a UTF-8 bench path")
+    fn store_path(&self) -> PathBuf {
+        utf8_path::from_path_buf(self.dir.join("store")).expect("a UTF-8 bench path")
     }
 
     /// The store, created on first use and opened after.

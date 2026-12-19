@@ -11,7 +11,8 @@
 //! directory sync once what they name is done: a relaunch that finds one finishes it first
 //! (WS1, WS3).
 
-use camino::{Utf8Path, Utf8PathBuf};
+use std::path::{Path, PathBuf};
+
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -101,37 +102,37 @@ pub struct Intent {
 }
 
 /// The pending record of the workspace at `dir`, if one is there.
-pub fn read_pending(fs: &dyn FsOps, dir: &Utf8Path) -> Result<Option<Pending>, OpError> {
+pub fn read_pending(fs: &dyn FsOps, dir: &Path) -> Result<Option<Pending>, OpError> {
     read_json(fs, dir, PENDING_JSON)
 }
 
 /// Writes `pending` as the workspace's pending record, durably.
-pub fn write_pending(fs: &dyn FsOps, dir: &Utf8Path, pending: &Pending) -> Result<(), OpError> {
+pub fn write_pending(fs: &dyn FsOps, dir: &Path, pending: &Pending) -> Result<(), OpError> {
     write_json(fs, dir, PENDING_JSON, pending)
 }
 
 /// Removes the workspace's pending record, durably; none there is removed already.
-pub fn remove_pending(fs: &dyn FsOps, dir: &Utf8Path) -> Result<(), OpError> {
+pub fn remove_pending(fs: &dyn FsOps, dir: &Path) -> Result<(), OpError> {
     remove_json(fs, dir, PENDING_JSON)
 }
 
 /// The materialisation intent of the workspace at `dir`, if one is there.
-pub fn read_intent(fs: &dyn FsOps, dir: &Utf8Path) -> Result<Option<Intent>, OpError> {
+pub fn read_intent(fs: &dyn FsOps, dir: &Path) -> Result<Option<Intent>, OpError> {
     read_json(fs, dir, MATERIALIZE_JSON)
 }
 
 /// Writes `intent` as the workspace's materialisation intent, durably.
-pub fn write_intent(fs: &dyn FsOps, dir: &Utf8Path, intent: &Intent) -> Result<(), OpError> {
+pub fn write_intent(fs: &dyn FsOps, dir: &Path, intent: &Intent) -> Result<(), OpError> {
     write_json(fs, dir, MATERIALIZE_JSON, intent)
 }
 
 /// Removes the workspace's materialisation intent, durably; none there is removed already.
-pub fn remove_intent(fs: &dyn FsOps, dir: &Utf8Path) -> Result<(), OpError> {
+pub fn remove_intent(fs: &dyn FsOps, dir: &Path) -> Result<(), OpError> {
     remove_json(fs, dir, MATERIALIZE_JSON)
 }
 
 /// The journal directory of the workspace at `dir`.
-pub(crate) fn journal_in(dir: &Utf8Path) -> Utf8PathBuf {
+pub(crate) fn journal_in(dir: &Path) -> PathBuf {
     dir.join(SWARMWS_DIR).join(JOURNAL_DIR)
 }
 
@@ -143,14 +144,14 @@ fn shown(name: &str) -> String {
 /// Record `name` of the workspace at `dir`, parsed, if it is there.
 fn read_json<T: DeserializeOwned>(
     fs: &dyn FsOps,
-    dir: &Utf8Path,
+    dir: &Path,
     name: &str,
 ) -> Result<Option<T>, OpError> {
     // 1. The bytes, if any.
     let file = shown(name);
     let path = journal_in(dir).join(name);
-    let Some(bytes) = (fs.read(path.as_std_path()))
-        .map_err(|e| io_error::io_failed(FsMethod::Read, &file, &e))?
+    let Some(bytes) =
+        (fs.read(&path)).map_err(|e| io_error::io_failed(FsMethod::Read, &file, &e))?
     else {
         return Ok(None);
     };
@@ -168,36 +169,35 @@ fn read_json<T: DeserializeOwned>(
 /// Writes `value` as record `name` of the workspace at `dir`, whole and durably.
 fn write_json<T: Serialize>(
     fs: &dyn FsOps,
-    dir: &Utf8Path,
+    dir: &Path,
     name: &str,
     value: &T,
 ) -> Result<(), OpError> {
     // 1. The journal directory, there from the workspace's creation; made if a crash left none.
     let journal = journal_in(dir);
     let file = shown(name);
-    (fs.create_dir_all(journal.as_std_path()))
+    (fs.create_dir_all(&journal))
         .map_err(|e| io_error::io_failed(FsMethod::CreateDirAll, &file, &e))?;
 
     // 2. The record, replaced whole: temp, sync, rename, directory sync.
     let bytes = serde_json::to_vec(value).expect("an intent record serializes");
-    (fs.atomic_replace(journal.join(name).as_std_path(), &bytes))
+    (fs.atomic_replace(&journal.join(name), &bytes))
         .map_err(|e| io_error::io_failed(FsMethod::AtomicReplace, &file, &e))
 }
 
 /// Removes record `name` of the workspace at `dir`: an unlink, then a directory sync.
-fn remove_json(fs: &dyn FsOps, dir: &Utf8Path, name: &str) -> Result<(), OpError> {
+fn remove_json(fs: &dyn FsOps, dir: &Path, name: &str) -> Result<(), OpError> {
     // 1. The unlink; nothing there is removed already.
     let journal = journal_in(dir);
     let file = shown(name);
-    match fs.remove(journal.join(name).as_std_path()) {
+    match fs.remove(&journal.join(name)) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(io_error::io_failed(FsMethod::Remove, &file, &e)),
     }
 
     // 2. The removal made durable.
-    (fs.fsync_dir(journal.as_std_path()))
-        .map_err(|e| io_error::io_failed(FsMethod::FsyncDir, &file, &e))
+    (fs.fsync_dir(&journal)).map_err(|e| io_error::io_failed(FsMethod::FsyncDir, &file, &e))
 }
 
 #[cfg(test)]
@@ -212,7 +212,7 @@ mod tests {
     fn the_records_round_trip_and_go() {
         // 1. A workspace directory with its .swarmws/.
         let tmp = tempfile::tempdir().unwrap();
-        let dir = Utf8Path::from_path(tmp.path()).unwrap();
+        let dir = swarmops_store::utf8_path::from_path(tmp.path()).unwrap();
         std::fs::create_dir(dir.join(SWARMWS_DIR)).unwrap();
         let fs = RealFs::new();
 

@@ -958,8 +958,7 @@ pub(crate) fn read_record<T: DeserializeOwned>(
     // 1. The bytes, if any.
     let file = format!("{SWARMWS_DIR}/{name}");
     let path = ws.dir.join(&file);
-    let bytes = (ctx.fs.read(path.as_std_path()))
-        .map_err(|e| io_error::io_failed(FsMethod::Read, &file, &e))?;
+    let bytes = (ctx.fs.read(&path)).map_err(|e| io_error::io_failed(FsMethod::Read, &file, &e))?;
     let Some(bytes) = bytes else {
         return Ok(None);
     };
@@ -982,9 +981,8 @@ pub(crate) fn write_record<T: Serialize>(
 ) -> Result<(), OpError> {
     let file = format!("{SWARMWS_DIR}/{name}");
     let bytes = serde_json::to_vec(value).expect("a workspace record serializes");
-    (ctx.fs
-        .atomic_replace(ws.dir.join(&file).as_std_path(), &bytes))
-    .map_err(|e| io_error::io_failed(FsMethod::AtomicReplace, &file, &e))
+    (ctx.fs.atomic_replace(&ws.dir.join(&file), &bytes))
+        .map_err(|e| io_error::io_failed(FsMethod::AtomicReplace, &file, &e))
 }
 
 /// Removes record `name` of workspace `ws`, in `.swarmws/`: an unlink, then a directory sync;
@@ -992,7 +990,7 @@ pub(crate) fn write_record<T: Serialize>(
 pub(crate) fn remove_record(ctx: &Ctx<'_>, ws: &Workspace, name: &str) -> Result<(), OpError> {
     // 1. The unlink.
     let file = format!("{SWARMWS_DIR}/{name}");
-    match ctx.fs.remove(ws.dir.join(&file).as_std_path()) {
+    match ctx.fs.remove(&ws.dir.join(&file)) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(io_error::io_failed(FsMethod::Remove, &file, &e)),
@@ -1000,15 +998,14 @@ pub(crate) fn remove_record(ctx: &Ctx<'_>, ws: &Workspace, name: &str) -> Result
 
     // 2. The removal made durable.
     let dir = ws.dir.join(SWARMWS_DIR);
-    (ctx.fs.fsync_dir(dir.as_std_path()))
-        .map_err(|e| io_error::io_failed(FsMethod::FsyncDir, &file, &e))
+    (ctx.fs.fsync_dir(&dir)).map_err(|e| io_error::io_failed(FsMethod::FsyncDir, &file, &e))
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
     use std::sync::Arc;
 
-    use camino::{Utf8Path, Utf8PathBuf};
     use swarmops_api::{
         ChangeInput, ChangeOp, Identity, StatusAfter, StoreOps, WsCommitReq, WsCreateReq,
         WsResolveReq,
@@ -1027,11 +1024,11 @@ mod tests {
         /// Holds the store and the workspace.
         _tmp: TempDir,
         /// The store's root.
-        root: Utf8PathBuf,
+        root: PathBuf,
         /// The store.
         ops: LocalOps,
         /// The workspace's directory.
-        dir: Utf8PathBuf,
+        dir: PathBuf,
         /// The snapshot the update's record names.
         snapshot: String,
     }
@@ -1105,7 +1102,9 @@ mod tests {
     /// named yet; the base.
     fn on_base() -> (Cut, String) {
         let tmp = tempfile::tempdir().unwrap();
-        let root = Utf8Path::from_path(tmp.path()).unwrap().join("store");
+        let root = swarmops_store::utf8_path::from_path(tmp.path())
+            .unwrap()
+            .join("store");
         let (ops, _) = LocalOps::init(&root, "acme").unwrap();
         let base = commit_main(
             &ops,
@@ -1121,7 +1120,7 @@ mod tests {
             snapshot: String::new(),
         };
         let mut req = WsCreateReq::new("w".to_owned());
-        req.path = Some(cut.dir.to_string());
+        req.path = Some(cut.dir.display().to_string());
         req.base = base.as_str().into();
         req.all = true;
         req.status_after = StatusAfter::None;

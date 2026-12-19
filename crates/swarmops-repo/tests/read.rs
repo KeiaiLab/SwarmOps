@@ -9,14 +9,14 @@
 use std::fs;
 #[cfg(feature = "test-hooks")]
 use std::os::unix::process::ExitStatusExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 #[cfg(feature = "test-hooks")]
 use std::thread;
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_core::{ChangesetId, EntryKind, LeafKind, ObjectId, ObjectKind, hash_object};
 use swarmops_repo::{CasOutcome, CasResult, Depth, LocalRepo, RefState, RepoError, RepoInfo};
+use swarmops_store::utf8_path;
 #[cfg(feature = "test-hooks")]
 use swarmops_store::{CRASH_AT_ENV, ORDER_CHECK_ENV, RealFs};
 use swarmops_store::{ChangesetMeta, MetaStore, Recovered, StoreError, StoreFormat};
@@ -149,7 +149,7 @@ fn list_tree_of_missing_dir_is_none() {
 
 /// Inserts two changesets whose ids share their first 12 hex digits (`ab` × 6), with no
 /// objects, straight into the metadata store: only an index lookup can tell them apart.
-fn insert_prefix_twins(root: &Utf8Path) -> [ChangesetId; 2] {
+fn insert_prefix_twins(root: &Path) -> [ChangesetId; 2] {
     let twins = [1u8, 2].map(|last| {
         let mut id = [0xab; 32];
         id[31] = last;
@@ -279,7 +279,7 @@ fn after_second(ts: i64) {
 /// changesets and the `at` of `main`'s moves, oldest first.
 fn five_moves() -> (
     tempfile::TempDir,
-    Utf8PathBuf,
+    PathBuf,
     LocalRepo,
     [ChangesetId; 5],
     Vec<i64>,
@@ -639,7 +639,7 @@ fn a_create_over_another_format_s_crashed_create_makes_its_own_format() {
     for (crashed, asked) in [(formats[0], formats[1]), (formats[1], formats[0])] {
         let what = format!("{crashed:?}, then {asked:?}");
         let dir = tempfile::tempdir().unwrap();
-        let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+        let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
         drop(LocalRepo::create_as(&root, "crashed", crashed).unwrap());
         // As a crash before the link of FORMAT leaves it.
         fs::remove_file(root.join("FORMAT")).unwrap();
@@ -679,7 +679,7 @@ fn a_create_over_another_format_s_crashed_create_makes_its_own_format() {
 #[test]
 fn create_open_and_info() {
     let dir = tempfile::tempdir().unwrap();
-    let base = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
+    let base = utf8_path::from_path_buf(dir.path().to_path_buf()).unwrap();
     // create makes the directory, and the whole layout in it.
     let root = base.join("nested/store");
     let repo = LocalRepo::create(&root, "demo").unwrap();
@@ -740,7 +740,8 @@ fn create_open_and_info() {
             Err(RepoError::Store(StoreError::Format(_))) => {}
             other => panic!(
                 "{not_a_store}: expected Format, got {:?}",
-                other.map(|r| r.info())
+                other.map(|r| r.info()),
+                not_a_store = not_a_store.display()
             ),
         }
     }
@@ -822,7 +823,10 @@ fn a_huge_format_file_is_not_a_store_and_is_not_read_whole() {
     match LocalRepo::open(&root) {
         Err(RepoError::Store(StoreError::Format(what))) => assert_eq!(
             what,
-            format!("{root}/FORMAT is 1073741824 bytes long, not a store layout this build reads")
+            format!(
+                "{root}/FORMAT is 1073741824 bytes long, not a store layout this build reads",
+                root = root.display()
+            )
         ),
         other => panic!("expected Format, got {:?}", other.map(|r| r.info())),
     }
@@ -847,7 +851,8 @@ fn a_format_file_one_byte_too_long_is_refused_by_its_length() {
     };
     fs::write(&format, b"swarmops-store x\n").unwrap();
     refused(format!(
-        "{root}/FORMAT names a store layout this build does not read"
+        "{root}/FORMAT names a store layout this build does not read",
+        root = root.display()
     ));
     // A later format's marker is a newer build's store: `TooNew`, not a layout it cannot read.
     fs::write(&format, b"swarmops-store 4\n").unwrap();
@@ -859,7 +864,8 @@ fn a_format_file_one_byte_too_long_is_refused_by_its_length() {
     }
     fs::write(&format, b"swarmops-store 1\n\n").unwrap();
     refused(format!(
-        "{root}/FORMAT is 18 bytes long, not a store layout this build reads"
+        "{root}/FORMAT is 18 bytes long, not a store layout this build reads",
+        root = root.display()
     ));
     fs::write(&format, b"swarmops-store 1\n").unwrap();
     assert_eq!(
@@ -894,7 +900,7 @@ fn a_format_or_repo_that_is_a_directory_is_not_a_regular_file() {
             Err(RepoError::Store(StoreError::Io(failure))) => {
                 assert_eq!(
                     (failure.op, failure.file.as_deref()),
-                    (FileOp::Fs(FsMethod::Read), Some(Utf8Path::new(file))),
+                    (FileOp::Fs(FsMethod::Read), Some(Path::new(file))),
                     "{failure}"
                 );
                 assert_eq!(
@@ -930,7 +936,8 @@ fn a_huge_repo_file_is_not_a_store_and_is_not_read_whole() {
             what,
             format!(
                 "{root}/REPO is 1073741824 bytes long, more than a repository id and a name of \
-                 at most 255 bytes"
+                 at most 255 bytes",
+                root = root.display()
             )
         ),
         // The name's length, not the name: one read whole is a gigabyte long.
@@ -964,7 +971,8 @@ fn a_repo_file_holds_a_name_of_at_most_255_bytes() {
             what,
             format!(
                 "{root}/REPO is 289 bytes long, more than a repository id and a name of at most \
-                 255 bytes"
+                 255 bytes",
+                root = root.display()
             )
         ),
         other => panic!("expected Format, got {:?}", other.map(|r| r.info())),
@@ -977,7 +985,7 @@ fn create_refuses_a_name_of_more_than_255_bytes_before_touching_anything() {
     // refused before create makes any filesystem call, so nothing is made; one of 255 bytes
     // fills REPO to its 288 bytes and reads back whole.
     let dir = tempfile::tempdir().unwrap();
-    let store = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+    let store = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
     for name in ["n".repeat(256), "é".repeat(128)] {
         let chars = name.chars().count();
         let (recording, calls) = RecordingFs::new();
@@ -993,7 +1001,11 @@ fn create_refuses_a_name_of_more_than_255_bytes_before_touching_anything() {
             ),
         }
         assert_eq!(calls(), Vec::<String>::new(), "{chars} characters");
-        assert!(!store.exists(), "{chars} characters: {store} was made");
+        assert!(
+            !store.exists(),
+            "{chars} characters: {store} was made",
+            store = store.display()
+        );
     }
     let name = "n".repeat(255);
     let (recording, _calls) = RecordingFs::new();
@@ -1007,9 +1019,9 @@ fn create_refuses_mnt_paths_before_touching_them() {
     // WSL mounts Windows drives under /mnt/ (drvfs): no store may live there. The check is
     // made before anything is created, so this test leaves no trace on the drive.
     for store in ["/mnt/c/swarmops-test-store", "/mnt/z/no/such/drive/store"] {
-        match LocalRepo::create(Utf8Path::new(store), "x") {
+        match LocalRepo::create(Path::new(store), "x") {
             Err(RepoError::Store(StoreError::UnsupportedFs(refused))) => {
-                assert_eq!(refused, store);
+                assert_eq!(refused, Path::new(store));
             }
             other => panic!(
                 "{store}: expected UnsupportedFs, got {:?}",
@@ -1049,9 +1061,9 @@ fn create_refuses_a_path_that_leads_under_mnt_before_touching_it() {
         ("/usr/../mnt/no/such/../drive/store", "/mnt/no/drive/store"),
     ];
     for (store, leads_to) in stores {
-        match LocalRepo::create(Utf8Path::new(store), "x") {
+        match LocalRepo::create(Path::new(store), "x") {
             Err(RepoError::Store(StoreError::UnsupportedFs(refused))) => {
-                assert_eq!(refused, leads_to);
+                assert_eq!(refused, Path::new(leads_to));
             }
             other => panic!(
                 "{store}: expected UnsupportedFs, got {:?}",
@@ -1065,7 +1077,7 @@ fn create_refuses_a_path_that_leads_under_mnt_before_touching_it() {
 #[test]
 fn create_follows_symlinks_below_a_missing_directory_before_touching_anything() {
     let dir = tempfile::tempdir().unwrap();
-    let base = Utf8PathBuf::from_path_buf(dir.path().canonicalize().unwrap()).unwrap();
+    let base = utf8_path::from_path_buf(dir.path().canonicalize().unwrap()).unwrap();
     // Each link leads under /mnt/: one to a path that does not exist (where a directory
     // would be made all the same), one to /mnt itself. `nope/..` cancels a directory that does
     // not exist, so a walk up to the nearest existing ancestor would not see the link.
@@ -1078,7 +1090,7 @@ fn create_follows_symlinks_below_a_missing_directory_before_touching_anything() 
     ] {
         match LocalRepo::create(&base.join(store), "x") {
             Err(RepoError::Store(StoreError::UnsupportedFs(refused))) => {
-                assert_eq!(refused, leads_to, "{store}");
+                assert_eq!(refused, Path::new(leads_to), "{store}");
             }
             other => panic!(
                 "{store}: expected UnsupportedFs, got {:?}",
@@ -1087,7 +1099,7 @@ fn create_follows_symlinks_below_a_missing_directory_before_touching_anything() 
         }
     }
     assert_eq!(
-        entries(base.as_str()),
+        entries(utf8_path::text(&base)),
         Some(vec!["dangling".to_owned(), "mnt".to_owned()]),
         "nothing was created here"
     );
@@ -1116,16 +1128,16 @@ fn open_refuses_a_path_that_leads_under_mnt() {
     // FORMAT is read, so nothing under /mnt/ need exist, and nothing is made there.
     let before = entries("/mnt");
     let dir = tempfile::tempdir().unwrap();
-    let base = Utf8PathBuf::from_path_buf(dir.path().canonicalize().unwrap()).unwrap();
+    let base = utf8_path::from_path_buf(dir.path().canonicalize().unwrap()).unwrap();
     std::os::unix::fs::symlink("/mnt/swarmops-test-nowhere", base.join("dangling")).unwrap();
     let linked = base.join("dangling/x");
     for (store, leads_to) in [
         ("/mnt/c/swarmops-test-store", "/mnt/c/swarmops-test-store"),
-        (linked.as_str(), "/mnt/swarmops-test-nowhere/x"),
+        (utf8_path::text(&linked), "/mnt/swarmops-test-nowhere/x"),
     ] {
-        match LocalRepo::open(Utf8Path::new(store)) {
+        match LocalRepo::open(Path::new(store)) {
             Err(RepoError::Store(StoreError::UnsupportedFs(refused))) => {
-                assert_eq!(refused, leads_to);
+                assert_eq!(refused, Path::new(leads_to));
             }
             other => panic!(
                 "{store}: expected UnsupportedFs, got {:?}",
@@ -1145,7 +1157,7 @@ fn a_store_path_that_leads_to_non_utf8_is_refused_without_a_host_path() {
     // failure of working out where the path leads, an `E_IO`, not damage (`InvalidData`, which
     // is `E_STORE_CORRUPT`), and its text names no host path.
     let dir = tempfile::tempdir().unwrap();
-    let base = Utf8PathBuf::from_path_buf(dir.path().canonicalize().unwrap()).unwrap();
+    let base = utf8_path::from_path_buf(dir.path().canonicalize().unwrap()).unwrap();
     let target = std::ffi::OsStr::from_bytes(b"not-utf8-\xff");
     std::os::unix::fs::symlink(target, base.join("bad")).unwrap();
     let store = base.join("bad/x");
@@ -1164,14 +1176,14 @@ fn a_store_path_that_leads_to_non_utf8_is_refused_without_a_host_path() {
                     "{call}: {failure}"
                 );
                 let text = failure.to_string();
-                assert!(!text.contains(base.as_str()), "{call}: {text}");
+                assert!(!text.contains(utf8_path::text(&base)), "{call}: {text}");
                 assert!(!text.contains("not-utf8"), "{call}: {text}");
             }
             other => panic!("{call}: expected an I/O error resolving the path, got {other:?}"),
         }
     }
     assert_eq!(
-        entries(base.as_str()),
+        entries(utf8_path::text(&base)),
         Some(vec!["bad".to_owned()]),
         "nothing was created here"
     );
@@ -1182,9 +1194,9 @@ fn create_syncs_each_directory_it_makes() {
     // create makes the store root and the missing directories above it: each new entry is
     // made durable, by syncing the directory that holds it, outermost first.
     let dir = tempfile::tempdir().unwrap();
-    let base = Utf8PathBuf::from_path_buf(dir.path().canonicalize().unwrap()).unwrap();
+    let base = utf8_path::from_path_buf(dir.path().canonicalize().unwrap()).unwrap();
     let (fs, calls) = RecordingFs::new();
-    let fs = fs.naming_paths_in(base.clone().into_std_path_buf());
+    let fs = fs.naming_paths_in(base.clone());
     LocalRepo::create_with_fs(&base.join("a/b/store"), "demo", Arc::new(fs)).unwrap();
     let recorded = calls();
     assert_eq!(
@@ -1202,7 +1214,7 @@ fn create_syncs_each_directory_it_makes() {
     // its entry synced once all the same.
     fs::create_dir(base.join("made")).unwrap();
     let (fs, calls) = RecordingFs::new();
-    let fs = fs.naming_paths_in(base.clone().into_std_path_buf());
+    let fs = fs.naming_paths_in(base.clone());
     LocalRepo::create_with_fs(&base.join("made"), "demo", Arc::new(fs)).unwrap();
     let recorded = calls();
     assert_eq!(
@@ -1224,19 +1236,19 @@ fn create_and_open_name_a_failed_call_relative_to_the_store() {
     use swarmops_testkit::fs::FailingFs;
 
     let dir = tempfile::tempdir().unwrap();
-    let base = Utf8PathBuf::from_path_buf(dir.path().canonicalize().unwrap()).unwrap();
+    let base = utf8_path::from_path_buf(dir.path().canonicalize().unwrap()).unwrap();
     let store = base.join("store");
     // The real filesystem, but that its calls of `method` on `path` fail.
-    let failing = |method: &'static str, path: Utf8PathBuf| -> Arc<dyn FsOps> {
+    let failing = |method: &'static str, path: PathBuf| -> Arc<dyn FsOps> {
         Arc::new(FailingFs::new(move |called, at| {
-            called == method && at == path.as_std_path()
+            called == method && at == path
         }))
     };
     let located = |result: Result<LocalRepo, RepoError>| match result {
         Err(RepoError::Store(StoreError::Io(IoFailure { op, file, .. }))) => (op, file),
         other => panic!("expected an I/O failure, got {:?}", other.map(|r| r.info())),
     };
-    let named = |method, file: Option<&str>| (FileOp::Fs(method), file.map(Utf8PathBuf::from));
+    let named = |method, file: Option<&str>| (FileOp::Fs(method), file.map(PathBuf::from));
 
     let create = |fs| LocalRepo::create_with_fs(&store, "demo", fs);
     assert_eq!(
@@ -1266,9 +1278,9 @@ fn create_calls() -> Vec<String> {
 
 /// The filesystem calls of a FORMAT 1 `LocalRepo::create`, in order, at a store path where
 /// `leave` first left what an earlier create that crashed did.
-fn create_calls_over(leave: impl FnOnce(&Utf8Path)) -> Vec<String> {
+fn create_calls_over(leave: impl FnOnce(&Path)) -> Vec<String> {
     let dir = tempfile::tempdir().unwrap();
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+    let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
     leave(&root);
     // create canonicalizes the store path; record paths against the canonical root.
     let canonical_dir = dir.path().canonicalize().unwrap();
@@ -1411,7 +1423,7 @@ fn a_create_removes_leftover_staging_through_the_seam() {
 #[cfg(feature = "test-hooks")]
 fn create_crashing_at(k: u64, total: u64) {
     let dir = tempfile::tempdir().unwrap();
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+    let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
     let child = run(
         this_test(&test_name!("create_resumes_after_a_crash_at_any_call"))
             .env(CHILD_ROOT, &root)
@@ -1452,7 +1464,7 @@ fn create_crashing_at(k: u64, total: u64) {
 #[test]
 #[cfg(feature = "test-hooks")]
 fn create_resumes_after_a_crash_at_any_call() {
-    if let Some(root) = std::env::var(CHILD_ROOT).ok().map(Utf8PathBuf::from) {
+    if let Some(root) = std::env::var(CHILD_ROOT).ok().map(PathBuf::from) {
         // SWARMOPS_TEST_CRASH_AT is set: create's k-th filesystem call aborts the process. The
         // create of the format whose calls `create_calls` counts.
         LocalRepo::create_as(&root, "demo", StoreFormat::V1).unwrap();
@@ -1661,9 +1673,9 @@ mod span {
     /// A repository at `root`, made by `new_repo`, opened again on a `RecordingFs` that names
     /// each call by its path in the store; and the function that returns the calls made since it
     /// last ran.
-    fn recorded(root: &Utf8Path) -> (LocalRepo, impl Fn() -> Vec<String>) {
+    fn recorded(root: &Path) -> (LocalRepo, impl Fn() -> Vec<String>) {
         let (recording, calls) = RecordingFs::new();
-        let recording = recording.naming_paths_in(root.as_std_path().to_path_buf());
+        let recording = recording.naming_paths_in(root.to_path_buf());
         (
             LocalRepo::open_with_fs(root, Arc::new(recording)).unwrap(),
             calls,
@@ -1672,7 +1684,7 @@ mod span {
 
     /// `read objects/<2hex>/<62hex>`: how the recorder names a read of object `id`'s file.
     fn read_of(id: ObjectId) -> String {
-        format!("read {}", Layout::new("").object_path(id))
+        format!("read {}", Layout::new("").object_path(id).display())
     }
 
     /// Bytes 1000 to 1099 of a mebibyte stored raw and of one stored zstd: those bytes alone, with

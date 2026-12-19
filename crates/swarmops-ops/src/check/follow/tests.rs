@@ -2,18 +2,19 @@
 
 use std::ffi::OsString;
 use std::io::Write as _;
+use std::path::PathBuf;
 
-use camino::Utf8PathBuf;
 use swarmops_api::{CheckLogEnd, CheckLogStream, CheckOutcome, CheckStage};
+use swarmops_store::utf8_path;
 
 use super::*;
 use crate::check::run::{RunOpts, run_dir};
 use swarmops_api::MAX_FAILED_LOGS;
 
 /// A directory with `checks`, its runs below a root beside it: the directory, the runs of it.
-fn tree(checks: &str) -> (tempfile::TempDir, Utf8PathBuf, Utf8PathBuf) {
+fn tree(checks: &str) -> (tempfile::TempDir, PathBuf, PathBuf) {
     let tmp = tempfile::tempdir().unwrap();
-    let base = Utf8PathBuf::from_path_buf(std::fs::canonicalize(tmp.path()).unwrap()).unwrap();
+    let base = utf8_path::from_path_buf(std::fs::canonicalize(tmp.path()).unwrap()).unwrap();
     let dir = base.join("tree");
     std::fs::create_dir_all(dir.join(".swarmops")).unwrap();
     std::fs::write(
@@ -32,9 +33,9 @@ fn nothing(_: &str) -> Option<OsString> {
 }
 
 /// Runs the checks of `dir`, its runs below the root above `runs`; the run's id.
-fn ran(dir: &Utf8Path, runs: &Utf8Path) -> String {
+fn ran(dir: &Path, runs: &Path) -> String {
     let mut opts = RunOpts::new(&nothing);
-    opts.runs_root = runs.parent().map(Utf8Path::to_owned);
+    opts.runs_root = runs.parent().map(Path::to_owned);
     let resp = match run_dir(dir, CheckStage::BeforeLand, &[], &opts) {
         Ok(resp) => resp,
         Err(e) => serde_json::from_value(e.details["run"].clone()).unwrap(),
@@ -144,7 +145,7 @@ fn a_follower_gives_what_was_written_since() {
         "0193f1e2-0000-7000-8000-000000000001",
         CheckStage::BeforeLand,
         ".swarmops/checks.toml",
-        run.as_str(),
+        utf8_path::text(&run),
     );
     result.checks = vec![swarmops_api::CheckRunOut::new(
         "a",
@@ -278,9 +279,9 @@ fn a_record_that_no_run_wrote_is_not_read() {
 }
 
 /// The run of `dir` with its result, whatever its checks did.
-fn ran_whole(dir: &Utf8Path, runs: &Utf8Path) -> CheckRunResp {
+fn ran_whole(dir: &Path, runs: &Path) -> CheckRunResp {
     let mut opts = RunOpts::new(&nothing);
-    opts.runs_root = runs.parent().map(Utf8Path::to_owned);
+    opts.runs_root = runs.parent().map(Path::to_owned);
     match run_dir(dir, CheckStage::BeforeLand, &[], &opts) {
         Ok(resp) => resp,
         Err(e) => serde_json::from_value(e.details["run"].clone()).unwrap(),
@@ -475,7 +476,7 @@ fn a_run_is_found_through_its_lines() {
     let (_tmp, dir, runs) = tree(&failing(1));
     let lines_dir = runs.parent().unwrap().join("lines");
     let mut opts = RunOpts::new(&nothing);
-    opts.runs_root = runs.parent().map(Utf8Path::to_owned);
+    opts.runs_root = runs.parent().map(Path::to_owned);
     opts.lines = Some(lines_dir.clone());
     let error = run_dir(&dir, CheckStage::BeforeLand, &[], &opts).unwrap_err();
     let resp: CheckRunResp = serde_json::from_value(error.details["run"].clone()).unwrap();
@@ -524,7 +525,7 @@ fn a_run_is_found_through_its_lines() {
     assert_eq!(no_dir.details["reason"], "run_dir", "{no_dir:?}");
     let hint = no_dir.hint.unwrap();
     assert!(hint.contains("--dir") && hint.contains("--ws"), "{hint}");
-    rewrite(&|line| line["run_dir"] = runs.join(other).as_str().into());
+    rewrite(&|line| line["run_dir"] = utf8_path::text(&runs.join(other)).into());
     let renamed = run_through_lines(&lines_dir, &resp.run).unwrap_err();
     assert_eq!(renamed.details["reason"], "run_dir", "{renamed:?}");
 

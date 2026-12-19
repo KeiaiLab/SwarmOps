@@ -16,10 +16,9 @@ use std::fmt::Write as _;
 use std::fs;
 use std::ops::Index;
 use std::os::unix::fs::PermissionsExt as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use assert_cmd::Command;
-use camino::{Utf8Path, Utf8PathBuf};
 use serde::de::{self, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::ser::{SerializeMap, SerializeSeq, Serializer};
 use serde::{Deserialize, Serialize};
@@ -588,7 +587,9 @@ fn check_log_golden() {
     let dir = format!("{tmp}/tree");
     fs::create_dir_all(format!("{dir}/.swarmops")).unwrap();
     let canonical = fs::canonicalize(&dir).unwrap();
-    let key = swarmops_ops::check::log::dir_key(camino::Utf8Path::from_path(&canonical).unwrap());
+    let key = swarmops_ops::check::log::dir_key(
+        swarmops_store::utf8_path::from_path(&canonical).unwrap(),
+    );
     s.name(&key, "dir_key");
     let id = "0193f1e2-0000-7000-8000-00000000c10c";
     let run = format!("{tmp}/runs/{key}/{id}");
@@ -1274,7 +1275,7 @@ fn prefix_twins_golden() {
     s.name_at(&init, "/result/repo_id", "repo_id");
 
     // 1. The twins: ids `ab…ab01` and `ab…ab02`, each with a distinct root tree.
-    let meta = MetaStore::open(&Utf8PathBuf::from(&store)).expect("open the metadata store");
+    let meta = MetaStore::open(&PathBuf::from(&store)).expect("open the metadata store");
     let mut write = meta.write().expect("take the store's lock");
     for last in [1u8, 2] {
         let mut id = [TWIN_BYTE; 32];
@@ -1955,7 +1956,7 @@ fn a_journal_off_zero_filled_far_past_its_entries_fails_reads_and_writes_at_once
         .run_as(AGENT, &["ref", "set", "main", &c1, "--create"], &[])
         .ok();
     let layout = store.layout();
-    let len = |path: Utf8PathBuf| fs::metadata(path).unwrap().len();
+    let len = |path: PathBuf| fs::metadata(path).unwrap().len();
     let log_len = len(layout.journal_log());
     fs::OpenOptions::new()
         .write(true)
@@ -2502,7 +2503,7 @@ fn verify_problems_exit_1_with_the_report() {
 
     // The blob is gone from the store.
     let blob = hash_object(ObjectKind::Blob, b"content");
-    fs::remove_file(Layout::new(Utf8PathBuf::from(&store)).object_path(blob)).unwrap();
+    fs::remove_file(Layout::new(PathBuf::from(&store)).object_path(blob)).unwrap();
     // A structural verify's next step is a deep one, which finds damaged bytes too; a deep
     // one's is restoring what it names.
     for (deep, next) in [(false, "swarmops verify --deep"), (true, "backup")] {
@@ -2543,7 +2544,7 @@ fn verify_reports_an_external_id_entry_of_huge_length_as_corrupt() {
     let store = s.store();
     s.run(&["init", &store]);
     let key = "ab".repeat(20);
-    let entry = Layout::new(Utf8PathBuf::from(&store)).external_id_path("git", &[0xab; 20]);
+    let entry = Layout::new(PathBuf::from(&store)).external_id_path("git", &[0xab; 20]);
     fs::create_dir_all(entry.parent().unwrap()).unwrap();
     fs::File::create(&entry).unwrap().set_len(1 << 40).unwrap();
 
@@ -2757,14 +2758,14 @@ fn error_codes_reach_the_cli() {
 
     // Last, as it damages the store: verify finds the blob gone.
     let blob = hash_object(ObjectKind::Blob, b"pub fn f() {}\n");
-    fs::remove_file(Layout::new(Utf8PathBuf::from(&store)).object_path(blob)).unwrap();
+    fs::remove_file(Layout::new(PathBuf::from(&store)).object_path(blob)).unwrap();
     let corrupt = s.run(&["--repo", &store, "verify"]);
     assert_eq!(corrupt.code(), "E_STORE_CORRUPT");
     raised.push("E_STORE_CORRUPT");
     // A metadata file that does not parse, and one that does not open: each failure names the
     // file operation and the store file it failed on, relative to the store's root, and neither
     // message carries the store's path.
-    let layout = Layout::new(Utf8PathBuf::from(&store));
+    let layout = Layout::new(PathBuf::from(&store));
     fs::write(layout.journal_ckpt(), [0; 3]).unwrap();
     let malformed = s.run(&["--repo", &store, "info"]);
     assert_eq!((malformed.code(), malformed.exit), ("E_STORE_CORRUPT", 1));
@@ -2989,7 +2990,7 @@ fn check_pin_exists(code: &str, why: &str) {
     let owner = words[at - 2].strip_suffix("'s");
 
     // 2. Its source file.
-    let here = Utf8PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let here = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let (module, name) = path.rsplit_once("::").unwrap_or(("cli", path));
     let first = module.split("::").next().unwrap_or(module);
     let file = match owner {
@@ -2999,14 +3000,20 @@ fn check_pin_exists(code: &str, why: &str) {
     .join(format!("{first}.rs"));
 
     // 3. The function defined there, a test: `fn x(` under its attributes, `#[test]` among them.
-    let source = fs::read_to_string(&file).unwrap_or_else(|e| panic!("{code}: {file}: {e}"));
+    let source = fs::read_to_string(&file)
+        .unwrap_or_else(|e| panic!("{code}: {file}: {e}", file = file.display()));
     let at = source.find(&format!("fn {name}("));
-    let at = at.unwrap_or_else(|| panic!("{code}: no test {path} in {file}"));
+    let at =
+        at.unwrap_or_else(|| panic!("{code}: no test {path} in {file}", file = file.display()));
     let line = source[..at].rfind('\n').map_or(0, |end| end + 1);
     let test = attributes_of(&source[..line])
         .iter()
         .any(|attribute| attribute.trim() == "#[test]");
-    assert!(test, "{code}: {path} in {file} is not a test");
+    assert!(
+        test,
+        "{code}: {path} in {file} is not a test",
+        file = file.display()
+    );
 
     // 4. Its body, or a snapshot of it, holds the code.
     let body = body_of(&source[line..]);
@@ -3042,7 +3049,7 @@ fn body_of(item: &str) -> &str {
 
 /// The insta snapshots beside `file` of test `path` (`<module>::<name>`): their names end in
 /// `__<module>__<name>`, or that and `-<n>` for a test's further ones.
-fn snapshots_of(file: &Utf8Path, path: &str) -> Vec<String> {
+fn snapshots_of(file: &Path, path: &str) -> Vec<String> {
     // 1. The snapshot directory beside the file; none, no snapshots.
     let dir = file
         .parent()
@@ -3056,7 +3063,7 @@ fn snapshots_of(file: &Utf8Path, path: &str) -> Vec<String> {
     let suffix = format!("__{}", path.replace("::", "__"));
     let mut found = Vec::new();
     for entry in entries {
-        let entry = entry.unwrap_or_else(|e| panic!("{dir}: {e}"));
+        let entry = entry.unwrap_or_else(|e| panic!("{dir}: {e}", dir = dir.display()));
         let file_name = entry.file_name().into_string().unwrap_or_default();
         let Some(stem) = file_name.strip_suffix(".snap") else {
             continue;
@@ -3110,10 +3117,10 @@ fn holds_code_whole() {
 /// and the changelog as "55 of the 55 error codes", the goals' G6 row as "55 codes, 55 pinned".
 fn check_doc_counts() {
     // 1. The repository's root, two directories above this crate.
-    let root = Utf8PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let read = |name: &str| {
         let file = root.join(name);
-        fs::read_to_string(&file).unwrap_or_else(|e| panic!("{file}: {e}"))
+        fs::read_to_string(&file).unwrap_or_else(|e| panic!("{file}: {e}", file = file.display()))
     };
 
     // 2. The known limitations and the changelog.
@@ -3404,7 +3411,7 @@ fn land_cases(s: &mut Session, store: &str, c1: &str) -> Vec<(&'static str, Vec<
 
 /// The workspace whose lock the test holds, and the command that then meets it.
 struct Locked {
-    dir: camino::Utf8PathBuf,
+    dir: std::path::PathBuf,
     args: Vec<String>,
 }
 
@@ -3628,7 +3635,7 @@ fn ws_cases(s: &mut Session, store: &str, c1: &str) -> (Vec<(&'static str, Vec<S
         cases.push(("E_WS_UNPORTABLE", args));
     }
     let locked = Locked {
-        dir: camino::Utf8PathBuf::from(&w1),
+        dir: std::path::PathBuf::from(&w1),
         args: on(&["ws", "discard", "--ws", "w1"]),
     };
     (cases, locked)
@@ -5882,7 +5889,7 @@ fn gc_repair_upgrade_golden() {
     let c1 = s.commit(&store, None, "a.txt", "1\n", "c1");
     let c2 = s.commit(&store, Some(&c1), "a.txt", "2\n", "c2");
     s.commit(&store, Some(&c2), "a.txt", "3\n", "c3");
-    let off = Layout::new(Utf8PathBuf::from(&store)).journal_off();
+    let off = Layout::new(PathBuf::from(&store)).journal_off();
     let mut entries = fs::read(&off).unwrap();
     entries[OFFSET_ENTRY..2 * OFFSET_ENTRY].fill(0);
     fs::write(&off, entries).unwrap();
@@ -5927,18 +5934,27 @@ const NO_EXAMPLE: &str = "No recorded example yet.";
 /// runs each (`docs/reference/commands/<name>.md`, `### CLI` under `## Examples`).
 #[test]
 fn maintenance_pages_show_an_example() {
-    let dir = Utf8PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/reference/commands");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/reference/commands");
     for name in MAINTENANCE_PAGES {
         let file = dir.join(format!("{name}.md"));
-        let page = fs::read_to_string(&file).unwrap_or_else(|e| panic!("{file}: {e}"));
+        let page = fs::read_to_string(&file)
+            .unwrap_or_else(|e| panic!("{file}: {e}", file = file.display()));
 
         // The CLI example: from its heading to the next heading of any level.
         let (_, cli) = page
             .split_once("### CLI\n")
-            .unwrap_or_else(|| panic!("{file}: no CLI example"));
+            .unwrap_or_else(|| panic!("{file}: no CLI example", file = file.display()));
         let cli = cli.split("\n#").next().unwrap_or_default();
-        assert!(!cli.contains(NO_EXAMPLE), "{file}: {cli}");
-        assert!(cli.contains(&format!(" {name}")), "{file}: {cli}");
+        assert!(
+            !cli.contains(NO_EXAMPLE),
+            "{file}: {cli}",
+            file = file.display()
+        );
+        assert!(
+            cli.contains(&format!(" {name}")),
+            "{file}: {cli}",
+            file = file.display()
+        );
     }
 }
 
@@ -6776,9 +6792,9 @@ mod derive {
 mod crafted_derived_values {
     use std::fs;
     use std::io;
+    use std::path::PathBuf;
     use std::sync::Arc;
 
-    use camino::Utf8PathBuf;
     use serde_json::{Value, json};
     use swarmops_core::{ChangesetId, ObjectId};
     use swarmops_repo::{FirstParentSkipList, LocalRepo};
@@ -6879,7 +6895,7 @@ mod crafted_derived_values {
     /// committed through the library (nothing synced) into `store`: the chain's ids, its root
     /// first, and the side branch's.
     fn chain_and_side_branch(store: &Store) -> (Vec<ChangesetId>, Vec<ChangesetId>) {
-        let root = Utf8PathBuf::from(store.path());
+        let root = PathBuf::from(store.path());
         let repo = LocalRepo::open_with_fs(&root, Arc::new(NoSyncFs)).unwrap();
         let commit = |parent: Option<ChangesetId>, message: &str| {
             let parents: Vec<ChangesetId> = parent.into_iter().collect();
@@ -6915,7 +6931,7 @@ mod crafted_derived_values {
         assert_eq!(resolve().ok()["id"], main[75].to_string().as_str());
         assert_eq!(findings(&store), json!([]));
 
-        let root = Utf8PathBuf::from(store.path());
+        let root = PathBuf::from(store.path());
         let repo = LocalRepo::open(&root).unwrap();
         let mut list = repo
             .derived::<FirstParentSkipList>(head, &())
@@ -7196,7 +7212,7 @@ fn merge_not_signable_step(
         swarmops_core::ChangesetId::new(id)
     };
     let merge = {
-        let repo = swarmops_repo::LocalRepo::open(camino::Utf8Path::new(&store)).expect("open");
+        let repo = swarmops_repo::LocalRepo::open(std::path::Path::new(&store)).expect("open");
         let who = swarmops_core::Signature::new(
             AGENT.as_bytes().to_vec(),
             b"agent@test.swarmops.local".to_vec(),

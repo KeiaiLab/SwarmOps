@@ -11,11 +11,11 @@
 
 use std::fs;
 use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_core::{
     Changeset, ChangesetId, DeltaEntry, DeltaOp, LeafKind, ObjectId, ObjectKind, Tree, TreeId,
     hash_object,
@@ -23,6 +23,7 @@ use swarmops_core::{
 use swarmops_repo::{
     Depth, LocalRepo, MismatchCause, RepoError, StoreError, VerifyProblem, VerifyReport,
 };
+use swarmops_store::utf8_path;
 use swarmops_store::{
     ChangesetMeta, FsObjectStore, FsOps, Index, Journal, Layout, MetaLock, MetaStore, ObjectStore,
     RealFs, Record, StoreFormat,
@@ -36,13 +37,13 @@ use swarmops_testkit::store::lying_zstd;
 use tempfile::TempDir;
 
 /// The file of object `id` in the store at `root`.
-fn object_file(root: &Utf8Path, id: ObjectId) -> Utf8PathBuf {
+fn object_file(root: &Path, id: ObjectId) -> PathBuf {
     layout_of(root).object_path(id)
 }
 
 /// How many object files the store at `root` holds: the 62-hex files of its fan-out
 /// directories.
-fn object_count(root: &Utf8Path) -> u64 {
+fn object_count(root: &Path) -> u64 {
     let mut count = 0;
     for byte in 0..=255u8 {
         for file in fs::read_dir(root.join(format!("objects/{byte:02x}"))).unwrap() {
@@ -58,7 +59,7 @@ fn object_count(root: &Utf8Path) -> u64 {
 /// Compacts the index of the store at `root` under the writer lock, so that the sorted views
 /// cover every record; returns how many they cover. FORMAT 1 and 2 only: the tests that call it
 /// make FORMAT 2 stores (FORMAT 3's runs do not compact).
-fn compact(root: &Utf8Path) -> u64 {
+fn compact(root: &Path) -> u64 {
     let layout = layout_of(root);
     let _lock = MetaLock::acquire(&layout, Duration::from_secs(10)).unwrap();
     Index::open(&layout, Arc::new(RealFs::new()))
@@ -91,7 +92,7 @@ fn changeset(parents: Vec<ChangesetId>, root: TreeId, delta: Vec<DeltaEntry>) ->
 /// transaction of its own with `parents` and `delta_hash` (which may not be the object's);
 /// returns its id.
 fn record_by_hand(
-    root: &Utf8Path,
+    root: &Path,
     cs: &Changeset,
     parents: Vec<ChangesetId>,
     delta_hash: [u8; 32],
@@ -113,7 +114,7 @@ fn record_by_hand(
 }
 
 /// Swaps entries `a` and `b` (each `width` bytes) of file `path`.
-fn swap_entries(path: &Utf8Path, width: usize, a: usize, b: usize) {
+fn swap_entries(path: &Path, width: usize, a: usize, b: usize) {
     let mut bytes = fs::read(path).unwrap();
     let first = bytes[a * width..(a + 1) * width].to_vec();
     let second = bytes[b * width..(b + 1) * width].to_vec();
@@ -123,7 +124,7 @@ fn swap_entries(path: &Utf8Path, width: usize, a: usize, b: usize) {
 }
 
 /// The recs of the id view's first two entries, in the store at `root`.
-fn first_two_recs(root: &Utf8Path) -> [u64; 2] {
+fn first_two_recs(root: &Path) -> [u64; 2] {
     let index = Index::open(&layout_of(root), Arc::new(RealFs::new())).unwrap();
     let view = index.ids_view();
     [view.rec_at(0).unwrap(), view.rec_at(1).unwrap()]
@@ -294,7 +295,7 @@ fn verify_detects_corrupt_blob_and_missing_object() {
 /// Rewrites the file of object `id` in the store at `root` as a zstd object whose header and
 /// frame both record `size` bytes ([`lying_zstd`]): a lie that agrees with itself, so that the
 /// header check passes and only decoding finds it out.
-fn lie_about_its_size(root: &Utf8Path, id: ObjectId, size: u64) {
+fn lie_about_its_size(root: &Path, id: ObjectId, size: u64) {
     let file = object_file(root, id);
     let mut bytes = fs::read(&file).unwrap();
     lying_zstd(&mut bytes, size);
@@ -336,7 +337,7 @@ fn verify_deep_lists_an_object_file_of_huge_length_without_reading_it() {
         .unwrap();
 
     let (recording, calls) = RecordingFs::new();
-    let read = format!("read {}", file.file_name().unwrap());
+    let read = format!("read {}", utf8_path::file_name(&file).unwrap());
     recording
         .failing()
         .set(Box::leak(read.clone().into_boxed_str()));
@@ -380,7 +381,7 @@ const FORMATS: [StoreFormat; 2] = [StoreFormat::V1, StoreFormat::V2];
 /// The file of ref `name` in the store at `root`: `meta/refs/<name>`, or in FORMAT 2
 /// `meta/refs2/<the first 32 hex digits of blake3(b"swarmops:refname:v1\0" ‖ name)>` (the M6
 /// design §2.5).
-fn ref_file(root: &Utf8Path, name: &str) -> Utf8PathBuf {
+fn ref_file(root: &Path, name: &str) -> PathBuf {
     let layout = layout_of(root);
     if layout.format() == StoreFormat::V1 {
         return layout.refs_dir().join(name);
@@ -393,16 +394,18 @@ fn ref_file(root: &Utf8Path, name: &str) -> Utf8PathBuf {
 
 /// What verify names the damaged file of ref `name` by: the ref's name, or in FORMAT 2 the
 /// file's name, the only name a file that does not read has.
-fn listed_as(root: &Utf8Path, name: &str) -> String {
+fn listed_as(root: &Path, name: &str) -> String {
     match layout_of(root).format() {
         StoreFormat::V1 => name.to_owned(),
-        _ => ref_file(root, name).file_name().unwrap().to_owned(),
+        _ => utf8_path::file_name(&ref_file(root, name))
+            .unwrap()
+            .to_owned(),
     }
 }
 
 /// Writes the file of ref `name` naming `target` at version 1 in the store at `root`, by hand:
 /// no frame records it.
-fn plant_ref(root: &Utf8Path, name: &str, target: ChangesetId) {
+fn plant_ref(root: &Path, name: &str, target: ChangesetId) {
     let file = ref_file(root, name);
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     let named = match layout_of(root).format() {
@@ -761,7 +764,7 @@ fn verify_fails_on_a_ref_file_it_cannot_read() {
         );
         fs::remove_dir(&b).unwrap();
         // A loop: a read of it fails with ELOOP.
-        std::os::unix::fs::symlink(b.file_name().unwrap(), &b).unwrap();
+        std::os::unix::fs::symlink(utf8_path::file_name(&b).unwrap(), &b).unwrap();
         let in_store = b.strip_prefix(&root).unwrap();
         for depth in [Depth::Deep, Depth::Shallow] {
             match repo.verify(depth) {
@@ -781,7 +784,7 @@ fn verify_fails_on_a_ref_file_it_cannot_read() {
 
 /// A store for the damaged-metadata tests: two changesets, `main` on the second, a ref
 /// `release/gone` that names no changeset, and the first blob corrupt.
-fn store_with_refs_and_a_corrupt_blob(format: StoreFormat) -> (TempDir, Utf8PathBuf, LocalRepo) {
+fn store_with_refs_and_a_corrupt_blob(format: StoreFormat) -> (TempDir, PathBuf, LocalRepo) {
     let (dir, root, repo) = new_repo_as(format);
     let c1 = commit(&repo, &[], vec![put("f", b"1")]);
     let c2 = commit(&repo, &[c1], vec![put("g", b"2")]);
@@ -810,7 +813,7 @@ fn verify_reports_damaged_metadata_files_and_checks_on() {
         let (journal_log, journal_off, journal_ckpt) = {
             let (_dir, root, _repo) = new_repo_as(format);
             let layout = layout_of(&root);
-            let in_store = |path: Utf8PathBuf| path.strip_prefix(&root).unwrap().to_string();
+            let in_store = |path: PathBuf| path.strip_prefix(&root).unwrap().display().to_string();
             (
                 in_store(layout.journal_log()),
                 in_store(layout.journal_off()),
@@ -922,7 +925,8 @@ fn verify_reports_a_checkpoint_that_is_not_a_frame_boundary() {
                     VerifyProblem::MetaCorrupt(format!(
                         "{ckpt_file} holds {bogus}, which is not a frame boundary: reads and \
                          writes fail on it, and the records the checkpoint passed are not \
-                         checked against the index"
+                         checked against the index",
+                        ckpt_file = ckpt_file.display()
                     )),
                     dangling.clone(),
                     corrupt.clone()
@@ -1019,7 +1023,7 @@ fn verify_reports_a_lock_file_that_is_not_a_regular_file() {
 /// Damages metadata file `file` of the store at `root`, named as in FORMAT 1 (FORMAT 2's
 /// `journal2.*` stand in for `journal.*`): `journal.ckpt` malformed, a journal file removed, or a
 /// sorted view (compacted first) cut inside an entry.
-fn damage_meta(root: &Utf8Path, file: &str) {
+fn damage_meta(root: &Path, file: &str) {
     let layout = layout_of(root);
     let path = match file {
         "journal.ckpt" => layout.journal_ckpt(),
@@ -1328,7 +1332,7 @@ fn verify_reports_external_ids_that_are_damaged_dangling_or_mismatched() {
 }
 
 /// Flips a bit of the CRC of the external id entry at `path`.
-fn damage_entry(path: &Utf8Path) {
+fn damage_entry(path: &Path) {
     let mut bytes = fs::read(path).unwrap();
     bytes[43] ^= 0x01;
     fs::write(path, bytes).unwrap();
@@ -1338,7 +1342,7 @@ fn damage_entry(path: &Utf8Path) {
 /// whose `git.oid` is no key of that system and so no mismatch there, and one naming `native`
 /// whose CRC is then damaged. Returns the problem the damaged one is.
 fn other_system_entries(
-    root: &Utf8Path,
+    root: &Path,
     repo: &LocalRepo,
     imported: ChangesetId,
     native: ChangesetId,
@@ -1363,7 +1367,7 @@ fn other_system_entries(
 /// Removes the journal and cuts the index of the store at `root`: with no changeset known, verify
 /// reports no entry dangling and checks none against a `git.oid`, and reports the damaged
 /// entries, `damaged`, all the same, beside the two metadata findings.
-fn assert_targets_unknown(root: &Utf8Path, repo: &LocalRepo, damaged: &[VerifyProblem]) {
+fn assert_targets_unknown(root: &Path, repo: &LocalRepo, damaged: &[VerifyProblem]) {
     fs::remove_file(layout_of(root).journal_log()).unwrap();
     damage_meta(root, "sorted/ids.rec");
     let report = repo.verify(Depth::Deep).unwrap();
@@ -1394,7 +1398,7 @@ mod derived_values {
     /// (the merge first), 70 changesets that put only `q`.
     struct History {
         _dir: TempDir,
-        root: Utf8PathBuf,
+        root: PathBuf,
         repo: LocalRepo,
         c0: ChangesetId,
         c1: ChangesetId,
@@ -1411,7 +1415,7 @@ mod derived_values {
         /// alone.
         fn derived() -> History {
             let dir = tempfile::tempdir().unwrap();
-            let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+            let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
             let repo = LocalRepo::create_with_fs(&root, "test", Arc::new(NoSyncFs)).unwrap();
             let c0 = commit(&repo, &[], vec![put("a", b"0"), put("d/x", b"0")]);
             let c1 = commit(&repo, &[c0], vec![put("b", b"1")]);
@@ -1759,7 +1763,7 @@ mod format_3 {
 
     /// A fresh FORMAT 3 store, its base seq the FORMAT 2 frames it had, the annotation feature
     /// supported while the guard lives.
-    fn v3_repo() -> (TempDir, Utf8PathBuf, LocalRepo, Guard) {
+    fn v3_repo() -> (TempDir, PathBuf, LocalRepo, Guard) {
         let guard = supported_for_tests(&["annotation"]);
         let (dir, root, repo) = new_repo_as(StoreFormat::V2);
         drop(repo);
@@ -1803,7 +1807,7 @@ mod format_3 {
     }
 
     /// Commits `facts` in one transaction of the metadata store at `root`.
-    fn put_facts(root: &Utf8Path, facts: Vec<Fact>) {
+    fn put_facts(root: &Path, facts: Vec<Fact>) {
         let layout = Layout::with_format(root, StoreFormat::V3);
         let store = MetaStore::open_in(layout, Arc::new(RealFs::new())).unwrap();
         let mut write = store.write().unwrap();

@@ -51,8 +51,8 @@
 //! opens the file: a forge request reads it ([`auth::TokenRef`]), and no git transfer does.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
-use camino::Utf8Path;
 use serde::{Deserialize, Serialize};
 use swarmops_api::remote::MAX_FETCH_BRANCHES;
 use swarmops_api::{
@@ -65,6 +65,7 @@ use swarmops_git::mirror::{Mirror, MirrorLock, Rebuilt};
 use swarmops_git::transport::{Credential, GitCli, RefSpec, RemoteUrl, Transport, UrlRefused};
 use swarmops_git::{GitOid, GixSource, ImportError, ImportReport, ImportRequest, LossySet};
 use swarmops_repo::RepoError;
+use swarmops_store::utf8_path;
 use swarmops_store::{IoFailure, SYSTEM_GIT, StoreError};
 
 use crate::auth;
@@ -216,7 +217,7 @@ impl LocalOps {
             lossy,
             ..
         } = req;
-        let at = Utf8Path::new(&path);
+        let at = Path::new(&path);
 
         // 1. Every argument checked before anything is made.
         check_url(&url)?;
@@ -780,7 +781,7 @@ fn default_branch(
 }
 
 /// What the clone's directory `at` holds.
-fn place(at: &Utf8Path) -> Result<Place, OpError> {
+fn place(at: &Path) -> Result<Place, OpError> {
     let entries = match std::fs::read_dir(at) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Place::Free),
@@ -788,7 +789,7 @@ fn place(at: &Utf8Path) -> Result<Place, OpError> {
         Err(e) => {
             return Err(error::error(
                 ErrorCode::Io,
-                format!("{at} cannot be read: {e}"),
+                format!("{at} cannot be read: {e}", at = at.display()),
             ));
         }
     };
@@ -797,7 +798,7 @@ fn place(at: &Utf8Path) -> Result<Place, OpError> {
 }
 
 /// A store made at `at` named `name`; a name the store refuses gets the hint `--name`.
-fn made_store(at: &Utf8Path, name: &str) -> Result<LocalOps, OpError> {
+fn made_store(at: &Path, name: &str) -> Result<LocalOps, OpError> {
     let with_name = "give the repository's name with --name <name>";
     if name.is_empty() {
         return Err(
@@ -818,7 +819,7 @@ fn made_store(at: &Utf8Path, name: &str) -> Result<LocalOps, OpError> {
 
 /// The store at `at`, which a clone of `add` resumes into: one that records `add`'s remote at
 /// the same URL, or that records no remote and no ref. Anything else is `E_EXISTS`.
-fn resumable(at: &Utf8Path, add: &RemoteAddReq) -> Result<LocalOps, OpError> {
+fn resumable(at: &Path, add: &RemoteAddReq) -> Result<LocalOps, OpError> {
     let not_empty = || not_empty(at);
     let ops = LocalOps::open(at).map_err(|_| not_empty())?;
 
@@ -837,24 +838,27 @@ fn resumable(at: &Utf8Path, add: &RemoteAddReq) -> Result<LocalOps, OpError> {
 }
 
 /// `E_EXISTS`: the clone's directory `at` holds something a clone does not resume into.
-fn not_empty(at: &Utf8Path) -> OpError {
+fn not_empty(at: &Path) -> OpError {
     error::error(
         ErrorCode::ExistsAlready,
-        format!("{at} is not empty, and holds no clone of this remote to resume"),
+        format!(
+            "{at} is not empty, and holds no clone of this remote to resume",
+            at = at.display()
+        ),
     )
     .with_hint(error::hint(format!(
         "swarmops clone <url> --into <an empty or new directory>, or swarmops --repo {} info",
-        error::shell_word(at.as_str())
+        error::shell_word(utf8_path::text(at))
     )))
 }
 
 /// `e`, from a clone that made its store at `at` first: it says the store is there
 /// (`details.created: true`), and that the same clone run again resumes.
-fn created(at: &Utf8Path, mut e: OpError) -> OpError {
+fn created(at: &Path, mut e: OpError) -> OpError {
     e.details.insert("created".to_owned(), true.into());
     let again = format!(
         "the store at {} is made: run the same clone again to resume it",
-        error::shell_word(at.as_str())
+        error::shell_word(utf8_path::text(at))
     );
     e.hint = Some(e.hint.take().unwrap_or(again));
     e

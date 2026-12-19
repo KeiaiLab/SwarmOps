@@ -11,9 +11,9 @@
 //!   remote:       R1 ─ R2
 //! ```
 
+use std::path::Path;
 use std::sync::Arc;
 
-use camino::Utf8Path;
 use swarmops_core::{ChangesetId, Signature};
 use swarmops_git::sync::{self, DropReason, Recognised, SyncError, SyncPlan};
 use swarmops_git::{ExportOid, ExportReader, RawKind, git_hash, register, render_commit, tree_oid};
@@ -83,7 +83,7 @@ fn file(repo: &LocalRepo, id: ChangesetId, file: &str) -> Vec<u8> {
 }
 
 /// How many frames the journal of the store at `root` lists.
-fn frame_count(root: &Utf8Path) -> u64 {
+fn frame_count(root: &Path) -> u64 {
     Journal::open(&layout_of(root), Arc::new(RealFs::new()))
         .unwrap()
         .frame_count()

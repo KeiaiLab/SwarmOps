@@ -1,9 +1,9 @@
 //! `ws list` (§2.3 of the M5 design): the store's workspaces, from the registry alone; with
 //! `check`, each `workspace.json` too, and a missing directory reported as an orphan.
 
+use std::path::Path;
 use std::sync::Arc;
 
-use camino::Utf8Path;
 use swarmops_api::{ErrorCode, OpError, WsInfo, WsList, WsListReq};
 
 use crate::Ctx;
@@ -32,7 +32,7 @@ pub fn list(ctx: &Ctx<'_>, req: WsListReq) -> Result<WsList, OpError> {
     // 3. Each workspace's state, or an orphan.
     let mut workspaces = Vec::with_capacity(entries.len());
     for entry in entries {
-        let dir = Utf8Path::new(&entry.path);
+        let dir = Path::new(&entry.path);
         match state::read(ctx.fs.as_ref(), dir) {
             Ok(file) => workspaces.push(described(&entry.name, dir, &file)),
             Err(e) if e.code == ErrorCode::WsNotFound.as_str() => {
@@ -48,10 +48,10 @@ pub fn list(ctx: &Ctx<'_>, req: WsListReq) -> Result<WsList, OpError> {
 
 /// Workspace `name` at `dir`, as its `workspace.json` describes it: what `ws info` answers and
 /// `ws list --check` lists.
-pub(crate) fn described(name: &str, dir: &Utf8Path, file: &WorkspaceFile) -> WsInfo {
+pub(crate) fn described(name: &str, dir: &Path, file: &WorkspaceFile) -> WsInfo {
     let mut out = WsInfo::new(
         name.to_owned(),
-        dir.to_string(),
+        dir.display().to_string(),
         file.base.clone(),
         file.head.clone(),
     );

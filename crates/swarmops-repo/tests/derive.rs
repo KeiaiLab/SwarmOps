@@ -11,13 +11,12 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_core::{Changeset, ChangesetId, ObjectKind, Tree};
 use swarmops_repo::{
     Derivation, DeriveCtx, DeriveError, LocalRepo, Need, Registry, RepoError, StoreError, Subject,
@@ -296,13 +295,13 @@ fn chain(repo: &LocalRepo, n: u64) -> Vec<ChangesetId> {
 /// The values of derivation `name` at `version` that the store holds, by file: the subjects'
 /// ids, from the files under `meta/derived/<name>/<version>/` (`<2 hex>/<62 hex>`), each followed
 /// by its file's key suffix (`.<16 hex>`) where the key is not `()`.
-fn stored(root: &Utf8Path, name: &str, version: u32) -> BTreeSet<String> {
+fn stored(root: &Path, name: &str, version: u32) -> BTreeSet<String> {
     let dir = root.join(format!("meta/derived/{name}/{version}"));
     let mut subjects = BTreeSet::new();
     let fanouts = match fs::read_dir(&dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return subjects,
-        Err(e) => panic!("read {dir}: {e}"),
+        Err(e) => panic!("read {dir}: {e}", dir = dir.display()),
     };
     for fanout in fanouts {
         let fanout = fanout.unwrap();
@@ -321,7 +320,7 @@ fn at(chain: &[ChangesetId], indices: &[usize]) -> BTreeSet<String> {
 }
 
 /// The file of derivation `name`'s value of `cs` at `version`, under key `()`.
-fn value_file(root: &Utf8Path, name: &str, version: u32, cs: ChangesetId) -> Utf8PathBuf {
+fn value_file(root: &Path, name: &str, version: u32, cs: ChangesetId) -> PathBuf {
     let hex = cs.to_string();
     root.join(format!(
         "meta/derived/{name}/{version}/{}/{}",
@@ -332,7 +331,7 @@ fn value_file(root: &Utf8Path, name: &str, version: u32, cs: ChangesetId) -> Utf
 
 /// The entries of `meta/derived/tmp/`, where puts write their temp files; none if it does not
 /// exist.
-fn temp_files(root: &Utf8Path) -> usize {
+fn temp_files(root: &Path) -> usize {
     match fs::read_dir(root.join("meta/derived/tmp")) {
         Ok(entries) => entries.count(),
         Err(e) if e.kind() == io::ErrorKind::NotFound => 0,
@@ -410,7 +409,7 @@ fn derives_without_recursion(n: u64) {
 /// index as its message, built in bulk through a filesystem that never syncs (`NoSyncFs`): the
 /// objects of up to 8,192 changesets in one batch, then their records in one `MetaWrite`
 /// transaction. Its head.
-fn bulk_chain(root: &Utf8Path, n: u64) -> ChangesetId {
+fn bulk_chain(root: &Path, n: u64) -> ChangesetId {
     const BATCH: u64 = 8_192;
     let fs: Arc<dyn FsOps> = Arc::new(NoSyncFs);
     let objects = FsObjectStore::open_shared(Layout::new(root), Arc::clone(&fs));
@@ -619,7 +618,7 @@ fn a_failed_put_still_returns_the_value() {
     let (_dir, root, repo) = new_repo();
     let chain = chain(&repo, 5);
     drop(repo);
-    let derived_dir = root.join("meta/derived").into_std_path_buf();
+    let derived_dir = root.join("meta/derived");
     let failing = FailingFs::new(move |method, path: &Path| {
         method == FsMethod::LinkNoclobber && path.starts_with(&derived_dir)
     });
@@ -817,7 +816,7 @@ fn a_failed_read_of_a_value_is_the_error() {
     let (_dir, root, repo) = new_repo();
     let chain = chain(&repo, 2);
     drop(repo);
-    let derived_dir = root.join("meta/derived").into_std_path_buf();
+    let derived_dir = root.join("meta/derived");
     let failing = FailingFs::new(move |method, path: &Path| {
         method == FsMethod::Read && path.starts_with(&derived_dir)
     });
@@ -879,7 +878,7 @@ fn every_parent_is_a_dependency_by_default() {
     let m = commit(&[a2, b], "m");
     drop(repo);
 
-    let derived_dir = root.join("meta/derived").into_std_path_buf();
+    let derived_dir = root.join("meta/derived");
     let failing = FailingFs::new(move |method, path: &Path| {
         method == FsMethod::LinkNoclobber && path.starts_with(&derived_dir)
     });
@@ -935,7 +934,7 @@ fn a_value_an_unremovable_file_blocks_is_kept() {
     fs::write(&file, vec![0; len]).unwrap();
 
     // 2. A run that can remove nothing under `meta/derived/`.
-    let derived_dir = root.join("meta/derived").into_std_path_buf();
+    let derived_dir = root.join("meta/derived");
     let failing = FailingFs::new(move |method, path: &Path| {
         method == FsMethod::Remove && path.starts_with(&derived_dir)
     });
@@ -1360,7 +1359,7 @@ mod eager {
     }
 
     /// The changesets whose skip lists the store holds, as [`stored`] lists them.
-    fn lists(root: &Utf8Path) -> BTreeSet<String> {
+    fn lists(root: &Path) -> BTreeSet<String> {
         stored(
             root,
             FirstParentSkipList::NAME,
@@ -1466,7 +1465,7 @@ mod eager {
         let layout = layout_of(&root);
 
         // 1. c3's frame is durable, and its listing fails: committed, not listed.
-        let off = layout.journal_off().into_std_path_buf();
+        let off = layout.journal_off();
         let unlisting = FailingFs::new(move |method, path: &Path| {
             method == FsMethod::AppendDurable && path == off
         });
@@ -1532,7 +1531,7 @@ mod eager {
 
         // 3. A writer whose tail check can neither sync the frames it finds unlisted nor write
         //    them afresh cuts them off the journal: none here, as the follower listed frame 3.
-        let log = layout.journal_log().into_std_path_buf();
+        let log = layout.journal_log();
         let cutting = FailingFs::new(move |method, path: &Path| {
             let fails = method == FsMethod::SyncData || method == FsMethod::AppendDurable;
             fails && path == log

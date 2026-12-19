@@ -18,8 +18,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-#[cfg(feature = "test-hooks")]
-use camino::Utf8PathBuf;
 use proptest::prelude::*;
 use swarmops_core::bytes::to_u64;
 use swarmops_core::{ChangesetId, ObjectId};
@@ -2055,7 +2053,7 @@ fn crash_metas() -> Vec<ChangesetMeta> {
 #[cfg(feature = "test-hooks")]
 fn crash_child(root: OsString) {
     let k = std::env::var(CRASH_AT_ENV).unwrap().parse().unwrap();
-    let layout = Layout::new(Utf8PathBuf::from_path_buf(root.into()).unwrap());
+    let layout = Layout::new(swarmops_store::utf8_path::from_path_buf(root.into()).unwrap());
     let fs = checked(CrashAtFs::new(NoSyncFs, k));
     let mut index = Index::open(&layout, fs).unwrap();
     index.repair_tail().unwrap();

@@ -58,12 +58,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0d74937895e761d5984206f82ca8ff7725d0fd8021921011921894b41ab1b9f7"
 
 [[package]]
-name = "camino"
-version = "1.2.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bbbad30e4b4c14a39e3cc8aed085a12a327257c316619c93581e017bc52be591"
-
-[[package]]
 name = "cc"
 version = "1.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -756,7 +750,6 @@ dependencies = [
 name = "swarmops-bench-compare"
 version = "0.0.0"
 dependencies = [
- "camino",
  "fjall",
  "nix",
  "redb",
@@ -782,7 +775,6 @@ name = "swarmops-store"
 version = "0.13.0"
 dependencies = [
  "blake3",
- "camino",
  "crc32fast",
  "getrandom",
  "libc",

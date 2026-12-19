@@ -50,11 +50,11 @@
 use std::num::NonZero;
 use std::ops::{ControlFlow, Range};
 use std::panic;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
 use std::{fmt, io};
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_core::{ChangesetId, ObjectId, bytes};
 
 use super::MAX_LOOKUP_HITS;
@@ -184,7 +184,7 @@ const PARENTS: &str = "parents.log";
 pub struct Index {
     /// What changes go through, and what locates a failure in the store.
     fs: StoreFs,
-    sorted_dir: Utf8PathBuf,
+    sorted_dir: PathBuf,
     ids: AppendOnlyColumn<32>,
     gens: AppendOnlyColumn<8>,
     dhs: AppendOnlyColumn<32>,
@@ -231,8 +231,8 @@ impl Index {
     pub(crate) fn create_in(layout: &Layout, fs: &StoreFs) -> Result<Index, StoreError> {
         let idx = layout.meta_path("idx");
         let sorted = sorted_dir(layout);
-        fs.create_dir_all(idx.as_std_path())?;
-        fs.create_dir_all(sorted.as_std_path())?;
+        fs.create_dir_all(&idx)?;
+        fs.create_dir_all(&sorted)?;
 
         // 1. The columns, and FORMAT 1's and 2's view files: empty appends, which create a
         //    missing file and never truncate an existing one.
@@ -242,21 +242,21 @@ impl Index {
             StoreFormat::V3 => vec![layout.facts_col()],
         };
         for path in columns.iter().chain(&views) {
-            fs.append(path.as_std_path(), &[])?;
+            fs.append(path, &[])?;
         }
 
         // 2. FORMAT 3's tmp/ and manifest, unless one is there.
         if layout.format() == StoreFormat::V3 {
-            fs.create_dir_all(sorted.join(runs::TMP).as_std_path())?;
+            fs.create_dir_all(sorted.join(runs::TMP))?;
             let manifest = sorted.join(runs::MANIFEST);
-            if !fs.exists(manifest.as_std_path())? {
-                fs.append(manifest.as_std_path(), &Manifest::empty().encode())?;
-                fs.sync_data(manifest.as_std_path())?;
+            if !fs.exists(&manifest)? {
+                fs.append(&manifest, &Manifest::empty().encode())?;
+                fs.sync_data(manifest)?;
             }
         }
-        fs.fsync_dir(idx.as_std_path())?;
-        fs.fsync_dir(sorted.as_std_path())?;
-        fs.fsync_dir(layout.meta_dir().as_std_path())?;
+        fs.fsync_dir(idx)?;
+        fs.fsync_dir(sorted)?;
+        fs.fsync_dir(layout.meta_dir())?;
         Self::open_in(layout, fs)
     }
 
@@ -613,10 +613,8 @@ impl Index {
     pub fn sync(&self) -> Result<(), StoreError> {
         let files = self.write_order();
         let fs = &self.fs;
-        let sync_all = |share: &[&Utf8Path]| -> Result<(), IoFailure> {
-            share
-                .iter()
-                .try_for_each(|path| fs.sync_data(path.as_std_path()))
+        let sync_all = |share: &[&Path]| -> Result<(), IoFailure> {
+            share.iter().try_for_each(|path| fs.sync_data(path))
         };
         let threads = self.sync_threads.min(files.len());
         if threads <= 1 {
@@ -1590,7 +1588,7 @@ impl Index {
 
     /// The five files in the order [`Index::append`] writes them, then FORMAT 3's `facts.col`,
     /// which replay appends after them.
-    fn write_order(&self) -> Vec<&Utf8Path> {
+    fn write_order(&self) -> Vec<&Path> {
         let mut files = vec![
             self.parents.path(),
             self.pars.path(),
@@ -1774,7 +1772,7 @@ fn last_changeset_before(journal: &Journal, seq: u64) -> Result<Option<Changeset
 }
 
 /// The directory of `layout`'s sorted views: `meta/sorted/`, or FORMAT 3's `meta/sorted3/`.
-fn sorted_dir(layout: &Layout) -> Utf8PathBuf {
+fn sorted_dir(layout: &Layout) -> PathBuf {
     match layout.format() {
         StoreFormat::V1 | StoreFormat::V2 => layout.meta_path("sorted"),
         StoreFormat::V3 => layout.views_dir(),
@@ -1874,7 +1872,7 @@ mod tests {
     /// goes through.
     fn new_store() -> (tempfile::TempDir, Layout, MetaStore, Journal, StoreFs) {
         let dir = tempfile::tempdir().unwrap();
-        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let root = crate::utf8_path::from_path(dir.path()).unwrap();
         let layout = Layout::with_format(root, StoreFormat::V3);
         let store = MetaStore::create_in(layout.clone(), Arc::new(RealFs)).unwrap();
         let journal = Journal::open(&layout, Arc::new(RealFs)).unwrap();

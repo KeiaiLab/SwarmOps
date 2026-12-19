@@ -9,11 +9,12 @@
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_core::ObjectKind;
 use swarmops_repo::{GcReport, GcRequest, LocalRepo, RepoError, StoreError};
+use swarmops_store::utf8_path;
 use swarmops_store::{GC_TEMP_GRACE, LeftoverKind, MaintLease, StoreFormat};
 use swarmops_testkit::repo::{commit, new_repo, new_repo_as, put};
 use swarmops_testkit::store::layout_of;
@@ -22,14 +23,14 @@ use swarmops_testkit::store::layout_of;
 const STALE: Duration = Duration::from_hours(1);
 
 /// Writes `bytes` to `rel` under `root`, its parents made.
-fn write(root: &Utf8Path, rel: &str, bytes: &[u8]) {
+fn write(root: &Path, rel: &str, bytes: &[u8]) {
     let path = root.join(rel);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, bytes).unwrap();
 }
 
 /// Sets the mtime of every regular file at or under `rel` to past the grace.
-fn make_stale(root: &Utf8Path, rel: &str) {
+fn make_stale(root: &Path, rel: &str) {
     for path in tree(root).into_iter().filter(|path| path.starts_with(rel)) {
         let path = root.join(path);
         if fs::symlink_metadata(&path).unwrap().is_file() {
@@ -42,12 +43,12 @@ fn make_stale(root: &Utf8Path, rel: &str) {
 
 /// Every path under `root`, files and directories, relative to it: the range detector's view
 /// of a store.
-fn tree(root: &Utf8Path) -> BTreeSet<Utf8PathBuf> {
+fn tree(root: &Path) -> BTreeSet<PathBuf> {
     let mut paths = BTreeSet::new();
     let mut stack = vec![root.to_owned()];
     while let Some(dir) = stack.pop() {
         for entry in fs::read_dir(&dir).unwrap() {
-            let path = Utf8PathBuf::from_path_buf(entry.unwrap().path()).unwrap();
+            let path = utf8_path::from_path_buf(entry.unwrap().path()).unwrap();
             if fs::symlink_metadata(&path).unwrap().is_dir() {
                 stack.push(path.clone());
             }
@@ -60,8 +61,8 @@ fn tree(root: &Utf8Path) -> BTreeSet<Utf8PathBuf> {
 /// Whether `rel` lies in a class of leftover of the M6 design §8.2 and the FORMAT 3 design §3.3,
 /// in a store of `format` (1, 2 or 3): restated here from the designs, not from the code under
 /// test.
-fn in_a_class(rel: &Utf8Path, format: u32) -> bool {
-    let parts: Vec<&str> = rel.iter().collect();
+fn in_a_class(rel: &Path, format: u32) -> bool {
+    let parts: Vec<&str> = rel.iter().map(utf8_path::part).collect();
     let residue_of = |stem: &str, refs: &str| {
         (parts.len() >= 2 && parts[0] == "meta")
             && (parts[1] == refs
@@ -89,7 +90,9 @@ fn in_a_class(rel: &Utf8Path, format: u32) -> bool {
         // FORMAT 3: FORMAT 1's files, FORMAT 2's views, and the runs a view step replaces or
         // left, never FORMAT 2's journal, its poison or its ref files.
         ["meta", "sorted", ..] | ["meta", "sorted3", "tmp", ..] if format == 3 => true,
-        ["meta", "sorted3", run] if format == 3 => Utf8Path::new(run).extension() == Some("run"),
+        ["meta", "sorted3", run] if format == 3 => {
+            utf8_path::extension(Path::new(run)) == Some("run")
+        }
         _ if format == 3 => residue_of("journal", "refs"),
         _ if format == 2 => residue_of("journal", "refs") || format_3_files,
         _ => residue_of("journal2", "refs2") || format_3_files,
@@ -98,10 +101,10 @@ fn in_a_class(rel: &Utf8Path, format: u32) -> bool {
 
 /// The paths `before` held that `after` does not, and that lie in no class of leftover.
 fn out_of_range(
-    before: &BTreeSet<Utf8PathBuf>,
-    after: &BTreeSet<Utf8PathBuf>,
+    before: &BTreeSet<PathBuf>,
+    after: &BTreeSet<PathBuf>,
     format: u32,
-) -> Vec<Utf8PathBuf> {
+) -> Vec<PathBuf> {
     before
         .difference(after)
         .filter(|rel| !in_a_class(rel, format))
@@ -111,7 +114,7 @@ fn out_of_range(
 
 /// A store with a changeset, and one leftover of each class a FORMAT 1 store can hold, beside
 /// what gc never removes: an old temp-like file in `git/`, `workspaces/` and `quarantine/`.
-fn store_with_leftovers() -> (tempfile::TempDir, Utf8PathBuf, LocalRepo) {
+fn store_with_leftovers() -> (tempfile::TempDir, PathBuf, LocalRepo) {
     let (dir, root, repo) = new_repo_as(StoreFormat::V1);
     commit(&repo, &[], vec![put("a.txt", b"a")]);
     write(&root, "objects/tmp/.tmpold", b"12345");
@@ -167,20 +170,17 @@ fn gc_removes_each_class_and_nothing_else() {
     assert_eq!(report.orphan_objects, 0);
 
     let after = tree(&root);
-    assert_eq!(out_of_range(&before, &after, 1), Vec::<Utf8PathBuf>::new());
+    assert_eq!(out_of_range(&before, &after, 1), Vec::<PathBuf>::new());
     for kept in [
         "git/mirror.git/HEAD",
         "workspaces/w/file",
         "quarantine/objects/x",
         "meta/derived/someone_elses/0/ab/cd",
     ] {
-        assert!(after.contains(Utf8Path::new(kept)), "{kept}");
+        assert!(after.contains(Path::new(kept)), "{kept}");
     }
     let removed: Vec<_> = before.difference(&after).collect();
-    assert!(
-        removed.contains(&&Utf8PathBuf::from("meta.tmp")),
-        "{removed:?}"
-    );
+    assert!(removed.contains(&&PathBuf::from("meta.tmp")), "{removed:?}");
 
     let report = repo.verify(swarmops_repo::Depth::Deep).unwrap();
     assert!(report.problems.is_empty(), "{:?}", report.problems);
@@ -196,7 +196,7 @@ fn a_dry_run_removes_nothing_and_a_second_gc_finds_nothing() {
     let dry = repo.gc(GcRequest::new(true)).unwrap();
     // The lease file is made by the first lease taken: the one path gc adds.
     let mut after_dry = tree(&root);
-    after_dry.remove(Utf8Path::new("meta/maint.lock"));
+    after_dry.remove(Path::new("meta/maint.lock"));
     assert_eq!(after_dry, before);
 
     let real = repo.gc(GcRequest::new(false)).unwrap();
@@ -264,7 +264,7 @@ fn the_range_detector_catches_a_gc_that_removes_an_object() {
     fs::remove_file(root.join("meta/journal.off")).unwrap();
     let caught = out_of_range(&before, &tree(&root), 1);
     assert!(
-        caught.contains(&Utf8PathBuf::from("meta/journal.off")),
+        caught.contains(&PathBuf::from("meta/journal.off")),
         "{caught:?}"
     );
 }
@@ -312,7 +312,7 @@ fn gc_catches_up_an_unstepped_tail() {
 
 /// A FORMAT 3 repository: one of FORMAT 2 with a changeset, upgraded (no `init` makes FORMAT 3
 /// yet).
-fn new_v3_repo() -> (tempfile::TempDir, Utf8PathBuf, LocalRepo) {
+fn new_v3_repo() -> (tempfile::TempDir, PathBuf, LocalRepo) {
     let (dir, root, repo) = new_repo_as(StoreFormat::V2);
     commit(&repo, &[], vec![put("a.txt", b"a")]);
     assert!(repo.upgrade().unwrap().upgraded);
@@ -333,8 +333,8 @@ fn gc_scope_detector_flags_a_fake_gc_removing_journal2_log() {
     let report = repo.gc(GcRequest::new(false)).unwrap();
     assert_eq!(counts(&report), [(LeftoverKind::UpgradeResidue, 1)]);
     let after = tree(&root);
-    assert_eq!(out_of_range(&before, &after, 3), Vec::<Utf8PathBuf>::new());
-    assert!(!after.contains(Utf8Path::new("meta/sorted")));
+    assert_eq!(out_of_range(&before, &after, 3), Vec::<PathBuf>::new());
+    assert!(!after.contains(Path::new("meta/sorted")));
 
     // 2. Fakes: each removal is flagged.
     for rel in [
@@ -344,10 +344,7 @@ fn gc_scope_detector_flags_a_fake_gc_removing_journal2_log() {
     ] {
         fs::remove_file(root.join(rel)).unwrap();
         let caught = out_of_range(&after, &tree(&root), 3);
-        assert!(
-            caught.contains(&Utf8PathBuf::from(rel)),
-            "{rel}: {caught:?}"
-        );
+        assert!(caught.contains(&PathBuf::from(rel)), "{rel}: {caught:?}");
     }
 }
 
@@ -396,9 +393,10 @@ fn gc_steps_the_views_outside_the_lock() {
         })
     };
     let (recording, _calls) = RecordingFs::new();
-    let recording = recording
-        .naming_paths_in(root.clone().into_std_path_buf())
-        .with_hook((run.to_owned(), When::Before, probe));
+    let recording =
+        recording
+            .naming_paths_in(root.clone())
+            .with_hook((run.to_owned(), When::Before, probe));
     let repo = LocalRepo::open_with_fs(&root, Arc::new(recording)).unwrap();
     repo.gc(GcRequest::new(false)).unwrap();
     assert_eq!(

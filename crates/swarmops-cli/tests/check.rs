@@ -755,7 +755,7 @@ fn a_plan_answers_while_the_writer_lock_is_held() {
     let base = main_of(&lab);
     let head = lab.store.commit(AGENT, "docs/new.md", "new\n", Some(&base));
 
-    let root = camino::Utf8PathBuf::from(lab.path());
+    let root = std::path::PathBuf::from(lab.path());
     let layout = layout_of(root);
     let writer = MetaLock::acquire(&layout, Duration::from_secs(1)).expect("take meta/lock");
     let stored = lab.so(&["check", "plan", &head]);

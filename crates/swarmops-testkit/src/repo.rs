@@ -1,21 +1,23 @@
 //! What the repository's tests build: a fresh store, and the changes and commit requests they
 //! make on it.
 
-use camino::Utf8PathBuf;
+use std::path::PathBuf;
+
 use swarmops_core::{BlobId, ChangesetId, LeafKind, ObjectKind, RepoPath, Signature};
 use swarmops_repo::{Change, ChangeOp, CommitRequest, LocalRepo};
+use swarmops_store::utf8_path;
 use swarmops_store::{DEFAULT_INIT_FORMAT, StoreFormat};
 use tempfile::TempDir;
 
 /// A fresh store in a temp dir of its own; the directory lives as long as the `TempDir`.
-pub fn new_repo() -> (TempDir, Utf8PathBuf, LocalRepo) {
+pub fn new_repo() -> (TempDir, PathBuf, LocalRepo) {
     new_repo_as(DEFAULT_INIT_FORMAT)
 }
 
 /// [`new_repo`] of a store of `format`: for a test of one format's files.
-pub fn new_repo_as(format: StoreFormat) -> (TempDir, Utf8PathBuf, LocalRepo) {
+pub fn new_repo_as(format: StoreFormat) -> (TempDir, PathBuf, LocalRepo) {
     let dir = tempfile::tempdir().expect("create a temp dir");
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).expect("temp dir is UTF-8");
+    let root = utf8_path::from_path_buf(dir.path().join("store")).expect("temp dir is UTF-8");
     let repo = LocalRepo::create_as(&root, "test", format).expect("create the store");
     (dir, root, repo)
 }

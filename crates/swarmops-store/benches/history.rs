@@ -39,13 +39,14 @@
 //! at least 1,000 changesets), for a quick check of the bench.
 
 use std::hint::black_box;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use camino::{Utf8Path, Utf8PathBuf};
 use criterion::measurement::WallTime;
 use criterion::{BenchmarkGroup, Criterion, criterion_group, criterion_main};
 use swarmops_core::{ChangesetId, ObjectKind, hash_object};
+use swarmops_store::utf8_path;
 use swarmops_store::{
     CasResult, ChangesetMeta, Index, InsertOutcome, Journal, Layout, MetaRead, MetaStore,
     MetaWrite, RealFs, SortedView, Step, StoreFormat,
@@ -268,7 +269,7 @@ fn micros(duration: Duration) -> f64 {
 struct Chain<'a> {
     /// The size's name, the first part of each variant's.
     name: String,
-    root: &'a Utf8Path,
+    root: &'a Path,
     /// Builds the store, without a sync.
     builder: MetaStore,
     /// Times it, on the real filesystem.
@@ -402,7 +403,7 @@ fn history(c: &mut Criterion) {
         .measurement_time(Duration::from_secs(3));
     for changesets in sizes() {
         let dir = tempfile::tempdir_in(&base).expect("a store dir");
-        let root = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).expect("a UTF-8 dir");
+        let root = utf8_path::from_path_buf(dir.path().to_path_buf()).expect("a UTF-8 dir");
         let builder = MetaStore::create_with_fs(&root, Arc::new(NoSyncFs)).expect("create");
         for from in (0..changesets).step_by(usize::try_from(PER_TRANSACTION).expect("fits")) {
             extend(&builder, from, changesets.min(from + PER_TRANSACTION));
@@ -440,7 +441,7 @@ fn history(c: &mut Criterion) {
 /// step, then timed through a handle on the real filesystem.
 fn bench_v3(group: &mut BenchmarkGroup<'_, WallTime>, base: &std::path::Path, changesets: u64) {
     let dir = tempfile::tempdir_in(base).expect("a store dir");
-    let root = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).expect("a UTF-8 dir");
+    let root = utf8_path::from_path_buf(dir.path().to_path_buf()).expect("a UTF-8 dir");
     let layout = Layout::with_format(&root, StoreFormat::V3);
     let builder = MetaStore::create_in(layout.clone(), Arc::new(NoSyncFs)).expect("create");
     for from in (0..changesets).step_by(usize::try_from(PER_TRANSACTION).expect("fits")) {

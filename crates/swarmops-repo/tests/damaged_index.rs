@@ -17,11 +17,11 @@
 
 use std::fmt::Debug;
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_core::ChangesetId;
 use swarmops_repo::merge::tree_diff::PathFilter;
 use swarmops_repo::{
@@ -47,7 +47,7 @@ struct Chain {
 /// order. `parents.log` holds `c1` at 0, `c2` at 32, `c3` at 64, `c4` at 96 and `c2` again at
 /// 128, `b`'s parent. The metadata is checkpointed, so that the index counts every record as it
 /// is rather than as the journal past the checkpoint vouches for it.
-fn chain() -> (TempDir, Utf8PathBuf, LocalRepo, Chain) {
+fn chain() -> (TempDir, PathBuf, LocalRepo, Chain) {
     let (dir, root, repo) = new_repo();
     let mut c = Vec::new();
     for n in 1..=5 {
@@ -73,7 +73,7 @@ fn chain() -> (TempDir, Utf8PathBuf, LocalRepo, Chain) {
 
 /// Writes `bytes` over index file `rel` (under `meta/`) at byte `at`, after checking that `was`
 /// is there.
-fn overwrite(root: &Utf8Path, rel: &str, at: usize, was: &[u8], bytes: &[u8]) {
+fn overwrite(root: &Path, rel: &str, at: usize, was: &[u8], bytes: &[u8]) {
     let file = Layout::new(root).meta_path(rel);
     let mut content = fs::read(&file).unwrap();
     let place = at..at + bytes.len();
@@ -115,7 +115,7 @@ fn walk(repo: &LocalRepo, from: ChangesetId, limit: usize) -> Result<Vec<Changes
 /// `merge_base(a, b)` of the store at `root`, on a thread of its own and a handle of its own: a
 /// walk that loops fails the test after [`HANG`] instead of hanging it.
 fn merge_base_within(
-    root: &Utf8Path,
+    root: &Path,
     a: ChangesetId,
     b: ChangesetId,
 ) -> Result<Option<ChangesetId>, RepoError> {
@@ -148,7 +148,7 @@ fn land_from(base: ChangesetId, head: ChangesetId) -> LandRequest {
 
 /// Writes generation `now` over record `record`'s in `idx/gen.col`, after checking that it is
 /// `was`.
-fn set_generation(root: &Utf8Path, record: usize, was: u64, now: u64) {
+fn set_generation(root: &Path, record: usize, was: u64, now: u64) {
     let at = 8 * record;
     overwrite(
         root,

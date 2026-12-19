@@ -10,10 +10,10 @@
 //! Every test owns a fresh store root (`tempfile::tempdir()`).
 
 use std::io;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use camino::Utf8Path;
 use swarmops_store::meta::upgrade::{self, Upgraded};
 use swarmops_store::{
     CrashAtFs, FailAt, FailAtFs, FailMode, FsOps, InjectedError, Journal, Layout, MaintLease,
@@ -54,7 +54,7 @@ struct View {
 }
 
 /// The view of the store at `root`, in the format its `FORMAT` names.
-fn view(root: &Utf8Path) -> View {
+fn view(root: &Path) -> View {
     let store = MetaStore::open(root).unwrap();
     let layout = Layout::with_format(root, store.format());
     let journal = Journal::open(&layout, real_fs()).unwrap();
@@ -75,7 +75,7 @@ fn view(root: &Utf8Path) -> View {
 }
 
 /// The format `FORMAT` of the store at `root` names.
-fn format_of(root: &Utf8Path) -> StoreFormat {
+fn format_of(root: &Path) -> StoreFormat {
     let layout = Layout::new(root);
     read_format(&layout, &swarmops_store::StoreFs::new(real_fs(), root)).unwrap()
 }
@@ -118,7 +118,7 @@ fn template_of(format: StoreFormat) -> (TempDir, Layout) {
 }
 
 /// An upgrade of the store at `root` through the real filesystem, the order checker watching.
-fn upgrade_checked(root: &Utf8Path) -> Result<Upgraded, StoreError> {
+fn upgrade_checked(root: &Path) -> Result<Upgraded, StoreError> {
     upgrade::upgrade(&Layout::new(root), faults::checked(RealFs::new()))
 }
 
@@ -143,7 +143,7 @@ fn an_upgraded_store_reads_as_it_did() {
     assert_eq!(view(root), before);
     let v2 = Layout::with_format(root, StoreFormat::V2);
     for file in [v2.journal_log(), v2.journal_off(), v2.journal_ckpt()] {
-        assert!(file.is_file(), "{file}");
+        assert!(file.is_file(), "{file}", file = file.display());
     }
 
     // A write after it, under the order checker: the frames past the checkpoint replay as
@@ -304,7 +304,7 @@ fn upgrade_crash_at_every_call_leaves_2_or_3() {
 /// rerun or an open as its state asks, then compared with the template. Returns how many crashes
 /// left each state (FORMAT 1, FORMAT 1 poisoned, FORMAT 2, FORMAT 2 poisoned, FORMAT 3) and how
 /// many calls the upgrade makes.
-fn crash_sweep(template: &Utf8Path) -> ([u32; 5], u64) {
+fn crash_sweep(template: &Path) -> ([u32; 5], u64) {
     let before = view(template);
     let calls = {
         let (_dir, root) = copy_of(template);
@@ -412,7 +412,7 @@ fn upgrade_2_to_3_keeps_every_op_id() {
         v3.views_dir().join("MANIFEST"),
         v3.facts_col(),
     ] {
-        assert!(file.is_file(), "{file}");
+        assert!(file.is_file(), "{file}", file = file.display());
     }
     assert!(!v3.features_file().exists(), "no feature listed");
 

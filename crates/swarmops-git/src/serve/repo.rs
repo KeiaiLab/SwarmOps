@@ -24,10 +24,9 @@ use std::fmt;
 use std::fs::{self, File, OpenOptions, Permissions, TryLockError};
 use std::io::{self, Write as _};
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_store::flock_wait::{self, LockKey};
 
 use crate::gix_sink::{self, GixSink};
@@ -154,9 +153,9 @@ const REPAIR_WAIT: Duration = Duration::from_secs(10);
 #[non_exhaustive]
 pub struct ServeRepo {
     /// `<store>/git/serve.git`.
-    git_dir: Utf8PathBuf,
+    git_dir: PathBuf,
     /// `<store>/git/serve-hooks`.
-    hooks_dir: Utf8PathBuf,
+    hooks_dir: PathBuf,
 }
 
 /// The serving repository's lock, held until dropped: the proof a ref moves under it.
@@ -219,7 +218,7 @@ impl ServeRepo {
     /// `serve.git.broken-<unix ms>` first when its marker is unknown or gix cannot open it), the
     /// marker, and the hook (replaced whole when its bytes or mode differ). Everything made is
     /// durable.
-    pub fn open(store_root: &Utf8Path) -> Result<ServeRepo, ServeError> {
+    pub fn open(store_root: &Path) -> Result<ServeRepo, ServeError> {
         let git = store_root.join(GIT);
         let repo = ServeRepo {
             git_dir: git.join(SERVE_GIT),
@@ -227,13 +226,13 @@ impl ServeRepo {
         };
 
         // 1. `git/` and the lock file, each durable in its directory when made.
-        if make_dir(git.as_std_path()).map_err(io_failed(""))? {
-            sync_dir(store_root.as_std_path()).map_err(io_failed(""))?;
+        if make_dir(&git).map_err(io_failed(""))? {
+            sync_dir(store_root).map_err(io_failed(""))?;
         }
         let lock = git.join(LOCK_FILE);
-        if !exists(lock.as_std_path()).map_err(io_failed(LOCK_FILE))? {
-            open_lock(lock.as_std_path()).map_err(io_failed(LOCK_FILE))?;
-            sync_dir(git.as_std_path()).map_err(io_failed(""))?;
+        if !exists(&lock).map_err(io_failed(LOCK_FILE))? {
+            open_lock(&lock).map_err(io_failed(LOCK_FILE))?;
+            sync_dir(&git).map_err(io_failed(""))?;
         }
 
         // 2. A look without the lock, then the work under it, after a second look.
@@ -246,18 +245,18 @@ impl ServeRepo {
     }
 
     /// `<store>/git/serve.git`.
-    pub fn git_dir(&self) -> &Utf8Path {
+    pub fn git_dir(&self) -> &Path {
         &self.git_dir
     }
 
     /// `<store>/git/serve-hooks`, its `core.hooksPath`.
-    pub fn hooks_dir(&self) -> &Utf8Path {
+    pub fn hooks_dir(&self) -> &Path {
         &self.hooks_dir
     }
 
     /// Every ref it holds, by its full name; symbolic ones (`HEAD`) are passed over.
     pub fn refs(&self) -> Result<BTreeMap<String, GitOid>, ServeError> {
-        let sink = GixSink::open(self.git_dir.as_std_path())?;
+        let sink = GixSink::open(&self.git_dir)?;
         let listed = sink.references_under("refs/")?;
         Ok(listed.into_iter().collect())
     }
@@ -270,7 +269,7 @@ impl ServeRepo {
     pub fn lock(&self, wait: Duration) -> Result<ServeLock, ServeError> {
         let path = self.git().join(LOCK_FILE);
         let failed = io_failed(LOCK_FILE);
-        let file = open_lock(path.as_std_path()).map_err(&failed)?;
+        let file = open_lock(&path).map_err(&failed)?;
         match file.try_lock() {
             Ok(()) => return Ok(ServeLock { _file: file }),
             Err(TryLockError::WouldBlock) => {}
@@ -304,7 +303,7 @@ impl ServeRepo {
         new: Option<GitOid>,
     ) -> Result<BranchUpdate, ServeError> {
         let _ = lock;
-        let mut sink = GixSink::open(self.git_dir.as_std_path())?;
+        let mut sink = GixSink::open(&self.git_dir)?;
         Ok(sink.cas_ref(name, expect, new)?)
     }
 
@@ -313,20 +312,20 @@ impl ServeRepo {
     /// [`SinkError::RefLocked`], and then none is removed.
     pub fn sweep_git_locks(&self, lock: &ServeLock) -> Result<Vec<String>, ServeError> {
         let _ = lock;
-        let removed = gix_sink::remove_stale_locks(self.git_dir.as_std_path(), STALE_LOCK_AGE)?;
+        let removed = gix_sink::remove_stale_locks(&self.git_dir, STALE_LOCK_AGE)?;
         Ok(removed)
     }
 
     /// `git/`, which holds the marker, the lock, `serve.git` and the hooks.
-    fn git(&self) -> &Utf8Path {
+    fn git(&self) -> &Path {
         self.git_dir.parent().expect("serve.git is in git/")
     }
 
     /// Whether the repository is as [`ServeRepo::open`] leaves it: the known marker, a
     /// `serve.git` gix opens, and each hook's bytes and mode.
     fn sound(&self) -> Result<bool, ServeError> {
-        let marked = read_marker(self.git().as_std_path()).map_err(io_failed(MARKER_FILE))?;
-        let opens = GixSink::open(self.git_dir.as_std_path()).is_ok();
+        let marked = read_marker(self.git()).map_err(io_failed(MARKER_FILE))?;
+        let opens = GixSink::open(&self.git_dir).is_ok();
         if !(marked && opens) {
             return Ok(false);
         }
@@ -354,10 +353,10 @@ impl ServeRepo {
     /// Makes, sets aside or replaces what is not sound, under the lock: `serve.git` and its
     /// marker, then the hook.
     fn repair(&self, _lock: &ServeLock) -> Result<(), ServeError> {
-        let git = self.git().as_std_path();
+        let git = self.git();
         let marked = read_marker(git).map_err(io_failed(MARKER_FILE))?;
-        let there = exists(self.git_dir.as_std_path()).map_err(io_failed(SERVE_GIT))?;
-        let opens = GixSink::open(self.git_dir.as_std_path()).is_ok();
+        let there = exists(&self.git_dir).map_err(io_failed(SERVE_GIT))?;
+        let opens = GixSink::open(&self.git_dir).is_ok();
 
         // 1. serve.git: kept, or set aside and made again, then marked; a crash before the
         // marker leaves one the next connection sets aside again.
@@ -365,13 +364,13 @@ impl ServeRepo {
             if there {
                 self.set_aside()?;
             }
-            GixSink::create_bare(self.git_dir.as_std_path())?;
-            write_head(self.git_dir.as_std_path()).map_err(io_failed("serve.git/HEAD"))?;
+            GixSink::create_bare(&self.git_dir)?;
+            write_head(&self.git_dir).map_err(io_failed("serve.git/HEAD"))?;
             write_atomic(git, MARKER_FILE, SERVE_MARKER, None).map_err(io_failed(MARKER_FILE))?;
         }
 
         // 2. The hooks: their directory, then each file replaced whole when it differs.
-        if make_dir(self.hooks_dir.as_std_path()).map_err(io_failed(HOOKS))? {
+        if make_dir(&self.hooks_dir).map_err(io_failed(HOOKS))? {
             sync_dir(git).map_err(io_failed(""))?;
         }
         for (name, script) in HOOK_FILES {
@@ -379,7 +378,7 @@ impl ServeRepo {
                 continue;
             }
             let mode = Some(Permissions::from_mode(HOOK_MODE));
-            write_atomic(self.hooks_dir.as_std_path(), name, script.as_bytes(), mode)
+            write_atomic(&self.hooks_dir, name, script.as_bytes(), mode)
                 .map_err(io_failed(&hook_name(name)))?;
         }
         Ok(())
@@ -388,9 +387,9 @@ impl ServeRepo {
     /// Renames `serve.git` aside as `serve.git.broken-<unix ms>`, a name not yet taken; never
     /// deletes it.
     fn set_aside(&self) -> Result<(), ServeError> {
-        let git = self.git().as_std_path();
+        let git = self.git();
         let name = aside_name(git, BROKEN).map_err(io_failed(SERVE_GIT))?;
-        fs::rename(self.git_dir.as_std_path(), git.join(&name)).map_err(io_failed(SERVE_GIT))?;
+        fs::rename(&self.git_dir, git.join(&name)).map_err(io_failed(SERVE_GIT))?;
         sync_dir(git).map_err(io_failed(""))
     }
 }

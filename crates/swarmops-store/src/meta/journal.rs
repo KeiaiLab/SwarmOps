@@ -64,9 +64,9 @@ use std::fs::File;
 use std::io::{self, Write};
 use std::ops::RangeInclusive;
 use std::os::unix::fs::FileExt;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
-use camino::Utf8PathBuf;
 use swarmops_core::bytes;
 
 use super::READ_WINDOW;
@@ -137,9 +137,9 @@ const COUNT_BATCH: usize = 4096;
 /// A handle on one store's metadata journal.
 #[non_exhaustive]
 pub struct Journal {
-    log_path: Utf8PathBuf,
-    off_path: Utf8PathBuf,
-    ckpt_path: Utf8PathBuf,
+    log_path: PathBuf,
+    off_path: PathBuf,
+    ckpt_path: PathBuf,
     /// Every durable write goes through here, and so do the readers' measurements of the
     /// files' lengths (`journal.off` first). It locates the failures of the reads on the
     /// handles too.
@@ -411,13 +411,13 @@ impl Journal {
     /// create's files are named where they are, under `meta.tmp/`.
     pub(crate) fn create_in(layout: &Layout, fs: &StoreFs) -> Result<Journal, StoreError> {
         let meta = layout.meta_dir();
-        fs.create_dir_all(meta.as_std_path())?;
+        fs.create_dir_all(&meta)?;
         for path in [layout.journal_log(), layout.journal_off()] {
             // An empty append creates a missing file and never truncates an existing one.
-            fs.append_durable(path.as_std_path(), &[])?;
+            fs.append_durable(path, &[])?;
         }
-        fs.fsync_dir(meta.as_std_path())?;
-        fs.fsync_dir(layout.root().as_std_path())?;
+        fs.fsync_dir(meta)?;
+        fs.fsync_dir(layout.root())?;
         Self::open_in(layout, fs.clone())
     }
 
@@ -579,10 +579,7 @@ impl Journal {
             joined = encoded.concat();
             &joined
         };
-        let offset = match self
-            .fs
-            .append_durable(self.log_path.as_std_path(), log_bytes)
-        {
+        let offset = match self.fs.append_durable(&self.log_path, log_bytes) {
             Ok(offset) => offset,
             Err(e) => return Err(self.cut_failed_frame(tail.len, e)),
         };
@@ -663,10 +660,7 @@ impl Journal {
             {
                 entries.extend(self.entry_bytes(at, offset, crc));
             }
-            match self
-                .fs
-                .append_durable(self.off_path.as_std_path(), &entries)
-            {
+            match self.fs.append_durable(&self.off_path, &entries) {
                 Ok(entry_at) => {
                     first_seq.get_or_insert(entry_at / entry_len);
                 }
@@ -746,7 +740,7 @@ impl Journal {
         let wanted = usize::try_from(wanted).map_or(listing.len(), |n| n.min(listing.len()));
         let start = listing[0].offset;
         // Only now journal.log, which holds whole every frame listed above.
-        let log_len = self.fs.file_len(self.log_path.as_std_path())?;
+        let log_len = self.fs.file_len(&self.log_path)?;
         let mut prev_crc = self.check_starts_after(previous, start, log_len)?;
         let end = listing
             .get(wanted)
@@ -871,7 +865,7 @@ impl Journal {
             None => None,
         };
         // Only now journal.log, which holds whole every frame listed above.
-        let log_len = self.fs.file_len(self.log_path.as_std_path())?;
+        let log_len = self.fs.file_len(&self.log_path)?;
         if offset > log_len {
             return Err(StoreError::JournalCorrupt { offset });
         }
@@ -1180,8 +1174,7 @@ impl Journal {
                 return self.set_ckpt3(offset, records, fact_rows);
             }
         };
-        self.fs
-            .atomic_replace(self.ckpt_path.as_std_path(), &bytes)?;
+        self.fs.atomic_replace(&self.ckpt_path, &bytes)?;
         Ok(())
     }
 
@@ -1201,8 +1194,7 @@ impl Journal {
             records,
             fact_rows,
         };
-        self.fs
-            .atomic_replace(self.ckpt_path.as_std_path(), &ckpt.encode())?;
+        self.fs.atomic_replace(&self.ckpt_path, &ckpt.encode())?;
         Ok(())
     }
 
@@ -1295,7 +1287,7 @@ impl Journal {
     /// fails, the process aborts: see [`Journal::append_frame`].
     fn cut_failed_frame(&self, start: u64, e: IoFailure) -> StoreError {
         let untouched = matches!(self.log.metadata(), Ok(meta) if meta.len() == start);
-        if !untouched && let Err(cut) = self.fs.truncate(self.log_path.as_std_path(), start) {
+        if !untouched && let Err(cut) = self.fs.truncate(&self.log_path, start) {
             // A write that fails (a closed pipe, a full log) must not panic: the abort is the
             // point, and `swarmops mcp` would catch the panic and serve on.
             let _ = writeln!(
@@ -1303,7 +1295,7 @@ impl Journal {
                 "swarmops: fatal: appending a frame to {} failed ({e}), and the frame could not \
                  be cut back off it ({cut}): aborting, so that no later write of this process \
                  lists a frame that may not be on disk",
-                self.log_path
+                self.log_path.display()
             );
             std::process::abort();
         }
@@ -1321,7 +1313,7 @@ impl Journal {
         let cut = if untouched {
             Ok(())
         } else {
-            self.fs.truncate(self.off_path.as_std_path(), end)
+            self.fs.truncate(&self.off_path, end)
         };
         match cut {
             Ok(()) => e,
@@ -1353,28 +1345,28 @@ impl Journal {
         frames: &[u8],
         e: &IoFailure,
     ) -> Result<(), StoreError> {
-        if let Err(cut) = self.fs.truncate(self.log_path.as_std_path(), from) {
+        if let Err(cut) = self.fs.truncate(&self.log_path, from) {
             let _ = writeln!(
                 io::stderr(),
                 "swarmops: fatal: syncing the frames of {} that journal.off does not list yet \
                  failed ({e}), and they could not be cut back off it to be written afresh \
                  ({cut}): aborting, so that no later write of this process lists a frame that \
                  may not be on disk",
-                self.log_path
+                self.log_path.display()
             );
             std::process::abort();
         }
-        match self.fs.append_durable(self.log_path.as_std_path(), frames) {
+        match self.fs.append_durable(&self.log_path, frames) {
             Ok(landed) if landed == from => Ok(()),
             Ok(landed) => {
-                if let Err(cut) = self.fs.truncate(self.log_path.as_std_path(), from) {
+                if let Err(cut) = self.fs.truncate(&self.log_path, from) {
                     let _ = writeln!(
                         io::stderr(),
                         "swarmops: fatal: the frames of {} that journal.off does not list yet, \
                          written afresh, landed at {landed} and not at {from}, and they could not \
                          be cut back off it ({cut}): aborting, so that no later write of this \
                          process lists a frame where it is not",
-                        self.log_path
+                        self.log_path.display()
                     );
                     std::process::abort();
                 }
@@ -1416,8 +1408,8 @@ impl Journal {
 
     /// The work of [`Journal::repair_tail`]: returns the journal's new end and what it changed.
     fn check_tail(&self) -> Result<(Tail, TailRepair), StoreError> {
-        let log_len = self.fs.file_len(self.log_path.as_std_path())?;
-        let off_len = self.fs.file_len(self.off_path.as_std_path())?;
+        let log_len = self.fs.file_len(&self.log_path)?;
+        let off_len = self.fs.file_len(&self.off_path)?;
         // Zeroed entries past frame 0 at the end are what a power loss leaves of an entry never
         // synced (no frame but the first starts at 0): dropped like a partial entry, up to
         // MAX_ZEROED of them (more is damage, and nothing changes), and the frame left last is
@@ -1478,8 +1470,7 @@ impl Journal {
             self.check_listed_chain(listed, log_len)?;
         }
         if off_len != listed * entry_len {
-            self.fs
-                .truncate(self.off_path.as_std_path(), listed * entry_len)?;
+            self.fs.truncate(&self.off_path, listed * entry_len)?;
         }
         let mut rewritten = false;
         if let Some(&(from, _)) = unlisted.first() {
@@ -1488,7 +1479,7 @@ impl Journal {
             // Their writer may have died after its write and before its sync, so their bytes
             // may still be only in the page cache: a listed frame must be durable. If the sync
             // fails, no later one can vouch for them: they are written afresh.
-            if let Err(e) = self.fs.sync_data(self.log_path.as_std_path()) {
+            if let Err(e) = self.fs.sync_data(&self.log_path) {
                 let seqs = listed..=listed + bytes::to_u64(unlisted.len()) - 1;
                 self.write_afresh(from, seqs, &frames, &e)?;
                 rewritten = true;
@@ -1496,7 +1487,7 @@ impl Journal {
         }
         for (seq, &(offset, crc)) in (listed..).zip(&unlisted) {
             let entry = self.entry_bytes(seq, offset, crc);
-            if let Err(e) = self.fs.append_durable(self.off_path.as_std_path(), &entry) {
+            if let Err(e) = self.fs.append_durable(&self.off_path, &entry) {
                 // The caller's own transaction never began: nothing of it is committed, and the
                 // next tail check lists the frame (storage spec §2 rule 3 (b)).
                 return Err(StoreError::NotCommitted {
@@ -1510,7 +1501,7 @@ impl Journal {
         if let Some(cut) = cut
             && !rewritten
         {
-            self.fs.truncate(self.log_path.as_std_path(), cut)?;
+            self.fs.truncate(&self.log_path, cut)?;
         }
         let tail = Tail {
             len: at,
@@ -1620,7 +1611,7 @@ impl Journal {
     /// at 0. One `read_at` of at most the last 513 entries; `None` where it finds fewer than
     /// were measured: a writer cut the file since.
     fn listed(&self) -> Result<Option<u64>, StoreError> {
-        let whole = self.fs.file_len(self.off_path.as_std_path())? / self.entry_len();
+        let whole = self.fs.file_len(&self.off_path)? / self.entry_len();
         let (from, entries) = self.last_entries(whole)?;
         if bytes::to_u64(entries.len()) < whole - from {
             return Ok(None);
@@ -2212,7 +2203,6 @@ mod tests {
     #[cfg(feature = "test-hooks")]
     #[test]
     fn set_ckpt_v3_writes_the_new_counts() {
-        use camino::Utf8Path;
         use swarmops_core::{ChangesetId, ObjectKind, hash_object};
 
         use crate::{ChangesetMeta, Expect, Fact, MetaStore, RealFs, supported_for_tests};
@@ -2220,7 +2210,7 @@ mod tests {
         // 1. Three frames: a changeset each, the second a fact too; all passed by a flush.
         let _guard = supported_for_tests(&["lineage"]);
         let dir = tempfile::tempdir().unwrap();
-        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let root = crate::utf8_path::from_path(dir.path()).unwrap();
         let layout = Layout::with_format(root, StoreFormat::V3);
         let store = MetaStore::create_in(layout.clone(), Arc::new(RealFs)).unwrap();
         for n in 1..=3u8 {

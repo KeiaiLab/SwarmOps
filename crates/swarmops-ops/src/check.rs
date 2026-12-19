@@ -62,15 +62,16 @@ pub mod selection;
 use std::fs::OpenOptions;
 use std::io::{ErrorKind, Read as _};
 use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
+use std::path::Path;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use camino::Utf8Path;
 use serde_json::Value;
 use swarmops_api::{
     CheckListReq, CheckListResp, CheckStage, ContentEncoding, ErrorCode, FileKind, OpError,
     ReadFileReq, ResolveRevReq, ShowReq, StoreOps,
 };
+use swarmops_store::utf8_path;
 
 pub use self::file::{Check, CheckFile, Group, LEGACY_CHECK, ROOT_DIR, Reason, Refusal, Report};
 pub use self::file::{parse, parse_legacy};
@@ -187,23 +188,28 @@ pub fn list(store: &dyn StoreOps, req: CheckListReq) -> Result<CheckListResp, Op
 /// describe, those of `stage` only when it is given. The answer is `vouched`: only the caller
 /// stands behind them. Neither `.swarmops` nor a file in it is followed if it is a symbolic
 /// link.
-pub fn list_dir(dir: &Utf8Path, stage: Option<CheckStage>) -> Result<CheckListResp, OpError> {
+pub fn list_dir(dir: &Path, stage: Option<CheckStage>) -> Result<CheckListResp, OpError> {
     let (file, version, checks) = read_dir(dir)?;
     Ok(answer(true, file, version, &checks, stage))
 }
 
 /// The check file of the directory `dir` of the caller's host, or else the legacy one, read as
 /// `check list --dir` reads them.
-pub(crate) fn read_dir(dir: &Utf8Path) -> Result<Listed, OpError> {
+pub(crate) fn read_dir(dir: &Path) -> Result<Listed, OpError> {
     // 1. A directory.
     if !std::fs::metadata(dir).is_ok_and(|meta| meta.is_dir()) {
         let mut error = error::error(
             ErrorCode::InvalidArg,
-            error::one_line(format!("--dir {:?} names no directory", dir.as_str())),
+            error::one_line(format!(
+                "--dir {:?} names no directory",
+                utf8_path::text(dir)
+            )),
         )
         .with_hint("name the directory whose .swarmops/checks.toml to list: --dir .");
         error.details.insert("reason".to_owned(), "dir".into());
-        error.details.insert("dir".to_owned(), dir.as_str().into());
+        error
+            .details
+            .insert("dir".to_owned(), utf8_path::text(dir).into());
         return Err(error);
     }
 
@@ -215,7 +221,7 @@ pub(crate) fn read_dir(dir: &Utf8Path) -> Result<Listed, OpError> {
 /// Whether `.swarmops` below `dir`, a directory of the caller's host, is a directory; a symbolic
 /// link there is refused (`E_CHECK_FILE`, `not_a_file`), since a file below it would be read
 /// through it.
-pub(crate) fn host_swarmops(dir: &Utf8Path) -> Result<bool, OpError> {
+pub(crate) fn host_swarmops(dir: &Path) -> Result<bool, OpError> {
     match std::fs::symlink_metadata(dir.join(SWARMOPS_DIR)) {
         Ok(meta) if meta.file_type().is_symlink() => {
             Err(Refusal::linked_dir(CHECK_FILE).into_error(true))
@@ -245,7 +251,7 @@ pub(crate) enum Src<'a> {
     /// A changeset of a store, by its full id.
     At(&'a dyn StoreOps, &'a str),
     /// The files below a directory of the caller's host, `.swarmops` of it already looked at.
-    Host(&'a Utf8Path),
+    Host(&'a Path),
     /// Nothing: the path is not there.
     Absent,
 }
@@ -263,7 +269,7 @@ impl<'a> Sources<'a> {
 
     /// Every file below `dir` on the host: `held` says whether `.swarmops` is a directory there,
     /// and no file is when it is not.
-    pub(crate) fn host(dir: &'a Utf8Path, held: bool) -> Sources<'a> {
+    pub(crate) fn host(dir: &'a Path, held: bool) -> Sources<'a> {
         let src = if held { Src::Host(dir) } else { Src::Absent };
         Sources {
             dir: Src::Absent,
@@ -398,7 +404,7 @@ fn stored(
 /// The bytes of `<dir>/<name>`, at most `limit` of them, read on a handle of its own
 /// ([`open_bounded`]); none when nothing is there. A link, a directory or anything but a file
 /// there is `not_a_file`, a file over `limit` `too_large`.
-fn on_host(dir: &Utf8Path, name: &'static str, limit: u64) -> Result<Option<Vec<u8>>, OpError> {
+fn on_host(dir: &Path, name: &'static str, limit: u64) -> Result<Option<Vec<u8>>, OpError> {
     match open_bounded(&dir.join(name), limit) {
         Ok(Opened::Missing) => Ok(None),
         Ok(Opened::NotAFile) => Err(Refusal::not_a_file(name).into_error(true)),
@@ -432,7 +438,7 @@ pub(crate) enum Opened {
 
 /// Opens the file at `path` and reads at most one byte past `limit` of it, on a handle of its
 /// own. The check file and a check's report file are opened this way.
-pub(crate) fn open_bounded(path: &Utf8Path, limit: u64) -> std::io::Result<Opened> {
+pub(crate) fn open_bounded(path: &Path, limit: u64) -> std::io::Result<Opened> {
     // 1. A file, not followed if it is a link.
     let seen = match std::fs::symlink_metadata(path) {
         Ok(meta) if meta.is_file() => meta,

@@ -10,11 +10,11 @@
 //! store, and ends with `verify --deep` through the binary.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::Barrier;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use camino::Utf8Path;
 use swarmops_core::{ChangesetId, ObjectId, ObjectKind, hash_object};
 use swarmops_testkit::landing::{
     Change, CliLander, LandRecord, MAX_LATENCY, REGISTRY, Stats, Workload, base_files,
@@ -115,7 +115,7 @@ fn eight_processes_land_concurrently_none_lost() {
         wall.as_millis()
     );
     let base_id = ChangesetId::new(ObjectId::from_hex(&base).expect("a changeset id"));
-    let path = Utf8Path::new(store.path());
+    let path = Path::new(store.path());
 
     // The latency rule still reads the records: this run's, with one land a second past the
     // bound, is a slow land.
@@ -409,13 +409,12 @@ fn assert_every_change_on_main(store: &Store) {
 /// Nothing is asserted about a drain: the target is recorded in `docs/perf.md`.
 mod perf {
     use std::fs;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::sync::Barrier;
     use std::sync::atomic::AtomicBool;
     use std::thread;
     use std::time::{Duration, Instant};
 
-    use camino::{Utf8Path, Utf8PathBuf};
     use swarmops_core::{ChangesetId, ObjectId};
     use swarmops_git::serve::repo::ServeRepo;
     use swarmops_ops::LocalOps;
@@ -857,7 +856,7 @@ mod perf {
 
         // 5. Preparation: the prepared lane's serve.git current once its runs are done; none in
         //    the others.
-        let root = Utf8PathBuf::from(store.path());
+        let root = PathBuf::from(store.path());
         match lane.preparation() {
             Preparation::On => wait_prepared(&root),
             Preparation::Off => {
@@ -1240,7 +1239,7 @@ mod perf {
 
     /// Waits, at most [`PREPARED_WITHIN`], until the store at `root` holds no preparation mark
     /// and its `serve.git` is current: the detached preparations after its lands ran.
-    fn wait_prepared(root: &Utf8Path) {
+    fn wait_prepared(root: &Path) {
         let deadline = Instant::now() + PREPARED_WITHIN;
         let current = || {
             let ops = LocalOps::open(root).expect("open the store");
@@ -1262,7 +1261,7 @@ mod perf {
     /// whether anything was lost or doubled.
     fn assert_gate(name: &str, store: &Store, base: &str, records: &[Vec<LandRecord>]) {
         let base_id = ChangesetId::new(ObjectId::from_hex(base).expect("a changeset id"));
-        let path = Utf8Path::new(store.path());
+        let path = Path::new(store.path());
         let gate = check_invariants(path, "main", base_id, records);
         let unslowed: Vec<Vec<LandRecord>> = (records.iter())
             .map(|lands| {

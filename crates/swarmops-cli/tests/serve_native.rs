@@ -8,7 +8,6 @@ use std::io::Write as _;
 use std::path::PathBuf;
 use std::process::Stdio;
 
-use camino::Utf8PathBuf;
 use serde_json::{Value, json};
 use swarmops_api::{
     API_VERSION, ChangeInput, ChangeOp, CommitReq, ContentInput, Identity, MAX_WIRE_LINE,
@@ -18,6 +17,7 @@ use swarmops_core::{Changeset, DeltaOp, ObjectId, ObjectKind};
 use swarmops_ops::LocalOps;
 use swarmops_ops::serve::receive::MAX_PUSH_BYTES;
 use swarmops_repo::LocalRepo;
+use swarmops_store::utf8_path;
 use tempfile::TempDir;
 
 use crate::support;
@@ -218,8 +218,8 @@ impl Site {
 }
 
 /// `path` as a UTF-8 path.
-fn utf8(path: PathBuf) -> Utf8PathBuf {
-    Utf8PathBuf::from_path_buf(path).unwrap()
+fn utf8(path: PathBuf) -> PathBuf {
+    utf8_path::from_path_buf(path).unwrap()
 }
 
 /// One request line of `op` with `req`, in this build's API and protocol.

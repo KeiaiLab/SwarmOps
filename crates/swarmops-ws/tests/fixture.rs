@@ -2,10 +2,10 @@
 //! directory and a workspace made through `create`, over the real file layers or a double (first
 //! written by the M5 plan's task W5, then W6's edit helpers and W10's sweep driver).
 
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_api::{AncestryReq, AncestryResp};
 use swarmops_api::{
     BlobGetReq, BlobGetResp, BlobHasReq, BlobHasResp, BlobPutReq, BlobPutResp, ChangeInput,
@@ -18,6 +18,7 @@ use swarmops_api::{
     WsStatusReq,
 };
 use swarmops_ops::LocalOps;
+use swarmops_store::utf8_path;
 use swarmops_store::{FsOps, RealFs};
 use swarmops_ws::state::{self, Volume};
 use swarmops_ws::workspace::{Locate, Workspace};
@@ -43,7 +44,7 @@ pub enum Put<'a> {
 pub struct Fixture {
     _tmp: tempfile::TempDir,
     /// The store's root.
-    pub root: Utf8PathBuf,
+    pub root: PathBuf,
     /// The store's operations.
     pub ops: LocalOps,
 }
@@ -52,7 +53,7 @@ impl Fixture {
     /// A fresh store named `acme`, without a changeset.
     pub fn new() -> Fixture {
         let tmp = tempfile::tempdir().unwrap();
-        let root = Utf8Path::from_path(tmp.path()).unwrap().join("store");
+        let root = utf8_path::from_path(tmp.path()).unwrap().join("store");
         let (ops, _) = LocalOps::init(&root, "acme").unwrap();
         Fixture {
             _tmp: tmp,
@@ -91,7 +92,7 @@ impl Fixture {
     }
 
     /// A directory beside the store, not made.
-    pub fn beside(&self, name: &str) -> Utf8PathBuf {
+    pub fn beside(&self, name: &str) -> PathBuf {
         self.root.parent().unwrap().join(name)
     }
 
@@ -211,7 +212,7 @@ impl Fixture {
         prefixes: &[&str],
     ) -> Result<WsInfo, OpError> {
         let mut req = WsCreateReq::new(name.to_owned());
-        req.path = Some(self.beside(name).to_string());
+        req.path = Some(self.beside(name).display().to_string());
         req.base = base.into();
         req.prefixes = prefixes.iter().map(|p| (*p).to_owned()).collect();
         req.all = prefixes.is_empty();
@@ -252,11 +253,11 @@ impl Fixture {
 
     /// Makes workspace `name` beside the store, on `base`, with neither prefixes nor `all` (the
     /// CLI's default), its `workspace.json` then as `how` says; its directory.
-    pub fn create_bare(&self, name: &str, base: &str, how: Bare) -> Utf8PathBuf {
+    pub fn create_bare(&self, name: &str, base: &str, how: Bare) -> PathBuf {
         // 1. Made through `create`.
         let dir = self.beside(name);
         let mut req = WsCreateReq::new(name.to_owned());
-        req.path = Some(dir.to_string());
+        req.path = Some(dir.display().to_string());
         req.base = base.into();
         req.status_after = StatusAfter::None;
         swarmops_ws::create(&self.ctx(), req).unwrap();
@@ -300,7 +301,7 @@ pub fn tree_holds(f: &Fixture, id: &str, path: &str) -> bool {
 
 /// The files below `dir`, by repository path, with what each is (`f` a file, `x` an executable,
 /// `l` a symlink) and holds: `.swarmws/` left out.
-pub fn tree_of(dir: &Utf8Path) -> Vec<(String, char, String)> {
+pub fn tree_of(dir: &Path) -> Vec<(String, char, String)> {
     let mut found = Vec::new();
     walk(dir, dir, &mut found);
     found.sort();
@@ -308,12 +309,12 @@ pub fn tree_of(dir: &Utf8Path) -> Vec<(String, char, String)> {
 }
 
 /// [`tree_of`]'s walk below `at`.
-fn walk(root: &Utf8Path, at: &Utf8Path, found: &mut Vec<(String, char, String)>) {
-    for entry in at.read_dir_utf8().unwrap() {
+fn walk(root: &Path, at: &Path, found: &mut Vec<(String, char, String)>) {
+    for entry in utf8_path::read_dir(at).unwrap() {
         // 1. The path below the root; the workspace's own directory left out.
         let entry = entry.unwrap();
         let path = entry.path();
-        let rel = path.strip_prefix(root).unwrap().as_str().to_owned();
+        let rel = utf8_path::text(path.strip_prefix(root).unwrap()).to_owned();
         if rel == swarmops_ws::state::SWARMWS_DIR {
             continue;
         }
@@ -365,20 +366,20 @@ pub fn link(path: &str, target: &str) -> (String, char, String) {
 }
 
 /// Writes `text` to `path` below `dir`, its directories made: an edit the agent makes.
-pub fn write(dir: &Utf8Path, path: &str, text: &str) {
+pub fn write(dir: &Path, path: &str, text: &str) {
     let abs = dir.join(path);
     std::fs::create_dir_all(abs.parent().unwrap()).unwrap();
     std::fs::write(abs, text).unwrap();
 }
 
 /// Removes the file or symlink at `path` below `dir`.
-pub fn remove(dir: &Utf8Path, path: &str) {
+pub fn remove(dir: &Path, path: &str) {
     std::fs::remove_file(dir.join(path)).unwrap();
 }
 
 /// Makes the file at `path` below `dir` executable, or not.
 #[cfg(unix)]
-pub fn set_exec(dir: &Utf8Path, path: &str, exec: bool) {
+pub fn set_exec(dir: &Path, path: &str, exec: bool) {
     use std::os::unix::fs::PermissionsExt;
     let mode = if exec { 0o755 } else { 0o644 };
     std::fs::set_permissions(dir.join(path), std::fs::Permissions::from_mode(mode)).unwrap();
@@ -386,7 +387,7 @@ pub fn set_exec(dir: &Utf8Path, path: &str, exec: bool) {
 
 /// Makes a symlink at `path` below `dir` holding `target`, replacing what was there.
 #[cfg(unix)]
-pub fn symlink(dir: &Utf8Path, path: &str, target: &str) {
+pub fn symlink(dir: &Path, path: &str, target: &str) {
     let abs = dir.join(path);
     let _ = std::fs::remove_file(&abs);
     std::os::unix::fs::symlink(target, abs).unwrap();
@@ -762,7 +763,6 @@ pub mod sweep {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
-    use camino::Utf8Path;
     use swarmops_api::{
         LogReq, OpError, ResolveRevReq, VerifyReq, WsCheckInput, WsCommitReq, WsLandReq, WsListReq,
         WsRebaseAction, WsRebaseReq,
@@ -979,8 +979,9 @@ pub mod sweep {
         }
 
         /// Notes `call` on `path`; the failure asked for, if it is this call.
-        fn note(&self, call: &'static str, path: &Utf8Path) -> io::Result<()> {
-            self.trace.push(Event::Host(call, path.to_string()));
+        fn note(&self, call: &'static str, path: &Path) -> io::Result<()> {
+            self.trace
+                .push(Event::Host(call, path.display().to_string()));
             let mut fail = self.fail.lock().unwrap();
             if *fail == Some(call) {
                 *fail = None;
@@ -991,51 +992,51 @@ pub mod sweep {
     }
 
     impl HostFs for TraceHost {
-        fn write_file(&self, root: &Utf8Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
+        fn write_file(&self, root: &Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
             self.note("write_file", &root.join(rel))?;
             self.inner.write_file(root, rel, bytes)
         }
 
-        fn symlink(&self, root: &Utf8Path, rel: &str, target: &str) -> io::Result<()> {
+        fn symlink(&self, root: &Path, rel: &str, target: &str) -> io::Result<()> {
             self.note("symlink", &root.join(rel))?;
             self.inner.symlink(root, rel, target)
         }
 
-        fn symlink_metadata(&self, path: &Utf8Path) -> io::Result<Option<HostMeta>> {
+        fn symlink_metadata(&self, path: &Path) -> io::Result<Option<HostMeta>> {
             self.inner.symlink_metadata(path)
         }
 
-        fn read_file(&self, path: &Utf8Path) -> io::Result<Vec<u8>> {
+        fn read_file(&self, path: &Path) -> io::Result<Vec<u8>> {
             self.inner.read_file(path)
         }
 
-        fn read_dir(&self, path: &Utf8Path) -> io::Result<Vec<String>> {
+        fn read_dir(&self, path: &Path) -> io::Result<Vec<String>> {
             self.inner.read_dir(path)
         }
 
-        fn remove_file(&self, root: &Utf8Path, rel: &str) -> io::Result<()> {
+        fn remove_file(&self, root: &Path, rel: &str) -> io::Result<()> {
             self.note("remove_file", &root.join(rel))?;
             self.inner.remove_file(root, rel)
         }
 
-        fn remove_dir_if_empty(&self, root: &Utf8Path, rel: &str) -> io::Result<bool> {
+        fn remove_dir_if_empty(&self, root: &Path, rel: &str) -> io::Result<bool> {
             self.inner.remove_dir_if_empty(root, rel)
         }
 
-        fn create_dir_all(&self, root: &Utf8Path, rel: &str) -> io::Result<()> {
+        fn create_dir_all(&self, root: &Path, rel: &str) -> io::Result<()> {
             self.inner.create_dir_all(root, rel)
         }
 
-        fn rename(&self, root: &Utf8Path, from: &str, to: &str) -> io::Result<()> {
+        fn rename(&self, root: &Path, from: &str, to: &str) -> io::Result<()> {
             self.note("rename", &root.join(to))?;
             self.inner.rename(root, from, to)
         }
 
-        fn read_link(&self, path: &Utf8Path) -> io::Result<String> {
+        fn read_link(&self, path: &Path) -> io::Result<String> {
             self.inner.read_link(path)
         }
 
-        fn set_mode(&self, root: &Utf8Path, rel: &str, mode: u32) -> io::Result<()> {
+        fn set_mode(&self, root: &Path, rel: &str, mode: u32) -> io::Result<()> {
             self.note("set_mode", &root.join(rel))?;
             self.inner.set_mode(root, rel, mode)
         }
@@ -1490,7 +1491,7 @@ pub mod sweep {
         let k = parts.next().unwrap().parse().unwrap();
 
         // 2. The scenario over the layer that aborts.
-        let ops = LocalOps::open(Utf8Path::new(root)).unwrap();
+        let ops = LocalOps::open(Path::new(root)).unwrap();
         let (host, fs): (Arc<dyn HostFs>, Arc<dyn FsOps>) = match layer {
             "host" => (
                 Arc::new(CrashAtHost::new(RealHost::default(), k)),
@@ -1514,7 +1515,7 @@ pub mod sweep {
         prepare(&f, scenario);
         let out = child::run(
             child::this_test(test)
-                .env(STORE, f.root.as_str())
+                .env(STORE, utf8_path::text(&f.root))
                 .env(CUT, format!("{}:{layer}:{k}", scenario.tag())),
         );
         let name = format!("{} {layer} {k}", scenario.tag());

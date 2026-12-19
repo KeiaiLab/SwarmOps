@@ -500,7 +500,8 @@ fn io(e: IoFailure) -> OpError {
 
 #[cfg(test)]
 mod tests {
-    use camino::Utf8PathBuf;
+    use std::path::PathBuf;
+
     use swarmops_api::{ErrorCode, Identity, OpError};
     use swarmops_testkit::fs::RecordingFs;
     use swarmops_testkit::signer::public_key;
@@ -547,9 +548,9 @@ intake = false
     }
 
     /// A fresh store, its root, and the directory that holds it.
-    fn store() -> (tempfile::TempDir, Utf8PathBuf, LocalOps) {
+    fn store() -> (tempfile::TempDir, PathBuf, LocalOps) {
         let dir = tempfile::tempdir().unwrap();
-        let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+        let root = swarmops_store::utf8_path::from_path_buf(dir.path().join("store")).unwrap();
         let (ops, _) = LocalOps::init(&root, "test").unwrap();
         (dir, root, ops)
     }

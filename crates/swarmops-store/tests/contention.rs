@@ -61,9 +61,9 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_core::bytes::to_u64;
 use swarmops_core::{ChangesetId, ObjectId, ObjectKind, hash_object};
+use swarmops_store::utf8_path;
 use swarmops_store::{
     ChangesetMeta, Frame, FsObjectStore, InsertOutcome, Journal, Layout, MetaStore, ObjectStore,
     RealFs, Record, StoreError,
@@ -157,8 +157,8 @@ impl Shape {
     }
 }
 
-fn store_root(work: &Path) -> Utf8PathBuf {
-    Utf8PathBuf::from_path_buf(work.join("store")).expect("UTF-8 work dir")
+fn store_root(work: &Path) -> PathBuf {
+    utf8_path::from_path_buf(work.join("store")).expect("UTF-8 work dir")
 }
 
 /// What changeset `j` of chain `chain` is named by.
@@ -628,7 +628,7 @@ struct JournalShape {
 
 impl JournalShape {
     /// Reads the journal of the store at `root` and prints its shape.
-    fn read(root: &Utf8Path) -> JournalShape {
+    fn read(root: &Path) -> JournalShape {
         let layout = Layout::new(root);
         let journal = Journal::open(&layout, Arc::new(RealFs::new())).expect("open the journal");
         let frames = journal
@@ -689,7 +689,7 @@ fn check_store(store: &MetaStore, shape: Shape, frames: &[Frame]) {
 /// Checks that every one of `shape`'s children put the `objects` new objects it was handed
 /// before each of its transactions: its summary line gives that number, and the store at
 /// `root` holds them all, `objects` for each transaction.
-fn check_object_syncs(root: &Utf8Path, shape: Shape, objects: u64, lines: &[String]) {
+fn check_object_syncs(root: &Path, shape: Shape, objects: u64, lines: &[String]) {
     for (number, line) in lines.iter().enumerate() {
         assert_eq!(
             field(line, "object_syncs"),

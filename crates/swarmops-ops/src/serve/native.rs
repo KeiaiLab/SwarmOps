@@ -81,7 +81,7 @@ type Snapshot<'a> = RepoRead<'a, FsObjectStore>;
 /// Serves native sync's session on the store named `store` to `who`, on this process's stdin
 /// and stdout. The view work its writes left is stepped once the session has ended.
 pub fn run(invocation: &ServeInvocation, who: &Identity, store: &str) -> Result<Served, OpError> {
-    let redactor = Redactor::new(&[invocation.root.as_std_path()]);
+    let redactor = Redactor::new(&[&invocation.root]);
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
 
@@ -114,7 +114,7 @@ fn open(
     invocation: &ServeInvocation,
     who: &Identity,
     name: &str,
-) -> Result<(camino::Utf8PathBuf, LocalOps), OpError> {
+) -> Result<(std::path::PathBuf, LocalOps), OpError> {
     // 1. The store under the root.
     let path = store_under(&invocation.root, name)?;
     let ops = LocalOps::open(&path)?;
@@ -956,7 +956,6 @@ fn to_value(result: &impl Serialize) -> Result<Value, OpError> {
 mod tests {
     use std::io::Cursor;
 
-    use camino::Utf8PathBuf;
     use serde_json::json;
     use swarmops_api::{ChangeInput, ChangeOp, CommitReq, ContentInput, Rev, ShowReq};
 
@@ -976,7 +975,7 @@ mod tests {
         /// A FORMAT 2 store whose `access.toml` grants [`AGENT`] read, push and land.
         fn new() -> Site {
             let dir = tempfile::tempdir().unwrap();
-            let root = Utf8PathBuf::from_path_buf(dir.path().join("acme")).unwrap();
+            let root = swarmops_store::utf8_path::from_path_buf(dir.path().join("acme")).unwrap();
             let (ops, _) = LocalOps::init(&root, "acme").unwrap();
             let access = "version = 1\n\n[[grant]]\nwho = [\"agent/*\"]\npush = [\"**\"]\n\
                           land = [\"main\"]\n";

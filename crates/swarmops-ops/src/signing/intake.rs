@@ -253,7 +253,6 @@ fn reach_limit() -> usize {
 mod tests {
     use std::cell::Cell;
 
-    use camino::Utf8PathBuf;
     use swarmops_api::{ErrorCode, Identity};
     use swarmops_core::{ChangesetId, Signature};
     use swarmops_git::GitOid;
@@ -307,7 +306,7 @@ mod tests {
     fn a_walk_cut_short_judges_more() {
         // 1. root, first and side on it, a merge of them; one and two above side.
         let dir = tempfile::tempdir().unwrap();
-        let path = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+        let path = swarmops_store::utf8_path::from_path_buf(dir.path().join("store")).unwrap();
         let (ops, _) = LocalOps::init(&path, "acme").unwrap();
         let root = made(&ops, &[], "root");
         let first = made(&ops, &[root], "first");

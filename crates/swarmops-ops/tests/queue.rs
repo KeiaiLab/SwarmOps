@@ -4,13 +4,13 @@
 //! Every test owns a fresh store in a temp dir of its own, the feature `queue` enabled with the
 //! test hooks' `supported_for_tests` (the store's build does not support it yet).
 
-use camino::Utf8PathBuf;
 use swarmops_api::{
     ChangeInput, ChangeOp, CommitReq, ContentInput, ErrorCode, Identity, ModeInput, OpError,
     OpLogReq, QueueEnqueueReq, QueueEntryState, QueuePublishReq, QueuePublishStatus, QueueRoundReq,
     QueueStatusReq, QueueVerdictReq, QueueWithdrawReq, RemovalReason, StoreOps, VerdictState,
 };
 use swarmops_ops::LocalOps;
+use swarmops_store::utf8_path;
 use swarmops_store::{Guard, supported_for_tests};
 use swarmops_ws::QueueDriver;
 use tempfile::TempDir;
@@ -30,7 +30,7 @@ fn who() -> Identity {
 /// dir, and that changeset.
 fn store(format: u32) -> (TempDir, LocalOps, String) {
     let dir = tempfile::tempdir().expect("a temp dir");
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).expect("UTF-8");
+    let root = utf8_path::from_path_buf(dir.path().join("store")).expect("UTF-8");
     let (ops, _) = LocalOps::init_as(&root, "queue", Some(format)).expect("init");
     let base = commit(&ops, None, "f.txt", Some(MAIN));
     (dir, ops, base)

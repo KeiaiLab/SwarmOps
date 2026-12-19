@@ -35,8 +35,8 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_store::Layout;
+use swarmops_store::utf8_path;
 
 use crate::gix_sink::{self, GixSink};
 use crate::oid::GitOid;
@@ -188,8 +188,8 @@ impl Mirror {
     /// when it is absent; never `mirror.git`, which [`Mirror::ensure`] makes under the lock. A
     /// `MIRROR` that is there, known or not, is left for `ensure`. A relative `store_root` is
     /// read from the working directory.
-    pub fn open(store_root: &Utf8Path) -> Result<Mirror, MirrorError> {
-        let root = store_root.as_std_path();
+    pub fn open(store_root: &Path) -> Result<Mirror, MirrorError> {
+        let root = store_root;
         let git = root.join(GIT);
 
         // 1. `git/`, durable in the store's root.
@@ -491,7 +491,7 @@ pub fn inside_store_git(path: &Path) -> bool {
         let store = dir
             .parent()
             .map(Path::to_owned)
-            .map(Utf8PathBuf::from_path_buf);
+            .map(utf8_path::from_path_buf);
         match (named_git, store) {
             (true, Some(Ok(store))) => Layout::new(store).format_file().is_file(),
             _ => false,

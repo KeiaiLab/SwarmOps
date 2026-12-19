@@ -29,11 +29,11 @@
 use std::borrow::Cow;
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Read};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use camino::Utf8Path;
 use swarmops_core::ObjectId;
 use swarmops_core::bytes::{self, Reader};
 
@@ -374,7 +374,7 @@ impl DerivedStore {
 
     /// The names in `dir`, read with `std::fs`; none if `dir` does not exist or is not a
     /// directory. A name that is not UTF-8 is no name the store gives, and is passed over.
-    fn names_in(&self, dir: &Utf8Path) -> Result<Vec<String>, StoreError> {
+    fn names_in(&self, dir: &Path) -> Result<Vec<String>, StoreError> {
         let listing_failed = |e| self.fs.locate(FileOp::ReadDir, dir, e);
         let entries = match std::fs::read_dir(dir) {
             Ok(entries) => entries,

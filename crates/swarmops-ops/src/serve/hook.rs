@@ -96,7 +96,7 @@ impl Objects<'_> {
     /// The objects of `repo` as these hold them, to import from: read by git, its pack maps
     /// bounded, however large the push's pack.
     pub(crate) fn source(self, repo: &ServeRepo) -> Result<CatFileSource, SourceError> {
-        let git_dir = repo.git_dir().as_std_path();
+        let git_dir = repo.git_dir();
         match self {
             Objects::Served => CatFileSource::open(git_dir),
             Objects::Quarantine(quarantine) => CatFileSource::open_quarantine(git_dir, quarantine),
@@ -112,7 +112,7 @@ impl Objects<'_> {
         descendant: GitOid,
     ) -> Result<bool, TransportError> {
         let git = GitCli::find()?;
-        let git_dir = repo.git_dir().as_std_path();
+        let git_dir = repo.git_dir();
         match self {
             Objects::Served => git.is_ancestor(git_dir, ancestor, descendant),
             Objects::Quarantine(quarantine) => {
@@ -281,7 +281,7 @@ pub fn pack_objects(
     let redactor = Redactor::new(&[Path::new(&store)]);
 
     // 2. What git asked for, then the pack.
-    let repo = ServeRepo::open(camino::Utf8Path::new(&store)).map_err(serve_error);
+    let repo = ServeRepo::open(std::path::Path::new(&store)).map_err(serve_error);
     let repo = repo.map_err(|e| redactor.redact_error(e))?;
     let mut stdin = Vec::new();
     io::stdin()
@@ -579,7 +579,7 @@ fn open(
     invocation: &ServeInvocation,
     store: &str,
 ) -> Result<(LocalOps, Access, ServeRepo), OpError> {
-    let root = camino::Utf8Path::new(store);
+    let root = std::path::Path::new(store);
     let ops = LocalOps::open(root)?;
     let repo_id = ops.repo.info().map_err(error::op)?.repo_id;
     let ops = match (invocation.memo_keys)(&repo_id)? {

@@ -30,14 +30,15 @@ use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufRead as _, BufReader, Read as _, Seek as _, SeekFrom};
 use std::os::unix::fs::OpenOptionsExt as _;
+use std::path::{Path, PathBuf};
 
-use camino::{Utf8Path, Utf8PathBuf};
 use serde_json::Value;
 use swarmops_api::{
     CheckLogEnd, CheckLogLineOut, CheckLogReq, CheckLogResp, CheckLogStream, CheckOutcome,
     CheckRunResp, CheckRunsReq, ErrorCode, MAX_CHECK_LOG_TAIL, MAX_CHECK_RUNS_LIMIT,
     MAX_FAILED_LOGS, OpError,
 };
+use swarmops_store::utf8_path;
 use swarmops_ws::registry::Registry;
 use swarmops_ws::workspace::{self, Locate};
 
@@ -70,7 +71,7 @@ pub struct FoundRun {
     /// The run's id.
     pub id: String,
     /// Its directory.
-    pub dir: Utf8PathBuf,
+    pub dir: PathBuf,
     /// Its result, as its record holds it.
     pub result: CheckRunResp,
     /// Whether the record says the run ended.
@@ -82,12 +83,15 @@ pub struct FoundRun {
 /// # Errors
 ///
 /// `E_INVALID_ARG` for a `dir` that is no directory, or a host that gives no runs root.
-pub fn dir_runs(dir: &Utf8Path, runs_root: Option<&Utf8Path>) -> Result<Utf8PathBuf, OpError> {
+pub fn dir_runs(dir: &Path, runs_root: Option<&Path>) -> Result<PathBuf, OpError> {
     let real = std::fs::canonicalize(dir).ok().filter(|p| p.is_dir());
-    let Some(real) = real.and_then(|p| Utf8PathBuf::from_path_buf(p).ok()) else {
+    let Some(real) = real.and_then(|p| utf8_path::from_path_buf(p).ok()) else {
         let mut error = error::error(
             ErrorCode::InvalidArg,
-            error::one_line(format!("--dir {:?} names no directory", dir.as_str())),
+            error::one_line(format!(
+                "--dir {:?} names no directory",
+                utf8_path::text(dir)
+            )),
         );
         error.details.insert("reason".to_owned(), "dir".into());
         return Err(error.with_hint("name the directory whose run to read: --dir ."));
@@ -159,7 +163,7 @@ pub fn log_ws(ctx: &swarmops_ws::Ctx<'_>, req: CheckLogReq) -> Result<CheckLogRe
 /// run at all); `none_failed` (every check passed, or none has ended), with `details.run` and
 /// `details.running`. `E_IO` for a record or a log that cannot be read.
 pub fn failed_logs(
-    runs: &Utf8Path,
+    runs: &Path,
     at: &str,
     run: Option<&str>,
     tail: usize,
@@ -241,7 +245,7 @@ fn none_failed(found: &FoundRun, at: &str) -> OpError {
 /// # Errors
 ///
 /// `E_IO` for a record that cannot be read.
-pub fn newest_run(runs: &Utf8Path) -> Result<Option<FoundRun>, OpError> {
+pub fn newest_run(runs: &Path) -> Result<Option<FoundRun>, OpError> {
     for name in &run_names(runs) {
         if let Some(found) = found_at(name, &runs.join(name))? {
             return Ok(Some(found));
@@ -259,7 +263,7 @@ pub fn newest_run(runs: &Utf8Path) -> Result<Option<FoundRun>, OpError> {
 /// `run_dir` (its line names no run directory, or one whose last component is not the run's
 /// id); `run_gone` (the directory is not there any more), with `details.failed`, the checks of
 /// the run that the lines say did not pass. As [`runs::runs_at`] for lines that cannot be read.
-pub fn run_through_lines(lines_dir: &Utf8Path, run: &str) -> Result<Utf8PathBuf, OpError> {
+pub fn run_through_lines(lines_dir: &Path, run: &str) -> Result<PathBuf, OpError> {
     // 1. The run's lines, newest first.
     let unknown = |what: String| {
         let mut error = invalid(what, "run");
@@ -275,13 +279,14 @@ pub fn run_through_lines(lines_dir: &Utf8Path, run: &str) -> Result<Utf8PathBuf,
     let page = runs::runs_at(lines_dir, true, &req)?;
     let Some(newest) = page.runs.first() else {
         return Err(unknown(format!(
-            "the run lines in {lines_dir} hold no line of the run {run}"
+            "the run lines in {lines_dir} hold no line of the run {run}",
+            lines_dir = lines_dir.display()
         )));
     };
 
     // 2. Where the newest of them says the run is: a directory named as the run.
-    let dir = (newest.run_dir.as_deref().map(Utf8Path::new))
-        .filter(|dir| dir.is_absolute() && dir.file_name() == Some(run));
+    let dir = (newest.run_dir.as_deref().map(Path::new))
+        .filter(|dir| dir.is_absolute() && utf8_path::file_name(dir) == Some(run));
     let Some((dir, parent)) = dir.and_then(|dir| Some((dir, dir.parent()?))) else {
         return Err(invalid(
             format!("the run lines of the run {run} name no run directory of it"),
@@ -297,7 +302,10 @@ pub fn run_through_lines(lines_dir: &Utf8Path, run: &str) -> Result<Utf8PathBuf,
             .map(|line| line.check.as_str())
             .collect();
         let mut error = invalid(
-            format!("the run {run} is not kept any more: {dir} is gone"),
+            format!(
+                "the run {run} is not kept any more: {dir} is gone",
+                dir = dir.display()
+            ),
             "run_gone",
         );
         error.details.insert("run".to_owned(), run.into());
@@ -344,7 +352,7 @@ pub struct Follower {
     /// The check.
     check: String,
     /// The log's path.
-    log: Utf8PathBuf,
+    log: PathBuf,
     /// The bytes of whole lines read so far.
     offset: u64,
     /// The lines read so far.
@@ -389,7 +397,7 @@ impl Follower {
     /// (`run`, `details.check`), or a `run` there is not (`run`, `details.run`); `E_IO` for a log
     /// that cannot be read.
     pub fn start(
-        runs: &Utf8Path,
+        runs: &Path,
         at: &str,
         check: &str,
         run: Option<&str>,
@@ -551,7 +559,7 @@ impl Follower {
         let result = &self.run.result;
         let mut resp = CheckLogResp::new(result.vouched, &result.run, &self.check);
         let started = self.lines > 0 || self.log.exists();
-        resp.log = started.then(|| self.log.to_string());
+        resp.log = started.then(|| self.log.display().to_string());
         resp.total_lines = self.lines;
         resp.first_line = lines.first().map_or(self.lines + 1, |line| line.n);
         resp.lines = lines.into_iter().map(line_out).collect();
@@ -574,7 +582,7 @@ impl Follower {
 /// `E_INVALID_ARG` with `details.reason` `run`: no such run (`details.run`), or none that lists
 /// `check` (`details.check`).
 pub fn find_run(
-    runs: &Utf8Path,
+    runs: &Path,
     at: &str,
     check: &str,
     run: Option<&str>,
@@ -617,8 +625,8 @@ pub fn find_run(
 }
 
 /// The names of the runs in `runs`, newest first: a run's id sorts by its start.
-fn run_names(runs: &Utf8Path) -> Vec<String> {
-    let mut names: Vec<String> = match runs.read_dir_utf8() {
+fn run_names(runs: &Path) -> Vec<String> {
+    let mut names: Vec<String> = match utf8_path::read_dir(runs) {
         Ok(entries) => (entries.flatten())
             .map(|entry| entry.file_name().to_owned())
             .filter(|name| uuid::Uuid::try_parse(name).is_ok())
@@ -630,7 +638,7 @@ fn run_names(runs: &Utf8Path) -> Vec<String> {
 }
 
 /// The run `id` in `dir`, if its record reads.
-fn found_at(id: &str, dir: &Utf8Path) -> Result<Option<FoundRun>, OpError> {
+fn found_at(id: &str, dir: &Path) -> Result<Option<FoundRun>, OpError> {
     Ok(read_record(dir)?.map(|(result, ended)| FoundRun {
         id: id.to_owned(),
         dir: dir.to_owned(),
@@ -643,7 +651,7 @@ fn found_at(id: &str, dir: &Utf8Path) -> Result<Option<FoundRun>, OpError> {
 /// not there. A link is not followed and a FIFO does not block the open (`O_NOFOLLOW |
 /// O_NONBLOCK`); anything but a regular file is `E_IO`, since a check could put one at its log's
 /// path, and a run line may name a directory holding one as its record.
-fn open_log(path: &Utf8Path) -> Result<Option<File>, OpError> {
+fn open_log(path: &Path) -> Result<Option<File>, OpError> {
     let file = match (OpenOptions::new().read(true))
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)
@@ -661,21 +669,24 @@ fn open_log(path: &Utf8Path) -> Result<Option<File>, OpError> {
 }
 
 /// `E_IO` for a log or a record at `path` that is not a regular file.
-fn not_a_log(path: &Utf8Path) -> OpError {
+fn not_a_log(path: &Path) -> OpError {
     let mut error = error::error(
         ErrorCode::Io,
-        format!("{path} is not a regular file: no run wrote it"),
+        format!(
+            "{path} is not a regular file: no run wrote it",
+            path = path.display()
+        ),
     );
     error
         .details
-        .insert("path".to_owned(), path.as_str().into());
+        .insert("path".to_owned(), utf8_path::text(path).into());
     error
 }
 
 /// The record of the run in `dir`: its result and whether it ended; none when there is no record
 /// this build reads, one past [`MAX_RUN_RECORD_BYTES`] among them. Opened as a log is: `E_IO`
 /// for anything but a regular file.
-fn read_record(dir: &Utf8Path) -> Result<Option<(CheckRunResp, bool)>, OpError> {
+fn read_record(dir: &Path) -> Result<Option<(CheckRunResp, bool)>, OpError> {
     // 1. Read within its bound, and a byte, which tells a longer one.
     let path = dir.join(RUN_FILE);
     let Some(file) = open_log(&path)? else {
@@ -728,14 +739,14 @@ fn invalid(what: String, reason: &str) -> OpError {
 }
 
 /// `E_IO` for `path`, which failed with `e`.
-fn io_failed(path: &Utf8Path, e: &io::Error) -> OpError {
+fn io_failed(path: &Path, e: &io::Error) -> OpError {
     let mut error = error::error(
         ErrorCode::Io,
-        error::one_line(format!("{path}: {}", e.kind())),
+        error::one_line(format!("{path}: {}", e.kind(), path = path.display())),
     );
     error
         .details
-        .insert("path".to_owned(), path.as_str().into());
+        .insert("path".to_owned(), utf8_path::text(path).into());
     error
 }
 

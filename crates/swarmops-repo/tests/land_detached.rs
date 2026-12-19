@@ -5,12 +5,13 @@
 //! the same writer of `L`, then `L`'s insert alone, in a journal frame that moves no ref. It makes
 //! no key walk: the key and the chain it is given are recorded as they are.
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_core::{ChangesetId, Signature};
 use swarmops_repo::land::{DetachedLand, DetachedOutcome, LandRequest};
 use swarmops_repo::{Advance, Change, CommitRequest, LocalRepo, RepoError};
+use swarmops_store::utf8_path;
 use swarmops_store::{Journal, MetaStore, RealFs};
 use swarmops_testkit::faults::checked;
 use swarmops_testkit::repo::{path, put, request};
@@ -27,9 +28,9 @@ const OTHER: &str = "test/other";
 const LANDER: &str = "test/lander";
 
 /// A fresh store, its writes checked against the store's ordering rules.
-fn new_store() -> (TempDir, Utf8PathBuf, LocalRepo) {
+fn new_store() -> (TempDir, PathBuf, LocalRepo) {
     let dir = tempfile::tempdir().unwrap();
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+    let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
     let repo = LocalRepo::create_with_fs(&root, "test", checked(RealFs::new())).unwrap();
     (dir, root, repo)
 }
@@ -89,7 +90,7 @@ fn main_head(repo: &LocalRepo) -> ChangesetId {
 }
 
 /// How many frames the journal of the store at `root` lists.
-fn frame_count(root: &Utf8Path) -> u64 {
+fn frame_count(root: &Path) -> u64 {
     Journal::open(&layout_of(root), Arc::new(RealFs::new()))
         .unwrap()
         .frame_count()
@@ -98,7 +99,7 @@ fn frame_count(root: &Utf8Path) -> u64 {
 
 /// The records of the frames past the first `frames` of the store at `root`: each frame's seq,
 /// the record's kind and its key.
-fn records_past(root: &Utf8Path, frames: u64) -> Vec<(u64, &'static str, Vec<u8>)> {
+fn records_past(root: &Path, frames: u64) -> Vec<(u64, &'static str, Vec<u8>)> {
     let meta = MetaStore::open(root).unwrap();
     let entries = meta
         .read()

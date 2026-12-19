@@ -18,8 +18,8 @@
 //! trust it.
 
 use std::io::Write as _;
+use std::path::Path;
 
-use camino::Utf8Path;
 use swarmops_api::FileKind;
 
 use crate::state::SWARMWS_DIR;
@@ -98,7 +98,7 @@ pub(crate) fn binding(head: &str, prefixes: &[String], extent: Extent) -> String
 
 /// The index of the workspace at `dir`, if one is there and stands for `binding`; none for a
 /// missing, torn, foreign or newer one, which the caller rebuilds.
-pub(crate) fn read(dir: &Utf8Path, binding: &str) -> Option<Index> {
+pub(crate) fn read(dir: &Path, binding: &str) -> Option<Index> {
     let bytes = std::fs::read(dir.join(SWARMWS_DIR).join(INDEX_BIN)).ok()?;
     decode(&bytes, binding)
 }
@@ -108,7 +108,7 @@ pub(crate) fn read(dir: &Utf8Path, binding: &str) -> Option<Index> {
 /// the index. No sync: a torn index fails its checksum. An index with a row of a kind this build
 /// does not know is not written.
 pub(crate) fn write(
-    dir: &Utf8Path,
+    dir: &Path,
     temp: tempfile::NamedTempFile,
     binding: &str,
     index: &Index,

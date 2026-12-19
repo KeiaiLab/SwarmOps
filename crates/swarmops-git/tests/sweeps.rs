@@ -47,13 +47,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_core::ChangesetId;
 use swarmops_core::bytes::to_u64;
 use swarmops_git::import::DEFAULT_FRAME_CHANGESETS;
 use swarmops_git::{GitOid, GixSource, ImportError, ImportReport, ImportRequest, import};
 use swarmops_repo::{Depth, LocalRepo};
 use swarmops_store::external_ids::lower_hex;
+use swarmops_store::utf8_path;
 use swarmops_store::{
     CRASH_AT_ENV, ExternalEntry, ExternalIds, FAIL_AT_ENV, FS_CALLS_ENV, Frame, FsMethod, Journal,
     ORDER_CHECK_ENV, RealFs, Record, SYSTEM_GIT, StoreFormat,
@@ -137,8 +137,8 @@ fn request() -> ImportRequest {
 }
 
 /// `path` as a UTF-8 path, which every path these tests make is.
-fn utf8(path: PathBuf) -> Utf8PathBuf {
-    Utf8PathBuf::from_path_buf(path).expect("a UTF-8 path")
+fn utf8(path: PathBuf) -> PathBuf {
+    utf8_path::from_path_buf(path).expect("a UTF-8 path")
 }
 
 /// The repository at `path`, read through gix.
@@ -190,7 +190,7 @@ struct State {
 
 impl State {
     /// What the store at `root` holds, read under the order checker.
-    fn of(root: &Utf8Path) -> State {
+    fn of(root: &Path) -> State {
         let repo = LocalRepo::open_with_fs(root, checked(RealFs::new())).expect("open the store");
         let info = repo.info().expect("the store's counts");
         let ids = ExternalIds::new(layout_of(root), checked(RealFs::new()));
@@ -208,7 +208,7 @@ impl State {
 }
 
 /// The journal's frames in the store at `root`, as a reader reads them.
-fn frames(root: &Utf8Path) -> Vec<Frame> {
+fn frames(root: &Path) -> Vec<Frame> {
     let journal =
         Journal::open(&layout_of(root), Arc::new(RealFs::new())).expect("open the journal");
     journal.tail_frames_from(0).expect("read the journal")
@@ -302,10 +302,10 @@ fn import_as_child() -> bool {
 /// ended. An outcome no injected store failure explains fails the child, and with it the sweep:
 /// an error other than a store failure, and an error or a warning that names the store's path (a
 /// store-facing message names a store file by its path in the store).
-fn import_into(repo: &LocalRepo, source: &GixSource, root: &Utf8Path) -> Ended {
+fn import_into(repo: &LocalRepo, source: &GixSource, root: &Path) -> Ended {
     let no_host_path = |text: &str| {
         assert!(
-            !text.contains(root.as_str()),
+            !text.contains(utf8_path::text(root)),
             "the store's path in what the import said: {text}"
         );
     };
@@ -335,7 +335,7 @@ fn import_into(repo: &LocalRepo, source: &GixSource, root: &Utf8Path) -> Ended {
 /// into the store at `root`, with `hook`, a test hook's variable and value, set and every
 /// filesystem call checked against the store's write-ordering rules; what it printed and how it
 /// ended.
-fn child(test: &str, root: &Utf8Path, source: &Path, hook: (&str, &str)) -> Output {
+fn child(test: &str, root: &Path, source: &Path, hook: (&str, &str)) -> Output {
     run(this_test(test)
         .env(STORE_ENV, root)
         .env(SOURCE_ENV, source)
@@ -363,10 +363,10 @@ fn ended(output: &Output) -> Ended {
 
 /// A fresh copy of the store at `template`, in a temp dir of its own: faster than creating one,
 /// which syncs a dozen times.
-fn copy(template: &Utf8Path) -> (TempDir, Utf8PathBuf) {
+fn copy(template: &Path) -> (TempDir, PathBuf) {
     let dir = tempfile::tempdir().expect("a temp dir");
     let root = utf8(dir.path().join("store"));
-    copy_dir(template.as_std_path(), root.as_std_path());
+    copy_dir(template, &root);
     (dir, root)
 }
 
@@ -387,7 +387,7 @@ struct Sweep {
     /// The temp dir that holds `template`.
     _template_dir: TempDir,
     /// The store every run copies.
-    template: Utf8PathBuf,
+    template: PathBuf,
     /// How many filesystem calls the uninterrupted import makes, its store's opening included.
     calls: u64,
     /// What the uninterrupted import leaves.
@@ -466,7 +466,7 @@ impl Sweep {
     /// verify clean again. Its report. It runs without a flush to stable storage ([`NoSyncFs`]),
     /// its calls checked all the same: what it leaves the store holding is the subject here, not
     /// what a power loss would leave of it, and the run before it paid for its flushes.
-    fn resume(&self, root: &Utf8Path, what: &str) -> ImportReport {
+    fn resume(&self, root: &Path, what: &str) -> ImportReport {
         let repo = LocalRepo::open_with_fs(root, checked(NoSyncFs))
             .unwrap_or_else(|error| panic!("{what}: open: {error}"));
         let verified = repo.verify(Depth::Deep).expect("verify");
@@ -777,7 +777,7 @@ fn peak_resident_kib() -> u64 {
 /// to stable storage ([`NoSyncFs`]: what the store holds is the subject, not what survives a
 /// power loss). Reports the commits imported, the import's wall time in milliseconds and the
 /// process's peak resident memory in KiB, the source's included.
-fn import_at_scale(root: &Utf8Path) {
+fn import_at_scale(root: &Path) {
     let mut source = MemSource::default();
     let mut parent: Option<GitOid> = None;
     for n in 1..=SCALE_COMMITS {
@@ -890,10 +890,10 @@ fn counting(commits: usize) -> (MemSource, Vec<GitOid>) {
 /// The killed import's child: imports [`KILL_COMMITS`] into the store at `root` with no step
 /// budget, and aborts the process at its [`KILL_AT_APPEND`]-th append to the journal, before
 /// that frame is written.
-fn import_killed(root: &Utf8Path) {
+fn import_killed(root: &Path) {
     let (source, chain) = counting(KILL_COMMITS);
     let appends = AtomicUsize::new(0);
-    let journal = layout_of(root).journal_log().into_std_path_buf();
+    let journal = layout_of(root).journal_log();
     let killing = FailingFs::new(move |method, path| {
         let append = method == FsMethod::AppendDurable && path == journal;
         if append && appends.fetch_add(1, Ordering::SeqCst) + 1 == KILL_AT_APPEND {
@@ -1009,7 +1009,6 @@ mod export {
     use std::path::{Path, PathBuf};
     use std::process::Output;
 
-    use camino::Utf8Path;
     use swarmops_core::{ChangesetId, LeafKind};
     use swarmops_git::{
         BranchUpdate, ExportError, ExportReport, ExportRequest, GitOid, GitSink, GitSource,
@@ -1066,7 +1065,7 @@ mod export {
 
     /// The store at `root`, opened under the order checker without its flushes, with
     /// [`swarmops_git::ExportOid`] registered: what every export here reads.
-    fn exporter(root: &Utf8Path) -> LocalRepo {
+    fn exporter(root: &Path) -> LocalRepo {
         let mut repo = LocalRepo::open_with_fs(root, checked(NoSyncFs))
             .unwrap_or_else(|error| panic!("open the store: {error}"));
         register(&mut repo).expect("register ExportOid");
@@ -1093,7 +1092,7 @@ mod export {
     /// imported from the repository at `source`, then three native changesets on it, `main` at
     /// the third; the second's message ends in a trailer, and the third deletes a file and adds
     /// an executable and a symlink.
-    fn template(root: &Utf8Path, source: &Path, format: StoreFormat) {
+    fn template(root: &Path, source: &Path, format: StoreFormat) {
         let fs = checked(NoSyncFs);
         let repo = LocalRepo::create_with_fs_as(root, "export-sweeps", format, fs)
             .expect("create the store");
@@ -1371,7 +1370,7 @@ mod export {
         /// The temp dir that holds `store`.
         _store_dir: TempDir,
         /// The store every run copies ([`template`]).
-        store: camino::Utf8PathBuf,
+        store: std::path::PathBuf,
         /// The repository every run copies.
         destination: PathBuf,
         /// What the destination's branch names before the export.
@@ -1474,10 +1473,10 @@ mod export {
 
     /// Copies of the store at `store` and of the repository at `destination`, in a temp dir of
     /// their own: the temp dir, the store's root and the repository's directory.
-    fn copy_both(store: &Utf8Path, destination: &Path) -> (TempDir, camino::Utf8PathBuf, PathBuf) {
+    fn copy_both(store: &Path, destination: &Path) -> (TempDir, std::path::PathBuf, PathBuf) {
         let dir = tempfile::tempdir().expect("a temp dir");
         let root = utf8(dir.path().join("store"));
-        copy_dir(store.as_std_path(), root.as_std_path());
+        copy_dir(store, &root);
         let copied = dir.path().join("repo.git");
         copy_dir(destination, &copied);
         (dir, root, copied)
@@ -1553,7 +1552,7 @@ mod export {
     /// and the branch left as it is, until it is removed.
     fn resume(
         sweep: &Sweep,
-        root: &Utf8Path,
+        root: &Path,
         destination: &Path,
         left: &BTreeSet<PathBuf>,
         what: &str,
@@ -1726,7 +1725,7 @@ mod export {
         /// The temp dir that holds `store`.
         _store_dir: TempDir,
         /// The store every run copies ([`template`]).
-        store: camino::Utf8PathBuf,
+        store: std::path::PathBuf,
         /// The sink every run starts from.
         start: Start,
         /// How many mutating calls the uninterrupted export makes of its sink.

@@ -231,12 +231,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04"
 
 [[package]]
-name = "camino"
-version = "1.2.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bbbad30e4b4c14a39e3cc8aed085a12a327257c316619c93581e017bc52be591"
-
-[[package]]
 name = "cast"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2182,7 +2176,6 @@ version = "0.13.0"
 dependencies = [
  "assert_cmd",
  "base64",
- "camino",
  "clap",
  "getrandom",
  "insta",
@@ -2222,7 +2215,6 @@ version = "0.13.0"
 dependencies = [
  "base64",
  "blake3",
- "camino",
  "gix",
  "proptest",
  "rayon",
@@ -2252,7 +2244,6 @@ version = "0.13.0"
 dependencies = [
  "base64",
  "blake3",
- "camino",
  "libc",
  "proptest",
  "quick-xml",
@@ -2277,7 +2268,6 @@ name = "swarmops-repo"
 version = "0.13.0"
 dependencies = [
  "blake3",
- "camino",
  "criterion",
  "postcard",
  "proptest",
@@ -2302,7 +2292,6 @@ name = "swarmops-store"
 version = "0.13.0"
 dependencies = [
  "blake3",
- "camino",
  "crc32fast",
  "criterion",
  "getrandom",
@@ -2321,7 +2310,6 @@ name = "swarmops-testkit"
 version = "0.13.0"
 dependencies = [
  "base64",
- "camino",
  "serde",
  "serde_json",
  "swarmops-core",
@@ -2337,7 +2325,6 @@ version = "0.13.0"
 dependencies = [
  "base64",
  "blake3",
- "camino",
  "criterion",
  "ignore",
  "proptest",

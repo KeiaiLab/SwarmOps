@@ -32,11 +32,11 @@ use std::hint::black_box;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use camino::Utf8PathBuf;
 use criterion::{Criterion, criterion_group, criterion_main};
 use swarmops_core::{ChangesetId, LeafKind, ObjectKind, Tree, TreeEntry, TreeId};
 use swarmops_repo::merge::tree_diff::PathFilter;
 use swarmops_repo::{LocalRepo, RawChangeset};
+use swarmops_store::utf8_path;
 use swarmops_testkit::fs::NoSyncFs;
 use swarmops_testkit::measure::base_dir;
 use swarmops_testkit::repo::{blob, signature};
@@ -79,7 +79,7 @@ impl Fixture {
     /// The history of `size` changesets, mainline and side ones together, then the branch.
     fn build(size: usize) -> Fixture {
         let dir = tempfile::tempdir_in(base_dir()).expect("a temp dir");
-        let at = Utf8PathBuf::from_path_buf(dir.path().join("store")).expect("a UTF-8 path");
+        let at = utf8_path::from_path_buf(dir.path().join("store")).expect("a UTF-8 path");
         let repo = LocalRepo::create_with_fs(&at, "bench", Arc::new(NoSyncFs)).expect("create");
         let root = one_file_tree(&repo, b"f");
 

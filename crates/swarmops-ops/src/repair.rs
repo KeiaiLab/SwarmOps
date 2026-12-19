@@ -50,13 +50,13 @@ mod tests {
     use std::fs;
     use std::os::unix::fs::FileExt;
 
-    use camino::Utf8PathBuf;
     use serde_json::Value;
     use swarmops_api::{
         BlobPutReq, ChangeInput, ChangeOp, CommitReq, ContentInput, ErrorCode, Identity,
         RepairAction, RepairReq, StoreOps, VerifyReq,
     };
     use swarmops_core::ObjectId;
+    use swarmops_store::utf8_path;
     use swarmops_store::{Layout, MaintLease};
 
     use crate::LocalOps;
@@ -94,7 +94,7 @@ mod tests {
     #[test]
     fn repair_mends_quarantines_and_refuses_mid_log_damage() {
         let dir = tempfile::tempdir().unwrap();
-        let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+        let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
         let (ops, info) = LocalOps::init(&root, "test").unwrap();
         let format = match info.store_version {
             1 => swarmops_store::StoreFormat::V1,
@@ -136,7 +136,7 @@ mod tests {
             )]
         );
         assert!(blob_path.exists());
-        assert_no_host_path(&serde_json::to_value(&dry).unwrap(), root.as_str());
+        assert_no_host_path(&serde_json::to_value(&dry).unwrap(), utf8_path::text(&root));
 
         let repaired = ops.repair(RepairReq::new(false)).unwrap();
         assert_eq!(
@@ -153,7 +153,10 @@ mod tests {
                 .join(blob_id.to_hex())
                 .is_file()
         );
-        assert_no_host_path(&serde_json::to_value(&repaired).unwrap(), root.as_str());
+        assert_no_host_path(
+            &serde_json::to_value(&repaired).unwrap(),
+            utf8_path::text(&root),
+        );
 
         // Restore the blob with blob_put of the same bytes; deep verify is then clean.
         let put_again = ops

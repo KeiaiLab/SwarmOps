@@ -21,10 +21,10 @@
 //! tests ask for. Until the `swarmops_ws` bodies land, each tool answers `E_INVALID_ARG` naming
 //! the task that builds it.
 
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use camino::Utf8Path;
 use serde_json::{Value, json};
 use swarmops_api::{
     CheckLogReq, CheckRunReq, CheckRunsReq, Identity, StoreOps, WsCommitReq, WsCreateReq,
@@ -417,7 +417,7 @@ impl Drop for Busy {
 
 /// The workspace context of one call: the store opened for it, the root it was opened at, the
 /// server's identity if it has one, and the host's two file layers.
-fn ws_ctx<'a>(store: &'a dyn StoreOps, root: &Utf8Path, who: Option<&Identity>) -> WsCtx<'a> {
+fn ws_ctx<'a>(store: &'a dyn StoreOps, root: &Path, who: Option<&Identity>) -> WsCtx<'a> {
     ws::context(store, root, who)
 }
 

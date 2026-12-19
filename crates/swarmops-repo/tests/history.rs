@@ -14,16 +14,17 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_core::{
     BlobId, Changeset, ChangesetId, LeafKind, ObjectKind, Tree, TreeEntry, hash_object,
 };
 use swarmops_repo::{
     Depth, Derivation, FirstParentSkipList, LocalRepo, RepoError, RepoRead, SKIP_AFTER,
 };
+use swarmops_store::utf8_path;
 use swarmops_store::{ChangesetMeta, FsObjectStore, FsOps, MetaStore, ObjectStore};
 use swarmops_testkit::fs::{NoSyncFs, RecordingFs};
 use swarmops_testkit::measure;
@@ -33,9 +34,9 @@ use tempfile::TempDir;
 
 /// A fresh store in a temp dir of its own whose filesystem never syncs, for histories of many
 /// commits; the directory lives as long as the `TempDir`.
-fn unsynced_repo() -> (TempDir, Utf8PathBuf, LocalRepo) {
+fn unsynced_repo() -> (TempDir, PathBuf, LocalRepo) {
     let dir = tempfile::tempdir().expect("create a temp dir");
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).expect("temp dir is UTF-8");
+    let root = utf8_path::from_path_buf(dir.path().join("store")).expect("temp dir is UTF-8");
     let repo = LocalRepo::create_with_fs(&root, "test", Arc::new(NoSyncFs)).expect("create");
     (dir, root, repo)
 }
@@ -74,7 +75,7 @@ fn assert_not_found<T: std::fmt::Debug>(got: Result<T, RepoError>, what: &str) {
 
 /// The subjects of the skip lists the store holds, from the files under
 /// `meta/derived/first_parent_skip_list/1/` (`<2 hex>/<62 hex>`).
-fn skip_lists(root: &Utf8Path) -> BTreeSet<String> {
+fn skip_lists(root: &Path) -> BTreeSet<String> {
     let dir = root.join(format!(
         "meta/derived/{}/{}",
         FirstParentSkipList::NAME,
@@ -84,7 +85,7 @@ fn skip_lists(root: &Utf8Path) -> BTreeSet<String> {
     let fanouts = match fs::read_dir(&dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return subjects,
-        Err(e) => panic!("read {dir}: {e}"),
+        Err(e) => panic!("read {dir}: {e}", dir = dir.display()),
     };
     for fanout in fanouts {
         let fanout = fanout.unwrap();
@@ -98,7 +99,7 @@ fn skip_lists(root: &Utf8Path) -> BTreeSet<String> {
 }
 
 /// The bytes of `meta/journal.ckpt`, which change when the checkpoint moves.
-fn checkpoint(root: &Utf8Path) -> Vec<u8> {
+fn checkpoint(root: &Path) -> Vec<u8> {
     fs::read(layout_of(root).journal_ckpt()).unwrap()
 }
 
@@ -394,7 +395,7 @@ const BATCH: usize = 8_192;
 /// root), its index as its message, and no delta; the objects go in batches of [`BATCH`], then
 /// their records in one `MetaWrite` transaction per batch, the last also creating `main`. Their
 /// ids, the root first.
-fn bulk_chain(root: &Utf8Path, n: usize, files: &[(&str, &[u8])]) -> Vec<ChangesetId> {
+fn bulk_chain(root: &Path, n: usize, files: &[(&str, &[u8])]) -> Vec<ChangesetId> {
     LocalRepo::create_with_fs(root, "test", Arc::new(NoSyncFs)).expect("create");
     let fs: Arc<dyn FsOps> = Arc::new(NoSyncFs);
     let objects = FsObjectStore::open_shared(layout_of(root), Arc::clone(&fs));
@@ -460,7 +461,7 @@ fn bulk_chain(root: &Utf8Path, n: usize, files: &[(&str, &[u8])]) -> Vec<Changes
 /// makes no other filesystem call (the index is read through its own handles) but the read of the
 /// changeset a lift of `is_ancestor` or `merge_base` stops at, for its first parent, and of the
 /// start of an `ancestor` past a root, whose parents vouch for its generation.
-fn skip_list_reads(calls: &[String], root: &Utf8Path, objects: &[ChangesetId]) -> usize {
+fn skip_list_reads(calls: &[String], root: &Path, objects: &[ChangesetId]) -> usize {
     let prefix = format!(
         "read meta/derived/{}/{}/",
         FirstParentSkipList::NAME,
@@ -474,7 +475,11 @@ fn skip_list_reads(calls: &[String], root: &Utf8Path, objects: &[ChangesetId]) -
         .map(|cs| {
             format!(
                 "read {}",
-                layout.object_path(cs.0).strip_prefix(root).unwrap()
+                layout
+                    .object_path(cs.0)
+                    .strip_prefix(root)
+                    .unwrap()
+                    .display()
             )
         })
         .collect();
@@ -499,11 +504,11 @@ fn skip_list_reads(calls: &[String], root: &Utf8Path, objects: &[ChangesetId]) -
 fn a_long_gap_lifts_along_the_skip_list() {
     const N: usize = 3_000;
     let dir = tempfile::tempdir().expect("create a temp dir");
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).expect("temp dir is UTF-8");
+    let root = utf8_path::from_path_buf(dir.path().join("store")).expect("temp dir is UTF-8");
     let c = bulk_chain(&root, N, &[]);
     let (head, gap) = (c[N - 1], u64::try_from(N - 1).unwrap());
     let (fs, calls) = RecordingFs::new();
-    let fs = fs.naming_paths_in(root.clone().into_std_path_buf());
+    let fs = fs.naming_paths_in(root.clone());
     let repo = LocalRepo::open_with_fs(&root, Arc::new(fs)).unwrap();
 
     let read = repo.snapshot().unwrap();
@@ -564,10 +569,10 @@ fn a_long_gap_lifts_along_the_skip_list() {
 fn a_back_move_of_main_reads_two_records() {
     const N: usize = 200;
     let dir = tempfile::tempdir().expect("create a temp dir");
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).expect("temp dir is UTF-8");
+    let root = utf8_path::from_path_buf(dir.path().join("store")).expect("temp dir is UTF-8");
     let c = bulk_chain(&root, N, &[]);
     let (fs, calls) = RecordingFs::new();
-    let fs = fs.naming_paths_in(root.clone().into_std_path_buf());
+    let fs = fs.naming_paths_in(root.clone());
     let repo = LocalRepo::open_with_fs(&root, Arc::new(fs)).unwrap();
 
     let read = repo.snapshot().unwrap();
@@ -591,7 +596,7 @@ fn a_back_move_of_main_reads_two_records() {
 fn reads_at_200k_meet_the_targets() {
     const N: usize = 200_000;
     let dir = tempfile::tempdir_in(measure::base_dir()).expect("create a temp dir");
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).expect("temp dir is UTF-8");
+    let root = utf8_path::from_path_buf(dir.path().join("store")).expect("temp dir is UTF-8");
     let content = vec![b'x'; 4096];
     let c = bulk_chain(&root, N, &[("f", &content)]);
     let head = c[N - 1];
@@ -638,7 +643,7 @@ mod crafted_skip_lists {
     /// A chain `c` of 41 changesets and a side branch `s` of 3 off `c[3]`, every list derived.
     struct Lists {
         _dir: TempDir,
-        root: Utf8PathBuf,
+        root: PathBuf,
         repo: LocalRepo,
         c: Vec<ChangesetId>,
         s: Vec<ChangesetId>,
@@ -662,7 +667,7 @@ mod crafted_skip_lists {
         }
 
         /// The file of `cs`'s list.
-        fn file(&self, cs: ChangesetId) -> Utf8PathBuf {
+        fn file(&self, cs: ChangesetId) -> PathBuf {
             let slot = DerivedSlot::new(
                 FirstParentSkipList::NAME,
                 FirstParentSkipList::VERSION,
@@ -722,7 +727,7 @@ mod crafted_skip_lists {
     /// Writes generation `now` over record `record`'s in `idx/gen.col`, after checking that it is
     /// `was`: the records are in commit order, `c`'s then `s`'s. Only a record the checkpoint
     /// covers is read from there (the store checkpoints every 32 frames): the first 32 of `c`.
-    fn set_generation(root: &Utf8Path, record: usize, was: u64, now: u64) {
+    fn set_generation(root: &Path, record: usize, was: u64, now: u64) {
         let file = layout_of(root).meta_path("idx/gen.col");
         let mut content = fs::read(&file).unwrap();
         let place = 8 * record..8 * record + 8;

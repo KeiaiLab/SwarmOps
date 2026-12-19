@@ -117,7 +117,7 @@ fn rebase_moves_the_workspace_to_h_prime_incrementally() {
     let (written, held): (Vec<_>, Vec<_>) =
         (host.calls_of(HostMethod::WriteFile).into_iter()).partition(|p| p.starts_with(&dir));
     let mut written: Vec<String> = (written.iter())
-        .map(|p| p.strip_prefix(&dir).unwrap().to_string())
+        .map(|p| p.strip_prefix(&dir).unwrap().display().to_string())
         .collect();
     written.sort();
     assert_eq!(written, ["src/m20.rs", "src/new.rs"]);

@@ -4,11 +4,11 @@
 use std::fs;
 use std::io;
 
-use camino::Utf8Path;
 use swarmops_api::health::{
     AlertRule, Direction, Drift, Figure, HealthReq, HealthResp, Measure, OpRecord, Unknown,
 };
 use swarmops_api::{ErrorCode, ServeRecord, ServeService};
+use swarmops_store::utf8_path;
 
 use super::{FILES, HEALTH_DIR, append_within, compute, read};
 
@@ -308,7 +308,7 @@ fn the_windows_and_factor_are_in_the_schema_and_the_output() {
 fn a_torn_last_line_is_skipped_and_counted() {
     // 1. 30 records appended, the last line cut in half.
     let store = tempfile::tempdir().unwrap();
-    let root = Utf8Path::from_path(store.path()).unwrap();
+    let root = utf8_path::from_path(store.path()).unwrap();
     for i in 0..30 {
         append_within(root, &land(RECENT_START + i * 1_000, 30 * MS), u64::MAX).unwrap();
     }
@@ -367,7 +367,7 @@ fn no_maintain_record_is_unknown_not_young() {
 fn op_records_rotate_past_the_bound() {
     // 1. Three lines past a bound of two: rotated, then one line in a new file.
     let store = tempfile::tempdir().unwrap();
-    let root = Utf8Path::from_path(store.path()).unwrap();
+    let root = utf8_path::from_path(store.path()).unwrap();
     let record = land(AT, 1);
     let line_len = serde_json::to_vec(&record).unwrap().len() as u64 + 1;
     for _ in 0..3 {

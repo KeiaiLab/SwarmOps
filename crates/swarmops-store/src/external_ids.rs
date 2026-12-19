@@ -33,9 +33,9 @@
 use std::collections::BTreeSet;
 use std::fs::FileType;
 use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use camino::{Utf8Path, Utf8PathBuf};
 use rayon::ThreadPool;
 use rayon::prelude::*;
 use swarmops_core::{ChangesetId, ObjectId, bytes};
@@ -211,14 +211,14 @@ impl ExternalIds {
             return Ok(ExternalPut::default());
         }
         let system_dir = self.layout.external_ids_dir().join(system);
-        let paths: Vec<Utf8PathBuf> = entries
+        let paths: Vec<PathBuf> = entries
             .iter()
             .map(|(key, _)| self.layout.external_id_path(system, key))
             .collect();
-        let fanouts: BTreeSet<&Utf8Path> = paths.iter().map(|path| parent(path)).collect();
+        let fanouts: BTreeSet<&Path> = paths.iter().map(|path| parent(path)).collect();
         let mut touched = self.make_dirs(&system_dir, &fanouts)?;
         let tmp_dir = self.layout.objects_tmp();
-        let place = |(path, (_, entry)): (&Utf8PathBuf, &(Vec<u8>, ExternalEntry))| {
+        let place = |(path, (_, entry)): (&PathBuf, &(Vec<u8>, ExternalEntry))| {
             self.place(&tmp_dir, path, &encode(entry))
         };
         let work: Vec<_> = paths.iter().zip(entries).collect();
@@ -250,7 +250,7 @@ impl ExternalIds {
             // storage spec §2 rules 1 and 5).
             touched.insert(parent(path).to_owned());
         }
-        let dirs: Vec<Utf8PathBuf> = touched.into_iter().collect();
+        let dirs: Vec<PathBuf> = touched.into_iter().collect();
         if let Some(Err(e)) = fs_objects::fsync_dirs(&self.fs, self.pool.as_ref(), &dirs)
             .into_iter()
             .find(Result::is_err)
@@ -323,21 +323,21 @@ impl ExternalIds {
     /// has `meta/` from its creation).
     fn make_dirs(
         &self,
-        system_dir: &Utf8Path,
-        fanouts: &BTreeSet<&Utf8Path>,
-    ) -> Result<BTreeSet<Utf8PathBuf>, StoreError> {
+        system_dir: &Path,
+        fanouts: &BTreeSet<&Path>,
+    ) -> Result<BTreeSet<PathBuf>, StoreError> {
         let mut changed = BTreeSet::new();
-        if !self.fs.exists(system_dir.as_std_path())? {
+        if !self.fs.exists(system_dir)? {
             let ids_dir = self.layout.external_ids_dir();
-            if !self.fs.exists(ids_dir.as_std_path())? {
+            if !self.fs.exists(&ids_dir)? {
                 changed.insert(self.layout.meta_dir());
             }
-            self.fs.create_dir_all(system_dir.as_std_path())?;
+            self.fs.create_dir_all(system_dir)?;
             changed.insert(ids_dir);
         }
         for fanout in fanouts {
-            if !self.fs.exists(fanout.as_std_path())? {
-                self.fs.create_dir_all(fanout.as_std_path())?;
+            if !self.fs.exists(fanout)? {
+                self.fs.create_dir_all(fanout)?;
                 changed.insert(system_dir.to_owned());
             }
         }
@@ -346,16 +346,11 @@ impl ExternalIds {
 
     /// Places the entry `bytes` at `path`, unless a file is there: then what is there decides,
     /// read as [`ExternalIds::get`] reads it (a file longer than an entry is other bytes).
-    fn place(
-        &self,
-        tmp_dir: &Utf8Path,
-        path: &Utf8Path,
-        bytes: &[u8],
-    ) -> Result<Placed, StoreError> {
+    fn place(&self, tmp_dir: &Path, path: &Path, bytes: &[u8]) -> Result<Placed, StoreError> {
         if let Some(there) = self.read_entry(path)? {
             return Ok(Placed::found(Some(there.as_slice()), bytes));
         }
-        self.fs.create_dir_all(tmp_dir.as_std_path())?;
+        self.fs.create_dir_all(tmp_dir)?;
         match fs_objects::link_new_file(&self.fs, tmp_dir, bytes, path)? {
             LinkOutcome::Placed => Ok(Placed::Written),
             // Another writer linked the name since the read: what it linked decides.
@@ -372,7 +367,7 @@ impl ExternalIds {
     /// (`std::fs`, no [`FsOps`] call, as `journal.ckpt` is), and a path that is no regular file
     /// is refused before it is opened (`open_regular`, as [`FsOps::read`] refuses it); a failure
     /// is that of a `read` of the file, named by its place in the store, as [`FsOps::read`]'s is.
-    fn read_entry(&self, path: &Utf8Path) -> Result<Option<Vec<u8>>, StoreError> {
+    fn read_entry(&self, path: &Path) -> Result<Option<Vec<u8>>, StoreError> {
         let failed = |e| self.fs.locate(FileOp::Fs(FsMethod::Read), path, e);
         let file = match fs_ops::open_regular(path) {
             Ok(file) => file,
@@ -387,7 +382,7 @@ impl ExternalIds {
 
     /// The names in `dir` and their types, `dir` read with `std::fs`; none if `dir` does not
     /// exist.
-    fn read_dir(&self, dir: &Utf8Path) -> Result<Vec<(String, FileType)>, StoreError> {
+    fn read_dir(&self, dir: &Path) -> Result<Vec<(String, FileType)>, StoreError> {
         let listing_failed = |e| self.fs.locate(FileOp::ReadDir, dir, e);
         let entries = match std::fs::read_dir(dir) {
             Ok(entries) => entries,
@@ -407,7 +402,7 @@ impl ExternalIds {
 }
 
 /// The directory `path` is in.
-fn parent(path: &Utf8Path) -> &Utf8Path {
+fn parent(path: &Path) -> &Path {
     path.parent()
         .expect("an entry's path has a fan-out directory")
 }

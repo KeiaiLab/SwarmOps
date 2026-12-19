@@ -8,14 +8,15 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::FileExt;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use camino::{Utf8Path, Utf8PathBuf};
 use swarmops_core::{ChangesetId, ObjectId, RepoPath};
 use swarmops_repo::{
     Depth, Derivation, FirstParentSkipList, LastModified, LastTouch, LocalRepo, PathKey,
     RepairAction, RepairKind, RepairReport, RepairRequest, RepoError, StoreError, StoreFormat,
 };
+use swarmops_store::utf8_path;
 use swarmops_store::{DerivedSlot, ExternalEntry, Layout, MaintLease, SYSTEM_GIT};
 use swarmops_testkit::repo::{commit, put};
 use tempfile::TempDir;
@@ -28,9 +29,9 @@ const MAX_ZEROED: u64 = 512;
 fn build_repo(
     format: StoreFormat,
     count: usize,
-) -> (TempDir, Utf8PathBuf, LocalRepo, Vec<ChangesetId>) {
+) -> (TempDir, PathBuf, LocalRepo, Vec<ChangesetId>) {
     let dir = tempfile::tempdir().unwrap();
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).unwrap();
+    let root = utf8_path::from_path_buf(dir.path().join("store")).unwrap();
     let repo = if let Ok(repo) = LocalRepo::create_as(&root, "test", format) {
         repo
     } else {
@@ -68,12 +69,12 @@ fn build_repo(
 /// Every regular file and directory under `root`, mapped to its bytes (`None` for a directory),
 /// so `tree_snapshot(&root)` before and after a dry run checks that not a single path or byte
 /// changed.
-fn tree_snapshot(root: &Utf8Path) -> BTreeMap<Utf8PathBuf, Option<Vec<u8>>> {
+fn tree_snapshot(root: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
     let mut out = BTreeMap::new();
     let mut stack = vec![root.to_owned()];
     while let Some(dir) = stack.pop() {
         for entry in fs::read_dir(&dir).unwrap() {
-            let path = Utf8PathBuf::from_path_buf(entry.unwrap().path()).unwrap();
+            let path = utf8_path::from_path_buf(entry.unwrap().path()).unwrap();
             let rel = path.strip_prefix(root).unwrap().to_owned();
             if fs::symlink_metadata(&path).unwrap().is_dir() {
                 out.insert(rel, None);
@@ -87,8 +88,8 @@ fn tree_snapshot(root: &Utf8Path) -> BTreeMap<Utf8PathBuf, Option<Vec<u8>>> {
 }
 
 /// Asserts that no action target or verify problem in `report` contains `root` or starts with `/`.
-fn assert_no_host_path(report: &RepairReport, root: &Utf8Path) {
-    let root_str = root.as_str();
+fn assert_no_host_path(report: &RepairReport, root: &Path) {
+    let root_str = utf8_path::text(root);
     for action in &report.actions {
         assert!(
             !action.target.contains(root_str) && !action.target.starts_with('/'),
@@ -313,7 +314,11 @@ fn repair_drops_a_mac_memo_of_the_wrong_length() {
     assert!(valid_commit.exists(), "a valid git_oid_mac was dropped");
     assert!(valid_tree.exists(), "a valid git_tree_oid_mac was dropped");
     for dropped in [short, tree_sized, short_key] {
-        assert!(!dropped.exists(), "{dropped} was kept");
+        assert!(
+            !dropped.exists(),
+            "{dropped} was kept",
+            dropped = dropped.display()
+        );
     }
 }
 
@@ -578,7 +583,7 @@ mod format_3 {
 
     /// A FORMAT 2 repository of `count` commits turned FORMAT 3 by hand, its base seq the frames
     /// it had (returned), the lineage feature supported while the guard lives.
-    fn v3_repo(count: usize) -> (TempDir, Utf8PathBuf, LocalRepo, u64, Guard) {
+    fn v3_repo(count: usize) -> (TempDir, PathBuf, LocalRepo, u64, Guard) {
         let guard = supported_for_tests(&["lineage"]);
         let (dir, root, repo, _ids) = build_repo(StoreFormat::V2, count);
         drop(repo);
@@ -620,7 +625,7 @@ mod format_3 {
     }
 
     /// Commits the facts `range` names, 550 to a transaction, through the store at `root`.
-    fn put_lineages(root: &Utf8Path, range: std::ops::Range<u64>) {
+    fn put_lineages(root: &Path, range: std::ops::Range<u64>) {
         let layout = Layout::with_format(root, StoreFormat::V3);
         let store = MetaStore::open_in(layout, Arc::new(RealFs::new())).unwrap();
         let ns: Vec<u64> = range.collect();
@@ -784,9 +789,9 @@ mod format_3 {
             "{refused:?}"
         );
         let mut now = tree_snapshot(&root);
-        now.remove(Utf8Path::new("meta/maint.lock"));
+        now.remove(Path::new("meta/maint.lock"));
         let mut was = untouched;
-        was.remove(Utf8Path::new("meta/maint.lock"));
+        was.remove(Path::new("meta/maint.lock"));
         assert_eq!(now, was);
     }
 }

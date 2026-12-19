@@ -17,7 +17,6 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use camino::Utf8PathBuf;
 use swarmops_core::{
     Changeset, ChangesetId, DeltaOp, EntryTarget, Hashed, LeafKind, ObjectKind, RepoPath, Tree,
     TreeEntry, TreeId,
@@ -32,6 +31,7 @@ use swarmops_git::{
 use swarmops_repo::{
     Advance, CasResult, Change, LocalRepo, RawChangeset, RepoError, RevertRequest, StoreError,
 };
+use swarmops_store::utf8_path;
 use swarmops_store::{ExternalEntry, ExternalIds, Layout, RealFs, SYSTEM_GIT, StoreFormat};
 use swarmops_testkit::fs::{HoldThenFail, NoSyncFs};
 use swarmops_testkit::git::{self, GitFixture, Manifest};
@@ -73,13 +73,13 @@ fn main_branch() -> ExportRequest {
 /// through a power loss.
 struct Store {
     _dir: TempDir,
-    root: Utf8PathBuf,
+    root: PathBuf,
     repo: LocalRepo,
 }
 
 fn store() -> Store {
     let dir = tempfile::tempdir().expect("a temp dir");
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).expect("a UTF-8 temp dir");
+    let root = utf8_path::from_path_buf(dir.path().join("store")).expect("a UTF-8 temp dir");
     let mut repo = LocalRepo::create_with_fs(&root, "test", Arc::new(NoSyncFs)).expect("create");
     register(&mut repo).expect("register ExportOid");
     Store {
@@ -1374,7 +1374,7 @@ fn a_source_ref_the_store_does_not_take_is_refused() {
     }
 
     let dir = tempfile::tempdir().expect("a temp dir");
-    let root = Utf8PathBuf::from_path_buf(dir.path().join("v1")).expect("a UTF-8 temp dir");
+    let root = utf8_path::from_path_buf(dir.path().join("v1")).expect("a UTF-8 temp dir");
     let v1 = LocalRepo::create_with_fs_as(&root, "v1", StoreFormat::V1, Arc::new(NoSyncFs));
     let v1 = v1.expect("create a FORMAT 1 store");
     let mut sink = MemSink::default();
@@ -1765,18 +1765,19 @@ mod crafted_memos {
 
     /// Places `value` as the memo `name` (version 1, no key) of `subject` in `store`'s derived
     /// store, its file whole and its trailer right, in place of any there. The file's path.
-    fn plant(store: &Store, name: &str, subject: ObjectId, value: &[u8]) -> Utf8PathBuf {
+    fn plant(store: &Store, name: &str, subject: ObjectId, value: &[u8]) -> PathBuf {
         let slot = DerivedSlot::new(name, 1, subject, &[]);
         let file = Layout::new(&store.root).derived_path(&slot);
         match fs::remove_file(&file) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => panic!("remove {file}: {error}"),
+            Err(error) => panic!("remove {file}: {error}", file = file.display()),
         }
         let placed = store.repo.derived_store().put(&slot, value);
         assert!(
             placed.expect("place the memo"),
-            "{file}: a memo is in the way"
+            "{file}: a memo is in the way",
+            file = file.display()
         );
         file
     }
@@ -1844,7 +1845,7 @@ mod crafted_memos {
     fn exported_once_removed(
         store: &Store,
         dir: &Path,
-        file: &Utf8PathBuf,
+        file: &PathBuf,
         (path, content): (&str, &[u8]),
         planted: GitOid,
     ) {
@@ -2495,7 +2496,8 @@ mod mac_memos {
         let placed = store.repo.derived_store().put(&slot, value);
         assert!(
             placed.expect("place the memo"),
-            "{file}: a memo is in the way"
+            "{file}: a memo is in the way",
+            file = file.display()
         );
     }
 
@@ -2863,7 +2865,7 @@ mod by_step {
         let key = MemoKey::from_bytes([7; 32]);
         for (case, key) in [("no-key", None), ("memo-key", Some(&key))] {
             let dir = tempfile::tempdir().expect("a temp dir");
-            let root = Utf8PathBuf::from_path_buf(dir.path().join("store")).expect("UTF-8");
+            let root = utf8_path::from_path_buf(dir.path().join("store")).expect("UTF-8");
             let mut repo = LocalRepo::create(&root, "test").expect("create");
             register(&mut repo).expect("register ExportOid");
             import_counting(&repo, COMMITS, key);

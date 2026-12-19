@@ -45,13 +45,14 @@
 use std::fs::{self, File};
 use std::hint::black_box;
 use std::os::unix::fs::FileExt;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use camino::{Utf8Path, Utf8PathBuf};
 use criterion::measurement::WallTime;
 use criterion::{BenchmarkGroup, Criterion, criterion_group, criterion_main};
 use swarmops_core::{ChangesetId, ObjectKind, hash_object};
+use swarmops_store::utf8_path;
 use swarmops_store::{
     CasResult, ChangesetMeta, Journal, Layout, MetaRead, MetaStore, RealFs, StoreError,
 };
@@ -153,7 +154,7 @@ fn off_search(off: &File, offset: u64, listed: u64) -> u64 {
 /// A store under test, opened for reading on the real filesystem.
 struct Snapshot<'a> {
     name: String,
-    root: &'a Utf8Path,
+    root: &'a Path,
     store: MetaStore,
     journal: Journal,
     off: File,
@@ -166,7 +167,7 @@ struct Snapshot<'a> {
 impl<'a> Snapshot<'a> {
     /// Opens the store at `root`, which holds `count` changesets, `tail` frames of them past
     /// the checkpoint, and checks that it does.
-    fn open(name: String, root: &'a Utf8Path, count: u64, tail: u64) -> Snapshot<'a> {
+    fn open(name: String, root: &'a Path, count: u64, tail: u64) -> Snapshot<'a> {
         let layout = Layout::new(root);
         let store = MetaStore::open(root).expect("open the store");
         let journal = Journal::open(&layout, Arc::new(RealFs::new())).expect("open the journal");
@@ -313,7 +314,7 @@ fn read_snapshot(c: &mut Criterion) {
         .measurement_time(Duration::from_secs(3));
     for count in SIZES {
         let dir = tempfile::tempdir_in(&base).expect("a store dir");
-        let root = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).expect("UTF-8");
+        let root = utf8_path::from_path_buf(dir.path().to_path_buf()).expect("UTF-8");
         let builder = MetaStore::create_with_fs(&root, Arc::new(NoSyncFs)).expect("create");
         insert(&builder, 0, count);
         builder.flush().expect("flush");
@@ -323,7 +324,7 @@ fn read_snapshot(c: &mut Criterion) {
         Snapshot::open(format!("{size}_tail31"), &root, count + TAIL, TAIL).bench(&mut group);
     }
     let dir = tempfile::tempdir_in(&base).expect("a store dir");
-    let root = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).expect("UTF-8");
+    let root = utf8_path::from_path_buf(dir.path().to_path_buf()).expect("UTF-8");
     let builder = MetaStore::create_with_fs(&root, Arc::new(NoSyncFs)).expect("create");
     insert(&builder, 0, REF_STORE);
     create_refs(&builder, &[("main".to_owned(), REF_STORE - 1)]);

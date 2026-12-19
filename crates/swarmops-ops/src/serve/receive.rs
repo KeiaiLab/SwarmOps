@@ -17,8 +17,9 @@
 //! read the store is refused before git starts; what it may push is decided per ref.
 
 use std::ffi::OsString;
+use std::path::Path;
 
-use camino::Utf8Path;
+use swarmops_store::utf8_path;
 
 use swarmops_api::{Identity, OpError};
 use swarmops_git::serve::child::{self, ChildEnv, Service};
@@ -56,7 +57,7 @@ pub fn run(
 ) -> Result<Served, OpError> {
     // 1. The store under the root; from here on, the connection is recorded.
     let connection = Connection::start();
-    let redactor = Redactor::new(&[invocation.root.as_std_path()]);
+    let redactor = Redactor::new(&[&invocation.root]);
     let store = store_under(&invocation.root, &request.store);
     let store = store.map_err(|e| redactor.redact_error(e))?;
     let served = serve(invocation, who, request, &store, &connection, &redactor);
@@ -69,7 +70,7 @@ fn serve(
     invocation: &ServeInvocation,
     who: &Identity,
     request: &SshRequest,
-    store: &Utf8Path,
+    store: &Path,
     connection: &Connection,
     redactor: &Redactor,
 ) -> Result<Served, OpError> {
@@ -87,7 +88,7 @@ fn serve(
     }
     env.vars.insert(
         SWARMOPS_SERVE_STORE.to_owned(),
-        OsString::from(store.as_str()),
+        OsString::from(utf8_path::text(store)),
     );
     env.vars.insert(
         SWARMOPS_SERVE_IDENTITY.to_owned(),

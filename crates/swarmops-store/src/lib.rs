@@ -32,6 +32,7 @@ pub mod maint;
 pub mod meta;
 #[cfg(feature = "test-hooks")]
 pub mod order_check;
+pub mod utf8_path;
 
 pub use error::{FileOp, IoFailure, LimitKind, StoreError};
 pub use external_ids::{ExternalEntry, ExternalIds, ExternalPut, ListedEntry, SYSTEM_GIT};

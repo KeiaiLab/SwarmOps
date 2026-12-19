@@ -34,8 +34,8 @@
 //! them: given as arguments, and read from a file of lines or of NUL-separated entries.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
-use camino::Utf8Path;
 use serde_json::json;
 use swarmops_api::{
     CheckPlanCheckOut, CheckPlanReason, CheckPlanReq, CheckPlanResp, CheckPlanState,
@@ -43,6 +43,7 @@ use swarmops_api::{
     LandItemIn, OpError, PathChange, Rev, ShowReq, StoreOps,
 };
 use swarmops_core::RepoPath;
+use swarmops_store::utf8_path;
 use swarmops_ws::check::Edits;
 use swarmops_ws::workspace::Locate;
 
@@ -215,7 +216,7 @@ fn rank(cause: CheckPlanWidened) -> u8 {
 /// link and does not wait on a FIFO, and whether the file held more than
 /// [`MAX_PLAN_CHANGED_BYTES`] (the bytes are cut to it). `E_INVALID_ARG` (`reason`
 /// `changed_from`) for nothing there, or no regular file.
-pub fn changed_file(path: &Utf8Path) -> Result<(Vec<u8>, bool), OpError> {
+pub fn changed_file(path: &Path) -> Result<(Vec<u8>, bool), OpError> {
     match open_bounded(path, MAX_PLAN_CHANGED_BYTES) {
         Ok(Opened::File { mut bytes, .. }) => {
             let cut = u64::try_from(bytes.len()).is_ok_and(|read| read > MAX_PLAN_CHANGED_BYTES);
@@ -229,7 +230,7 @@ pub fn changed_file(path: &Utf8Path) -> Result<(Vec<u8>, bool), OpError> {
                 ErrorCode::InvalidArg,
                 error::one_line(format!(
                     "--changed-from {:?} is no file to read",
-                    path.as_str()
+                    utf8_path::text(path)
                 )),
             )
             .with_hint("name a file of changed paths, one a line (--nul: separated by NUL)");
@@ -238,7 +239,7 @@ pub fn changed_file(path: &Utf8Path) -> Result<(Vec<u8>, bool), OpError> {
                 .insert("reason".to_owned(), "changed_from".into());
             Err(error)
         }
-        Err(e) => Err(host_failed(path.as_str(), &e)),
+        Err(e) => Err(host_failed(utf8_path::text(path), &e)),
     }
 }
 
@@ -603,7 +604,7 @@ pub fn planned_ws(
 /// `check plan --dir`: the plan of the files below `dir`, a directory of the caller's host, for
 /// the `changed` paths the caller gave. No store is opened; the answer is `vouched`.
 pub fn plan_dir(
-    dir: &Utf8Path,
+    dir: &Path,
     changed: &Changed,
     stage: Option<CheckStage>,
     names: &[String],

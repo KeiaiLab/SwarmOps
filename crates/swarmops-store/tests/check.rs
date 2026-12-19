@@ -4,11 +4,12 @@
 //! `journal2.ckpt` is `u64le offset | u64le seq | u32le crc32(the 16 bytes before)`.
 
 use std::fs;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use camino::Utf8Path;
 use swarmops_core::{ChangesetId, ObjectId};
+use swarmops_store::utf8_path;
 use swarmops_store::{
     ChangesetMeta, Index, Journal, Layout, MetaLock, MetaStore, RealFs, StoreFormat,
 };
@@ -80,7 +81,7 @@ fn fix_header_crc(log: &mut [u8], offset: usize) {
 }
 
 /// Swaps entries `a` and `b` (each `width` bytes) of file `path`.
-fn swap_entries(path: &Utf8Path, width: usize, a: usize, b: usize) {
+fn swap_entries(path: &Path, width: usize, a: usize, b: usize) {
     let mut bytes = fs::read(path).unwrap();
     let first = bytes[a * width..(a + 1) * width].to_vec();
     let second = bytes[b * width..(b + 1) * width].to_vec();
@@ -351,7 +352,10 @@ fn checkpoint_findings_name_no_host_path() {
     for format in [StoreFormat::V1, StoreFormat::V2, StoreFormat::V3] {
         let (_dir, layout, store) = store_of(format, 2);
         let file = layout.journal_ckpt();
-        let named = format!("damaged metadata: meta/{} ", file.file_name().unwrap());
+        let named = format!(
+            "damaged metadata: meta/{} ",
+            utf8_path::file_name(&file).unwrap()
+        );
         let sound = fs::read(&file).ok();
         let offsets = frame_offsets(&layout);
 
@@ -373,7 +377,10 @@ fn checkpoint_findings_name_no_host_path() {
                 checked.problems
             );
             for line in &checked.problems {
-                assert!(!line.contains(layout.root().as_str()), "{format:?}: {line}");
+                assert!(
+                    !line.contains(utf8_path::text(layout.root())),
+                    "{format:?}: {line}"
+                );
             }
         }
     }
@@ -479,7 +486,7 @@ mod format_3 {
             [format!(
                 "damaged metadata: run_crc: meta/sorted3/{} fails the CRC of its sections: \
                  rebuild the index",
-                run.file_name().unwrap()
+                utf8_path::file_name(&run).unwrap()
             )]
         );
     }

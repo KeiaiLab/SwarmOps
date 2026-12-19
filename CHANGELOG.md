@@ -310,6 +310,18 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
   release's Linux build: `ci.yml` pins the release, its archive's SHA-256 and the commit its tag
   names, and refuses the archive when the tag names another commit. The gate's definition is one
   file for maintainers, agents and CI alike.
+- The crates' public functions take and return `std::path::Path` and `std::path::PathBuf` where
+  they took and returned `Utf8Path` and `Utf8PathBuf`, and no crate depends on `camino` any more
+  (157 third-party crates, from 158). Their names and what they do are unchanged. Every path the
+  program holds is still UTF-8: one that the operating system gives (a directory entry, a
+  canonical path, the working directory, a temporary directory) is checked where it comes in, with
+  the errors it had, by the new module `swarmops_store::utf8_path` (`from_path`,
+  `from_path_buf`, `read_dir`, `canonicalize`), which also reads a checked path as text
+  (`text`, `into_string`, `part`, `file_name`, `extension`); `swarmops_ops::utf8_path` is the
+  same module. The command line's path flags (`--root`, `--seed-from`, `--dir`, `--run-lines`,
+  `--group-locks`) still refuse a value that is not UTF-8 and still take an empty one. The
+  reason: the Rattle build reads these sources, and Rattle has no type that a `Utf8Path` could
+  be, while it has `Path` and `PathBuf`.
 
 ### Fixed
 
