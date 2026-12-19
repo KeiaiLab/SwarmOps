@@ -1,0 +1,41 @@
+---
+source: crates/swarmops-cli/tests/../../../rattle/shims/insta/tests/shim_insta/behaviour.rs
+expression: "json!({\n    \"empty\": {\"list\": [], \"map\": {}, \"text\": \"\"}, \"nested\":\n    [[1, [2, [3]]], {\"deep\": {\"deeper\": [null, true, false]}}], \"numbers\":\n    [0, -1, 18_446_744_073_709_551_615_u64, 1.5, 1e21, 1e-7, 3.0], \"text\":\n    \"é ☃ and a line\\nbelow\",\n})"
+---
+{
+  "empty": {
+    "list": [],
+    "map": {},
+    "text": ""
+  },
+  "nested": [
+    [
+      1,
+      [
+        2,
+        [
+          3
+        ]
+      ]
+    ],
+    {
+      "deep": {
+        "deeper": [
+          null,
+          true,
+          false
+        ]
+      }
+    }
+  ],
+  "numbers": [
+    0,
+    -1,
+    18446744073709551615,
+    1.5,
+    1000000000000000000000.0,
+    0.0000001,
+    3.0
+  ],
+  "text": "é ☃ and a line\nbelow"
+}

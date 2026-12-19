@@ -1,0 +1,5 @@
+---
+source: crates/swarmops-cli/tests/../../../rattle/shims/insta/tests/shim_insta/behaviour.rs
+expression: "\"named\""
+---
+named

@@ -1,0 +1,14 @@
+---
+source: crates/swarmops-cli/tests/../../../rattle/shims/insta/tests/shim_insta/behaviour.rs
+expression: s.transcript()
+---
+[
+  {
+    "args": "init [tmp]/store",
+    "exit": 0,
+    "stdout": {
+      "api": 1,
+      "ok": true
+    }
+  }
+]

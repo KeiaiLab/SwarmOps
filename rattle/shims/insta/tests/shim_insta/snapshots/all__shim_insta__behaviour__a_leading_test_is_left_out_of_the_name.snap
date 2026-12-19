@@ -1,0 +1,6 @@
+---
+source: crates/swarmops-cli/tests/../../../rattle/shims/insta/tests/shim_insta/behaviour.rs
+expression: screen
+---
+$ so --help
+Source control for coding-agent swarms

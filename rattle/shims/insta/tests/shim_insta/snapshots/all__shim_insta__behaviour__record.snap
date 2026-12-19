@@ -1,0 +1,13 @@
+---
+source: crates/swarmops-cli/tests/../../../rattle/shims/insta/tests/shim_insta/behaviour.rs
+expression: record
+---
+{
+  "zone": 7,
+  "note": null,
+  "ratio": 2.0,
+  "counts": {
+    "9": false,
+    "10": true
+  }
+}

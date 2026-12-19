@@ -6,6 +6,12 @@
 //! builds no other test target from `tests/` (`autotests = false` in `Cargo.toml`): a new test
 //! file is a `mod` line here.
 
+// A shim of `rattle/shims` against the crate it stands in for. Only Cargo's build has that
+// crate, so the Rattle build, where a panic aborts, leaves these modules out.
+#[cfg(panic = "unwind")]
+mod shim_assert_cmd;
+#[cfg(panic = "unwind")]
+mod shim_insta;
 mod shim_signal_hook;
 mod support;
 

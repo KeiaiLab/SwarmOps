@@ -1,0 +1,10 @@
+---
+source: crates/swarmops-cli/tests/../../../rattle/shims/insta/tests/shim_insta/behaviour.rs
+expression: golden(&envelope)
+---
+{
+  "error": {
+    "code": "E_BUSY"
+  },
+  "ok": false
+}

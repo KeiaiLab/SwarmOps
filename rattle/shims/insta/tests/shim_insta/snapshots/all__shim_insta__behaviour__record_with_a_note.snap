@@ -1,0 +1,10 @@
+---
+source: crates/swarmops-cli/tests/../../../rattle/shims/insta/tests/shim_insta/behaviour.rs
+expression: "&noted"
+---
+{
+  "zone": 0,
+  "note": "a \"quoted\" note\twith a tab, a \\ and \u001b[0m",
+  "ratio": -0.125,
+  "counts": {}
+}

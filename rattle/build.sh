@@ -49,6 +49,7 @@ crates() {
 blake3 rattle/shims/blake3/src/lib.rs
 hex rattle/shims/hex/src/lib.rs
 imara_diff rattle/shims/imara-diff/src/lib.rs
+diffy rattle/shims/diffy/src/lib.rs
 base64 rattle/shims/base64/src/lib.rs
 crc32fast rattle/shims/crc32fast/src/lib.rs
 getrandom rattle/shims/getrandom/src/lib.rs
@@ -59,6 +60,7 @@ tempfile rattle/shims/tempfile/src/lib.rs
 proptest rattle/shims/proptest/src/lib.rs
 swarmops_process rattle/shims/process/src/lib.rs
 rustix rattle/shims/rustix/src/lib.rs swarmops_process
+assert_cmd rattle/shims/assert_cmd/src/lib.rs swarmops_process
 ignore rattle/shims/ignore/src/lib.rs
 tar rattle/shims/tar/src/lib.rs
 quick_xml rattle/shims/quick-xml/src/lib.rs
@@ -74,6 +76,7 @@ serde outside:serde-1.0.229 serde_core
 itoa outside:itoa-1.0.18
 zmij outside:zmij-1.0.23
 serde_json outside:serde_json-1.0.154 serde_core itoa zmij memchr
+insta rattle/shims/insta/src/lib.rs serde serde_core
 cobs outside:cobs-0.3.0
 postcard outside:postcard-1.1.3 serde cobs
 toml_datetime outside:toml_datetime-1.1.2+spec-1.1.0 serde_core
@@ -173,13 +176,16 @@ swarmops_core crates/swarmops-core/src/lib.rs - blake3 hex
 swarmops_merge crates/swarmops-merge/src/lib.rs - swarmops_core imara_diff proptest
 core_tests crates/swarmops-core/tests/all.rs crates/swarmops-core swarmops_core blake3 hex proptest
 proptest_tests rattle/shims/proptest/tests/invariants.rs - proptest
+merge_tests crates/swarmops-merge/tests/all.rs crates/swarmops-merge swarmops_merge swarmops_core imara_diff proptest base64 diffy memchr serde_json serde_core
 rustix_tests rattle/shims/rustix/tests/behaviour.rs - rustix swarmops_process
 zstd_tests rattle/shims/zstd/tests/behaviour.rs - zstd
 process_tests rattle/shims/process/tests/behaviour.rs - swarmops_process
 process_signal_tests rattle/shims/process/tests/signals.rs - swarmops_process
+assert_cmd_tests rattle/shims/assert_cmd/tests/behaviour.rs - assert_cmd swarmops_process
 ignore_tests rattle/shims/ignore/tests/behaviour.rs - ignore
 tar_tests rattle/shims/tar/tests/behaviour.rs crates/swarmops-testkit tar
 signal_hook_tests rattle/shims/signal-hook/tests/behaviour.rs - signal_hook rustix
+insta_tests rattle/shims/insta/tests/all.rs rattle/shims/insta insta serde serde_json serde_core
 swarmops_expand rattle/expand/src/lib.rs -
 swarmops_store crates/swarmops-store/src/lib.rs crates/swarmops-store swarmops_core blake3 crc32fast getrandom libc rayon tempfile zstd rustix proptest swarmops_process
 swarmops_api expanded:crates/swarmops-api/src/lib.rs crates/swarmops-api serde serde_json serde_core schemars
@@ -341,6 +347,11 @@ run_tests() {
   shift 3
   mapfile -t -O 1 options < <({ options_of "$name"; hook_of "$name"; } | tr ' ' '\n')
   [ "$manifest" = - ] || options+=(--env "$name/CARGO_MANIFEST_DIR=$PWD/$manifest")
+  # Cargo names a crate of tests after its file, and tells the crate that name: a snapshot's
+  # file is named after it.
+  crate=$(basename "$root" .rs)
+  [ "$crate" != lib ] || crate=$name
+  options+=(--env "$name/CARGO_CRATE_NAME=$crate")
   root=$(root_of "$name" "$root")
   mkdir -p "$tests"
   mapfile -t interfaces < <(below "$tests" "$@" | tr ' ' '\n')
@@ -396,6 +407,5 @@ while read -r name root manifest dependencies; do
   # shellcheck disable=SC2086
   run_tests "$name" "$root" "$manifest" $dependencies
 done < <(tests)
-echo "  not run: crates/swarmops-merge/tests/all.rs, which needs serde_json and diffy"
 echo "  not run: crates/swarmops-ws/tests/all.rs but its run.rs, which needs swarmops-ops"
 echo "built with Rattle, with no proofs: $(crates | wc -l) crates, $(tests | wc -l) sets of tests"

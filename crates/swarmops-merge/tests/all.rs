@@ -11,6 +11,8 @@ mod line_diff;
 #[cfg(panic = "unwind")]
 mod shim_base64;
 #[cfg(panic = "unwind")]
+mod shim_diffy;
+#[cfg(panic = "unwind")]
 mod shim_imara_diff;
 #[cfg(panic = "unwind")]
 mod shim_memchr;

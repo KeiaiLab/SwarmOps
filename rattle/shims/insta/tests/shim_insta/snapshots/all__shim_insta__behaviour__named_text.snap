@@ -1,0 +1,7 @@
+---
+source: crates/swarmops-cli/tests/../../../rattle/shims/insta/tests/shim_insta/behaviour.rs
+expression: text
+---
+$ swarmops --human info
+[exit 0]
+store [tmp]/store

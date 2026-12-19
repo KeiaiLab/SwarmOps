@@ -1,0 +1,6 @@
+---
+source: crates/swarmops-cli/tests/../../../rattle/shims/insta/tests/shim_insta/behaviour.rs
+expression: "\"kept\\n  indented\\n\\n\\n\""
+---
+kept
+  indented

@@ -69,9 +69,9 @@ RATTLE=<a bootstrapped checkout>/rattle rattle/build.sh
 | `swarmops-expand` | yes | its 56 unit tests pass |
 | serde_core, serde, serde_json, itoa, zmij, cobs, postcard, toml, toml_parser, toml_writer, toml_datetime, serde_spanned, winnow | yes, patched | not run here |
 | schemars, clap, clap_builder, clap_lex, anstream, anstyle, anstyle-parse, anstyle-query, colorchoice, is_terminal_polyfill, utf8parse, strsim | yes, five of them patched | not run here |
-| the shims below | yes | `proptest`'s own 32, `rustix`'s 24, `zstd`'s 16, `process`' 34, `ignore`'s 11, `tar`'s 6 and `signal-hook`'s 6 pass; Cargo's tests compare the others with the crates |
+| the shims below | yes | `proptest`'s own 32, `rustix`'s 24, `zstd`'s 16, `process`' 34, `ignore`'s 11, `tar`'s 6, `signal-hook`'s 6, `assert_cmd`'s 14 and `insta`'s 9 pass; Cargo's tests compare the others with the crates |
 | `swarmops-core` | yes | its unit test and the 63 of `tests/` pass |
-| `swarmops-merge` | yes | its 3 unit tests pass; `tests/` needs `serde_json` and `diffy` |
+| `swarmops-merge` | yes | its 3 unit tests and the 48 of `tests/` pass |
 | `swarmops-store` | yes | 137 unit tests and 452 of `tests/` pass, the test hooks on |
 | `swarmops-api` | yes | its 5 unit tests and the 91 of `tests/` pass |
 | `swarmops-repo` | yes | its 25 unit tests and 443 of `tests/` pass, the test hooks on |
@@ -99,6 +99,7 @@ the crates give.
 | `blake3` | blake3 1.8 | `swarmops-core` | no SIMD, no threads: slower |
 | `hex` | hex 0.4 | `swarmops-core` | |
 | `imara-diff` | imara-diff 0.2 | `swarmops-merge` | a port of the crate, under its licence (`shims/imara-diff/LICENSE`, Apache-2.0); no indent heuristic |
+| `diffy` | diffy 0.5 | `swarmops-merge`, byte for byte on random triples of texts | the three-way merge of texts with the default settings alone, which is what the tests of `swarmops-merge` hold SwarmOps' own merge to; it keeps the crate's algorithms, under its licence (`shims/diffy/LICENSE-MIT`; MIT OR Apache-2.0) |
 | `base64` | base64 0.22 | `swarmops-merge` | the standard engine alone; the error's variants have other names |
 | `crc32fast` | crc32fast 1.5 | `swarmops-store` | a byte at a time: slower |
 | `getrandom` | getrandom 0.4 | `swarmops-store` (no comparison possible) | reads `/dev/urandom`, where the crate calls `getrandom(2)` |
@@ -114,14 +115,25 @@ the crates give.
 | `ignore` | ignore 0.4 | `swarmops-ws`, on random lines and trees, and the shim's own tests (`shims/ignore/tests`) over both | walks with the settings SwarmOps uses and refuses the others; its own matcher in place of a regular expression; a bad line of an ignore file below the root is passed over in silence |
 | `tar` | tar 0.4 | `swarmops-testkit`, byte for byte, and the shim's own tests (`shims/tar/tests`) over both | writes GNU headers; lists links and does not unpack them; refuses sparse members |
 | `quick-xml` | quick-xml 0.42 | `swarmops-ops`, event by event and position by position | the reader over a string alone, with the events the JUnit reader matches; no writer |
+| `assert_cmd` | assert_cmd 2.2 | `swarmops-cli`, command by command, and the shim's own tests (`shims/assert_cmd/tests`) over both | the command the CLI's tests build and its `output`, over `swarmops-process`; no assertions; with a deadline it looks every few milliseconds whether the child has ended, where the crate waits for `SIGCHLD` |
+| `insta` | insta 1.49 | `swarmops-cli`: the JSON of a value, the value a file holds and whether a value matches it, on random values and on every snapshot of the CLI's tests; and the shim's own tests (`shims/insta/tests`) over both, against snapshots the crate wrote | `assert_snapshot!` and `assert_json_snapshot!` alone; it reads a snapshot and never writes one, so a difference or a missing file fails the test and is settled under Cargo; it skips a file's header without reading it; no settings, no inline snapshots |
 | `signal-hook` | signal-hook 0.4 | `swarmops-cli` runs the shim's own tests (`shims/signal-hook/tests`) over the crate; the Rattle build runs them over the shim | Rattle only: no handler runs; a thread reads `SIGHUP`, `SIGINT` and `SIGTERM` from a `signalfd` and acts a moment after one comes; the first registration has to come before the program starts a thread, and is refused after; it calls libc's `pthread_sigmask` and `raise` |
 
-Still to come from outside, for the tests: `insta`, `assert_cmd`, `diffy` and `criterion`.
+Still to come from outside, for the tests: `criterion`. `insta` and `assert_cmd` are here before
+their only caller, the tests of `swarmops-cli`, compiles: until then their own tests are all
+that runs over them under Rattle.
 Nothing stands in for `gix`: `swarmops-git` reads and writes a repository's files with its own
 code (`src/ondisk`), and Cargo's tests hold that code to gix.
 
 The BLAKE3 shim has no SIMD and no threads. On the same input it gives the same digest as the
 `blake3` crate, and is slower.
+
+A snapshot of `insta` is a file named after the test's module and function. The shim reads
+the function's name from the name of a type declared at the assertion, which under Rattle as
+under rustc holds the function's path. The module's path starts with the crate's name, which
+for a crate of tests Cargo takes from its file (`all`) and the Rattle build from its own list,
+so `build.sh` tells each crate of tests the name Cargo would give it (`CARGO_CRATE_NAME`), as
+Cargo does, and the shim puts that name first.
 
 The tests run under `rattle/harness.rs`, which takes what Rattle's own harness takes and also
 the `--exact NAME` by which a test of SwarmOps runs its own test binary again in a child.
