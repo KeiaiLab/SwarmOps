@@ -160,10 +160,10 @@ pub(crate) fn put_count(out: &mut Vec<u8>, n: usize) {
     varint::write(out, bytes::to_u64(n));
 }
 
-/// Checks that `items` is strictly ascending under `key`.
-pub(crate) fn check_strictly_sorted<T, K: Ord + ?Sized>(
+/// Checks that `items` is strictly ascending by the bytes `key` gives of each.
+pub(crate) fn check_strictly_sorted<T>(
     items: &[T],
-    key: impl Fn(&T) -> &K,
+    key: impl Fn(&T) -> &[u8],
 ) -> Result<(), CodecError> {
     for pair in items.windows(2) {
         match key(&pair[0]).cmp(key(&pair[1])) {
