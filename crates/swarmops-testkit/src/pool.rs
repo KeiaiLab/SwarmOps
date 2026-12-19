@@ -239,6 +239,10 @@ pub fn tally(records: &[Vec<LandRecord>], expected: impl Fn(usize) -> usize) -> 
     }
 }
 
+/// `ESRCH`, "no such process": what a read of a `/proc` file gives once its process has ended.
+#[cfg(target_os = "linux")]
+const ESRCH: i32 = 3;
+
 /// The live children of process `pid`, in pid order: the processes whose `/proc/<n>/stat` names
 /// it as parent. A process that ends while it is read is not listed.
 #[cfg(target_os = "linux")]
@@ -254,10 +258,13 @@ pub fn children_of(pid: u32) -> io::Result<Vec<u32>> {
             continue;
         };
 
-        // 2. A process that ended since the listing has no stat left: not a child.
+        // 2. A process that ended since the listing has no stat left, and one that ends
+        // between the open and the read gives `ESRCH` to the read: not a child.
         let stat = match fs::read_to_string(format!("/proc/{child}/stat")) {
             Ok(stat) => stat,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) if e.kind() == io::ErrorKind::NotFound || e.raw_os_error() == Some(ESRCH) => {
+                continue;
+            }
             Err(e) => return Err(e),
         };
         if parent(&stat) == Some(pid) {
