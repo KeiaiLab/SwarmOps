@@ -19,7 +19,6 @@ arbitrary = ["dep:arbitrary"]
 
 [dependencies]
 blake3.workspace = true
-thiserror.workspace = true
 hex.workspace = true
 arbitrary = { workspace = true, optional = true }
 

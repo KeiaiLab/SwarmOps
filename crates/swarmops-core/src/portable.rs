@@ -6,7 +6,7 @@
 //! behaves alike on all three and a store's refs and an export's trees can be files wherever
 //! they go. Nothing here asks the host what it can hold, and this crate performs no I/O.
 
-use thiserror::Error;
+use std::fmt;
 
 /// The names Windows reserves for devices in every directory: a file name whose stem is one of
 /// them, in any ASCII case, names the device, not a file.
@@ -20,20 +20,29 @@ const DEVICE_NAMES: [&str; 22] = [
 const FORBIDDEN: [char; 9] = ['\\', '/', ':', '*', '?', '"', '<', '>', '|'];
 
 /// Why a component is not a name every platform can hold ([`check_component`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Unportable {
     /// A Windows device name ([`is_windows_device_name`]).
-    #[error("a Windows device name")]
     DeviceName,
     /// It ends in a dot or a space, which Windows strips from a file name: `x.` would be `x`.
-    #[error("it ends in a dot or a space")]
     TrailingDotOrSpace,
     /// A character Windows refuses in a file name: one of `\ / : * ? " < > |`, or a control
     /// character (U+0000 to U+001F).
-    #[error("it holds the character {0:?}")]
     Character(char),
 }
+
+impl fmt::Display for Unportable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::DeviceName => f.write_str("a Windows device name"),
+            Self::TrailingDotOrSpace => f.write_str("it ends in a dot or a space"),
+            Self::Character(field0) => write!(f, "it holds the character {field0:?}"),
+        }
+    }
+}
+
+impl std::error::Error for Unportable {}
 
 /// Whether Windows takes `component` for a device, so that no file can have that name: when its
 /// stem, what comes before its first `.` or `:` with trailing spaces removed, is `con`, `prn`,

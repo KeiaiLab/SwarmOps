@@ -1635,7 +1635,6 @@ dependencies = [
  "arbitrary",
  "blake3",
  "hex",
- "thiserror",
 ]
 
 [[package]]

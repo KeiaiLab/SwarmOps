@@ -775,7 +775,6 @@ version = "0.13.0"
 dependencies = [
  "blake3",
  "hex",
- "thiserror",
 ]
 
 [[package]]

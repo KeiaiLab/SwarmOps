@@ -2211,7 +2211,6 @@ dependencies = [
  "blake3",
  "hex",
  "proptest",
- "thiserror",
 ]
 
 [[package]]
