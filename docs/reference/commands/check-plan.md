@@ -108,6 +108,12 @@ Syntax: `--nul`.
 
 The entries of --changed-from are separated by NUL, not by a newline.
 
+### `--force-all`
+
+Syntax: `--force-all`.
+
+Force all selected checks to run, regardless of change detection.
+
 ## Examples
 
 ### CLI

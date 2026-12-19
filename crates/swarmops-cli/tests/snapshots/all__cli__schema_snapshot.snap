@@ -3280,6 +3280,11 @@ expression: s.redact(&all)
               "const": "no_input_changed",
               "description": "No changed path matches the check's `inputs`, or no path changed (`not_applicable`).",
               "type": "string"
+            },
+            {
+              "const": "forced",
+              "description": "The plan was forced with --force-all (`run`).",
+              "type": "string"
             }
           ]
         },
@@ -3439,6 +3444,11 @@ expression: s.redact(&all)
         {
           "const": "no_input_changed",
           "description": "No changed path matches the check's `inputs`, or no path changed (`not_applicable`).",
+          "type": "string"
+        },
+        {
+          "const": "forced",
+          "description": "The plan was forced with --force-all (`run`).",
           "type": "string"
         }
       ],
@@ -3626,6 +3636,11 @@ expression: s.redact(&all)
             {
               "const": "no_input_changed",
               "description": "No changed path matches the check's `inputs`, or no path changed (`not_applicable`).",
+              "type": "string"
+            },
+            {
+              "const": "forced",
+              "description": "The plan was forced with --force-all (`run`).",
               "type": "string"
             }
           ]
@@ -4665,6 +4680,11 @@ expression: s.redact(&all)
               "const": "no_input_changed",
               "description": "No changed path matches the check's `inputs`, or no path changed (`not_applicable`).",
               "type": "string"
+            },
+            {
+              "const": "forced",
+              "description": "The plan was forced with --force-all (`run`).",
+              "type": "string"
             }
           ]
         },
@@ -5336,6 +5356,11 @@ expression: s.redact(&all)
             {
               "const": "no_input_changed",
               "description": "No changed path matches the check's `inputs`, or no path changed (`not_applicable`).",
+              "type": "string"
+            },
+            {
+              "const": "forced",
+              "description": "The plan was forced with --force-all (`run`).",
               "type": "string"
             }
           ]

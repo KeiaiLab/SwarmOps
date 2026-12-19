@@ -877,6 +877,7 @@ Kind: enumeration. `swarmops schema CheckPlanReason` prints its JSON Schema.
 | `"widened"` | The plan could not tell, so the check runs (`run`): the plan's `widened_by` says why when the whole plan could not, and a check that needs one the file does not define, or one not of the stage asked, runs for that. |
 | `"needed"` | A check that runs needs it: it would not be `run`, but what needs it is, so it runs for it (`run`). `needed_by` names the check. |
 | `"no_input_changed"` | No changed path matches the check's `inputs`, or no path changed (`not_applicable`). |
+| `"forced"` | The plan was forced with --force-all (`run`). |
 
 ## CheckPlanReq
 
