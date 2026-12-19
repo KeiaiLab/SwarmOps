@@ -519,7 +519,7 @@ departures, each a decision of its design:
 - **The transport is the user's git**, run as a child process for fetch, push and `ls-remote`,
   not git's protocols written in SwarmOps: credential helpers, proxies and ssh settings apply as
   the user configured them, SwarmOps adds no network crate and writes no pack, and the tests run
-  git's own `http-backend`. gix stays on the disk side (import, export, the mirror).
+  git's own `http-backend`. SwarmOps' own code stays on the disk side (import, export, the mirror).
 - **A fetch imports the followed branch only.** Every branch and tag is fetched into the mirror;
   only the branch `main` follows is imported, and another branch when a push names it. Tags are
   never imported.

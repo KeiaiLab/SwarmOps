@@ -23,7 +23,7 @@
 //!
 //! The mirror is a cache: it holds nothing the store and the remote cannot give again, except
 //! `refs/published/<remote>/<branch>`, a hint that lowers the sync's floor to its base when lost
-//! (the M16 design §3); one that is missing, of an unknown version or that gix cannot open is
+//! (the M16 design §3); one that is missing, of an unknown version or that does not open is
 //! set aside and made again by the next fetch. Its lock is taken once per command and passed
 //! down by reference ([`MirrorLock`]): it is not re-entrant, and a held lock is refused at once,
 //! never waited for.
@@ -236,15 +236,15 @@ impl Mirror {
     }
 
     /// Makes `mirror.git`, or rebuilds it, under the lock: one that is there, under the known
-    /// marker, and that gix opens is kept; one under a missing or unknown marker, or that gix
-    /// cannot open, is renamed aside as `mirror.git.broken-<unix ms>` (never deleted), and an
+    /// marker, and that opens is kept; one under a missing or unknown marker, or that does
+    /// not open, is renamed aside as `mirror.git.broken-<unix ms>` (never deleted), and an
     /// empty one is made, then the marker written.
     pub fn ensure(&self, _lock: &MirrorLock) -> Result<Rebuilt, MirrorError> {
         let git = self.git();
         let marked = holds_marker(&git.join(MARKER_FILE), MARKER)?;
         let there = exists(&self.git_dir)?;
 
-        // 1. Kept: marked, there, and gix opens it.
+        // 1. Kept: marked, there, and it opens.
         if marked && there && GixSink::open(&self.git_dir).is_ok() {
             return Ok(Rebuilt::Kept);
         }

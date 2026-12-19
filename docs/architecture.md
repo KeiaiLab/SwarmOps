@@ -687,7 +687,7 @@ The git remotes (M13, umbrella §12 and §13, operations §6, storage §7) put a
 store and its remotes, and move packs with the user's own git:
 
 ```text
-  the remote ◀──── git fetch / git push ────▶ git/mirror.git ◀── import, export (gix) ──▶ the store
+  the remote ◀──── git fetch / git push ────▶ git/mirror.git ◀──── import, export ────▶ the store
   (GitHub)        the user's git, spawned       refs/remotes/<remote>/*                   main
                   with the user's credentials   refs/remote-tags/<remote>/*
                                                 refs/heads/push/<remote>/*
@@ -713,8 +713,8 @@ table, from git's exit status, push's porcelain and git's messages under `LC_ALL
 `E_REMOTE_UNREACHABLE` (retryable), `E_REMOTE_REJECTED` and `E_REMOTE_DIVERGED`; a failure the table
 does not know is `E_REMOTE_REJECTED` with the reason `unclassified`, never retried; an object git's
 fsck refuses, a pack whose checksum does not match, or one a fetched ref reaches and the mirror
-lacks, is `bad_objects`. SwarmOps has no network crate and writes no pack: gix stays on the disk
-side.
+lacks, is `bad_objects`. SwarmOps has no network crate and writes no pack: its own code reads and
+writes the repository's files on disk, and no git library is linked.
 
 **The login's device flow.** Two things besides the remotes' commands reach the network. One is
 `auth login --gh` without `--with-token`, which asks GitHub for a device code and then, in turns,
@@ -812,7 +812,7 @@ no new `FORMAT`. One ref is more than a cache: `refs/published/<remote>/<branch>
 commit `main` was last matched to, which a sync and a push of `main` move and a fetch never does,
 is the floor below which a sync refuses a remote's head (M16); lost with the mirror, it lowers
 the floor to the sync's base. A mirror that is missing, has a marker this build does not know, or
-that gix cannot open is moved aside as `git/mirror.git.broken-<unix ms>` and made again; one held by
+that does not open is moved aside as `git/mirror.git.broken-<unix ms>` and made again; one held by
 a dead process's git lock files has those removed once they are older than ten minutes. `git/lock`
 serializes the commands that write the mirror; a held lock is `E_BUSY` at once. `meta/lock`, the
 store's writer lock, is never held across the network.

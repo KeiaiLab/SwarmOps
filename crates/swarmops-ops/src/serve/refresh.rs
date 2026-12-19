@@ -653,7 +653,7 @@ pub(super) fn export_one(
     req.memo_key.clone_from(&ops.memo_key);
     let failed = |e: ExportError| error::git_export_error(e, SERVE_GIT, store, short);
 
-    // Each attempt opens serve.git afresh: what gix cached of its refs is not read again. The
+    // Each attempt opens serve.git afresh: what the last one held of its refs is not read again. The
     // first exports on the caller's snapshot, if any; a retry on a committed snapshot of its own.
     let mut snapshot = snapshot;
     let mut attempt = 0;

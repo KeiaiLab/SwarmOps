@@ -1,8 +1,10 @@
-//! [`GixSink`], the [`GitSink`] of a repository on disk, written through gix: with
-//! [`gix_source`], the crate's contact with gix (umbrella decision 3).
+//! [`GixSink`], the [`GitSink`] of a repository on disk, written with the crate's own code
+//! (the private `ondisk` modules). The name is from the time gix wrote the loose objects and read
+//! the refs; gix is now a development dependency that the tests hold this writer against
+//! (`tests/ondisk.rs`).
 //!
-//! gix writes the loose objects. This module makes them durable, which gix does not (its loose
-//! writer renames a temporary file into place and syncs nothing), and moves a branch by git's own
+//! A loose object is written as git writes one: deflated into a temporary file, renamed into
+//! place, nothing synced. This module makes the objects durable, and moves a branch by git's own
 //! lock protocol, written here so that it syncs: the lock file created exclusively, the new value
 //! written to it and synced, the lock renamed onto the ref, and the ref's directory synced.
 
@@ -16,12 +18,15 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use gix::objs::{Exists as _, Find as _};
-use gix::prelude::Write as _;
 use rayon::prelude::*;
 
+use crate::gix_source::{self, Repository};
+use crate::oid;
+use crate::ondisk::loose;
+use crate::ondisk::odb::OdbError;
+use crate::ondisk::refname;
+use crate::ondisk::refs::{RefError, Target};
 use crate::{BranchUpdate, GitOid, GitSink, ObjectFormat, RawKind, SinkError, SourceError, Stored};
-use crate::{gix_source, oid};
 
 /// How long the export tries a branch's lock before the branch is [`SinkError::RefLocked`]:
 /// git's `core.filesRefLockTimeout` default, so that two exports racing to one branch take turns.
@@ -40,14 +45,13 @@ const TAGS: &str = "refs/tags/";
 #[cfg(feature = "test-hooks")]
 pub type SyncedPaths = Arc<Mutex<Vec<PathBuf>>>;
 
-/// A [`GitSink`] over a git repository on disk, through gix (`=0.90.0`, its `sha1` feature alone).
+/// A [`GitSink`] over a git repository on disk.
 ///
 /// It opens the repository as [`GixSource::open`](crate::GixSource::open) does, refusing what that
-/// refuses. Objects are written by gix's loose writer: `objects/<2 hex>/<38 hex>`, zlib, as git
+/// refuses. Objects are written as loose files: `objects/<2 hex>/<38 hex>`, zlib, as git
 /// writes them. [`stored`] and [`read`] go by what the repository holds on disk: a loose file is
-/// read (and checked against its id) before a pack, and gix's answer for the empty tree, which it
-/// gives whether or not the tree is stored, is not taken: git's own object writer goes by the files
-/// too, and writes the tree where it is not. [`sync`] fsyncs each file and directory on rayon's
+/// read (and checked against its id) before a pack, and the empty tree is held only where it is
+/// stored: git's own object writer goes by the files too, and writes the tree where it is not. [`sync`] fsyncs each file and directory on rayon's
 /// global pool. A branch moves by git's lock protocol, and a tag as a branch does under
 /// `refs/tags/`: `refs/heads/<name>.lock` created exclusively, tried again for up to 100 ms
 /// (git's `core.filesRefLockTimeout`), the ref read and compared under it, the new value written
@@ -61,12 +65,10 @@ pub type SyncedPaths = Arc<Mutex<Vec<PathBuf>>>;
 /// [`sync`]: GitSink::sync
 #[non_exhaustive]
 pub struct GixSink {
-    /// The repository, as gix opened it.
-    repo: gix::Repository,
-    /// Its files, apart from gix: what the threads of a sync share.
+    /// The repository, as opened.
+    repo: Repository,
+    /// Its files: what the threads of a sync share.
     files: Files,
-    /// Its loose objects alone, read before its packs.
-    loose: gix::odb::loose::Store,
     /// The fan-out directories this sink made, by their byte, whose names in `objects/` are not
     /// durable until a sync of an object in them syncs `objects/`.
     made: BTreeSet<u8>,
@@ -75,12 +77,12 @@ pub struct GixSink {
     lock_retry: Option<Box<dyn FnMut() + Send>>,
 }
 
-/// The files of the repository a [`GixSink`] syncs and moves branches in, apart from gix.
+/// The files of the repository a [`GixSink`] syncs and moves branches in.
 struct Files {
     /// The repository's git directory, the common one of its work trees: where its objects and
     /// branches are, and what the paths of errors and records are relative to.
     git_dir: PathBuf,
-    /// Its objects directory, where gix writes loose objects.
+    /// Its objects directory, where loose objects are written.
     objects: PathBuf,
     /// Each path synced, when the sink records them.
     #[cfg(feature = "test-hooks")]
@@ -97,13 +99,12 @@ impl fmt::Debug for GixSink {
 
 impl GixSink {
     /// Opens the repository at `path`, a work tree or a git directory (a bare `repo.git`), as
-    /// [`GixSource::open`](crate::GixSource::open) does: [`SinkError::NotARepo`] when gix opens no
+    /// [`GixSource::open`](crate::GixSource::open) does: [`SinkError::NotARepo`] when there is no
     /// repository there, [`SinkError::Unsupported`] for one the import would not read.
     pub fn open(path: &Path) -> Result<GixSink, SinkError> {
         let repo = gix_source::open_repository(path).map_err(opening)?;
-        let git_dir = repo.common_dir().to_owned();
-        let objects = repo.objects.store_ref().path().to_owned();
-        let loose = gix::odb::loose::Store::at(objects.clone(), gix::hash::Kind::Sha1);
+        let git_dir = repo.common_dir.clone();
+        let objects = repo.objects.objects().to_owned();
         Ok(GixSink {
             repo,
             files: Files {
@@ -112,7 +113,6 @@ impl GixSink {
                 #[cfg(feature = "test-hooks")]
                 synced: None,
             },
-            loose,
             made: BTreeSet::new(),
             #[cfg(feature = "test-hooks")]
             lock_retry: None,
@@ -153,38 +153,30 @@ impl GixSink {
         }
     }
 
-    /// Whether the repository holds `oid` in a pack or an alternate (or as a loose file): what
-    /// gix finds, without its answer for the empty tree.
+    /// Whether the repository holds `oid` in a pack or an alternate (or as a loose file).
     fn has(&self, oid: GitOid) -> bool {
-        self.repo.objects.exists(&gix_source::to_gix(oid))
+        self.repo.objects.contains(&oid.0)
     }
 
     /// The loose file of `oid`, read and checked against its id; `None` when there is no such
-    /// file, or no regular one: the open of a FIFO would block, and gix's own lookups pass such a
-    /// file over too.
+    /// file, or no regular one: the open of a FIFO would block.
     fn read_loose(&self, oid: GitOid) -> Result<Option<(RawKind, Vec<u8>)>, SinkError> {
         if !self.is_loose(oid)? {
             return Ok(None);
         }
-        let mut buffer = Vec::new();
-        match self.loose.try_find(&gix_source::to_gix(oid), &mut buffer) {
-            Ok(Some(data)) => {
-                checked(oid, gix_source::raw_kind(data.kind), data.data.to_vec()).map(Some)
-            }
+        let path = self.files.loose(oid);
+        match loose::read(&path) {
+            Ok(Some((kind, bytes))) => checked(oid, gix_source::raw_kind(kind), bytes).map(Some),
             Ok(None) => Ok(None),
-            Err(error) => Err(damaged(
-                oid,
-                &error,
-                self.files.named(&self.files.loose(oid)),
-            )),
+            Err(error) => Err(damaged(oid, &error.into(), self.files.named(&path))),
         }
     }
 
     /// What the ref `full` names, as git reads it (its loose file, else `packed-refs`): `None`
     /// when there is no such ref, [`SinkError::RefConflict`] for a symbolic one.
     fn read_ref(&self, full: &str) -> Result<Option<GitOid>, SinkError> {
-        let reference = match self.repo.try_find_reference(full) {
-            Ok(Some(reference)) if reference.name().as_bstr() == full.as_bytes() => reference,
+        let reference = match self.repo.refs.find(full) {
+            Ok(Some(reference)) if reference.name == full => reference,
             // No such ref; the lookup goes on to names the full name is no ref of
             // (`refs/tags/<full>` and the like), which are not this one.
             Ok(_) => return Ok(None),
@@ -195,9 +187,9 @@ impl GixSink {
                 });
             }
         };
-        match reference.target() {
-            gix::refs::TargetRef::Object(id) => Ok(Some(gix_source::from_gix(&id.to_owned()))),
-            gix::refs::TargetRef::Symbolic(_) => Err(SinkError::RefConflict {
+        match reference.target {
+            Target::Object(id) => Ok(Some(GitOid(id))),
+            Target::Symbolic(_) => Err(SinkError::RefConflict {
                 name: full.to_owned(),
             }),
         }
@@ -220,17 +212,16 @@ impl GixSink {
             at += slash + 1;
         }
         let under = format!("{full}/");
-        let listing = |error: gix::Error| SinkError::Read {
+        let listing = |error: RefError| SinkError::Read {
             what: under.clone(),
             reason: gix_source::reason(&error),
         };
-        let platform = self.repo.references().map_err(listing)?;
-        let mut refs = platform.prefixed(under.as_str()).map_err(listing)?;
-        let found = refs.find_map(|found| match found {
-            Ok(reference) => {
-                let name = reference.name().as_bstr();
-                name.starts_with(under.as_bytes()).then(|| name.to_string())
-            }
+        let refs = self.repo.refs.prefixed(under.as_str()).map_err(listing)?;
+        let found = refs.into_iter().find_map(|found| match found {
+            Ok(reference) => reference
+                .name
+                .starts_with(under.as_str())
+                .then_some(reference.name),
             // Something under the name that does not read as a ref is in the way all the same.
             Err(_) => Some(full.to_owned()),
         });
@@ -327,14 +318,10 @@ impl GitSink for GixSink {
         if let Some(found) = self.read_loose(oid)? {
             return Ok(found);
         }
-        let mut buffer = Vec::new();
-        let data = (self
-            .repo
-            .objects
-            .try_find(&gix_source::to_gix(oid), &mut buffer))
-        .map_err(|error| damaged(oid, &error, format!("object {oid}")))?
-        .ok_or(SinkError::Missing { oid })?;
-        checked(oid, gix_source::raw_kind(data.kind), data.data.to_vec())
+        let found = (self.repo.objects.read(&oid.0))
+            .map_err(|error| damaged(oid, &error, format!("object {oid}")))?
+            .ok_or(SinkError::Missing { oid })?;
+        checked(oid, gix_source::raw_kind(found.0), found.1)
     }
 
     fn write_object(&mut self, kind: RawKind, bytes: &[u8]) -> Result<GitOid, SinkError> {
@@ -348,8 +335,9 @@ impl GitSink for GixSink {
             });
         };
         let path = self.files.loose(oid);
-        // gix writes nothing for an id it finds, a loose file of that name among them, so one
-        // that does not read back as the object goes first. One that does is the object.
+        // Nothing is written for an id the repository holds, a loose file of that name among
+        // them, so one that does not read back as the object goes first. One that does is the
+        // object.
         if self.is_loose(oid)? {
             match self.read_loose(oid) {
                 Ok(Some(_)) => return Ok(oid),
@@ -366,20 +354,17 @@ impl GitSink for GixSink {
             .parent()
             .expect("a loose object's file is in its fan-out directory");
         let fresh = !fan_out.is_dir();
-        let written =
-            (self.repo.write_buf(gix_kind(kind), bytes)).map_err(|error| SinkError::Write {
-                what: self.files.named(&path),
-                reason: gix_source::reason(&error),
-            })?;
+        if !self.has(oid) {
+            let written = loose::write(
+                &self.files.objects,
+                &oid.0,
+                gix_source::pack_kind(kind),
+                bytes,
+            );
+            written.map_err(|error| self.files.failed_write(&path, &error))?;
+        }
         if fresh && fan_out.is_dir() {
             self.made.insert(oid.0[0]);
-        }
-        let written = gix_source::from_gix(&written);
-        if written != oid {
-            return Err(SinkError::Write {
-                what: self.files.named(&path),
-                reason: format!("gix wrote the object as {written}"),
-            });
         }
         Ok(oid)
     }
@@ -415,17 +400,18 @@ impl GitSink for GixSink {
     }
 
     fn checked_out(&self) -> Result<Option<String>, SinkError> {
-        if self.repo.is_bare() {
+        if self.repo.bare {
             return Ok(None);
         }
-        let head = self.repo.head_name().map_err(|error| SinkError::Read {
-            what: "HEAD".to_owned(),
-            reason: gix_source::reason(&error),
-        })?;
-        Ok(head.and_then(|name| {
-            let branch = name.as_bstr().strip_prefix(b"refs/heads/".as_slice())?;
-            Some(String::from_utf8_lossy(branch).into_owned())
-        }))
+        let head = self
+            .repo
+            .refs
+            .head_name()
+            .map_err(|error| SinkError::Read {
+                what: "HEAD".to_owned(),
+                reason: gix_source::reason(&error),
+            })?;
+        Ok(head.and_then(|name| name.strip_prefix(HEADS).map(str::to_owned)))
     }
 
     fn cas_branch(
@@ -602,15 +588,16 @@ impl Files {
 }
 
 /// The full name of the branch or tag `name` under `namespace` ([`HEADS`], [`TAGS`]):
-/// `refs/heads/<name>`, `refs/tags/<name>`, when git takes that as a ref name (gix's
-/// reference-name rules); [`SinkError::BadBranch`] otherwise.
+/// `refs/heads/<name>`, `refs/tags/<name>`, when git takes that as a ref name
+/// (`git check-ref-format`'s rules); [`SinkError::BadBranch`] otherwise.
 fn short_ref(namespace: &str, name: &str) -> Result<String, SinkError> {
     let full = format!("{namespace}{name}");
-    match gix::refs::FullName::try_from(full.as_str()) {
-        Ok(_) => Ok(full),
-        Err(_) => Err(SinkError::BadBranch {
+    if refname::is_full_name(full.as_bytes()) {
+        Ok(full)
+    } else {
+        Err(SinkError::BadBranch {
             name: name.to_owned(),
-        }),
+        })
     }
 }
 
@@ -641,28 +628,18 @@ fn checked(oid: GitOid, kind: RawKind, bytes: Vec<u8>) -> Result<(RawKind, Vec<u
     }
 }
 
-/// A failure to read the object `oid` from `what`: [`SinkError::Corrupt`] when gix classes it as
-/// damaged data (a loose file emptied by a power loss among them), [`SinkError::Read`] otherwise.
-fn damaged(oid: GitOid, error: &gix::Error, what: String) -> SinkError {
-    if error.is_corrupted() {
-        SinkError::Corrupt {
+/// A failure to read the object `oid` from `what`: [`SinkError::Corrupt`] for damaged data (a
+/// loose file emptied by a power loss among them), [`SinkError::Read`] otherwise.
+fn damaged(oid: GitOid, error: &OdbError, what: String) -> SinkError {
+    match error {
+        OdbError::Corrupt(_) => SinkError::Corrupt {
             oid,
             reason: gix_source::reason(error),
-        }
-    } else {
-        SinkError::Read {
+        },
+        _ => SinkError::Read {
             what,
             reason: gix_source::reason(error),
-        }
-    }
-}
-
-fn gix_kind(kind: RawKind) -> gix::objs::Kind {
-    match kind {
-        RawKind::Commit => gix::objs::Kind::Commit,
-        RawKind::Tree => gix::objs::Kind::Tree,
-        RawKind::Blob => gix::objs::Kind::Blob,
-        RawKind::Tag => gix::objs::Kind::Tag,
+        },
     }
 }
 
@@ -677,20 +654,38 @@ const TOP_LOCKS: [&str; 3] = ["packed-refs.lock", "index.lock", "shallow.lock"];
 /// The suffix of a git lock file.
 const LOCK_SUFFIX: &str = ".lock";
 
-/// The configuration a bare repository [`GixSink::create_bare`] makes is given, over gix's own
-/// (`core.<key>`, value).
-const BARE_CONFIG: [(&str, &str); 3] = [
-    ("repositoryformatversion", "0"),
-    ("logallrefupdates", "false"),
-    ("hooksPath", HOOKS_NONE),
+/// What the `HEAD` of a repository [`GixSink::create_bare`] makes says.
+const BARE_HEAD: &str = "ref: refs/heads/main\n";
+
+/// The directories a bare repository [`GixSink::create_bare`] makes holds, each after the one it
+/// is in.
+const BARE_DIRS: [&str; 7] = [
+    "objects",
+    "objects/info",
+    "objects/pack",
+    "refs",
+    "refs/heads",
+    "refs/tags",
+    HOOKS_NONE,
 ];
 
+/// The configuration of a bare repository [`GixSink::create_bare`] makes, on a filesystem that
+/// ignores the case of names or not (`ignore_case`) and that composes the characters of names
+/// or not (`precompose`).
+fn bare_config(ignore_case: bool, precompose: bool) -> String {
+    format!(
+        "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = true\n\
+         \tlogallrefupdates = false\n\tignorecase = {ignore_case}\n\
+         \tprecomposeunicode = {precompose}\n\thooksPath = {HOOKS_NONE}\n"
+    )
+}
+
 impl GixSink {
-    /// Makes an empty bare SHA-1 repository at `path` (absent or an empty directory), through gix,
-    /// with `core.repositoryformatversion = 0`, `core.logAllRefUpdates = false` and
-    /// `core.hooksPath` naming its empty `hooks-none/`, a path relative to the repository so that
-    /// no host path is written in it; every file and directory it made is fsynced, and `path`'s
-    /// parent.
+    /// Makes an empty bare SHA-1 repository at `path` (absent or an empty directory): `HEAD`,
+    /// `config`, `objects/` and `refs/`, with `core.repositoryformatversion = 0`,
+    /// `core.logAllRefUpdates = false` and `core.hooksPath` naming its empty `hooks-none/`, a
+    /// path relative to the repository so that no host path is written in it; every file and
+    /// directory it made is fsynced, and `path`'s parent.
     pub fn create_bare(path: &Path) -> Result<(), SinkError> {
         let files = Files {
             git_dir: path.to_owned(),
@@ -699,23 +694,37 @@ impl GixSink {
             synced: None,
         };
 
-        // 1. The repository as gix makes it. Its errors name it by its own name (`mirror.git`):
-        // gix's text carries the host path, so only the io error under it is kept.
+        // 1. The directory, absent or empty. Its errors name it by its own name (`mirror.git`),
+        // never by the host path.
         let name = path
             .file_name()
             .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-        let options = gix::create::Options::default();
-        gix::create::into(path, gix::create::Kind::Bare, options).map_err(|error| {
-            SinkError::Write {
-                what: name.clone(),
-                reason: unpathed(&error, path, &name),
-            }
-        })?;
+        let refused = |reason: String| SinkError::Write {
+            what: name.clone(),
+            reason,
+        };
+        let entries = fs::read_dir(path).or_else(|error| match error.kind() {
+            io::ErrorKind::NotFound => fs::create_dir(path).and_then(|()| fs::read_dir(path)),
+            _ => Err(error),
+        });
+        let entries = entries.map_err(|error| refused(error.to_string()))?;
+        if entries.count() != 0 {
+            return Err(refused(format!(
+                "refusing to initialize the non-empty directory {name}"
+            )));
+        }
 
-        // 2. Its configuration, replaced by git's lock protocol, and the empty hooks directory.
-        files.configure(&BARE_CONFIG)?;
-        let hooks = path.join(HOOKS_NONE);
-        fs::create_dir(&hooks).map_err(|error| files.failed_write(&hooks, &error))?;
+        // 2. What a git directory holds, and the empty hooks directory.
+        for dir in BARE_DIRS {
+            let dir = path.join(dir);
+            fs::create_dir(&dir).map_err(|error| files.failed_write(&dir, &error))?;
+        }
+        let head = path.join("HEAD");
+        fs::write(&head, BARE_HEAD).map_err(|error| files.failed_write(&head, &error))?;
+        let ignore_case = path.join("head").is_file();
+        let config = path.join("config");
+        let text = bare_config(ignore_case, files.precomposes()?);
+        fs::write(&config, text).map_err(|error| files.failed_write(&config, &error))?;
 
         // 3. Everything made, durable: the files and directories inside, then the repository's
         // own entry in its parent, which is outside the git directory and so named by the
@@ -763,26 +772,21 @@ impl GixSink {
         &self,
         prefix: &str,
     ) -> Result<Vec<(String, GitOid)>, SinkError> {
-        let listing = |error: gix::Error| SinkError::Read {
+        let listing = |error: RefError| SinkError::Read {
             what: prefix.to_owned(),
             reason: gix_source::reason(&error),
         };
-        let platform = self.repo.references().map_err(listing)?;
-        let refs = platform.prefixed(prefix).map_err(listing)?;
+        let refs = self.repo.refs.prefixed(prefix).map_err(listing)?;
 
         // Each ref under the prefix that names an object.
         let mut found = Vec::new();
         for reference in refs {
-            let reference = reference.map_err(|error| SinkError::Read {
-                what: prefix.to_owned(),
-                reason: error.to_string(),
-            })?;
-            let name = reference.name().as_bstr().to_string();
-            if !name.starts_with(prefix) {
+            let reference = reference.map_err(listing)?;
+            if !reference.name.starts_with(prefix) {
                 continue;
             }
-            if let gix::refs::TargetRef::Object(id) = reference.target() {
-                found.push((name, gix_source::from_gix(&id.to_owned())));
+            if let Target::Object(id) = reference.target {
+                found.push((reference.name, GitOid(id)));
             }
         }
         Ok(found)
@@ -935,37 +939,15 @@ impl GixSink {
 }
 
 impl Files {
-    /// Sets each `core.<key>` of `values` in the repository's `config`, the rest of it as it is:
-    /// the new text written to `config.lock`, synced, and renamed onto `config`.
-    fn configure(&self, values: &[(&str, &str)]) -> Result<(), SinkError> {
-        let path = self.git_dir.join("config");
-        let text = fs::read_to_string(&path).map_err(|error| self.failed_read(&path, &error))?;
-        let mut config =
-            gix::config::File::try_from(text.as_str()).map_err(|error| SinkError::Read {
-                what: "config".to_owned(),
-                reason: error.to_string(),
-            })?;
-
-        // 1. The values.
-        for (key, value) in values {
-            let set = config.set_raw_value_by("core", None, *key, *value);
-            set.map_err(|error| SinkError::Write {
-                what: "config".to_owned(),
-                reason: error.to_string(),
-            })?;
-        }
-
-        // 2. Written by git's lock protocol.
-        let lock = self.git_dir.join(format!("config{LOCK_SUFFIX}"));
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&lock)
-            .map_err(|error| self.failed_write(&lock, &error))?;
-        (file.write_all(&config.to_bstring())).map_err(|error| self.failed_write(&lock, &error))?;
-        self.sync_file(&file, &lock)?;
-        drop(file);
-        fs::rename(&lock, &path).map_err(|error| self.failed_write(&path, &error))
+    /// Whether the filesystem of the git directory gives a file whose name is written with a
+    /// letter and a combining mark to who asks for it by the one composed character, as macOS
+    /// does: git's `core.precomposeUnicode`. Tried with a file made for it and removed.
+    fn precomposes(&self) -> Result<bool, SinkError> {
+        let decomposed = self.git_dir.join("a\u{308}");
+        fs::write(&decomposed, b"").map_err(|error| self.failed_write(&decomposed, &error))?;
+        let composed = self.git_dir.join("\u{e4}").is_file();
+        fs::remove_file(&decomposed).map_err(|error| self.failed_write(&decomposed, &error))?;
+        Ok(composed)
     }
 
     /// `dir` and every file and directory under it, symlinks not followed.
@@ -990,22 +972,14 @@ impl Files {
     }
 }
 
-/// What failed in gix's `error` about `path`, without the host path: the io error under it, or
-/// gix's text with `path` replaced by `name` when there is none (e.g. a non-empty directory).
-fn unpathed(error: &gix::Error, path: &Path, name: &str) -> String {
-    if let Some(io) = error.downcast_any_ref::<io::Error>() {
-        return io.to_string();
-    }
-    gix_source::reason(error).replace(&path.display().to_string(), name)
-}
-
 /// Checks that git takes `full` as a ref name; [`SinkError::BadBranch`] names it otherwise.
 fn full_ref(full: &str) -> Result<(), SinkError> {
-    match gix::refs::FullName::try_from(full) {
-        Ok(_) => Ok(()),
-        Err(_) => Err(SinkError::BadBranch {
+    if refname::is_full_name(full.as_bytes()) {
+        Ok(())
+    } else {
+        Err(SinkError::BadBranch {
             name: full.to_owned(),
-        }),
+        })
     }
 }
 

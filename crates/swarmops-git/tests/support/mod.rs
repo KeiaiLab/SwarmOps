@@ -5,10 +5,18 @@
 //!
 //! [`MemSink`] (`mem_sink.rs`) is a [`GitSink`](swarmops_git::GitSink) held in memory, for the
 //! export's tests: its log replays into the images a power loss could leave.
+//!
+//! [`OracleSource`] and [`OracleSink`] (`oracle_source.rs`, `oracle_sink.rs`) are the source and
+//! the sink of a repository on disk as gix reads and writes it, which `tests/ondisk.rs` holds the
+//! crate's own to.
 
 mod mem_sink;
+mod oracle_sink;
+mod oracle_source;
 
 pub use mem_sink::{Keep, MemImage, MemSink, SinkCall, reaches_only_kept};
+pub use oracle_sink::OracleSink;
+pub use oracle_source::{OracleSource, object_sha1 as oracle_sha1};
 
 use std::collections::HashMap;
 use std::io;

@@ -488,7 +488,7 @@ const MAX_LAND_KEY: usize = 64;
 /// `git_import`'s failures map as follows, the source repository named by the path the request
 /// gave and its objects by their git ids:
 ///
-/// - `E_GIT_NOT_A_REPO` `{git_path}`: no git repository gix can open at that path.
+/// - `E_GIT_NOT_A_REPO` `{git_path}`: no git repository that opens at that path.
 /// - `E_GIT_REF_NOT_FOUND` `{git_ref, kind?}`: `git_ref` names nothing in it, or (`kind`) an
 ///   object that is no commit; the hint lists its refs (`git -C <path> for-each-ref`).
 /// - `E_GIT_UNSUPPORTED` `{reason, …}`: a repository the import does not read as it is, refused
@@ -542,7 +542,7 @@ const MAX_LAND_KEY: usize = 64;
 ///   git does not take, whose hint is `git check-ref-format --branch`.
 /// - `E_FORMAT_REQUIRED` `{name, needs, store}`: a source ref the store's format does not take
 ///   but format `needs` does, as for `git_import`'s target.
-/// - `E_GIT_NOT_A_REPO` `{git_path}`: no git repository gix can open at that path; the hint makes
+/// - `E_GIT_NOT_A_REPO` `{git_path}`: no git repository that opens at that path; the hint makes
 ///   one (`git init --bare <path>`).
 /// - `E_GIT_UNSUPPORTED` `{reason, …}`: a repository the export does not write as it is, as the
 ///   import refuses a source: `object_format`, `ref_storage`, `shallow`, `special_file` or

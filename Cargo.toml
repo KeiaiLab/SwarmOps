@@ -20,8 +20,8 @@ criterion = "0.8.2"
 tempfile = "3.27.0"
 # The git fixtures' archives (swarmops-testkit only); no xattrs, which they never carry.
 tar = { version = "0.4.46", default-features = false }
-# The git import's reader (swarmops-git only, behind its `GitSource`): pinned exactly, SHA-1
-# only, no default features (umbrella decision 3).
+# What swarmops-git's tests hold its own git reader and writer to (a development dependency
+# only: no release binary links it): pinned exactly, SHA-1 only, no default features.
 gix = { version = "=0.90.0", default-features = false, features = ["sha1"] }
 # Without the default features: none of the legacy-format (v0.1-v0.7) decoders, which an object
 # file could reach, and no dictionary builder. The store writes and reads frames of the current

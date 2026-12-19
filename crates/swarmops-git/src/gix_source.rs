@@ -1,7 +1,7 @@
-//! [`GixSource`], the [`GitSource`] of a repository on disk, read through gix: with
-//! [`gix_sink`](crate::gix_sink), the crate's contact with gix (umbrella decision 3), and what
-//! computes the SHA-1 behind [`git_hash`](crate::git_hash). Replacing gix, by git2 0.21.0 for
-//! instance, replaces these two modules alone.
+//! [`GixSource`], the [`GitSource`] of a repository on disk, read with the crate's own code
+//! (the private `ondisk` modules): the git directory found, its configuration, its refs and its
+//! objects. The name is from the time gix read them; gix is now a development dependency that
+//! the tests hold this reader against (`tests/ondisk.rs`).
 
 use std::collections::HashSet;
 use std::ffi::OsStr;
@@ -10,47 +10,65 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use crate::ondisk::config::Config;
+use crate::ondisk::discover;
+use crate::ondisk::odb::{Odb, OdbError};
+use crate::ondisk::pack::Kind;
+use crate::ondisk::refs::{RefError, RefStore};
 use crate::source;
 use crate::{GitOid, GitSource, ObjectFormat, RawKind, RawTag, SourceError, Unsupported};
 
-/// A [`GitSource`] over a git repository on disk, read through gix (`=0.90.0`, its `sha1`
-/// feature alone).
+/// A [`GitSource`] over a git repository on disk.
 ///
-/// It opens the repository as gix's `open_opts` finds it, with `gix::open::Options::isolated()`:
-/// no global or system configuration, no `GIT_*` variable. It refuses, before any read, a
-/// repository whose objects are named by another hash than SHA-1 (`extensions.objectFormat`),
-/// one whose refs are kept otherwise than as files (`extensions.refStorage`: gix-ref 0.69 reads no
-/// reftable, and would see no refs), a shallow clone, a partial clone
+/// It opens the repository at the path it is given and nowhere above it, and reads the
+/// repository's own configuration alone: no global or system configuration, no include, no
+/// `GIT_*` variable. It refuses, before any read, a repository whose objects are named by another
+/// hash than SHA-1 (`extensions.objectFormat`), one whose refs are kept otherwise than as files
+/// (`extensions.refStorage`), a shallow clone, a partial clone
 /// ([`Unsupported::PartialClone`]), one that needs an extension it does not know
-/// ([`Unsupported::Extension`]), one where a file gix reads in the git directory is a FIFO, a socket or a device ([`Unsupported::SpecialFile`]), and one where a file
-/// gix reads whole there, a ref among them, is longer than 16 MiB
-/// ([`Unsupported::FileTooLong`]). Replacement objects never apply, and gix's revision syntax is
-/// not built in (its `revision` feature is off). Every object [`read`] returns is checked against
+/// ([`Unsupported::Extension`]), one where a file it reads in the git directory is a FIFO, a
+/// socket or a device ([`Unsupported::SpecialFile`]), and one where a file it reads whole there,
+/// a ref among them, is longer than 16 MiB ([`Unsupported::FileTooLong`]). Replacement objects
+/// never apply, and no revision syntax is read. Every object [`read`] returns is checked against
 /// its id.
 ///
 /// [`read`]: GitSource::read
 #[non_exhaustive]
 pub struct GixSource {
-    repo: gix::Repository,
+    repo: Repository,
     /// The objects of a push git holds apart, looked in before the repository's
     /// ([`GixSource::open_quarantine`]).
-    quarantine: Option<gix::odb::Handle>,
+    quarantine: Option<Odb>,
 }
 
 impl fmt::Debug for GixSource {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("GixSource")
-            .field("git_dir", &self.repo.git_dir())
+            .field("git_dir", &self.repo.git_dir)
             .field("quarantine", &self.quarantine.as_ref().map(|_| "objects"))
             .finish()
     }
 }
 
+/// A repository as [`open_repository`] opened it: where its files are, and its refs and objects.
+pub(crate) struct Repository {
+    /// The git directory: `HEAD` and what else belongs to this work tree alone.
+    pub(crate) git_dir: PathBuf,
+    /// The common directory of its work trees: `config`, `refs/`, `packed-refs`, `objects/`.
+    pub(crate) common_dir: PathBuf,
+    /// Whether it has no work tree: `core.bare`, or else what its layout says.
+    pub(crate) bare: bool,
+    /// Its refs.
+    pub(crate) refs: RefStore,
+    /// Its objects, with its alternates'.
+    pub(crate) objects: Odb,
+}
+
 impl GixSource {
-    /// Opens the repository at `path`, a work tree or a git directory (a bare `repo.git`), as
-    /// gix's `open_opts` finds it: `<path>/.git`, or else `path` itself.
+    /// Opens the repository at `path`, a work tree or a git directory (a bare `repo.git`):
+    /// `<path>/.git`, or else `path` itself.
     ///
-    /// [`SourceError::NotARepo`] when gix opens no repository there,
+    /// [`SourceError::NotARepo`] when there is no repository there,
     /// [`SourceError::Unsupported`] for one it does not read as it is, a special file where it
     /// reads one among them.
     pub fn open(path: &Path) -> Result<GixSource, SourceError> {
@@ -62,32 +80,35 @@ impl GixSource {
 
     /// Opens the bare repository `git_dir` as [`GixSource::open`] does, its objects looked up in
     /// `quarantine` first: the object directory git's receive-pack keeps a push's objects in
-    /// until its `pre-receive` hook accepts them (`GIT_QUARANTINE_PATH`). gix reads alternates
-    /// only from `objects/info/alternates`, and no object-directory variable, so the quarantine
-    /// is opened on its own (`gix::odb::at`); nothing is written into it.
+    /// until its `pre-receive` hook accepts them (`GIT_QUARANTINE_PATH`). No object-directory
+    /// variable is read, so the quarantine is opened on its own; nothing is written into it.
     pub fn open_quarantine(git_dir: &Path, quarantine: &Path) -> Result<GixSource, SourceError> {
         let repo = open_repository(git_dir)?;
-        let objects =
-            gix::odb::at(quarantine, gix::hash::Kind::Sha1).map_err(|error| SourceError::Io {
-                reason: format!("opening the quarantine: {error}"),
-            })?;
+        if !quarantine.is_dir() {
+            return Err(SourceError::Io {
+                reason: format!(
+                    "opening the quarantine: {} is no directory",
+                    quarantine.display()
+                ),
+            });
+        }
         Ok(GixSource {
             repo,
-            quarantine: Some(objects),
+            quarantine: Some(Odb::open(quarantine)),
         })
     }
 
     /// The object the ref `name` points at, through symbolic refs, tags not peeled.
     fn follow(&self, name: &str) -> Result<GitOid, SourceError> {
-        let mut reference = match self.repo.try_find_reference(name) {
+        let reference = match self.repo.refs.find(name) {
             Ok(Some(reference)) => reference,
             // No ref has the name, or it is no ref name at all (`main~3`, `a..b`).
             Ok(None) => return Err(not_found(name)),
             Err(error) if error.is_validation() => return Err(not_found(name)),
             Err(error) => return Err(io(&error)),
         };
-        match reference.follow_to_object() {
-            Ok(id) => Ok(from_gix(&id.detach())),
+        match self.repo.refs.follow(&reference) {
+            Ok(id) => Ok(GitOid(id)),
             // A symbolic ref to a ref that does not exist, as the `HEAD` of an unborn branch.
             Err(error) if error.is_not_found() => Err(not_found(name)),
             Err(error) => Err(io(&error)),
@@ -123,6 +144,11 @@ impl GixSource {
             }
         }
     }
+
+    /// The object directories `oid` is looked up in: the quarantine's first, when there is one.
+    fn stores(&self) -> impl Iterator<Item = &Odb> {
+        self.quarantine.iter().chain([&self.repo.objects])
+    }
 }
 
 impl GitSource for GixSource {
@@ -145,88 +171,77 @@ impl GitSource for GixSource {
     }
 
     fn header(&self, oid: GitOid) -> Result<(RawKind, u64), SourceError> {
-        // 1. The quarantine's objects first, when there is one.
-        if let Some(quarantine) = &self.quarantine {
-            let found = gix::objs::FindHeader::try_header(quarantine, &to_gix(oid));
-            if let Some(header) = found.map_err(|error| damaged(oid, &error))? {
-                return Ok((raw_kind(header.kind), header.size));
+        for store in self.stores() {
+            let found = store.header(&oid.0).map_err(|error| damaged(oid, &error))?;
+            if let Some((kind, size)) = found {
+                return Ok((raw_kind(kind), size));
             }
         }
-
-        // 2. The repository's.
-        let header = self
-            .repo
-            .try_find_header(to_gix(oid))
-            .map_err(|error| damaged(oid, &error))?
-            .ok_or(SourceError::Missing { oid })?;
-        Ok((raw_kind(header.kind()), header.size()))
+        Err(SourceError::Missing { oid })
     }
 
     fn read(&self, oid: GitOid) -> Result<(RawKind, Vec<u8>), SourceError> {
-        // 1. The quarantine's objects first, when there is one.
-        if let Some(quarantine) = &self.quarantine {
-            let mut buffer = Vec::new();
-            let found = gix::objs::Find::try_find(quarantine, &to_gix(oid), &mut buffer);
-            if let Some(data) = found.map_err(|error| damaged(oid, &error))? {
-                let kind = raw_kind(data.kind);
-                return checked(oid, kind, data.data.to_vec());
+        for store in self.stores() {
+            let found = store.read(&oid.0).map_err(|error| damaged(oid, &error))?;
+            if let Some((kind, bytes)) = found {
+                return checked(oid, raw_kind(kind), bytes);
             }
         }
-
-        // 2. The repository's.
-        let object = self
-            .repo
-            .try_find_object(to_gix(oid))
-            .map_err(|error| damaged(oid, &error))?
-            .ok_or(SourceError::Missing { oid })?
-            .detach();
-        checked(oid, raw_kind(object.kind), object.data)
+        Err(SourceError::Missing { oid })
     }
 }
 
-/// The repository at `path`, a work tree or a git directory, as gix's `open_opts` finds it
-/// (`<path>/.git`, or else `path` itself), with `gix::open::Options::isolated()`: no global or
-/// system configuration and no `GIT_*` variable, and replacement objects never applied. It
-/// refuses, before any read, a repository where a file gix reads in the git directory is a FIFO,
-/// a socket or a device, or one it reads whole longer than 16 MiB ([`GitDir`]), one whose objects
-/// are named by another hash than SHA-1, one whose refs are kept otherwise than as files, a
-/// partial clone, one that needs an extension it does not know, and a shallow clone. [`GixSource::open`] and [`GixSink::open`](crate::GixSink::open) both open
-/// through it, so that the export writes only repositories the import reads.
-pub(crate) fn open_repository(path: &Path) -> Result<gix::Repository, SourceError> {
-    if let Some(git_dir) = GitDir::find(path)? {
-        git_dir.check()?;
-        // gix cannot open a SHA-256 repository without its `sha256` feature, and says so without
-        // the format's name: the repository's own configuration is read first, to name it.
-        if let Some(config) = git_dir.own_config()? {
-            refuse_extensions(&config)?;
-        }
+/// The repository at `path`, a work tree or a git directory (`<path>/.git`, or else `path`
+/// itself), read by its own configuration alone: no global or system configuration, no include
+/// and no `GIT_*` variable, and replacement objects never applied. It refuses, before any read,
+/// a repository where a file it reads in the git directory is a FIFO, a socket or a device, or
+/// one it reads whole longer than 16 MiB ([`GitDir`]), one whose objects are named by another
+/// hash than SHA-1, one whose refs are kept otherwise than as files, a partial clone, one that
+/// needs an extension it does not know, and a shallow clone. [`GixSource::open`] and
+/// [`GixSink::open`](crate::GixSink::open) both open through it, so that the export writes only
+/// repositories the import reads.
+pub(crate) fn open_repository(path: &Path) -> Result<Repository, SourceError> {
+    let Some((git_dir, found)) = GitDir::find(path)? else {
+        let reason = match discover::locate(path) {
+            Err(reason) => reason,
+            Ok(_) => format!("\"{}\" stopped being a git repository", path.display()),
+        };
+        return Err(SourceError::NotARepo {
+            reason: bounded(reason),
+        });
+    };
+    git_dir.check()?;
+
+    // 1. The repository's own configuration, which names what it cannot be read without.
+    let mut config = git_dir.config(&git_dir.common.join("config"))?;
+    refuse_extensions(&config)?;
+    refuse_format(&config)?;
+    if matches!(
+        config.boolean("extensions", None, "worktreeConfig"),
+        Ok(Some(true))
+    ) {
+        config.merge(git_dir.config(&git_dir.git.join("config.worktree"))?);
+        refuse_extensions(&config)?;
     }
-    let mut repo = gix::open_opts(path, gix::open::Options::isolated()).map_err(|error| {
-        SourceError::NotARepo {
-            reason: reason(&error),
-        }
-    })?;
-    // Replacement objects never apply, whatever `core.useReplaceRefs` says (gix 0.89 read it the
-    // other way round, `false` loading `refs/replace/`): the object handle is told to ignore them;
-    // `read`'s hash check would see one regardless.
-    repo.objects.ignore_replacements = true;
-    // gix's configuration holds `config.worktree` too, which the check above does not read.
-    refuse_extensions(repo.config_snapshot().plumbing())?;
-    if repo.is_shallow().map_err(|error| io(&error))? {
+
+    // 2. A shallow clone lists the commits whose parents it lacks.
+    let shallow = fs::metadata(found.common_dir.join("shallow"));
+    if shallow.is_ok_and(|metadata| metadata.is_file() && metadata.len() > 0) {
         return Err(SourceError::Unsupported(Unsupported::Shallow));
     }
-    Ok(repo)
-}
 
-/// The SHA-1 git gives an object of `kind` whose bytes are `bytes` (the hash of
-/// `"<kind> <len>\0"` and the bytes), by gix's SHA-1, which runs git's collision detection:
-/// `None` when that detection flags the bytes as a SHA-1 collision attack, an object git refuses
-/// to read. [`git_hash`](crate::git_hash) is this.
-pub(crate) fn object_sha1(kind: RawKind, bytes: &[u8]) -> Option<GitOid> {
-    let mut hasher = gix::hash::hasher(gix::hash::Kind::Sha1);
-    hasher.update(format!("{kind} {}\0", bytes.len()).as_bytes());
-    hasher.update(bytes);
-    Some(from_gix(&hasher.try_finalize().ok()?))
+    // 3. Its refs and its objects; no replacement object is ever looked for.
+    let bare = match config.boolean("core", None, "bare") {
+        Ok(Some(bare)) => bare,
+        Ok(None) | Err(_) => !found.has_work_tree,
+    };
+    Ok(Repository {
+        refs: RefStore::new(found.git_dir.clone(), found.common_dir.clone()),
+        objects: Odb::open(&found.common_dir.join("objects")),
+        git_dir: found.git_dir,
+        common_dir: found.common_dir,
+        bare,
+    })
 }
 
 /// `bytes`, read as the object `oid` of `kind`, when they hash to `oid`;
@@ -250,23 +265,21 @@ pub(crate) fn not_the_object(oid: GitOid, kind: RawKind, bytes: &[u8]) -> Option
     }
 }
 
-/// Where gix's `open_opts` finds a repository's files: its git directory, and the common
-/// directory that a linked work tree shares with its main one (the git directory itself
-/// otherwise).
+/// Where a repository's files are: its git directory, and the common directory that a linked
+/// work tree shares with its main one (the git directory itself otherwise).
 ///
 /// Opening a FIFO blocks until something opens it for writing, and a device's read can block or
-/// never end, and gix opens and reads the files of a git directory without looking at what they
-/// are (gix-config's `from_path_no_includes` and the repository's open, gix-discover's
-/// `is_git`, gix-ref's loose refs and `packed-refs`, gix-odb's alternates), as git itself does.
-/// An extracted archive can hold such a file where git keeps one. So every file that the open,
-/// and the source's lookups after it, read here is looked at first, by its metadata, which
+/// never end, and git opens and reads the files of a git directory without looking at what they
+/// are. An extracted archive can hold such a file where git keeps one. So every file that the
+/// open, and the source's lookups after it, read here is looked at first, by its metadata, which
 /// follows symlinks and opens nothing ([`GitDir::find`], [`GitDir::check`]), and one that is no
 /// regular file and no directory is refused ([`Unsupported::SpecialFile`]). Anything else is left
-/// to gix, which fails on it rather than blocks: a file that is missing or cannot be looked at, a
-/// directory where a file should be. gix reads a loose object only when its metadata says it is a
-/// regular file, and a pack only when its directory entry says so. The files gix reads whole, the
+/// to the open and the lookups, which fail on it rather than block: a file that is missing or
+/// cannot be looked at, a directory where a file should be. A loose object is read only when its
+/// metadata says it is a regular file, and so are a pack and its index. The files read whole, the
 /// refs among them, are bounded too ([`MAX_WHOLE_LEN`]). The repository's files are taken as they
-/// are when it opens: one swapped for a FIFO later is not seen.
+/// are when it opens: one swapped for a FIFO later is not opened either, since each read looks
+/// at the file's metadata first, but a window between the look and the open remains.
 struct GitDir {
     /// The git directory: `HEAD`, the other pseudo-refs, `config.worktree` and `commondir`.
     git: PathBuf,
@@ -275,58 +288,40 @@ struct GitDir {
 }
 
 impl GitDir {
-    /// The repository at `path` as gix's `open_opts` finds it: `<path>/.git`, or else `path`
-    /// itself (`path` alone when its last component is `.git`), the first that
-    /// `gix::discover::is_git` takes, with the files that call reads in each looked at before
-    /// ([`GitDir::check_candidate`]). `None` where gix finds no repository, which its open then
-    /// reports.
-    fn find(path: &Path) -> Result<Option<GitDir>, SourceError> {
-        let candidates = if path.ends_with(gix::discover::DOT_GIT_DIR) {
+    /// The repository at `path`: `<path>/.git`, or else `path` itself (`path` alone when its
+    /// last component is `.git`), the first that [`discover::is_git`] takes, with the files that
+    /// call reads in each looked at before ([`GitDir::check_candidate`]). `None` where there is
+    /// no repository, which [`open_repository`] then reports.
+    fn find(path: &Path) -> Result<Option<(GitDir, discover::Found)>, SourceError> {
+        let candidates = if path.ends_with(discover::DOT_GIT) {
             vec![path.to_owned()]
         } else {
-            vec![path.join(gix::discover::DOT_GIT_DIR), path.to_owned()]
+            vec![path.join(discover::DOT_GIT), path.to_owned()]
         };
         for candidate in candidates {
             GitDir::check_candidate(&candidate)?;
-            let Ok(kind) = gix::discover::is_git(&candidate) else {
+            let Ok(found) = discover::is_git(&candidate) else {
                 continue;
             };
-            let Ok(cwd) = std::env::current_dir() else {
-                return Ok(None);
+            let git_dir = GitDir {
+                git: found.git_dir.clone(),
+                common: found.common_dir.clone(),
             };
-            let Some(found) =
-                gix::discover::repository::Path::from_dot_git_dir(candidate, kind, &cwd)
-            else {
-                return Ok(None);
-            };
-            let (git, _) = found.into_repository_and_work_tree_directories();
-            let mut git_dir = GitDir {
-                common: git.clone(),
-                git,
-            };
-            // A linked work tree's `commondir` names the common directory; gix reads at most
-            // 64 KiB of it.
-            let commondir = git_dir.git.join("commondir");
-            if git_dir.present(&commondir)?
-                && let Some(Ok(common)) = gix::discover::path::from_plain_file(&commondir)
-            {
-                git_dir.common = git_dir.git.join(common);
-            }
-            return Ok(Some(git_dir));
+            return Ok(Some((git_dir, found)));
         }
         Ok(None)
     }
 
-    /// Refuses a special file among those `gix::discover::is_git` reads to see whether
+    /// Refuses a special file among those [`discover::is_git`] reads to see whether
     /// `candidate` holds a git directory: `HEAD`, `commondir` and `gitdir` of the directory it
-    /// names, itself or the one its `.git` file names (gix reads that file only when it is a
+    /// names, itself or the one its `.git` file names (the source reads that file only when it is a
     /// regular file, and at most 64 KiB of it).
     fn check_candidate(candidate: &Path) -> Result<(), SourceError> {
         let Ok(metadata) = fs::metadata(candidate) else {
             return Ok(());
         };
         let dir = if metadata.is_file() {
-            match gix::discover::path::from_gitdir_file(candidate) {
+            match discover::gitdir_file(candidate) {
                 Ok(dir) => dir,
                 Err(_) => return Ok(()),
             }
@@ -337,7 +332,7 @@ impl GitDir {
             git: dir.clone(),
             common: dir,
         };
-        // gix reads nothing else where there is no `HEAD`, and `gitdir` only beside a `commondir`.
+        // the source reads nothing else where there is no `HEAD`, and `gitdir` only beside a `commondir`.
         let head = found.present_whole(&found.git.join("HEAD"))?;
         if head && found.present(&found.git.join("commondir"))? {
             found.present(&found.git.join("gitdir"))?;
@@ -345,8 +340,8 @@ impl GitDir {
         Ok(())
     }
 
-    /// Refuses a special file among the rest of what gix reads as it opens the repository, and
-    /// the source's lookups after it: `config` and `config.worktree` (which gix reads under
+    /// Refuses a special file among the rest of what the source reads as it opens the repository, and
+    /// the source's lookups after it: `config` and `config.worktree` (which it reads under
     /// `extensions.worktreeConfig`), each read whole, `packed-refs`, the loose refs
     /// ([`GitDir::check_refs`]) and the alternates ([`GitDir::check_alternates`]).
     fn check(&self) -> Result<(), SourceError> {
@@ -360,9 +355,9 @@ impl GitDir {
     /// Refuses a special file among the loose refs a lookup can read, directly or through a
     /// symbolic ref: the pseudo-refs at the top of the git directory, of the common one and of
     /// each linked work tree's (`worktrees/<id>/`) — `HEAD`, `FETCH_HEAD` and every other name
-    /// of capitals and `_`, which gix reads there — and every file under their `refs/`, through
+    /// of capitals and `_`, which it reads there — and every file under their `refs/`, through
     /// symlinked directories too, each directory once; and one longer than [`MAX_WHOLE_LEN`],
-    /// since gix reads a ref whole.
+    /// since the source reads a ref whole.
     fn check_refs(&self) -> Result<(), SourceError> {
         let mut tops = vec![self.git.clone(), self.common.clone()];
         if let Ok(linked) = fs::read_dir(self.common.join("worktrees")) {
@@ -412,9 +407,9 @@ impl GitDir {
     }
 
     /// Refuses a special `objects/info/alternates` of the object directory, and of each object
-    /// directory it names in turn, as gix reads them when it opens the repository
-    /// (`gix::odb::alternate::resolve`, which takes a relative path from the repository's own
-    /// `objects`), and one longer than [`MAX_WHOLE_LEN`], since gix reads each whole: each is
+    /// directory it names in turn, as the source reads them when it opens the repository
+    /// (a relative path is taken from the repository's own
+    /// `objects`), and one longer than [`MAX_WHOLE_LEN`], since the source reads each whole: each is
     /// read here as [`GitDir::read_whole`] reads it, to follow it.
     fn check_alternates(&self) -> Result<(), SourceError> {
         let objects = self.common.join("objects");
@@ -431,8 +426,8 @@ impl GitDir {
             let Some(listed) = self.read_whole(&alternates)? else {
                 continue;
             };
-            // A file gix's open fails on is left to it.
-            let Ok(listed) = gix::odb::alternate::parse(&listed) else {
+            // A file that does not parse fails the lookups, not the open.
+            let Some(listed) = discover::parse_alternates(&listed) else {
                 continue;
             };
             dirs.extend(listed.into_iter().map(|alternate| objects.join(alternate)));
@@ -440,20 +435,24 @@ impl GitDir {
         Ok(())
     }
 
-    /// The repository's own configuration, its common directory's `config`, read as git reads
-    /// its repository format (no includes), as [`GitDir::read_whole`] reads it. `None` where it is
-    /// not there, does not read or does not parse, which the open then reports.
-    fn own_config(&self) -> Result<Option<gix::config::File>, SourceError> {
-        let Some(bytes) = self.read_whole(&self.common.join("config"))? else {
-            return Ok(None);
+    /// The configuration file at `path` (the common directory's `config`, the git directory's
+    /// `config.worktree`), read as git reads its repository format (no includes), as
+    /// [`GitDir::read_whole`] reads it: empty where the file is not there or does not read, and
+    /// [`SourceError::NotARepo`] where it does not parse.
+    fn config(&self, path: &Path) -> Result<Config, SourceError> {
+        let Some(bytes) = self.read_whole(path)? else {
+            return Ok(Config::default());
         };
-        let local = gix::config::file::Metadata::from(gix::config::Source::Local);
-        let options = gix::config::file::init::Options::default();
-        Ok(gix::config::File::from_bytes_no_includes(&bytes, local, options).ok())
+        Config::parse(&bytes).map_err(|error| SourceError::NotARepo {
+            reason: format!(
+                "its configuration could not be loaded: {}: {error}",
+                self.named(path)
+            ),
+        })
     }
 
     /// Whether the file at `path` is there, refusing it when it is a special file. One whose
-    /// metadata cannot be read is as good as absent: gix's open of it fails rather than blocks.
+    /// metadata cannot be read is as good as absent: its open fails rather than blocks.
     fn present(&self, path: &Path) -> Result<bool, SourceError> {
         let Ok(metadata) = fs::metadata(path) else {
             return Ok(false);
@@ -462,7 +461,7 @@ impl GitDir {
         Ok(true)
     }
 
-    /// [`GitDir::present`], for a file gix reads whole: a regular file longer than
+    /// [`GitDir::present`], for a file it reads whole: a regular file longer than
     /// [`MAX_WHOLE_LEN`] is refused too.
     fn present_whole(&self, path: &Path) -> Result<bool, SourceError> {
         let Ok(metadata) = fs::metadata(path) else {
@@ -472,10 +471,10 @@ impl GitDir {
         Ok(true)
     }
 
-    /// The bytes of the file at `path`, which gix reads whole, once
+    /// The bytes of the file at `path`, which it reads whole, once
     /// [`GitDir::present_whole`] has looked at it, and no more than [`MAX_WHOLE_LEN`] of them
     /// (one that grew since is refused). `None` where it is not there or does not read, which
-    /// gix's open then reports.
+    /// the open then reports.
     fn read_whole(&self, path: &Path) -> Result<Option<Vec<u8>>, SourceError> {
         if !self.present_whole(path)? {
             return Ok(None);
@@ -498,7 +497,7 @@ impl GitDir {
         Ok(Some(bytes))
     }
 
-    /// [`GitDir::refuse_special`], for a file gix reads whole: a regular file longer than
+    /// [`GitDir::refuse_special`], for a file it reads whole: a regular file longer than
     /// [`MAX_WHOLE_LEN`] is refused too.
     fn refuse_special_or_long(
         &self,
@@ -542,14 +541,14 @@ impl GitDir {
     }
 }
 
-/// The longest file of the git directory that the source lets gix read into memory whole, `HEAD`
+/// The longest file of the git directory that the source reads into memory whole, `HEAD`
 /// and every other ref file (a loose ref, a pseudo-ref), `config`, `config.worktree` and
 /// `objects/info/alternates`: 16 MiB, far past any that git writes. A longer one, which a sparse
 /// file can claim at no cost in disk, is refused unread ([`Unsupported::FileTooLong`]).
 const MAX_WHOLE_LEN: u64 = 16 << 20;
 
 /// Whether `name`, at the top of a git directory, is a pseudo-ref's (`HEAD`, `FETCH_HEAD`,
-/// `ORIG_HEAD`, …): capitals and `_` alone, as gix-ref reads a ref of such a name there.
+/// `ORIG_HEAD`, …): capitals and `_` alone, as a ref of such a name is read there.
 fn is_pseudo_ref(name: &OsStr) -> bool {
     name.to_str().is_some_and(|name| {
         !name.is_empty()
@@ -576,17 +575,15 @@ const READ_EXTENSIONS: [&str; 8] = [
 /// Refuses a configuration whose objects are named by another hash than SHA-1, whose refs are
 /// kept otherwise than as files (`extensions.refStorage = files` is the default, written out),
 /// of a partial clone, or that needs an extension past [`READ_EXTENSIONS`].
-fn refuse_extensions(config: &gix::config::File) -> Result<(), SourceError> {
-    if let Some(format) = config.string("extensions.objectFormat")
-        && !format.eq_ignore_ascii_case(b"sha1")
+fn refuse_extensions(config: &Config) -> Result<(), SourceError> {
+    if let Some(format) = config.string("extensions", None, "objectFormat")
+        && !format.eq_ignore_ascii_case("sha1")
     {
-        let format = format.to_string();
         return Err(SourceError::Unsupported(Unsupported::ObjectFormat(format)));
     }
-    if let Some(storage) = config.string("extensions.refStorage")
-        && !storage.eq_ignore_ascii_case(b"files")
+    if let Some(storage) = config.string("extensions", None, "refStorage")
+        && !storage.eq_ignore_ascii_case("files")
     {
-        let storage = storage.to_string();
         return Err(SourceError::Unsupported(Unsupported::RefStorage(storage)));
     }
     if let Some(remote) = promisor(config) {
@@ -594,8 +591,7 @@ fn refuse_extensions(config: &gix::config::File) -> Result<(), SourceError> {
     }
 
     // Every other extension: git refuses one it does not know, and the source one it does not read.
-    let sections = config.sections_by_name("extensions").into_iter().flatten();
-    for name in sections.flat_map(|section| section.value_names().collect::<Vec<_>>()) {
+    for name in config.keys("extensions") {
         if !READ_EXTENSIONS.contains(&name.to_ascii_lowercase().as_str()) {
             return Err(SourceError::Unsupported(Unsupported::Extension(name)));
         }
@@ -603,20 +599,67 @@ fn refuse_extensions(config: &gix::config::File) -> Result<(), SourceError> {
     Ok(())
 }
 
+/// Refuses a configuration whose repository format git does not read: a
+/// `core.repositoryFormatVersion` that is no number or neither 0 nor 1, and an extension that
+/// needs version 1 (`objectFormat`, `relativeWorktrees`) under version 0.
+fn refuse_format(config: &Config) -> Result<(), SourceError> {
+    let refused = |reason: &str| SourceError::NotARepo {
+        reason: format!("its configuration could not be loaded: {reason}"),
+    };
+    let version = match config.string("core", None, "repositoryFormatVersion") {
+        None => 0,
+        Some(written) => match integer(&written) {
+            Some(version @ (0 | 1)) => version,
+            Some(_) => {
+                return Err(refused(
+                    "core.repositoryFormatVersion: only versions 0 and 1 are read",
+                ));
+            }
+            None => return Err(refused("core.repositoryFormatVersion is no number")),
+        },
+    };
+    let relative = config.boolean("extensions", None, "relativeWorktrees");
+    if relative.is_err() {
+        return Err(refused("extensions.relativeWorktrees is no boolean"));
+    }
+    if version == 0 {
+        if config.string("extensions", None, "objectFormat").is_some() {
+            return Err(refused(
+                "extensions.objectFormat needs core.repositoryFormatVersion = 1",
+            ));
+        }
+        if relative != Ok(None) {
+            return Err(refused(
+                "extensions.relativeWorktrees needs core.repositoryFormatVersion = 1",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The number `written` is in a configuration: digits after an optional sign, then an optional
+/// `k`, `m` or `g` of either case that multiplies it by 1024 once, twice or three times.
+fn integer(written: &str) -> Option<i64> {
+    let (digits, shift) = match written.as_bytes().last()?.to_ascii_lowercase() {
+        b'k' => (&written[..written.len() - 1], 10),
+        b'm' => (&written[..written.len() - 1], 20),
+        b'g' => (&written[..written.len() - 1], 30),
+        _ => (written, 0),
+    };
+    digits.parse::<i64>().ok()?.checked_mul(1 << shift)
+}
+
 /// The promisor remote of a partial clone, as git's `promisor-remote.c` reads it:
 /// `extensions.partialClone`, or else the first remote whose `promisor` is true (or does not
 /// read as a boolean, which git refuses).
-fn promisor(config: &gix::config::File) -> Option<String> {
-    if let Some(remote) = config.string("extensions.partialClone") {
-        return Some(remote.to_string());
+fn promisor(config: &Config) -> Option<String> {
+    if let Some(remote) = config.string("extensions", None, "partialClone") {
+        return Some(remote);
     }
-    let mut names = (config.sections_by_name("remote")?)
-        .filter_map(|section| section.header().subsection_name());
-    let remote = names.find(|&name| {
-        let promisor = config.boolean_by("remote", Some(name), "promisor");
+    config.subsections("remote").into_iter().find(|name| {
+        let promisor = config.boolean("remote", Some(name), "promisor");
         !matches!(promisor, Ok(None | Some(false)))
-    })?;
-    Some(remote.to_string())
+    })
 }
 
 fn not_found(name: &str) -> SourceError {
@@ -625,45 +668,36 @@ fn not_found(name: &str) -> SourceError {
     }
 }
 
-/// A failure to read the object `oid`: [`SourceError::Corrupt`] when gix classes it as damaged
-/// data, [`SourceError::Io`] otherwise.
-fn damaged(oid: GitOid, error: &gix::Error) -> SourceError {
-    if error.is_corrupted() {
-        SourceError::Corrupt {
+/// A failure to read the object `oid`: [`SourceError::Corrupt`] for damaged data,
+/// [`SourceError::Io`] otherwise.
+fn damaged(oid: GitOid, error: &OdbError) -> SourceError {
+    match error {
+        OdbError::Corrupt(reason) => SourceError::Corrupt {
             oid,
-            reason: reason(error),
-        }
-    } else {
-        SourceError::Io {
-            reason: format!("reading object {oid}: {}", reason(error)),
-        }
+            reason: bounded(reason.clone()),
+        },
+        other => SourceError::Io {
+            reason: bounded(format!("reading object {oid}: {other}")),
+        },
     }
 }
 
-fn io(error: &gix::Error) -> SourceError {
+fn io(error: &RefError) -> SourceError {
     SourceError::Io {
         reason: reason(error),
     }
 }
 
-/// The most bytes of gix's messages a reason keeps: gix quotes a ref it cannot decode whole, and
-/// a ref file can be [`MAX_WHOLE_LEN`] long.
+/// The most bytes a reason keeps: a ref file can be [`MAX_WHOLE_LEN`] long, and so can a
+/// configuration that names what it holds.
 const MAX_REASON_LEN: usize = 1024;
 
 /// What ends a reason cut at [`MAX_REASON_LEN`].
 const CUT: &str = "…";
 
-/// gix's error and every error under it, joined by `: `, each message once, cut past
-/// [`MAX_REASON_LEN`] bytes.
-pub(crate) fn reason(error: &gix::Error) -> String {
-    let mut messages: Vec<String> = Vec::new();
-    for error in error.iter_errors() {
-        let message = error.to_string();
-        if !messages.contains(&message) {
-            messages.push(message);
-        }
-    }
-    bounded(messages.join(": "))
+/// What `error` says, cut past [`MAX_REASON_LEN`] bytes.
+pub(crate) fn reason(error: &dyn fmt::Display) -> String {
+    bounded(error.to_string())
 }
 
 /// `reason`, cut at a character boundary to [`MAX_REASON_LEN`] bytes and ended by [`CUT`] when
@@ -681,27 +715,23 @@ fn bounded(mut reason: String) -> String {
     reason
 }
 
-/// `oid` as gix names it.
-pub(crate) fn to_gix(oid: GitOid) -> gix::ObjectId {
-    gix::ObjectId::from(oid.0)
-}
-
-/// gix's object id `id` as a [`GitOid`].
-pub(crate) fn from_gix(id: &gix::ObjectId) -> GitOid {
-    GitOid(
-        id.as_bytes()
-            .try_into()
-            .expect("a SHA-1 build of gix names objects by 20 bytes"),
-    )
-}
-
-/// gix's object kind `kind` as a [`RawKind`].
-pub(crate) fn raw_kind(kind: gix::objs::Kind) -> RawKind {
+/// A pack's or a loose object's kind `kind` as a [`RawKind`].
+pub(crate) fn raw_kind(kind: Kind) -> RawKind {
     match kind {
-        gix::objs::Kind::Commit => RawKind::Commit,
-        gix::objs::Kind::Tree => RawKind::Tree,
-        gix::objs::Kind::Blob => RawKind::Blob,
-        gix::objs::Kind::Tag => RawKind::Tag,
+        Kind::Commit => RawKind::Commit,
+        Kind::Tree => RawKind::Tree,
+        Kind::Blob => RawKind::Blob,
+        Kind::Tag => RawKind::Tag,
+    }
+}
+
+/// `kind` as the object directory names it.
+pub(crate) fn pack_kind(kind: RawKind) -> Kind {
+    match kind {
+        RawKind::Commit => Kind::Commit,
+        RawKind::Tree => Kind::Tree,
+        RawKind::Blob => Kind::Blob,
+        RawKind::Tag => Kind::Tag,
     }
 }
 
@@ -758,35 +788,43 @@ mod tests {
         );
     }
 
-    /// A failed read gix does not class as damaged data is `Io`, naming the object.
+    /// A failed read that is not damaged data is `Io`, naming the object.
     #[test]
     fn an_unclassed_read_failure_is_io() {
         let oid = crate::git_hash(RawKind::Blob, b"x\n");
-        let failed = gix::Error::from_error(std::io::Error::other("the disk failed"));
+        let failed = OdbError::Io("the disk failed".to_owned());
         let want = format!("reading object {oid}: the disk failed");
         assert_eq!(damaged(oid, &failed), SourceError::Io { reason: want });
     }
 
-    /// An error that says what its source says.
-    #[derive(Debug)]
-    struct Echo(std::io::Error);
-
-    impl fmt::Display for Echo {
-        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            self.0.fmt(f)
-        }
-    }
-
-    impl std::error::Error for Echo {
-        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-            Some(&self.0)
-        }
-    }
-
-    /// A message the chain repeats is kept once.
+    /// Damaged data is `Corrupt` under the object's id.
     #[test]
-    fn a_repeated_message_is_kept_once() {
-        let echo = gix::Error::from_error(Echo(std::io::Error::other("lost")));
-        assert_eq!(reason(&echo), "lost");
+    fn a_damaged_read_is_corrupt() {
+        let oid = crate::git_hash(RawKind::Blob, b"x\n");
+        let failed = OdbError::Corrupt("it does not inflate".to_owned());
+        let want = SourceError::Corrupt {
+            oid,
+            reason: "it does not inflate".to_owned(),
+        };
+        assert_eq!(damaged(oid, &failed), want);
+    }
+
+    /// A configuration's numbers read as git reads them.
+    #[test]
+    fn a_configured_number_reads() {
+        for (written, want) in [
+            ("0", Some(0)),
+            ("1", Some(1)),
+            ("-1", Some(-1)),
+            ("2k", Some(2048)),
+            ("1M", Some(1 << 20)),
+            ("1g", Some(1 << 30)),
+            ("", None),
+            ("k", None),
+            ("one", None),
+            ("9223372036854775807k", None),
+        ] {
+            assert_eq!(integer(written), want, "{written:?}");
+        }
     }
 }

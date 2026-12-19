@@ -56,12 +56,15 @@
 //! - [`serve`]: the git side of `swarmops serve` (M14): the serving repository, the ref map, the
 //!   pkt-line and `proc-receive` codecs, and the land key of a push that lands.
 //!
-//! Umbrella decision 3: gix is pinned (`=0.90.0`, its `sha1` feature alone, no default features)
-//! and seen by [`gix_source`] and [`gix_sink`] alone; the first also computes the SHA-1 behind
-//! [`git_hash`]. Everything above [`GitSource`] and [`GitSink`] reads and writes raw bytes, parsed
-//! and rendered with this crate's own code, never with gix's, so git2 (0.21.0, the fallback) would
-//! be a second [`GitSource`] and [`GitSink`] in place of those two modules, and nothing else would
-//! change.
+//! Umbrella decision 3, as it stands now: no git library is linked. [`gix_source`] and
+//! [`gix_sink`] read and write a repository's files with this crate's own code (the private
+//! `ondisk` modules: SHA-1 with git's collision detection, which is also the hash behind
+//! [`git_hash`], zlib, loose objects, packs, refs and git's configuration), written in safe Rust
+//! over the standard library so that the Rattle build compiles it too. gix (`=0.90.0`, its `sha1`
+//! feature alone) is a development dependency: the tests hold the crate's reader and writer to
+//! its answers. Everything above [`GitSource`] and [`GitSink`] reads and writes raw bytes, parsed
+//! and rendered with this crate's own code, so another git library would still be a second
+//! [`GitSource`] and [`GitSink`], and nothing else would change.
 
 mod ancestry;
 mod cat_file_source;
@@ -77,6 +80,7 @@ pub mod memo_key;
 pub mod mirror;
 pub mod native;
 pub mod oid;
+mod ondisk;
 mod phase;
 pub mod raw;
 pub mod render;

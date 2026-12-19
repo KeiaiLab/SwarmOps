@@ -8,13 +8,13 @@
 //!   SERVE                     "swarmops-git-serve 1\n": the layout's version
 //!   serve.lock                the lock a ref of serve.git moves under (waited for, bounded)
 //!   serve.git/                bare, SHA-1, HEAD → refs/heads/main
-//!   serve.git.broken-<ms>     one set aside: an unknown marker, or one gix could not open
+//!   serve.git.broken-<ms>     one set aside: an unknown marker, or one that did not open
 //!   serve-hooks/pre-receive   PRE_RECEIVE_SCRIPT, mode 0755, replaced whole when it differs
 //!   serve-hooks/proc-receive  HOOK_SCRIPT, the same
 //! ```
 //!
 //! [`ServeRepo::open`] looks without the lock first: a repository under the known marker that
-//! gix opens, with the hooks as they should be, is taken as it is. Anything else is made, set aside
+//! opens, with the hooks as they should be, is taken as it is. Anything else is made, set aside
 //! or replaced under the lock, after a second look, so that two connections opening at once do
 //! the work once. The lock is waited for, up to what the caller gives ([`ServeRepo::lock`]):
 //! unlike the mirror's, which a fetch holds for its whole run, it is held only while refs move.
@@ -215,7 +215,7 @@ impl From<SinkError> for ServeError {
 impl ServeRepo {
     /// The serving repository of the store at `store_root`, made when it is missing: `git/`,
     /// `git/serve.lock`, then, under the lock when anything is to do, `serve.git` (set aside as
-    /// `serve.git.broken-<unix ms>` first when its marker is unknown or gix cannot open it), the
+    /// `serve.git.broken-<unix ms>` first when its marker is unknown or it does not open), the
     /// marker, and the hook (replaced whole when its bytes or mode differ). Everything made is
     /// durable.
     pub fn open(store_root: &Path) -> Result<ServeRepo, ServeError> {
@@ -322,7 +322,7 @@ impl ServeRepo {
     }
 
     /// Whether the repository is as [`ServeRepo::open`] leaves it: the known marker, a
-    /// `serve.git` gix opens, and each hook's bytes and mode.
+    /// `serve.git` that opens, and each hook's bytes and mode.
     fn sound(&self) -> Result<bool, ServeError> {
         let marked = read_marker(self.git()).map_err(io_failed(MARKER_FILE))?;
         let opens = GixSink::open(&self.git_dir).is_ok();
@@ -422,7 +422,7 @@ fn read_marker(git: &Path) -> io::Result<bool> {
     holds_marker(&git.join(MARKER_FILE), SERVE_MARKER)
 }
 
-/// Writes `HEAD` of the bare repository `git_dir` as [`HEAD`] says, whatever gix wrote.
+/// Writes `HEAD` of the bare repository `git_dir` as [`HEAD`] says, whatever was written.
 fn write_head(git_dir: &Path) -> io::Result<()> {
     write_atomic(git_dir, "HEAD", HEAD, None)
 }

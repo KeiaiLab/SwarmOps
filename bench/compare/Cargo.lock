@@ -771,6 +771,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "swarmops-process"
+version = "0.13.0"
+
+[[package]]
 name = "swarmops-store"
 version = "0.13.0"
 dependencies = [
@@ -781,6 +785,7 @@ dependencies = [
  "rayon",
  "rustix",
  "swarmops-core",
+ "swarmops-process",
  "tempfile",
  "zstd",
 ]

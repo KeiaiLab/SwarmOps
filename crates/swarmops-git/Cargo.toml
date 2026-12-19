@@ -1,6 +1,6 @@
 [package]
 name = "swarmops-git"
-description = "SwarmOps' git side: git's commit and tree bytes parsed and rendered exactly, the repositories the import reads through gix behind one trait and those the export writes behind another, and the import that brings history into a store"
+description = "SwarmOps' git side: git's commit and tree bytes parsed and rendered exactly, the repositories the import reads behind one trait and those the export writes behind another, and the import that brings history into a store"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -29,9 +29,8 @@ test-hooks = [
     "swarmops-testkit/test-hooks",
 ]
 
-# gix is seen by `src/gix_source.rs` and `src/gix_sink.rs` alone (umbrella decision 3): git2
-# 0.21.0 would be a second `GitSource` and a second `GitSink` there. rayon syncs the objects an
-# export writes in parallel.
+# No git library: `src/ondisk/` reads and writes a repository's files (umbrella decision 3, and
+# the Rattle build, which cannot take gix). rayon syncs the objects an export writes in parallel.
 [dependencies]
 swarmops-core = { path = "../swarmops-core", version = "0.13.0" }
 swarmops-process = { path = "../swarmops-process", version = "0.13.0" }
@@ -45,13 +44,14 @@ swarmops-store = { path = "../swarmops-store", version = "0.13.0" }
 base64.workspace = true
 # The MACs of the export oid memos a memo key authenticates, and the key's id.
 blake3.workspace = true
-# The store root a mirror is opened at (M13).
-gix.workspace = true
 rayon.workspace = true
 # An export oid's serde form, which the derived store keeps (as postcard).
 serde.workspace = true
 
 [dev-dependencies]
+# What the tests hold the crate's own reader and writer to (`tests/support/oracle_*.rs`,
+# `tests/ondisk.rs`): the library that read and wrote the repositories before `src/ondisk/`.
+gix.workspace = true
 swarmops-testkit = { path = "../swarmops-testkit", version = "0.13.0" }
 tempfile.workspace = true
 proptest.workspace = true

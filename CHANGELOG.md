@@ -274,6 +274,20 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
 
 ### Changed
 
+- No git library is linked. `git import`, `git export`, the mirror and `serve.git` read and
+  write a repository's files (loose objects, packs and their indexes, refs and `packed-refs`,
+  `config`, alternates) with SwarmOps' own code, in safe Rust over the standard library, where
+  gix 0.90.0 did; gix stays as a development dependency that the tests hold that code to. The
+  error codes and classes are as before; the `reason` text of a git read or write failure is
+  worded differently. What differs otherwise: a repository SwarmOps makes (`mirror.git`,
+  `serve.git`) holds `HEAD`, `config`, `objects/` and `refs/`
+  alone, without the `description`, `info/exclude` and `hooks/*.sample` files gix's template
+  added; a loose object whose header git itself refuses (a length with a leading zero) is
+  corrupt, where gix read it; a ref name or an alternates path that is not UTF-8 is refused;
+  and hashing an object is slower, since the SHA-1 has no hardware path. The reason: the Rattle
+  build (`rattle/`) cannot take gix, and the release binaries are built from 87 third-party
+  crates where they were built from 157 (`THIRD-PARTY-LICENSES`).
+
 - `swarmops-ws`: a write of `HostFs` (`write_file`, `write_private`, `symlink`, `remove_file`,
   `remove_dir_if_empty`, `create_dir_all`, `rename`, `set_mode`) returns `HostResult`, whose error
   is the new `HostError`: `Swapped` (the path a write found replaced below the root), `Unopened`

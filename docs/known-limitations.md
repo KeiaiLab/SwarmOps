@@ -790,7 +790,7 @@ left).
   (`rewritten`, and a warning), which a branch built on the originals does not take
   (`lossy_history`), and the signature headers they keep verbatim (`gpgsig`) no longer verify.
   *Documented (storage spec §7; M8 Decision 13). Found: M8 Task 5.*
-- **A git directory's file longer than 16 MiB is refused.** The git import and export let gix
+- **A git directory's file longer than 16 MiB is refused.** The git import and export
   read a repository's refs (`HEAD`, every loose ref and every pseudo-ref, which a symbolic `HEAD`
   can name), `config`, `config.worktree` and `objects/info/alternates` whole, so they refuse one
   longer than 16 MiB before anything reads it (`E_GIT_UNSUPPORTED`, `details.reason`
@@ -798,7 +798,7 @@ left).
   (`special_file`). No such file that git writes comes near the bound, but a `FETCH_HEAD` left by
   a fetch of some hundreds of thousands of refs, or a `SQUASH_MSG` of a squash of very many
   commits, can pass it: remove that file, which git keeps only for its next command, and run the
-  import or export again. A ref file within the bound that gix cannot decode fails `E_GIT_READ`,
+  import or export again. A ref file within the bound that does not decode fails `E_GIT_READ`,
   whose reason is cut at 1 KiB, so the message never quotes the file whole. *Documented (storage
   spec §7). Found: 2026-10-20; the reason's cut, issue #16 item 11.*
 - **A served push's hook peaks above one batch.** Since M17 the import stores a commit's trees

@@ -98,6 +98,7 @@ swarmops_api expanded:crates/swarmops-api/src/lib.rs serde serde_json serde_core
 swarmops_repo expanded:crates/swarmops-repo/src/lib.rs swarmops_core swarmops_merge swarmops_store swarmops_process blake3 postcard serde
 swarmops_testkit expanded:crates/swarmops-testkit/src/lib.rs swarmops_core swarmops_process swarmops_repo swarmops_store base64 serde serde_json tar tempfile
 swarmops_ws expanded:crates/swarmops-ws/src/lib.rs swarmops_api swarmops_core swarmops_merge swarmops_store swarmops_process rayon base64 serde serde_json blake3 tempfile ignore uuid rustix
+swarmops_git expanded:crates/swarmops-git/src/lib.rs swarmops_core swarmops_repo swarmops_store swarmops_process base64 blake3 rayon serde
 EOF
 }
 
@@ -172,6 +173,7 @@ store_tests expanded:crates/swarmops-store/tests/all.rs crates/swarmops-store sw
 repo_tests expanded:crates/swarmops-repo/tests/all.rs crates/swarmops-repo swarmops_repo swarmops_core swarmops_merge swarmops_store swarmops_testkit swarmops_process proptest tempfile blake3 postcard serde
 swarmops_ws expanded:crates/swarmops-ws/src/lib.rs crates/swarmops-ws swarmops_api swarmops_core swarmops_merge swarmops_store swarmops_process rayon base64 serde serde_json blake3 tempfile ignore uuid rustix swarmops_testkit proptest
 ws_run_tests crates/swarmops-ws/tests/run.rs crates/swarmops-ws swarmops_ws swarmops_api swarmops_core swarmops_merge swarmops_store swarmops_process rayon base64 serde serde_json blake3 tempfile ignore uuid rustix swarmops_testkit proptest
+swarmops_git expanded:crates/swarmops-git/src/lib.rs crates/swarmops-git swarmops_core swarmops_repo swarmops_store swarmops_process base64 blake3 rayon serde swarmops_testkit proptest tempfile serde_json
 EOF
 }
 

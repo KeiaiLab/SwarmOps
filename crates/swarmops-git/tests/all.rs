@@ -13,6 +13,7 @@ mod host_repos;
 mod import;
 mod limits;
 mod mirror;
+mod ondisk;
 mod raw;
 mod round_trip;
 mod serve_land_key;

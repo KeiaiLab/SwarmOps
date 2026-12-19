@@ -11,10 +11,10 @@
 //!     └── resolve / object_format, and read of a loose object ──▶ a GixSource
 //! ```
 //!
-//! gix maps each pack file whole, so a reader of every object of a 2 GiB pack keeps 2 GiB of
-//! file pages resident; git unmaps its windows past `core.packedGitLimit`. A loose object is a
-//! file gix reads, not maps, and git 2.43's `cat-file` streams a loose blob shorter than its
-//! header says, then waits for the next request: so gix reads the loose ones.
+//! A [`GixSource`] reads each pack file whole, so a reader of every object of a 2 GiB pack holds
+//! 2 GiB of it; git unmaps its windows past `core.packedGitLimit`. A loose object is one small
+//! file, and git 2.43's `cat-file` streams a loose blob shorter than its header says, then waits
+//! for the next request: so the [`GixSource`] reads the loose ones.
 
 use std::ffi::OsStr;
 use std::fmt;
@@ -267,7 +267,7 @@ impl GitSource for CatFileSource {
     }
 
     fn read(&self, oid: GitOid) -> Result<(RawKind, Vec<u8>), SourceError> {
-        // 1. A loose object through gix, which reads its file whole and checks it.
+        // 1. A loose object through the source, which reads its file whole and checks it.
         if self.loose(oid) {
             return self.refs.read(oid);
         }

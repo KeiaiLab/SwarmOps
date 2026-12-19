@@ -29,8 +29,8 @@ impl GitOid {
     }
 
     /// The id git gives an object of `kind` whose bytes are `bytes`: the SHA-1 of the header
-    /// `"<kind> <len>\0"` followed by the bytes, by gix's SHA-1 (`gix::hash`, in the crate's one
-    /// module that sees gix), which runs git's collision detection as git does. `None` for bytes
+    /// `"<kind> <len>\0"` followed by the bytes, by the crate's own SHA-1
+    /// (`ondisk::sha1dc`), which runs git's collision detection as git does. `None` for bytes
     /// that detection flags as a SHA-1 collision attack: git refuses to read such an object, so
     /// it has no id to keep, write or compare.
     pub fn of(kind: RawKind, bytes: &[u8]) -> Option<GitOid> {
@@ -159,7 +159,8 @@ pub(crate) fn checked_hash(kind: RawKind, bytes: &[u8]) -> Option<GitOid> {
     if flagged::holds(kind, bytes) {
         return None;
     }
-    crate::gix_source::object_sha1(kind, bytes)
+    let header = format!("{kind} {}\0", bytes.len());
+    crate::ondisk::sha1dc::digest(&[header.as_bytes(), bytes]).map(GitOid)
 }
 
 /// The objects the crate's unit tests have git's collision detection flag. No test can make

@@ -38,7 +38,7 @@ name = "all"
 [dependencies]
 swarmops-api = { path = "../swarmops-api", version = "0.13.0" }
 swarmops-core = { path = "../swarmops-core", version = "0.13.0" }
-# `git import`: the import, which reads a git repository on the caller's host through gix.
+# `git import`: the import, which reads a git repository on the caller's host.
 swarmops-git = { path = "../swarmops-git", version = "0.13.0" }
 swarmops-process = { path = "../swarmops-process", version = "0.13.0" }
 swarmops-repo = { path = "../swarmops-repo", version = "0.13.0" }

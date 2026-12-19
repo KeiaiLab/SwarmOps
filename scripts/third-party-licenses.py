@@ -48,14 +48,6 @@ REVIEWED = {
     # c/ holds BLAKE3's C and assembly, which carry no notice of their own: the crate's license
     # files cover them.
     ("blake3", "1.8.7"): {},
-    ("faster-hex", "0.10.1"): {
-        "LICENSE-THIRD-PARTY/Rust Project Developers": (
-            "text", "MIT", "stdsimd's, which its encoder is based on",
-        ),
-        "LICENSE-THIRD-PARTY/fast-hex": (
-            "text", "MIT", "fast-hex's, which its AVX2 decoder is modified from",
-        ),
-    },
     # src/low_level/extract.c is compiled only with the feature extended-siginfo-raw, which
     # swarmops-cli leaves off, and carries no notice of its own: the crate's license files cover it.
     ("signal-hook", "0.4.6"): {},

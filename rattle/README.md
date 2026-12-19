@@ -77,7 +77,8 @@ RATTLE=<a bootstrapped checkout>/rattle rattle/build.sh
 | `swarmops-repo` | yes | 24 of its 25 unit tests pass (the other needs `test-hooks`), and 405 of `tests/`, which are those that need no test hook |
 | `swarmops-testkit` | yes, with its default features | it has none of its own under Rattle |
 | `swarmops-ws` | yes | 31 of its unit tests pass (the 12 others open a store through `swarmops-ops`) and the 8 of `tests/run.rs`; the rest of `tests/` needs `swarmops-ops`, and `stale` the test kit's `git` |
-| the other three (`git`, `ops`, `cli`) | not yet | |
+| `swarmops-git` | yes | its 152 unit tests pass, those of `src/ondisk` among them; `tests/` is not tried yet |
+| the other two (`ops`, `cli`) | not yet | |
 
 Nothing is proved yet, and no contract is written. The shims are known to behave as the crates
 do under Cargo; under Rattle they compile, and a program that calls seven of them printed what
@@ -105,8 +106,9 @@ the crates give.
 | `quick-xml` | quick-xml 0.42 | `swarmops-ops`, event by event and position by position | the reader over a string alone, with the events the JUnit reader matches; no writer |
 | `signal-hook` | signal-hook 0.4 | `swarmops-cli` runs the shim's own tests (`shims/signal-hook/tests`) over the crate; the Rattle build runs them over the shim | Rattle only: no handler runs; a thread reads `SIGHUP`, `SIGINT` and `SIGTERM` from a `signalfd` and acts a moment after one comes; the first registration has to come before the program starts a thread, and is refused after; it calls libc's `pthread_sigmask` and `raise` |
 
-Still to come from outside: `gix`, and for the tests `insta`, `assert_cmd`, `diffy` and
-`criterion`.
+Still to come from outside, for the tests: `insta`, `assert_cmd`, `diffy` and `criterion`.
+Nothing stands in for `gix`: `swarmops-git` reads and writes a repository's files with its own
+code (`src/ondisk`), and Cargo's tests hold that code to gix.
 
 The BLAKE3 shim has no SIMD and no threads. On the same input it gives the same digest as the
 `blake3` crate, and is slower.
