@@ -30,7 +30,6 @@ use std::cell::Cell;
 use std::fmt;
 use std::io;
 use std::iter::Enumerate;
-use std::panic::resume_unwind;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::thread;
@@ -306,10 +305,23 @@ where
             }
         }
         if let Some(payload) = panicked {
-            resume_unwind(payload);
+            pass_on(payload);
         }
         states
     })
+}
+
+/// Panics in the caller with what a worker panicked with. Where a panic aborts, as in the
+/// Rattle build, no worker's panic comes back to be passed on, and the payload has no use.
+#[cfg(panic = "unwind")]
+fn pass_on(payload: Box<dyn std::any::Any + Send>) -> ! {
+    std::panic::resume_unwind(payload)
+}
+
+/// Panics in the caller after a worker did.
+#[cfg(not(panic = "unwind"))]
+fn pass_on<P>(_payload: P) -> ! {
+    panic!("a worker of a parallel call panicked")
 }
 
 /// The lowest failed place of a call and its error.
