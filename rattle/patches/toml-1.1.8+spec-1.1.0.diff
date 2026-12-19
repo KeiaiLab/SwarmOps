@@ -1,0 +1,213 @@
+--- a/src/de/parser/dearray.rs
++++ b/src/de/parser/dearray.rs
+@@ -81,12 +81,13 @@
+     }
+ }
+ 
+-impl<'i, I: core::slice::SliceIndex<[Spanned<DeValue<'i>>]>> core::ops::Index<I> for DeArray<'i> {
+-    type Output = I::Output;
++// Rattle: a slice can't be a trait's argument, so an array is indexed by position alone.
++impl<'i> core::ops::Index<usize> for DeArray<'i> {
++    type Output = Spanned<DeValue<'i>>;
+ 
+     #[inline]
+-    fn index(&self, index: I) -> &Self::Output {
+-        self.items.index(index)
++    fn index(&self, index: usize) -> &Self::Output {
++        &self.items[index]
+     }
+ }
+ 
+--- a/src/map.rs
++++ b/src/map.rs
+@@ -21,6 +21,9 @@
+ use core::hash::Hash;
+ use core::iter::FromIterator;
+ use core::ops;
++// Rattle: a key is looked up by a reference that is itself the parameter, as `&str` is, since
++// `str` can't be a type argument. So `get` and the like take `Q`, where they took `&Q`.
++use std::lang::rust::collections::LooseComparable;
+ 
+ #[cfg(feature = "preserve_order")]
+ use indexmap::{self, IndexMap};
+@@ -92,10 +95,9 @@
+     /// The key may be any borrowed form of the map's key type, but the ordering
+     /// on the borrowed form *must* match the ordering on the key type.
+     #[inline]
+-    pub fn get<Q>(&self, key: &Q) -> Option<&V>
++    pub fn get<Q>(&self, key: Q) -> Option<&V>
+     where
+-        K: Borrow<Q>,
+-        Q: Ord + Eq + Hash + ?Sized,
++        Q: LooseComparable<K>,
+     {
+         self.map.get(key)
+     }
+@@ -105,10 +107,9 @@
+     /// The key may be any borrowed form of the map's key type, but the ordering
+     /// on the borrowed form *must* match the ordering on the key type.
+     #[inline]
+-    pub fn contains_key<Q>(&self, key: &Q) -> bool
++    pub fn contains_key<Q>(&self, key: Q) -> bool
+     where
+-        K: Borrow<Q>,
+-        Q: Ord + Eq + Hash + ?Sized,
++        Q: LooseComparable<K>,
+     {
+         self.map.contains_key(key)
+     }
+@@ -118,10 +119,9 @@
+     /// The key may be any borrowed form of the map's key type, but the ordering
+     /// on the borrowed form *must* match the ordering on the key type.
+     #[inline]
+-    pub fn get_mut<Q>(&mut self, key: &Q) -> Option<&mut V>
++    pub fn get_mut<Q>(&mut self, key: Q) -> Option<&mut V>
+     where
+-        K: Borrow<Q>,
+-        Q: Ord + Eq + Hash + ?Sized,
++        Q: LooseComparable<K>,
+     {
+         self.map.get_mut(key)
+     }
+@@ -131,10 +131,9 @@
+     /// The key may be any borrowed form of the map's key type, but the ordering
+     /// on the borrowed form *must* match the ordering on the key type.
+     #[inline]
+-    pub fn get_key_value<Q>(&self, key: &Q) -> Option<(&K, &V)>
++    pub fn get_key_value<Q>(&self, key: Q) -> Option<(&K, &V)>
+     where
+-        K: Borrow<Q>,
+-        Q: ?Sized + Ord + Eq + Hash,
++        Q: LooseComparable<K>,
+     {
+         self.map.get_key_value(key)
+     }
+@@ -157,10 +156,9 @@
+     /// The key may be any borrowed form of the map's key type, but the ordering
+     /// on the borrowed form *must* match the ordering on the key type.
+     #[inline]
+-    pub fn remove<Q>(&mut self, key: &Q) -> Option<V>
++    pub fn remove<Q>(&mut self, key: Q) -> Option<V>
+     where
+-        K: Borrow<Q>,
+-        Q: Ord + Eq + Hash + ?Sized,
++        Q: LooseComparable<K>,
+     {
+         #[cfg(not(feature = "preserve_order"))]
+         {
+@@ -174,10 +172,9 @@
+ 
+     /// Removes a key from the map, returning the stored key and value if the key was previously in the map.
+     #[inline]
+-    pub fn remove_entry<Q>(&mut self, key: &Q) -> Option<(K, V)>
++    pub fn remove_entry<Q>(&mut self, key: Q) -> Option<(K, V)>
+     where
+-        K: Borrow<Q>,
+-        Q: Ord + Eq + Hash + ?Sized,
++        Q: LooseComparable<K>,
+     {
+         #[cfg(not(feature = "preserve_order"))]
+         {
+@@ -357,26 +354,26 @@
+ 
+ /// Access an element of this map. Panics if the given key is not present in the
+ /// map.
+-impl<K, V, Q> ops::Index<&Q> for Map<K, V>
++impl<K, V, Q> ops::Index<Q> for Map<K, V>
+ where
+-    K: Borrow<Q> + Ord,
+-    Q: Ord + Eq + Hash + ?Sized,
++    K: Ord,
++    Q: LooseComparable<K>,
+ {
+     type Output = V;
+ 
+-    fn index(&self, index: &Q) -> &V {
+-        self.map.index(index)
++    fn index(&self, index: Q) -> &V {
++        self.map.get(index).expect("no entry found for key")
+     }
+ }
+ 
+ /// Mutably access an element of this map. Panics if the given key is not
+ /// present in the map.
+-impl<K, V, Q> ops::IndexMut<&Q> for Map<K, V>
++impl<K, V, Q> ops::IndexMut<Q> for Map<K, V>
+ where
+-    K: Borrow<Q> + Ord,
+-    Q: Ord + Eq + Hash + ?Sized,
++    K: Ord,
++    Q: LooseComparable<K>,
+ {
+-    fn index_mut(&mut self, index: &Q) -> &mut V {
++    fn index_mut(&mut self, index: Q) -> &mut V {
+         self.map.get_mut(index).expect("no entry found for key")
+     }
+ }
+--- a/src/table.rs
++++ b/src/table.rs
+@@ -434,7 +434,7 @@
+     where
+         T: ser::Serialize + ?Sized,
+     {
+-        ser::SerializeMap::serialize_key(self, key)?;
++        ser::SerializeMap::serialize_key(self, &key)?;
+         ser::SerializeMap::serialize_value(self, value)
+     }
+ 
+--- a/src/value.rs
++++ b/src/value.rs
+@@ -320,7 +320,7 @@
+ #[doc(hidden)]
+ pub trait Sealed {}
+ impl Sealed for usize {}
+-impl Sealed for str {}
++impl Sealed for &str {}
+ impl Sealed for String {}
+ impl<T: Sealed + ?Sized> Sealed for &T {}
+ 
+@@ -340,17 +340,18 @@
+     }
+ }
+ 
+-impl Index for str {
++// Rattle: an impl for `str` meets no bound, and `&T` below doesn't cover `&str`, so this is for `&str`.
++impl Index for &str {
+     fn index<'a>(&self, val: &'a Value) -> Option<&'a Value> {
+         match *val {
+-            Value::Table(ref a) => a.get(self),
++            Value::Table(ref a) => a.get(*self),
+             _ => None,
+         }
+     }
+ 
+     fn index_mut<'a>(&self, val: &'a mut Value) -> Option<&'a mut Value> {
+         match *val {
+-            Value::Table(ref mut a) => a.get_mut(self),
++            Value::Table(ref mut a) => a.get_mut(*self),
+             _ => None,
+         }
+     }
+@@ -358,11 +359,11 @@
+ 
+ impl Index for String {
+     fn index<'a>(&self, val: &'a Value) -> Option<&'a Value> {
+-        self[..].index(val)
++        self.as_str().index(val)
+     }
+ 
+     fn index_mut<'a>(&self, val: &'a mut Value) -> Option<&'a mut Value> {
+-        self[..].index_mut(val)
++        self.as_str().index_mut(val)
+     }
+ }
+ 
+@@ -1149,7 +1150,7 @@
+     where
+         T: ser::Serialize + ?Sized,
+     {
+-        ser::SerializeMap::serialize_key(self, key)?;
++        ser::SerializeMap::serialize_key(self, &key)?;
+         ser::SerializeMap::serialize_value(self, value)
+     }
+ 

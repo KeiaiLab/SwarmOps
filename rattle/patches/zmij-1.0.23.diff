@@ -1,0 +1,81 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -112,7 +112,8 @@
+     vreinterpretq_u8_s16, vreinterpretq_u8_u64, vrev64q_u8, vsetq_lane_u64, vshll_n_u16,
+     vshr_n_u32, vshrn_n_u16, vst1q_u8,
+ };
+-#[cfg(all(any(target_arch = "aarch64", target_arch = "x86_64"), not(miri)))]
++// Rattle: there is no `core::arch`; the `asm!` below only kept the optimizer from folding a load.
++#[cfg(any())]
+ use core::arch::asm;
+ use core::mem::{self, MaybeUninit};
+ use core::ops::RangeInclusive;
+@@ -218,11 +219,12 @@
+     const FIXED_DEC_EXP: RangeInclusive<i32>;
+ 
+     const NUM_BITS: i32;
+-    const NUM_SIG_BITS: i32 = Self::MANTISSA_DIGITS as i32 - 1;
+-    const NUM_EXP_BITS: i32 = Self::NUM_BITS - Self::NUM_SIG_BITS - 1;
+-    const EXP_MASK: i32 = (1 << Self::NUM_EXP_BITS) - 1;
+-    const EXP_BIAS: i32 = (1 << (Self::NUM_EXP_BITS - 1)) - 1;
+-    const EXP_OFFSET: i32 = Self::EXP_BIAS + Self::NUM_SIG_BITS;
++    // Rattle: a trait's constant can't be computed from `Self`'s, so each impl gives these.
++    const NUM_SIG_BITS: i32;
++    const NUM_EXP_BITS: i32;
++    const EXP_MASK: i32;
++    const EXP_BIAS: i32;
++    const EXP_OFFSET: i32;
+ 
+     type SigType: traits::UInt;
+     const IMPLICIT_BIT: Self::SigType;
+@@ -270,6 +272,11 @@
+     const FIXED_DEC_EXP: RangeInclusive<i32> = -6..=12;
+ 
+     const NUM_BITS: i32 = 32;
++    const NUM_SIG_BITS: i32 = 23;
++    const NUM_EXP_BITS: i32 = 8;
++    const EXP_MASK: i32 = 255;
++    const EXP_BIAS: i32 = 127;
++    const EXP_OFFSET: i32 = 150;
+     const IMPLICIT_BIT: u32 = 1 << Self::NUM_SIG_BITS;
+ 
+     type SigType = u32;
+@@ -320,6 +327,11 @@
+     const FIXED_DEC_EXP: RangeInclusive<i32> = -5..=15;
+ 
+     const NUM_BITS: i32 = 64;
++    const NUM_SIG_BITS: i32 = 52;
++    const NUM_EXP_BITS: i32 = 11;
++    const EXP_MASK: i32 = 2047;
++    const EXP_BIAS: i32 = 1023;
++    const EXP_OFFSET: i32 = 1075;
+     const IMPLICIT_BIT: u64 = 1 << Self::NUM_SIG_BITS;
+ 
+     type SigType = u64;
+@@ -504,7 +516,7 @@
+                 .data
+                 .as_ptr()
+                 .offset(Self::NUM_POW10S as isize + DEC_EXP_MIN as isize);
+-            #[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), not(miri)))]
++            #[cfg(any())]
+             asm!("/*{0}*/", inout(reg) p);
+             uint128 {
+                 hi: *p.offset(!(dec_exp as isize)),
+@@ -1414,7 +1426,7 @@
+     #[allow(unused_unsafe)]
+     unsafe {
+         // Force 32-bit reg for sxtw addressing.
+-        #[cfg(target_arch = "x86_64")]
++        #[cfg(any())]
+         asm!("/*{0:e}*/", inout(reg) dec_exp);
+         #[cfg(target_arch = "aarch64")]
+         asm!("/*{0:w}*/", inout(reg) dec_exp);
+@@ -1524,7 +1536,7 @@
+     let mut d = ptr::addr_of!(STATIC_DATA);
+     let d = unsafe {
+         // Load constants from memory.
+-        #[cfg(all(any(target_arch = "aarch64", target_arch = "x86_64"), not(miri)))]
++        #[cfg(any())]
+         asm!("/*{0}*/", inout(reg) d);
+         &*d
+     };

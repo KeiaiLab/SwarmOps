@@ -1,0 +1,172 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -257,7 +257,13 @@
+         #[doc(hidden)]
+         mod private;
+ 
+-        include!(concat!(env!("OUT_DIR"), "/private.rs"));
++        // Rattle: there is no build script and no `include!`; this is what build.rs writes.
++        #[doc(hidden)]
++        pub mod __private229 {
++            #[doc(hidden)]
++            pub use crate::private::*;
++        }
++        use serde_core::__private229 as serde_core_private;
+     };
+ }
+ 
+--- a/src/private/de.rs
++++ b/src/private/de.rs
+@@ -3060,7 +3060,8 @@
+     fn from(self) -> Self::Deserializer;
+ }
+ 
+-pub struct Borrowed<'de, T: 'de + ?Sized>(pub &'de T);
++// Rattle: `str` and `[u8]` can't be type arguments, so the reference is the parameter.
++pub struct Borrowed<T>(pub T);
+ 
+ #[cfg_attr(not(no_diagnostic_namespace), diagnostic::do_not_recommend)]
+ impl<'de, E> IdentifierDeserializer<'de, E> for u64
+@@ -3142,7 +3143,7 @@
+ }
+ 
+ #[cfg_attr(not(no_diagnostic_namespace), diagnostic::do_not_recommend)]
+-impl<'de, E> IdentifierDeserializer<'de, E> for Borrowed<'de, str>
++impl<'de, E> IdentifierDeserializer<'de, E> for Borrowed<&'de str>
+ where
+     E: Error,
+ {
+@@ -3169,7 +3170,7 @@
+ }
+ 
+ #[cfg_attr(not(no_diagnostic_namespace), diagnostic::do_not_recommend)]
+-impl<'de, E> IdentifierDeserializer<'de, E> for Borrowed<'de, [u8]>
++impl<'de, E> IdentifierDeserializer<'de, E> for Borrowed<&'de [u8]>
+ where
+     E: Error,
+ {
+--- a/src/private/ser.rs
++++ b/src/private/ser.rs
+@@ -183,13 +183,13 @@
+ 
+     fn serialize_unit(self) -> Result<Self::Ok, Self::Error> {
+         let mut map = tri!(self.delegate.serialize_map(Some(1)));
+-        tri!(map.serialize_entry(self.tag, self.variant_name));
++        tri!(map.serialize_entry(&self.tag, &self.variant_name));
+         map.end()
+     }
+ 
+     fn serialize_unit_struct(self, _: &'static str) -> Result<Self::Ok, Self::Error> {
+         let mut map = tri!(self.delegate.serialize_map(Some(1)));
+-        tri!(map.serialize_entry(self.tag, self.variant_name));
++        tri!(map.serialize_entry(&self.tag, &self.variant_name));
+         map.end()
+     }
+ 
+@@ -200,8 +200,8 @@
+         inner_variant: &'static str,
+     ) -> Result<Self::Ok, Self::Error> {
+         let mut map = tri!(self.delegate.serialize_map(Some(2)));
+-        tri!(map.serialize_entry(self.tag, self.variant_name));
+-        tri!(map.serialize_entry(inner_variant, &()));
++        tri!(map.serialize_entry(&self.tag, &self.variant_name));
++        tri!(map.serialize_entry(&inner_variant, &()));
+         map.end()
+     }
+ 
+@@ -227,8 +227,8 @@
+         T: ?Sized + Serialize,
+     {
+         let mut map = tri!(self.delegate.serialize_map(Some(2)));
+-        tri!(map.serialize_entry(self.tag, self.variant_name));
+-        tri!(map.serialize_entry(inner_variant, inner_value));
++        tri!(map.serialize_entry(&self.tag, &self.variant_name));
++        tri!(map.serialize_entry(&inner_variant, inner_value));
+         map.end()
+     }
+ 
+@@ -270,8 +270,8 @@
+         len: usize,
+     ) -> Result<Self::SerializeTupleVariant, Self::Error> {
+         let mut map = tri!(self.delegate.serialize_map(Some(2)));
+-        tri!(map.serialize_entry(self.tag, self.variant_name));
+-        tri!(map.serialize_key(inner_variant));
++        tri!(map.serialize_entry(&self.tag, &self.variant_name));
++        tri!(map.serialize_key(&inner_variant));
+         Ok(SerializeTupleVariantAsMapValue::new(
+             map,
+             inner_variant,
+@@ -281,7 +281,7 @@
+ 
+     fn serialize_map(self, len: Option<usize>) -> Result<Self::SerializeMap, Self::Error> {
+         let mut map = tri!(self.delegate.serialize_map(len.map(|len| len + 1)));
+-        tri!(map.serialize_entry(self.tag, self.variant_name));
++        tri!(map.serialize_entry(&self.tag, &self.variant_name));
+         Ok(map)
+     }
+ 
+@@ -291,7 +291,7 @@
+         len: usize,
+     ) -> Result<Self::SerializeStruct, Self::Error> {
+         let mut state = tri!(self.delegate.serialize_struct(name, len + 1));
+-        tri!(state.serialize_field(self.tag, self.variant_name));
++        tri!(state.serialize_field(self.tag, &self.variant_name));
+         Ok(state)
+     }
+ 
+@@ -317,8 +317,8 @@
+         len: usize,
+     ) -> Result<Self::SerializeStructVariant, Self::Error> {
+         let mut map = tri!(self.delegate.serialize_map(Some(2)));
+-        tri!(map.serialize_entry(self.tag, self.variant_name));
+-        tri!(map.serialize_key(inner_variant));
++        tri!(map.serialize_entry(&self.tag, &self.variant_name));
++        tri!(map.serialize_key(&inner_variant));
+         Ok(SerializeStructVariantAsMapValue::new(
+             map,
+             inner_variant,
+@@ -1113,7 +1113,7 @@
+         _: u32,
+         variant: &'static str,
+     ) -> Result<Self::Ok, Self::Error> {
+-        self.0.serialize_entry(variant, &())
++        self.0.serialize_entry(&variant, &())
+     }
+ 
+     fn serialize_newtype_struct<T>(
+@@ -1137,7 +1137,7 @@
+     where
+         T: ?Sized + Serialize,
+     {
+-        self.0.serialize_entry(variant, value)
++        self.0.serialize_entry(&variant, value)
+     }
+ 
+     fn serialize_seq(self, _: Option<usize>) -> Result<Self::SerializeSeq, Self::Error> {
+@@ -1163,7 +1163,7 @@
+         variant: &'static str,
+         _: usize,
+     ) -> Result<Self::SerializeTupleVariant, Self::Error> {
+-        tri!(self.0.serialize_key(variant));
++        tri!(self.0.serialize_key(&variant));
+         Ok(FlatMapSerializeTupleVariantAsMapValue::new(self.0))
+     }
+ 
+@@ -1186,7 +1186,7 @@
+         inner_variant: &'static str,
+         _: usize,
+     ) -> Result<Self::SerializeStructVariant, Self::Error> {
+-        tri!(self.0.serialize_key(inner_variant));
++        tri!(self.0.serialize_key(&inner_variant));
+         Ok(FlatMapSerializeStructVariantAsMapValue::new(
+             self.0,
+             inner_variant,
+@@ -1249,7 +1249,7 @@
+     where
+         T: ?Sized + Serialize,
+     {
+-        self.0.serialize_entry(key, value)
++        self.0.serialize_entry(&key, value)
+     }
+ 
+     fn end(self) -> Result<(), Self::Error> {

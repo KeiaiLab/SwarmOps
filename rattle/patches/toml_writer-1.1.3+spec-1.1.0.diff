@@ -1,0 +1,54 @@
+--- a/src/key.rs
++++ b/src/key.rs
+@@ -34,6 +34,15 @@
+     }
+ }
+ 
++// Rattle: an impl for `str` meets no bound there, and `&V` below doesn't cover `&str`.
++impl WriteTomlKey for &str {
++    fn write_toml_key<W: TomlWrite + ?Sized>(&self, writer: &mut W) -> core::fmt::Result {
++        crate::TomlKeyBuilder::new(self)
++            .as_default()
++            .write_toml_key(writer)
++    }
++}
++
+ #[cfg(feature = "alloc")]
+ impl WriteTomlKey for String {
+     fn write_toml_key<W: TomlWrite + ?Sized>(&self, writer: &mut W) -> core::fmt::Result {
+--- a/src/value.rs
++++ b/src/value.rs
+@@ -147,6 +147,33 @@
+     }
+ }
+ 
++// Rattle: an impl for `str` or a slice meets no bound there, and `&V` below doesn't cover
++// `&str` or `&[V]`.
++impl WriteTomlValue for &str {
++    fn write_toml_value<W: TomlWrite + ?Sized>(&self, writer: &mut W) -> core::fmt::Result {
++        crate::TomlStringBuilder::new(self)
++            .as_default()
++            .write_toml_value(writer)
++    }
++}
++
++impl<V: WriteTomlValue> WriteTomlValue for &[V] {
++    fn write_toml_value<W: TomlWrite + ?Sized>(&self, writer: &mut W) -> core::fmt::Result {
++        writer.open_array()?;
++        let mut iter = self.iter();
++        if let Some(v) = iter.next() {
++            writer.value(v)?;
++        }
++        for v in iter {
++            writer.val_sep()?;
++            writer.space()?;
++            writer.value(v)?;
++        }
++        writer.close_array()?;
++        Ok(())
++    }
++}
++
+ #[cfg(feature = "alloc")]
+ impl WriteTomlValue for String {
+     fn write_toml_value<W: TomlWrite + ?Sized>(&self, writer: &mut W) -> core::fmt::Result {

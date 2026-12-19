@@ -1,0 +1,22 @@
+--- a/src/source.rs
++++ b/src/source.rs
+@@ -248,7 +248,8 @@
+     type Output = Self;
+ 
+     fn add(self, offset: usize) -> Self::Output {
+-        Self::Output {
++        // Rattle: an associated type can't be the path of a struct's literal.
++        Span {
+             start: self.start + offset,
+             end: self.end + offset,
+         }
+@@ -259,7 +260,8 @@
+     type Output = Span;
+ 
+     fn add(self, span: Span) -> Self::Output {
+-        Self::Output {
++        // Rattle: an associated type can't be the path of a struct's literal.
++        Span {
+             start: span.start + self,
+             end: span.end + self,
+         }

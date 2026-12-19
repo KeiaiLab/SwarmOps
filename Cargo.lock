@@ -2233,6 +2233,7 @@ dependencies = [
  "base64",
  "diffy",
  "imara-diff",
+ "memchr",
  "proptest",
  "serde_json",
  "swarmops-core",

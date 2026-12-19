@@ -1,0 +1,35 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -178,7 +178,9 @@
+ pub use parser::RecoverableParser;
+ #[cfg(feature = "parser")]
+ pub use parser::{ModalParser, Parser};
++#[cfg(any())]
+ pub use stream::BStr;
++#[cfg(any())]
+ pub use stream::Bytes;
+ pub use stream::LocatingSlice;
+ pub use stream::Partial;
+--- a/src/stream/mod.rs
++++ b/src/stream/mod.rs
+@@ -38,7 +38,10 @@
+ #[cfg(feature = "std")]
+ use std::collections::HashSet;
+ 
++// Rattle: `BStr` and `Bytes` are structs that end in a slice, which can't be declared there.
++#[cfg(any())]
+ mod bstr;
++#[cfg(any())]
+ mod bytes;
+ mod locating;
+ mod partial;
+@@ -51,7 +54,9 @@
+ mod tests;
+ mod token;
+ 
++#[cfg(any())]
+ pub use bstr::BStr;
++#[cfg(any())]
+ pub use bytes::Bytes;
+ pub use locating::LocatingSlice;
+ pub use partial::Partial;

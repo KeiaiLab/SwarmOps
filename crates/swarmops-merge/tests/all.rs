@@ -12,6 +12,8 @@ mod line_diff;
 mod shim_base64;
 #[cfg(panic = "unwind")]
 mod shim_imara_diff;
+#[cfg(panic = "unwind")]
+mod shim_memchr;
 mod tree_diff;
 
 /// Every test file is a module here: with `autotests = false` Cargo builds no target from a file

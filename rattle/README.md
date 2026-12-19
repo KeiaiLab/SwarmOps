@@ -6,8 +6,8 @@ directory holds what that build needs beside the crates' own sources. Nothing he
 release yet: the Cargo workspace still builds what ships.
 
 Rattle reads a `.rs` file as it is, so a crate's sources are the same in both builds. What it
-does not have is a package manager or procedural macros. So the Rattle build takes no crate from
-crates.io:
+does not have is a package manager or procedural macros. So the Rattle build takes a crate of
+crates.io in one of two ways, and never as Cargo built it:
 
 - **`shims/<name>/`** is the part of the crate `<name>` that SwarmOps calls, written here in
   plain safe Rust with no dependency. The Rattle build gives it to a crate under the name
@@ -17,6 +17,15 @@ crates.io:
   (`crates/swarmops-core/tests/shim_blake3.rs`, for one), so `just check` holds the two
   together for as long as both builds exist. A comparison too long for `just check` is an
   ignored test, which the slow suite runs.
+- **`patches/<name>-<version>.diff`** is what a crate's own sources need to compile with Rattle,
+  for the crates that are too large to write again and close enough to what Rattle takes: serde
+  and serde_json, postcard, toml and what they stand on. `build.sh` copies the sources from
+  the folder `CRATES` names, at the versions of `Cargo.lock`, and applies the patch to the
+  copy; a patch that no longer applies stops the build, so a new version shows at once. The
+  patched sources do not all compile with rustc, and Cargo never sees them. Each patch says
+  where it changes what the crate does (a few impls over `str` and slices that Rattle cannot
+  state are gone or moved to the reference). The crates keep their own licences: MIT OR
+  Apache-2.0, and MIT for zmij and winnow.
 - **Two shims call foreign code**, `rustix` and `zstd`: the first reaches Linux through
   Rattle's own library and libc, the second calls the system's `libzstd`. They are the
   only code of the build that is `unsafe`, and Cargo, where no code of the workspace may be,
@@ -56,7 +65,8 @@ RATTLE=<a bootstrapped checkout>/rattle rattle/build.sh
 | Crate | Compiles with Rattle | Its tests under Rattle |
 |---|---|---|
 | `swarmops-expand` | yes | its 55 unit tests pass |
-| the thirteen shims below | yes | `proptest`'s own 32, `rustix`'s 23 and `zstd`'s 16 pass; Cargo's tests compare the others with the crates |
+| serde_core, serde, serde_json, itoa, zmij, cobs, postcard, toml, toml_parser, toml_writer, toml_datetime, serde_spanned, winnow | yes, patched | not run here |
+| the fourteen shims below | yes | `proptest`'s own 32, `rustix`'s 23 and `zstd`'s 16 pass; Cargo's tests compare the others with the crates |
 | `swarmops-core` | yes | its unit test and the 63 of `tests/` pass |
 | `swarmops-merge` | yes | its 3 unit tests pass; `tests/` needs `serde_json` and `diffy` |
 | `swarmops-store` | yes | not run: they start processes, which Rattle's library cannot yet |
@@ -78,12 +88,12 @@ the crates give.
 | `uuid` | uuid 1 | `swarmops-ws` | parsing, the hyphenated form and version 7 alone |
 | `zstd` | zstd 0.14 | as `rustix`: `shims/zstd/tests` | Rattle only: it calls the system's `libzstd.so.1` (1.5.7 where it was tried, the crate's own version), and refuses the old frame formats itself |
 | `tempfile` | tempfile 3 | `swarmops-store` | the calls SwarmOps makes; an unnamed file has a name for an instant and mode 0600, where the crate asks for `O_TMPFILE` and leaves the mode to the umask |
+| `memchr` | memchr 2.8 | `swarmops-merge` | the three searches `serde_json` calls and their iterators, a byte at a time |
 | `proptest` | proptest 1.12 | its own package's tests (`shims/proptest/tests`) | draws values and does not shrink a failure; its own distributions and seeds; the forms SwarmOps' tests use |
 | `rustix` | rustix 1 | `swarmops-store` runs the shim's own tests (`shims/rustix/tests`) over the crate; the Rattle build runs them over the shim | Rattle only: it calls Linux through Rattle's library, and libc's `kill` and `waitid`; no `Pid::from_child` |
 | `rayon` | rayon 1.12 | `swarmops-store` | no standing workers: a call starts its threads, and a call made inside one runs in line |
 
-Still to come from outside: `postcard`,
-`serde` and `serde_json`, `ignore`, `gix`, `toml`, `quick-xml`, `schemars`, `clap` and
+Still to come from outside: `ignore`, `gix`, `quick-xml`, `schemars`, `clap`, `tar` and
 `signal-hook`, and for the tests `insta`, `assert_cmd`, `diffy` and `criterion`.
 
 The BLAKE3 shim has no SIMD and no threads. On the same input it gives the same digest as the

@@ -1,0 +1,25 @@
+--- a/src/error.rs
++++ b/src/error.rs
+@@ -1,8 +1,8 @@
+ use core::fmt::{Display, Formatter};
+-use serde::{Deserialize, Serialize};
++// Rattle: there are no procedural macros, so the error isn't `Serialize` or `Deserialize`.
+ 
+ /// This is the error type used by Postcard
+-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
++#[derive(Clone, Debug, Eq, PartialEq)]
+ #[cfg_attr(feature = "use-defmt", derive(defmt::Format))]
+ #[non_exhaustive]
+ pub enum Error {
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -14,6 +14,9 @@
+ mod varint;
+ 
+ // Still experimental! Don't make pub pub.
++// Rattle: its constants are computed from a generic parameter's, which a trait's impl can't do
++// there. Nothing outside the `experimental-derive` feature can name the module.
++#[cfg(feature = "experimental-derive")]
+ pub(crate) mod max_size;
+ 
+ /// # Experimental Postcard Features

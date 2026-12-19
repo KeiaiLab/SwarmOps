@@ -1,0 +1,743 @@
+--- a/src/error.rs
++++ b/src/error.rs
+@@ -215,14 +215,14 @@
+     /// }
+     /// ```
+     fn from(j: Error) -> Self {
+-        if let ErrorCode::Io(err) = j.err.code {
+-            err
+-        } else {
+-            match j.classify() {
+-                Category::Io => unreachable!(),
+-                Category::Syntax | Category::Data => io::Error::new(ErrorKind::InvalidData, j),
+-                Category::Eof => io::Error::new(ErrorKind::UnexpectedEof, j),
+-            }
++        // Rattle: a pattern's move counts on the path where it didn't match too, so this asks first.
++        match j.classify() {
++            Category::Io => match j.err.code {
++                ErrorCode::Io(err) => err,
++                _ => unreachable!(),
++            },
++            Category::Syntax | Category::Data => io::Error::new(ErrorKind::InvalidData, j),
++            Category::Eof => io::Error::new(ErrorKind::UnexpectedEof, j),
+         }
+     }
+ }
+--- a/src/lexical/large_powers.rs
++++ b/src/lexical/large_powers.rs
+@@ -2,8 +2,8 @@
+ 
+ //! Precalculated large powers for limbs.
+ 
+-#[cfg(fast_arithmetic = "32")]
++#[cfg(target_pointer_width = "32")]
+ pub(crate) use super::large_powers32::*;
+ 
+-#[cfg(fast_arithmetic = "64")]
++#[cfg(target_pointer_width = "64")]
+ pub(crate) use super::large_powers64::*;
+--- a/src/lexical/math.rs
++++ b/src/lexical/math.rs
+@@ -37,29 +37,29 @@
+ //      sparc64 (`UMUL` only supported double-word arguments).
+ 
+ // 32-BIT LIMB
+-#[cfg(fast_arithmetic = "32")]
++#[cfg(target_pointer_width = "32")]
+ pub type Limb = u32;
+ 
+-#[cfg(fast_arithmetic = "32")]
++#[cfg(target_pointer_width = "32")]
+ pub const POW5_LIMB: &[Limb] = &POW5_32;
+ 
+-#[cfg(fast_arithmetic = "32")]
++#[cfg(target_pointer_width = "32")]
+ pub const POW10_LIMB: &[Limb] = &POW10_32;
+ 
+-#[cfg(fast_arithmetic = "32")]
++#[cfg(target_pointer_width = "32")]
+ type Wide = u64;
+ 
+ // 64-BIT LIMB
+-#[cfg(fast_arithmetic = "64")]
++#[cfg(target_pointer_width = "64")]
+ pub type Limb = u64;
+ 
+-#[cfg(fast_arithmetic = "64")]
++#[cfg(target_pointer_width = "64")]
+ pub const POW5_LIMB: &[Limb] = &POW5_64;
+ 
+-#[cfg(fast_arithmetic = "64")]
++#[cfg(target_pointer_width = "64")]
+ pub const POW10_LIMB: &[Limb] = &POW10_64;
+ 
+-#[cfg(fast_arithmetic = "64")]
++#[cfg(target_pointer_width = "64")]
+ type Wide = u128;
+ 
+ /// Cast to limb type.
+@@ -79,14 +79,14 @@
+ 
+ /// Split u64 into limbs, in little-endian order.
+ #[inline]
+-#[cfg(fast_arithmetic = "32")]
++#[cfg(target_pointer_width = "32")]
+ fn split_u64(x: u64) -> [Limb; 2] {
+     [as_limb(x), as_limb(x >> 32)]
+ }
+ 
+ /// Split u64 into limbs, in little-endian order.
+ #[inline]
+-#[cfg(fast_arithmetic = "64")]
++#[cfg(target_pointer_width = "64")]
+ fn split_u64(x: u64) -> [Limb; 1] {
+     [as_limb(x)]
+ }
+--- a/src/lexical/mod.rs
++++ b/src/lexical/mod.rs
+@@ -28,10 +28,10 @@
+ mod shift;
+ mod small_powers;
+ 
+-#[cfg(fast_arithmetic = "32")]
++#[cfg(target_pointer_width = "32")]
+ mod large_powers32;
+ 
+-#[cfg(fast_arithmetic = "64")]
++#[cfg(target_pointer_width = "64")]
+ mod large_powers64;
+ 
+ // API
+--- a/src/lexical/small_powers.rs
++++ b/src/lexical/small_powers.rs
+@@ -3,19 +3,19 @@
+ //! Pre-computed small powers.
+ 
+ // 32 BIT
+-#[cfg(fast_arithmetic = "32")]
++#[cfg(target_pointer_width = "32")]
+ pub(crate) const POW5_32: [u32; 14] = [
+     1, 5, 25, 125, 625, 3125, 15625, 78125, 390625, 1953125, 9765625, 48828125, 244140625,
+     1220703125,
+ ];
+ 
+-#[cfg(fast_arithmetic = "32")]
++#[cfg(target_pointer_width = "32")]
+ pub(crate) const POW10_32: [u32; 10] = [
+     1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000,
+ ];
+ 
+ // 64 BIT
+-#[cfg(fast_arithmetic = "64")]
++#[cfg(target_pointer_width = "64")]
+ pub(crate) const POW5_64: [u64; 28] = [
+     1,
+     5,
+--- a/src/map.rs
++++ b/src/map.rs
+@@ -11,6 +11,9 @@
+ //! [`BTreeMap`]: std::collections::BTreeMap
+ //! [`IndexMap`]: indexmap::IndexMap
+ 
++// Rattle: a key is looked up by a reference that is itself the parameter, as `&str` is, since
++// `str` can't be a type argument. So `get` and the like take `Q`, where they took `&Q`.
++use std::lang::rust::collections::LooseComparable;
+ use crate::error::Error;
+ use crate::value::Value;
+ use alloc::string::String;
+@@ -80,10 +83,9 @@
+     /// The key may be any borrowed form of the map's key type, but the ordering
+     /// on the borrowed form *must* match the ordering on the key type.
+     #[inline]
+-    pub fn get<Q>(&self, key: &Q) -> Option<&Value>
++    pub fn get<Q>(&self, key: Q) -> Option<&Value>
+     where
+-        String: Borrow<Q>,
+-        Q: ?Sized + Ord + Eq + Hash,
++        Q: LooseComparable<String>,
+     {
+         self.map.get(key)
+     }
+@@ -93,10 +95,9 @@
+     /// The key may be any borrowed form of the map's key type, but the ordering
+     /// on the borrowed form *must* match the ordering on the key type.
+     #[inline]
+-    pub fn contains_key<Q>(&self, key: &Q) -> bool
++    pub fn contains_key<Q>(&self, key: Q) -> bool
+     where
+-        String: Borrow<Q>,
+-        Q: ?Sized + Ord + Eq + Hash,
++        Q: LooseComparable<String>,
+     {
+         self.map.contains_key(key)
+     }
+@@ -106,10 +107,9 @@
+     /// The key may be any borrowed form of the map's key type, but the ordering
+     /// on the borrowed form *must* match the ordering on the key type.
+     #[inline]
+-    pub fn get_mut<Q>(&mut self, key: &Q) -> Option<&mut Value>
++    pub fn get_mut<Q>(&mut self, key: Q) -> Option<&mut Value>
+     where
+-        String: Borrow<Q>,
+-        Q: ?Sized + Ord + Eq + Hash,
++        Q: LooseComparable<String>,
+     {
+         self.map.get_mut(key)
+     }
+@@ -119,10 +119,9 @@
+     /// The key may be any borrowed form of the map's key type, but the ordering
+     /// on the borrowed form *must* match the ordering on the key type.
+     #[inline]
+-    pub fn get_key_value<Q>(&self, key: &Q) -> Option<(&String, &Value)>
++    pub fn get_key_value<Q>(&self, key: Q) -> Option<(&String, &Value)>
+     where
+-        String: Borrow<Q>,
+-        Q: ?Sized + Ord + Eq + Hash,
++        Q: LooseComparable<String>,
+     {
+         self.map.get_key_value(key)
+     }
+@@ -163,10 +162,9 @@
+     /// relative order of the keys in the map, use
+     /// [`.shift_remove(key)`][Self::shift_remove] instead.
+     #[inline]
+-    pub fn remove<Q>(&mut self, key: &Q) -> Option<Value>
++    pub fn remove<Q>(&mut self, key: Q) -> Option<Value>
+     where
+-        String: Borrow<Q>,
+-        Q: ?Sized + Ord + Eq + Hash,
++        Q: LooseComparable<String>,
+     {
+         #[cfg(feature = "preserve_order")]
+         return self.swap_remove(key);
+@@ -186,10 +184,9 @@
+     /// preserve the relative order of the keys in the map, use
+     /// [`.shift_remove_entry(key)`][Self::shift_remove_entry] instead.
+     #[inline]
+-    pub fn remove_entry<Q>(&mut self, key: &Q) -> Option<(String, Value)>
++    pub fn remove_entry<Q>(&mut self, key: Q) -> Option<(String, Value)>
+     where
+-        String: Borrow<Q>,
+-        Q: ?Sized + Ord + Eq + Hash,
++        Q: LooseComparable<String>,
+     {
+         #[cfg(feature = "preserve_order")]
+         return self.swap_remove_entry(key);
+@@ -207,10 +204,9 @@
+     #[cfg(feature = "preserve_order")]
+     #[cfg_attr(docsrs, doc(cfg(feature = "preserve_order")))]
+     #[inline]
+-    pub fn swap_remove<Q>(&mut self, key: &Q) -> Option<Value>
++    pub fn swap_remove<Q>(&mut self, key: Q) -> Option<Value>
+     where
+-        String: Borrow<Q>,
+-        Q: ?Sized + Ord + Eq + Hash,
++        Q: LooseComparable<String>,
+     {
+         self.map.swap_remove(key)
+     }
+@@ -225,10 +221,9 @@
+     #[cfg(feature = "preserve_order")]
+     #[cfg_attr(docsrs, doc(cfg(feature = "preserve_order")))]
+     #[inline]
+-    pub fn swap_remove_entry<Q>(&mut self, key: &Q) -> Option<(String, Value)>
++    pub fn swap_remove_entry<Q>(&mut self, key: Q) -> Option<(String, Value)>
+     where
+-        String: Borrow<Q>,
+-        Q: ?Sized + Ord + Eq + Hash,
++        Q: LooseComparable<String>,
+     {
+         self.map.swap_remove_entry(key)
+     }
+@@ -243,10 +238,9 @@
+     #[cfg(feature = "preserve_order")]
+     #[cfg_attr(docsrs, doc(cfg(feature = "preserve_order")))]
+     #[inline]
+-    pub fn shift_remove<Q>(&mut self, key: &Q) -> Option<Value>
++    pub fn shift_remove<Q>(&mut self, key: Q) -> Option<Value>
+     where
+-        String: Borrow<Q>,
+-        Q: ?Sized + Ord + Eq + Hash,
++        Q: LooseComparable<String>,
+     {
+         self.map.shift_remove(key)
+     }
+@@ -261,10 +255,9 @@
+     #[cfg(feature = "preserve_order")]
+     #[cfg_attr(docsrs, doc(cfg(feature = "preserve_order")))]
+     #[inline]
+-    pub fn shift_remove_entry<Q>(&mut self, key: &Q) -> Option<(String, Value)>
++    pub fn shift_remove_entry<Q>(&mut self, key: Q) -> Option<(String, Value)>
+     where
+-        String: Borrow<Q>,
+-        Q: ?Sized + Ord + Eq + Hash,
++        Q: LooseComparable<String>,
+     {
+         self.map.shift_remove_entry(key)
+     }
+@@ -408,6 +401,8 @@
+         }
+     }
+ 
++    // Rattle: `clone_from` is final there.
++    #[cfg(any())]
+     #[inline]
+     fn clone_from(&mut self, source: &Self) {
+         self.map.clone_from(&source.map);
+@@ -455,15 +450,14 @@
+ /// }
+ /// # ;
+ /// ```
+-impl<Q> ops::Index<&Q> for Map<String, Value>
++impl<Q> ops::Index<Q> for Map<String, Value>
+ where
+-    String: Borrow<Q>,
+-    Q: ?Sized + Ord + Eq + Hash,
++    Q: LooseComparable<String>,
+ {
+     type Output = Value;
+ 
+-    fn index(&self, index: &Q) -> &Value {
+-        self.map.index(index)
++    fn index(&self, index: Q) -> &Value {
++        self.map.get(index).expect("no entry found for key")
+     }
+ }
+ 
+@@ -478,12 +472,11 @@
+ /// #
+ /// map["key"] = json!("value");
+ /// ```
+-impl<Q> ops::IndexMut<&Q> for Map<String, Value>
++impl<Q> ops::IndexMut<Q> for Map<String, Value>
+ where
+-    String: Borrow<Q>,
+-    Q: ?Sized + Ord + Eq + Hash,
++    Q: LooseComparable<String>,
+ {
+-    fn index_mut(&mut self, index: &Q) -> &mut Value {
++    fn index_mut(&mut self, index: Q) -> &mut Value {
+         self.map.get_mut(index).expect("no entry found for key")
+     }
+ }
+--- a/src/raw.rs
++++ b/src/raw.rs
+@@ -113,42 +113,42 @@
+ /// }
+ /// ```
+ #[cfg_attr(docsrs, doc(cfg(feature = "raw_value")))]
+-#[repr(transparent)]
++// Rattle: a struct can't end in a `str`, so a `RawValue` owns its text there. It has a size, and
++// so there is no `&'a RawValue` that borrows the input: `Box<RawValue>` is the one form, and the
++// constants `NULL`, `TRUE` and `FALSE` are gone with it.
+ pub struct RawValue {
+-    json: str,
++    json: Box<str>,
+ }
+ 
+ impl RawValue {
+-    const fn from_borrowed(json: &str) -> &Self {
+-        unsafe { mem::transmute::<&str, &RawValue>(json) }
+-    }
+-
+     fn from_owned(json: Box<str>) -> Box<Self> {
+-        unsafe { mem::transmute::<Box<str>, Box<RawValue>>(json) }
++        Box::new(RawValue { json })
+     }
+ 
+     fn into_owned(raw_value: Box<Self>) -> Box<str> {
+-        unsafe { mem::transmute::<Box<RawValue>, Box<str>>(raw_value) }
++        let RawValue { json } = *raw_value;
++        json
+     }
+-}
+ 
+-impl Clone for Box<RawValue> {
+-    fn clone(&self) -> Self {
+-        (**self).to_owned()
++    /// Copies the raw value. (Rattle: this stands in for the `ToOwned` impl.)
++    pub fn to_owned(&self) -> Box<RawValue> {
++        RawValue::from_owned(self.json.clone())
+     }
+ }
+ 
+-impl ToOwned for RawValue {
+-    type Owned = Box<RawValue>;
+-
+-    fn to_owned(&self) -> Self::Owned {
+-        RawValue::from_owned(self.json.to_owned().into_boxed_str())
++impl Clone for RawValue {
++    fn clone(&self) -> Self {
++        RawValue {
++            json: self.json.clone(),
++        }
+     }
+ }
+ 
+-impl Default for Box<RawValue> {
++impl Default for RawValue {
+     fn default() -> Self {
+-        RawValue::NULL.to_owned()
++        RawValue {
++            json: "null".into(),
++        }
+     }
+ }
+ 
+@@ -169,10 +169,13 @@
+ 
+ impl RawValue {
+     /// A constant RawValue with the JSON value `null`.
++    #[cfg(any())]
+     pub const NULL: &'static RawValue = RawValue::from_borrowed("null");
+     /// A constant RawValue with the JSON value `true`.
++    #[cfg(any())]
+     pub const TRUE: &'static RawValue = RawValue::from_borrowed("true");
+     /// A constant RawValue with the JSON value `false`.
++    #[cfg(any())]
+     pub const FALSE: &'static RawValue = RawValue::from_borrowed("false");
+ 
+     /// Convert an owned `String` of JSON data to an owned `RawValue`.
+@@ -184,11 +187,7 @@
+     /// - the input has no leading or trailing whitespace, and
+     /// - the input has capacity equal to its length.
+     pub fn from_string(json: String) -> Result<Box<Self>, Error> {
+-        let borrowed = tri!(crate::from_str::<&Self>(&json));
+-        if borrowed.json.len() < json.len() {
+-            return Ok(borrowed.to_owned());
+-        }
+-        Ok(Self::from_owned(json.into_boxed_str()))
++        crate::from_str::<Box<Self>>(&json)
+     }
+ 
+     /// Convert an owned `String` of JSON data to an owned `RawValue` without
+@@ -227,7 +226,7 @@
+     /// ```
+     pub unsafe fn from_string_unchecked(json: String) -> Box<Self> {
+         debug_assert!(
+-            crate::from_str::<&Self>(&json).is_ok_and(|v| v.json.len() == json.len()),
++            crate::from_str::<Box<Self>>(&json).is_ok_and(|v| v.json.len() == json.len()),
+             "from_string_unchecked: input is not a single well-formed JSON value \
+              with no leading or trailing whitespace",
+         );
+@@ -352,6 +351,7 @@
+     }
+ }
+ 
++#[cfg(any())]
+ impl<'de: 'a, 'a> Deserialize<'de> for &'a RawValue {
+     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+     where
+@@ -445,8 +445,10 @@
+     }
+ }
+ 
++#[cfg(any())]
+ pub struct ReferenceFromString;
+ 
++#[cfg(any())]
+ impl<'de> DeserializeSeed<'de> for ReferenceFromString {
+     type Value = &'de RawValue;
+ 
+@@ -458,6 +460,7 @@
+     }
+ }
+ 
++#[cfg(any())]
+ impl<'de> Visitor<'de> for ReferenceFromString {
+     type Value = &'de RawValue;
+ 
+--- a/src/read.rs
++++ b/src/read.rs
+@@ -64,7 +64,7 @@
+     /// string until the next quotation mark using the given scratch space if
+     /// necessary. The scratch space is initially empty.
+     #[doc(hidden)]
+-    fn parse_str<'s>(&'s mut self, scratch: &'s mut Vec<u8>) -> Result<Reference<'de, 's, str>>;
++    fn parse_str<'s>(&'s mut self, scratch: &'s mut Vec<u8>) -> Result<Reference<&'de str, &'s str>>;
+ 
+     /// Assumes the previous byte was a quotation mark. Parses a JSON-escaped
+     /// string until the next quotation mark using the given scratch space if
+@@ -76,7 +76,7 @@
+     fn parse_str_raw<'s>(
+         &'s mut self,
+         scratch: &'s mut Vec<u8>,
+-    ) -> Result<Reference<'de, 's, [u8]>>;
++    ) -> Result<Reference<&'de [u8], &'s [u8]>>;
+ 
+     /// Assumes the previous byte was a quotation mark. Parses a JSON-escaped
+     /// string until the next quotation mark but discards the data.
+@@ -121,19 +121,14 @@
+     pub column: usize,
+ }
+ 
+-pub enum Reference<'b, 'c, T>
+-where
+-    T: ?Sized + 'static,
+-{
+-    Borrowed(&'b T),
+-    Copied(&'c T),
++// Rattle: `str` and `[u8]` can't be type arguments, so the two references are the parameters.
++pub enum Reference<B, C> {
++    Borrowed(B),
++    Copied(C),
+ }
+ 
+-impl<'b, 'c, T> Deref for Reference<'b, 'c, T>
+-where
+-    T: ?Sized + 'static,
+-{
+-    type Target = T;
++impl<'b, 'c> Deref for Reference<&'b str, &'c str> {
++    type Target = str;
+ 
+     fn deref(&self) -> &Self::Target {
+         match *self {
+@@ -336,7 +331,7 @@
+         }
+     }
+ 
+-    fn parse_str<'s>(&'s mut self, scratch: &'s mut Vec<u8>) -> Result<Reference<'de, 's, str>> {
++    fn parse_str<'s>(&'s mut self, scratch: &'s mut Vec<u8>) -> Result<Reference<&'de str, &'s str>> {
+         self.parse_str_bytes(scratch, true, as_str)
+             .map(Reference::Copied)
+     }
+@@ -344,7 +339,7 @@
+     fn parse_str_raw<'s>(
+         &'s mut self,
+         scratch: &'s mut Vec<u8>,
+-    ) -> Result<Reference<'de, 's, [u8]>> {
++    ) -> Result<Reference<&'de [u8], &'s [u8]>> {
+         self.parse_str_bytes(scratch, false, |_, bytes| Ok(bytes))
+             .map(Reference::Copied)
+     }
+@@ -479,9 +474,9 @@
+         // benchmarks and it's cross-platform, so probably the right fit.
+         // [1]: https://groups.google.com/forum/#!original/comp.lang.c/2HtQXvg7iKc/xOJeipH6KLMJ
+ 
+-        #[cfg(fast_arithmetic = "64")]
++        #[cfg(target_pointer_width = "64")]
+         type Chunk = u64;
+-        #[cfg(fast_arithmetic = "32")]
++        #[cfg(target_pointer_width = "32")]
+         type Chunk = u32;
+ 
+         const STEP: usize = mem::size_of::<Chunk>();
+@@ -518,16 +513,11 @@
+     /// The big optimization here over IoRead is that if the string contains no
+     /// backslash escape sequences, the returned &str is a slice of the raw JSON
+     /// data so we avoid copying into the scratch space.
+-    fn parse_str_bytes<'s, T, F>(
+-        &'s mut self,
++    fn parse_str_bytes<'s>(
++        &mut self,
+         scratch: &'s mut Vec<u8>,
+         validate: bool,
+-        result: F,
+-    ) -> Result<Reference<'a, 's, T>>
+-    where
+-        T: ?Sized + 's,
+-        F: for<'f> FnOnce(&'s Self, &'f [u8]) -> Result<&'f T>,
+-    {
++    ) -> Result<Reference<&'a [u8], &'s [u8]>> {
+         // Index of the first byte not yet copied into the scratch space.
+         let mut start = self.index;
+ 
+@@ -543,11 +533,11 @@
+                         // copying.
+                         let borrowed = &self.slice[start..self.index];
+                         self.index += 1;
+-                        return result(self, borrowed).map(Reference::Borrowed);
++                        return Ok(Reference::Borrowed(borrowed));
+                     } else {
+                         scratch.extend_from_slice(&self.slice[start..self.index]);
+                         self.index += 1;
+-                        return result(self, scratch).map(Reference::Copied);
++                        return Ok(Reference::Copied(scratch.as_slice()));
+                     }
+                 }
+                 b'\\' => {
+@@ -611,15 +601,18 @@
+         self.index
+     }
+ 
+-    fn parse_str<'s>(&'s mut self, scratch: &'s mut Vec<u8>) -> Result<Reference<'a, 's, str>> {
+-        self.parse_str_bytes(scratch, true, as_str)
++    fn parse_str<'s>(&'s mut self, scratch: &'s mut Vec<u8>) -> Result<Reference<&'a str, &'s str>> {
++        match tri!(self.parse_str_bytes(scratch, true)) {
++            Reference::Borrowed(bytes) => as_str(self, bytes).map(Reference::Borrowed),
++            Reference::Copied(bytes) => as_str(self, bytes).map(Reference::Copied),
++        }
+     }
+ 
+     fn parse_str_raw<'s>(
+         &'s mut self,
+         scratch: &'s mut Vec<u8>,
+-    ) -> Result<Reference<'a, 's, [u8]>> {
+-        self.parse_str_bytes(scratch, false, |_, bytes| Ok(bytes))
++    ) -> Result<Reference<&'a [u8], &'s [u8]>> {
++        self.parse_str_bytes(scratch, false)
+     }
+ 
+     fn ignore_str(&mut self) -> Result<()> {
+@@ -741,19 +734,24 @@
+         self.delegate.byte_offset()
+     }
+ 
+-    fn parse_str<'s>(&'s mut self, scratch: &'s mut Vec<u8>) -> Result<Reference<'a, 's, str>> {
+-        self.delegate.parse_str_bytes(scratch, true, |_, bytes| {
+-            // The deserialization input came in as &str with a UTF-8 guarantee,
+-            // and the \u-escapes are checked along the way, so don't need to
+-            // check here.
+-            Ok(unsafe { str::from_utf8_unchecked(bytes) })
+-        })
++    fn parse_str<'s>(&'s mut self, scratch: &'s mut Vec<u8>) -> Result<Reference<&'a str, &'s str>> {
++        // The deserialization input came in as &str with a UTF-8 guarantee,
++        // and the \u-escapes are checked along the way, so don't need to
++        // check here.
++        match tri!(self.delegate.parse_str_bytes(scratch, true)) {
++            Reference::Borrowed(bytes) => {
++                Ok(Reference::Borrowed(unsafe { str::from_utf8_unchecked(bytes) }))
++            }
++            Reference::Copied(bytes) => {
++                Ok(Reference::Copied(unsafe { str::from_utf8_unchecked(bytes) }))
++            }
++        }
+     }
+ 
+     fn parse_str_raw<'s>(
+         &'s mut self,
+         scratch: &'s mut Vec<u8>,
+-    ) -> Result<Reference<'a, 's, [u8]>> {
++    ) -> Result<Reference<&'a [u8], &'s [u8]>> {
+         self.delegate.parse_str_raw(scratch)
+     }
+ 
+@@ -822,14 +820,14 @@
+         R::byte_offset(self)
+     }
+ 
+-    fn parse_str<'s>(&'s mut self, scratch: &'s mut Vec<u8>) -> Result<Reference<'de, 's, str>> {
++    fn parse_str<'s>(&'s mut self, scratch: &'s mut Vec<u8>) -> Result<Reference<&'de str, &'s str>> {
+         R::parse_str(self, scratch)
+     }
+ 
+     fn parse_str_raw<'s>(
+         &'s mut self,
+         scratch: &'s mut Vec<u8>,
+-    ) -> Result<Reference<'de, 's, [u8]>> {
++    ) -> Result<Reference<&'de [u8], &'s [u8]>> {
+         R::parse_str_raw(self, scratch)
+     }
+ 
+--- a/src/ser.rs
++++ b/src/ser.rs
+@@ -694,7 +694,7 @@
+         T: ?Sized + Serialize,
+     {
+         match self {
+-            Compound::Map { .. } => ser::SerializeMap::serialize_entry(self, key, value),
++            Compound::Map { .. } => ser::SerializeMap::serialize_entry(self, &key, value),
+             #[cfg(feature = "arbitrary_precision")]
+             Compound::Number { ser, .. } => {
+                 if key == crate::number::TOKEN {
+--- a/src/value/index.rs
++++ b/src/value/index.rs
+@@ -80,16 +80,17 @@
+     }
+ }
+ 
+-impl Index for str {
++// Rattle: an impl for `str` meets no bound, and `&T` below doesn't cover `&str`, so this is for `&str`.
++impl Index for &str {
+     fn index_into<'v>(&self, v: &'v Value) -> Option<&'v Value> {
+         match v {
+-            Value::Object(map) => map.get(self),
++            Value::Object(map) => map.get(*self),
+             _ => None,
+         }
+     }
+     fn index_into_mut<'v>(&self, v: &'v mut Value) -> Option<&'v mut Value> {
+         match v {
+-            Value::Object(map) => map.get_mut(self),
++            Value::Object(map) => map.get_mut(*self),
+             _ => None,
+         }
+     }
+@@ -98,7 +99,7 @@
+             *v = Value::Object(Map::new());
+         }
+         match v {
+-            Value::Object(map) => map.entry(self.to_owned()).or_insert(Value::Null),
++            Value::Object(map) => map.entry((*self).to_owned()).or_insert(Value::Null),
+             _ => panic!("cannot access key {:?} in JSON {}", self, Type(v)),
+         }
+     }
+@@ -106,13 +107,13 @@
+ 
+ impl Index for String {
+     fn index_into<'v>(&self, v: &'v Value) -> Option<&'v Value> {
+-        self[..].index_into(v)
++        self.as_str().index_into(v)
+     }
+     fn index_into_mut<'v>(&self, v: &'v mut Value) -> Option<&'v mut Value> {
+-        self[..].index_into_mut(v)
++        self.as_str().index_into_mut(v)
+     }
+     fn index_or_insert<'v>(&self, v: &'v mut Value) -> &'v mut Value {
+-        self[..].index_or_insert(v)
++        self.as_str().index_or_insert(v)
+     }
+ }
+ 
+@@ -135,7 +136,7 @@
+ mod private {
+     pub trait Sealed {}
+     impl Sealed for usize {}
+-    impl Sealed for str {}
++    impl Sealed for &str {}
+     impl Sealed for alloc::string::String {}
+     impl<T> Sealed for &T where T: ?Sized + Sealed {}
+ }
+--- a/src/value/mod.rs
++++ b/src/value/mod.rs
+@@ -926,7 +926,8 @@
+ 
+ impl Default for &Value {
+     fn default() -> Self {
+-        const DEFAULT: Value = Value::Null;
++        // Rattle: a borrowed constant lasts only for its scope.
++        static DEFAULT: Value = Value::Null;
+         &DEFAULT
+     }
+ }
+--- a/src/value/partial_eq.rs
++++ b/src/value/partial_eq.rs
+@@ -28,6 +28,8 @@
+     value.as_str() == Some(other)
+ }
+ 
++// Rattle: `str` can't be a trait's argument or have another crate's trait; `&str` has both below.
++#[cfg(any())]
+ impl PartialEq<str> for Value {
+     fn eq(&self, other: &str) -> bool {
+         eq_str(self, other)
+@@ -40,6 +42,7 @@
+     }
+ }
+ 
++#[cfg(any())]
+ impl PartialEq<Value> for str {
+     fn eq(&self, other: &Value) -> bool {
+         eq_str(other, self)
+--- a/src/value/ser.rs
++++ b/src/value/ser.rs
+@@ -656,7 +656,7 @@
+         T: ?Sized + Serialize,
+     {
+         match self {
+-            SerializeMap::Map { .. } => serde::ser::SerializeMap::serialize_entry(self, key, value),
++            SerializeMap::Map { .. } => serde::ser::SerializeMap::serialize_entry(self, &key, value),
+             #[cfg(feature = "arbitrary_precision")]
+             SerializeMap::Number { out_value } => {
+                 if key == crate::number::TOKEN {

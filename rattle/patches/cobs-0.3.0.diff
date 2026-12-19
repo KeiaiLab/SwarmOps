@@ -1,0 +1,64 @@
+--- a/src/dec.rs
++++ b/src/dec.rs
+@@ -53,20 +53,33 @@
+     DataContinue(u8),
+ }
+ 
+-#[derive(Debug, PartialEq, Eq, thiserror::Error)]
++// Rattle: there are no procedural macros, so what `thiserror` derived is written out.
++#[derive(Debug, PartialEq, Eq)]
+ #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+ #[cfg_attr(feature = "defmt", derive(defmt::Format))]
+ pub enum DecodeError {
+-    #[error("empty input frame")]
+     EmptyFrame,
+-    #[error("frame with invalid format, written {decoded_bytes:?} to decoded buffer")]
+     InvalidFrame {
+         /// Number of bytes written to the decoded buffer.
+         decoded_bytes: usize,
+     },
+-    #[error("target buffer too small")]
+     TargetBufTooSmall,
+ }
++
++impl core::fmt::Display for DecodeError {
++    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
++        match self {
++            DecodeError::EmptyFrame => f.write_str("empty input frame"),
++            DecodeError::InvalidFrame { decoded_bytes } => write!(
++                f,
++                "frame with invalid format, written {decoded_bytes:?} to decoded buffer"
++            ),
++            DecodeError::TargetBufTooSmall => f.write_str("target buffer too small"),
++        }
++    }
++}
++
++impl core::error::Error for DecodeError {}
+ 
+ impl DecoderState {
+     /// Push a single encoded byte into the state machine. If the input was
+--- a/src/enc.rs
++++ b/src/enc.rs
+@@ -10,11 +10,19 @@
+     might_be_done: bool,
+ }
+ 
+-#[derive(Debug, PartialEq, Eq, thiserror::Error)]
++// Rattle: there are no procedural macros, so what `thiserror` derived is written out.
++#[derive(Debug, PartialEq, Eq)]
+ #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+ #[cfg_attr(feature = "defmt", derive(defmt::Format))]
+-#[error("out of bounds error during encoding")]
+ pub struct DestBufTooSmallError;
++
++impl core::fmt::Display for DestBufTooSmallError {
++    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
++        f.write_str("out of bounds error during encoding")
++    }
++}
++
++impl core::error::Error for DestBufTooSmallError {}
+ 
+ /// The [`EncoderState`] is used to track the current state of a
+ /// streaming encoder. This struct does not contain the output buffer

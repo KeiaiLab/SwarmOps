@@ -1,0 +1,17 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -249,7 +249,13 @@
+     let written = unsafe { buf.get_unchecked(offset..) };
+     // SAFETY: (`assume_init_ref`) All buf content since offset is set.
+     // SAFETY: (`from_utf8_unchecked`) Writes use ASCII from the lookup table exclusively.
+-    unsafe { str::from_utf8_unchecked(&*(written as *const [MaybeUninit<u8>] as *const [u8])) }
++    // Rattle: there is no raw pointer to a slice, so the bytes are borrowed by pointer and length.
++    unsafe {
++        str::from_utf8_unchecked(core::slice::from_raw_parts(
++            written.as_ptr().cast::<u8>(),
++            written.len(),
++        ))
++    }
+ }
+ 
+ trait Unsigned: Integer {

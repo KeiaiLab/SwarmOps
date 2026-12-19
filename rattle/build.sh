@@ -1,22 +1,30 @@
 #!/usr/bin/env bash
 # Builds with Rattle, with no proofs, every crate of the first list below, and runs the tests of
-# the second. It takes no crate from crates.io and no build system: it calls the compiler once
-# per step, as Rattle's own bootstrap does.
+# the second. It uses no package manager and no build system: it calls the compiler once per
+# step, as Rattle's own bootstrap does.
 #
-#   RATTLE=<checkout>/rattle rattle/build.sh [OUT]
+#   RATTLE=<checkout>/rattle CRATES=<folder> rattle/build.sh [OUT]
 #
 # RATTLE is the `rattle` folder of a checkout of https://github.com/anthropics/rattle whose
 # `bootstrap.sh` has run: it holds the compiler (`build/rattle`) and the standard library that
 # compiler was built with (`build/stage5`). OUT is where the results go (default: a temporary
 # folder, removed at the end). x86-64 Linux only, as Rattle is.
 #
+# CRATES holds the sources of the crates of crates.io that the build compiles from their own
+# sources (`outside:` below), one folder NAME-VERSION each, at the versions of Cargo.lock: Cargo's
+# registry (~/.cargo/registry/src/*) is such a folder, and so is what `cargo vendor
+# --versioned-dirs` writes. The build copies them and applies rattle/patches to the copy.
+#
 # Two shims call foreign code (`foreign` below), so the build also needs the system's C compiler
 # (`cc`) and `libzstd.so.1`, and a program that holds one of them needs that library to run.
 set -euo pipefail
+# A function that fails inside `$( )` stops the build too.
+shopt -s inherit_errexit
 
 cd "$(dirname "$0")/.."
 : "${RATTLE:?set RATTLE to the rattle folder of a bootstrapped checkout}"
 [ -x "$RATTLE/build/rattle" ] || { echo "error: $RATTLE/build/rattle is no executable" >&2; exit 1; }
+: "${CRATES:?set CRATES to the folder that holds the sources of the outside crates}"
 
 if [ $# -ge 1 ]; then
   out=$1
@@ -32,7 +40,8 @@ ulimit -c 0
 library=(core os access heap global alloc std)
 
 # NAME ROOT DEPENDENCY.., a crate after those it depends on. A shim has the name of the crate it
-# stands in for.
+# stands in for. A root `outside:FOLDER` is src/lib.rs of that folder of CRATES, patched; a root
+# `expanded:PATH` is PATH in the copy of crates/ whose derives are written out.
 crates() {
   cat <<'EOF'
 blake3 rattle/shims/blake3/src/lib.rs
@@ -52,6 +61,40 @@ swarmops_expand rattle/expand/src/lib.rs
 swarmops_core crates/swarmops-core/src/lib.rs blake3 hex
 swarmops_merge crates/swarmops-merge/src/lib.rs swarmops_core imara_diff
 swarmops_store crates/swarmops-store/src/lib.rs swarmops_core blake3 crc32fast getrandom libc rayon tempfile zstd rustix
+memchr rattle/shims/memchr/src/lib.rs
+serde_core outside:serde_core-1.0.229
+serde outside:serde-1.0.229 serde_core
+itoa outside:itoa-1.0.18
+zmij outside:zmij-1.0.23
+serde_json outside:serde_json-1.0.154 serde_core itoa zmij memchr
+cobs outside:cobs-0.3.0
+postcard outside:postcard-1.1.3 serde cobs
+toml_datetime outside:toml_datetime-1.1.2+spec-1.1.0 serde_core
+serde_spanned outside:serde_spanned-1.1.2 serde_core
+toml_writer outside:toml_writer-1.1.3+spec-1.1.0
+winnow outside:winnow-1.0.4
+toml_parser outside:toml_parser-1.1.5+spec-1.1.0 winnow
+toml outside:toml-1.1.8+spec-1.1.0 serde_core serde_spanned toml_datetime toml_parser toml_writer winnow
+EOF
+}
+
+# NAME EDITION FEATURE.., what Cargo would tell the compiler of an outside crate: its edition
+# and the features this workspace turns on.
+manifests() {
+  cat <<'EOF'
+serde_core 2021 std result alloc
+serde 2021 std
+itoa 2021
+zmij 2021
+serde_json 2021 std raw_value
+cobs 2021 alloc
+postcard 2021 use-std alloc
+toml_datetime 2021 std alloc serde
+serde_spanned 2021 std alloc serde
+toml_writer 2021 std alloc
+winnow 2021 std alloc
+toml_parser 2021 std alloc
+toml 2021 parse display serde std
 EOF
 }
 
@@ -78,6 +121,50 @@ rustix_tests rattle/shims/rustix/tests/behaviour.rs - rustix
 zstd_tests rattle/shims/zstd/tests/behaviour.rs - zstd
 swarmops_expand rattle/expand/src/lib.rs -
 EOF
+}
+
+# root_of NAME ROOT: the file ROOT names, made first if it is a copy.
+root_of() {
+  local name=$1 root=$2 folder
+  case $root in
+    outside:*)
+      folder=${root#outside:}
+      if [ ! -e "$out/outside/$folder" ]; then
+        [ -d "$CRATES/$folder/src" ] || { echo "error: CRATES has no $folder" >&2; exit 1; }
+        mkdir -p "$out/outside/$folder"
+        cp -R "$CRATES/$folder/src" "$out/outside/$folder/src"
+        if [ -e "rattle/patches/$folder.diff" ]; then
+          # git, which any checkout of this repository has, applies a patch outside a repository too.
+          git -C "$out/outside/$folder" apply -p1 "$PWD/rattle/patches/$folder.diff" >&2
+        fi
+      fi
+      echo "$out/outside/$folder/src/lib.rs"
+      ;;
+    expanded:*)
+      if [ ! -e "$out/expanded" ]; then
+        # Rattle has no procedural macros: rattle/expand writes the derives out, in a copy.
+        compile "$out" expand rattle/expand/src/main.rs -- swarmops_expand
+        link "$out" expand "$out/swarmops_expand.object" "$out/expand.object"
+        mkdir "$out/expanded"
+        cp -R crates "$out/expanded/crates"
+        "$out/expand" --tree "$out/expanded/crates" "$out/expanded/crates" | sed "s/^/    derives: /" >&2
+      fi
+      echo "$out/expanded/${root#expanded:}"
+      ;;
+    *)
+      echo "$root"
+      ;;
+  esac
+}
+
+# options_of NAME: the options of `manifests` for that crate, if it is there.
+options_of() {
+  local name=$1 crate edition features feature
+  while read -r crate edition features; do
+    [ "$crate" = "$name" ] || continue
+    echo "--edition $name/$edition"
+    for feature in $features; do echo "--feature $name/$feature"; done
+  done < <(manifests)
 }
 
 # closure NAME..: those crates and every crate below them, each once.
@@ -164,6 +251,7 @@ run_tests() {
   local name=$1 root=$2 manifest=$3 tests=$out/tests-$1 options=(--tests) interfaces objects=() crate
   shift 3
   [ "$manifest" = - ] || options+=(--env "$name/CARGO_MANIFEST_DIR=$PWD/$manifest")
+  root=$(root_of "$name" "$root")
   mkdir -p "$tests"
   mapfile -t interfaces < <(below "$out" "$@" | tr ' ' '\n')
   step "$tests" test-list "$name" "${options[@]}" "${interfaces[@]}" "$root"
@@ -179,16 +267,10 @@ run_tests() {
 echo "compiling"
 while read -r name root dependencies; do
   echo "  $name"
-  # shellcheck disable=SC2086  # The dependencies are words.
-  compile "$out" "$name" "$root" -- $dependencies
+  root=$(root_of "$name" "$root")
+  # shellcheck disable=SC2046,SC2086  # The options and the dependencies are words.
+  compile "$out" "$name" "$root" $(options_of "$name") -- $dependencies
 done < <(crates)
-
-# Rattle has no procedural macros: the crates that derive are compiled from a copy of their
-# sources in which rattle/expand has written the derives out.
-echo "expanding"
-compile "$out" expand rattle/expand/src/main.rs -- swarmops_expand
-link "$out" expand "$out/swarmops_expand.object" "$out/expand.object"
-"$out/expand" --tree crates "$out/expanded/crates" | sed "s/^/  /"
 
 echo "testing"
 while read -r name root manifest dependencies; do
