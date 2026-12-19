@@ -74,7 +74,7 @@ RATTLE=<a bootstrapped checkout>/rattle rattle/build.sh
 | `swarmops-merge` | yes | its 3 unit tests pass; `tests/` needs `serde_json` and `diffy` |
 | `swarmops-store` | yes | its 113 unit tests and 374 of `tests/` pass; the `test-hooks` feature does not compile yet, so the tests that need it are not built |
 | `swarmops-api` | yes | its 5 unit tests and the 91 of `tests/` pass |
-| `swarmops-repo` | yes | 24 of its 25 unit tests pass (the other needs `test-hooks`); `tests/` needs `swarmops-testkit` |
+| `swarmops-repo` | yes | 24 of its 25 unit tests pass (the other needs `test-hooks`), and 405 of `tests/`, which are those that need no test hook |
 | `swarmops-testkit` | yes, with its default features | it has none of its own under Rattle |
 | `swarmops-ws` | yes | 31 of its unit tests pass (the 12 others open a store through `swarmops-ops`) and the 8 of `tests/run.rs`; the rest of `tests/` needs `swarmops-ops`, and `stale` the test kit's `git` |
 | the other three (`git`, `ops`, `cli`) | not yet | |

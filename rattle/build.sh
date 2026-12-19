@@ -169,6 +169,7 @@ swarmops_api expanded:crates/swarmops-api/src/lib.rs crates/swarmops-api serde s
 api_tests expanded:crates/swarmops-api/tests/all.rs crates/swarmops-api swarmops_api serde serde_json serde_core schemars
 swarmops_repo expanded:crates/swarmops-repo/src/lib.rs crates/swarmops-repo swarmops_core swarmops_merge swarmops_store swarmops_process blake3 postcard serde tempfile
 store_tests expanded:crates/swarmops-store/tests/all.rs crates/swarmops-store swarmops_store swarmops_core swarmops_testkit swarmops_process proptest blake3 crc32fast getrandom libc rayon tempfile zstd rustix
+repo_tests expanded:crates/swarmops-repo/tests/all.rs crates/swarmops-repo swarmops_repo swarmops_core swarmops_merge swarmops_store swarmops_testkit swarmops_process proptest tempfile blake3 postcard serde
 swarmops_ws expanded:crates/swarmops-ws/src/lib.rs crates/swarmops-ws swarmops_api swarmops_core swarmops_merge swarmops_store swarmops_process rayon base64 serde serde_json blake3 tempfile ignore uuid rustix swarmops_testkit proptest
 ws_run_tests crates/swarmops-ws/tests/run.rs crates/swarmops-ws swarmops_ws swarmops_api swarmops_core swarmops_merge swarmops_store swarmops_process rayon base64 serde serde_json blake3 tempfile ignore uuid rustix swarmops_testkit proptest
 EOF
@@ -337,6 +338,5 @@ while read -r name root manifest dependencies; do
   run_tests "$name" "$root" "$manifest" $dependencies
 done < <(tests)
 echo "  not run: crates/swarmops-merge/tests/all.rs, which needs serde_json and diffy"
-echo "  not run: crates/swarmops-repo/tests/all.rs"
 echo "  not run: crates/swarmops-ws/tests/all.rs but its run.rs, which needs swarmops-ops"
 echo "built with Rattle, with no proofs: $(crates | wc -l) crates, $(tests | wc -l) sets of tests"
