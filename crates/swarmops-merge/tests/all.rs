@@ -6,6 +6,7 @@
 mod conflict;
 mod diff3;
 mod line_diff;
+mod shim_base64;
 mod shim_imara_diff;
 mod tree_diff;
 
