@@ -35,9 +35,10 @@ crates do under Cargo.
 | `getrandom` | getrandom 0.4 | `swarmops-store` (no comparison possible) | reads `/dev/urandom`, where the crate calls `getrandom(2)` |
 | `libc` | libc 0.2 | `swarmops-store` | five constants, for x86-64 Linux |
 | `uuid` | uuid 1 | `swarmops-ws` | parsing, the hyphenated form and version 7 alone |
+| `tempfile` | tempfile 3 | `swarmops-store` | the calls SwarmOps makes; an unnamed file has a name for an instant, where the crate asks for `O_TMPFILE` |
 | `rayon` | rayon 1.12 | `swarmops-store` | no standing workers: a call starts its threads, and a call made inside one runs in line |
 
-Still to come from outside: `camino`, `tempfile`, `zstd`, `rustix`, `postcard`,
+Still to come from outside: `camino`, `zstd`, `rustix`, `postcard`,
 `serde` and `serde_json`, `ignore`, `gix`, `toml`, `quick-xml`, `schemars`, `clap` and
 `signal-hook`, and the derives of `serde`, `schemars` and `clap`.
 
