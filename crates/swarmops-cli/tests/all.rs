@@ -6,6 +6,7 @@
 //! builds no other test target from `tests/` (`autotests = false` in `Cargo.toml`): a new test
 //! file is a `mod` line here.
 
+mod shim_signal_hook;
 mod support;
 
 mod auth;

@@ -67,7 +67,7 @@ RATTLE=<a bootstrapped checkout>/rattle rattle/build.sh
 | `swarmops-expand` | yes | its 55 unit tests pass |
 | serde_core, serde, serde_json, itoa, zmij, cobs, postcard, toml, toml_parser, toml_writer, toml_datetime, serde_spanned, winnow | yes, patched | not run here |
 | schemars, clap, clap_builder, clap_lex, anstream, anstyle, anstyle-parse, anstyle-query, colorchoice, is_terminal_polyfill, utf8parse, strsim | yes, five of them patched | not run here |
-| the fourteen shims below | yes | `proptest`'s own 32, `rustix`'s 23 and `zstd`'s 16 pass; Cargo's tests compare the others with the crates |
+| the shims below | yes | `proptest`'s own 32, `rustix`'s 23, `zstd`'s 16, `process`' 34, `ignore`'s 10, `tar`'s 6 and `signal-hook`'s 6 pass; Cargo's tests compare the others with the crates |
 | `swarmops-core` | yes | its unit test and the 63 of `tests/` pass |
 | `swarmops-merge` | yes | its 3 unit tests pass; `tests/` needs `serde_json` and `diffy` |
 | `swarmops-store` | yes | its unit tests pass; `tests/` needs `swarmops-testkit`, and the `test-hooks` feature does not compile yet |
@@ -96,9 +96,13 @@ the crates give.
 | `rustix` | rustix 1 | `swarmops-store` runs the shim's own tests (`shims/rustix/tests`) over the crate; the Rattle build runs them over the shim | Rattle only: it calls Linux through Rattle's library, and libc's `kill` and `waitid`; no `Pid::from_child` |
 | `rayon` | rayon 1.12 | `swarmops-store` | no standing workers: a call starts its threads, and a call made inside one runs in line |
 | `process` | `swarmops-process`, which under Cargo is `std::process` itself | its own tests (`shims/process/tests`), which `swarmops-process` runs over the standard library and the Rattle build over the shim | Rattle only: it starts a child through libc's `posix_spawnp`, and is `unsafe` code as `rustix` and `zstd` are; of `CommandExt`, `process_group` alone; a name is looked for in the child's `PATH` only when the command changes it |
+| `ignore` | ignore 0.4 | `swarmops-ws`, on random lines and trees, and the shim's own tests (`shims/ignore/tests`) over both | walks with the settings SwarmOps uses and refuses the others; its own matcher in place of a regular expression; a bad line of an ignore file below the root is passed over in silence |
+| `tar` | tar 0.4 | `swarmops-testkit`, byte for byte, and the shim's own tests (`shims/tar/tests`) over both | writes GNU headers; lists links and does not unpack them; refuses sparse members |
+| `quick-xml` | quick-xml 0.42 | `swarmops-ops`, event by event and position by position | the reader over a string alone, with the events the JUnit reader matches; no writer |
+| `signal-hook` | signal-hook 0.4 | `swarmops-cli` runs the shim's own tests (`shims/signal-hook/tests`) over the crate; the Rattle build runs them over the shim | Rattle only: no handler runs; a thread reads `SIGHUP`, `SIGINT` and `SIGTERM` from a `signalfd` and acts a moment after one comes; the first registration has to come before the program starts a thread, and is refused after; it calls libc's `pthread_sigmask` and `raise` |
 
-Still to come from outside: `ignore`, `gix`, `quick-xml`, `tar` and `signal-hook`, and for the
-tests `insta`, `assert_cmd`, `diffy` and `criterion`.
+Still to come from outside: `gix`, and for the tests `insta`, `assert_cmd`, `diffy` and
+`criterion`.
 
 The BLAKE3 shim has no SIMD and no threads. On the same input it gives the same digest as the
 `blake3` crate, and is slower.

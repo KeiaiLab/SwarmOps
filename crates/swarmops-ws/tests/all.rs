@@ -17,6 +17,11 @@ mod rebase;
 mod registry;
 mod run;
 // A shim of `rattle/shims` against the crate it stands in for. Only Cargo's build has that
+// crate, so the Rattle build, where a panic aborts, leaves this module out.
+#[cfg(panic = "unwind")]
+mod shim_ignore;
+mod shim_ignore_behaviour;
+// A shim of `rattle/shims` against the crate it stands in for. Only Cargo's build has that
 // crate, so the Rattle build, where a panic aborts, leaves these modules out.
 #[cfg(panic = "unwind")]
 mod shim_uuid;

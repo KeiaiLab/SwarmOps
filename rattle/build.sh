@@ -15,7 +15,7 @@
 # registry (~/.cargo/registry/src/*) is such a folder, and so is what `cargo vendor
 # --versioned-dirs` writes. The build copies them and applies rattle/patches to the copy.
 #
-# Three shims call foreign code (`foreign` below), so the build also needs the system's C compiler
+# Four shims call foreign code (`foreign` below), so the build also needs the system's C compiler
 # (`cc`) and `libzstd.so.1`, and a program that holds one of them needs that library to run.
 #
 # A test has TEST_SECONDS to end, 60 unless set: a loaded machine may need more.
@@ -59,6 +59,10 @@ tempfile rattle/shims/tempfile/src/lib.rs
 proptest rattle/shims/proptest/src/lib.rs
 rustix rattle/shims/rustix/src/lib.rs
 swarmops_process rattle/shims/process/src/lib.rs
+ignore rattle/shims/ignore/src/lib.rs
+tar rattle/shims/tar/src/lib.rs
+quick_xml rattle/shims/quick-xml/src/lib.rs
+signal_hook rattle/shims/signal-hook/src/lib.rs
 zstd rattle/shims/zstd/src/lib.rs
 swarmops_expand rattle/expand/src/lib.rs
 swarmops_core crates/swarmops-core/src/lib.rs blake3 hex
@@ -133,6 +137,7 @@ EOF
 foreign() {
   cat <<'EOF'
 rustix
+signal_hook
 swarmops_process
 zstd -l:libzstd.so.1
 EOF
@@ -151,6 +156,9 @@ rustix_tests rattle/shims/rustix/tests/behaviour.rs - rustix
 zstd_tests rattle/shims/zstd/tests/behaviour.rs - zstd
 process_tests rattle/shims/process/tests/behaviour.rs - swarmops_process
 process_signal_tests rattle/shims/process/tests/signals.rs - swarmops_process
+ignore_tests rattle/shims/ignore/tests/behaviour.rs - ignore
+tar_tests rattle/shims/tar/tests/behaviour.rs crates/swarmops-testkit tar
+signal_hook_tests rattle/shims/signal-hook/tests/behaviour.rs - signal_hook rustix
 swarmops_expand rattle/expand/src/lib.rs -
 swarmops_store crates/swarmops-store/src/lib.rs crates/swarmops-store swarmops_core blake3 crc32fast getrandom libc rayon tempfile zstd rustix proptest swarmops_process
 swarmops_api expanded:crates/swarmops-api/src/lib.rs crates/swarmops-api serde serde_json serde_core schemars

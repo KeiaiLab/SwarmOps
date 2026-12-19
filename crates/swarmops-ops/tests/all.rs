@@ -8,6 +8,10 @@ mod forge;
 mod ops;
 #[cfg(feature = "test-hooks")]
 mod queue;
+// A shim of `rattle/shims` against the crate it stands in for. Only Cargo's build has that
+// crate, so the Rattle build, where a panic aborts, leaves this module out.
+#[cfg(panic = "unwind")]
+mod shim_quick_xml;
 
 /// Every test file is a module here: with `autotests = false` Cargo builds no target from a file
 /// of `tests/` that no `mod` line names, and its tests would never run (jj's
