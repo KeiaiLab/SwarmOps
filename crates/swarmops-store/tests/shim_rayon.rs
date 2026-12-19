@@ -222,6 +222,28 @@ macro_rules! suite {
                 });
             }
 
+            /// A slice held by reference, as the workspaces' scan and writes hold theirs: `par_iter`
+            /// on the reference walks the slice.
+            #[test]
+            fn a_borrowed_slice_is_walked_as_the_slice_is() {
+                everywhere(|| {
+                    for len in SIZES {
+                        let input = numbers(len);
+                        let borrowed: &[usize] = &input;
+                        let got: Vec<usize> = borrowed.par_iter().map(|&n| n + 2).collect();
+                        assert_eq!(got, (2..len + 2).collect::<Vec<_>>(), "{len} items");
+
+                        let seen = AtomicUsize::new(0);
+                        let each: Result<(), Failure> = borrowed.par_iter().try_for_each(|_| {
+                            seen.fetch_add(1, Ordering::Relaxed);
+                            Ok(())
+                        });
+                        assert_eq!(each, Ok(()));
+                        assert_eq!(seen.into_inner(), len);
+                    }
+                });
+            }
+
             #[test]
             fn a_slice_maps_into_a_result_of_a_vec() {
                 everywhere(|| {
@@ -744,6 +766,22 @@ fn the_shim_returns_the_first_error_in_input_order() {
             (0..=first).all(|n| ran.contains(&n)),
             "all up to {first} ran"
         );
+    }
+}
+
+/// The shim's own impl, which rayon does not have: a reference to a borrowed slice is a parallel
+/// iterator over the slice's items, in their order. It is what `par_iter` on a `&[T]` resolves
+/// to under Rattle, where a slice cannot be the type a trait is implemented for.
+#[test]
+fn the_shim_walks_a_reference_to_a_borrowed_slice() {
+    use mine::prelude::*;
+    for len in SIZES {
+        let input: Vec<usize> = (0..len).collect();
+        let borrowed: &[usize] = &input;
+        let by_reference: &&[usize] = &borrowed;
+        let got: Vec<usize> = by_reference.into_par_iter().map(|&n| n * 2).collect();
+        let want: Vec<usize> = input.iter().map(|&n| n * 2).collect();
+        assert_eq!(got, want, "{len} items");
     }
 }
 

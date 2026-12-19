@@ -10,7 +10,7 @@ use swarmops_api::{
 };
 use swarmops_ws::state::{self, SWARMWS_DIR};
 use swarmops_ws::status::MAX_STATUS_OUTSIDE;
-use swarmops_ws::{HostFs, HostMeta, RealFs, RealHost};
+use swarmops_ws::{HostFs, HostMeta, HostResult, RealFs, RealHost};
 
 use crate::fixture::{AGENT, Fixture, Put, Watched, change, changes, remove, tree_of, write};
 
@@ -224,7 +224,7 @@ mod same_tick {
 
     use swarmops_ws::hostfs::HostMeta;
     use swarmops_ws::state::SWARMWS_DIR;
-    use swarmops_ws::{HostFs, RealHost};
+    use swarmops_ws::{HostFs, HostResult, RealHost};
 
     /// The real host, but for the mtime of `path`.
     pub struct SameTick {
@@ -298,11 +298,11 @@ mod same_tick {
     }
 
     impl HostFs for SameTick {
-        fn write_file(&self, root: &Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
+        fn write_file(&self, root: &Path, rel: &str, bytes: &[u8]) -> HostResult<()> {
             self.inner.write_file(root, rel, bytes)
         }
 
-        fn symlink(&self, root: &Path, rel: &str, target: &str) -> io::Result<()> {
+        fn symlink(&self, root: &Path, rel: &str, target: &str) -> HostResult<()> {
             self.inner.symlink(root, rel, target)
         }
 
@@ -328,19 +328,19 @@ mod same_tick {
             self.inner.read_dir(path)
         }
 
-        fn remove_file(&self, root: &Path, rel: &str) -> io::Result<()> {
+        fn remove_file(&self, root: &Path, rel: &str) -> HostResult<()> {
             self.inner.remove_file(root, rel)
         }
 
-        fn remove_dir_if_empty(&self, root: &Path, rel: &str) -> io::Result<bool> {
+        fn remove_dir_if_empty(&self, root: &Path, rel: &str) -> HostResult<bool> {
             self.inner.remove_dir_if_empty(root, rel)
         }
 
-        fn create_dir_all(&self, root: &Path, rel: &str) -> io::Result<()> {
+        fn create_dir_all(&self, root: &Path, rel: &str) -> HostResult<()> {
             self.inner.create_dir_all(root, rel)
         }
 
-        fn rename(&self, root: &Path, from: &str, to: &str) -> io::Result<()> {
+        fn rename(&self, root: &Path, from: &str, to: &str) -> HostResult<()> {
             self.inner.rename(root, from, to)
         }
 
@@ -348,7 +348,7 @@ mod same_tick {
             self.inner.read_link(path)
         }
 
-        fn set_mode(&self, root: &Path, rel: &str, mode: u32) -> io::Result<()> {
+        fn set_mode(&self, root: &Path, rel: &str, mode: u32) -> HostResult<()> {
             self.inner.set_mode(root, rel, mode)
         }
     }
@@ -992,10 +992,10 @@ impl SwapHost {
 }
 
 impl HostFs for SwapHost {
-    fn write_file(&self, root: &std::path::Path, rel: &str, bytes: &[u8]) -> std::io::Result<()> {
+    fn write_file(&self, root: &std::path::Path, rel: &str, bytes: &[u8]) -> HostResult<()> {
         RealHost::default().write_file(root, rel, bytes)
     }
-    fn symlink(&self, root: &std::path::Path, rel: &str, target: &str) -> std::io::Result<()> {
+    fn symlink(&self, root: &std::path::Path, rel: &str, target: &str) -> HostResult<()> {
         RealHost::default().symlink(root, rel, target)
     }
     fn symlink_metadata(&self, path: &std::path::Path) -> std::io::Result<Option<HostMeta>> {
@@ -1007,22 +1007,22 @@ impl HostFs for SwapHost {
     fn read_dir(&self, path: &std::path::Path) -> std::io::Result<Vec<String>> {
         RealHost::default().read_dir(path)
     }
-    fn remove_file(&self, root: &std::path::Path, rel: &str) -> std::io::Result<()> {
+    fn remove_file(&self, root: &std::path::Path, rel: &str) -> HostResult<()> {
         RealHost::default().remove_file(root, rel)
     }
-    fn remove_dir_if_empty(&self, root: &std::path::Path, rel: &str) -> std::io::Result<bool> {
+    fn remove_dir_if_empty(&self, root: &std::path::Path, rel: &str) -> HostResult<bool> {
         RealHost::default().remove_dir_if_empty(root, rel)
     }
-    fn create_dir_all(&self, root: &std::path::Path, rel: &str) -> std::io::Result<()> {
+    fn create_dir_all(&self, root: &std::path::Path, rel: &str) -> HostResult<()> {
         RealHost::default().create_dir_all(root, rel)
     }
-    fn rename(&self, root: &std::path::Path, from: &str, to: &str) -> std::io::Result<()> {
+    fn rename(&self, root: &std::path::Path, from: &str, to: &str) -> HostResult<()> {
         RealHost::default().rename(root, from, to)
     }
     fn read_link(&self, path: &std::path::Path) -> std::io::Result<String> {
         RealHost::default().read_link(path)
     }
-    fn set_mode(&self, root: &std::path::Path, rel: &str, mode: u32) -> std::io::Result<()> {
+    fn set_mode(&self, root: &std::path::Path, rel: &str, mode: u32) -> HostResult<()> {
         RealHost::default().set_mode(root, rel, mode)
     }
 }

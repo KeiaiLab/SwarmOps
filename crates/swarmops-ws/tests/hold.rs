@@ -18,7 +18,7 @@ use swarmops_store::utf8_path;
 use swarmops_ws::hostfs::HostMeta;
 use swarmops_ws::registry::Registry;
 use swarmops_ws::state;
-use swarmops_ws::{HostFs, RealFs, RealHost};
+use swarmops_ws::{HostFs, HostResult, RealFs, RealHost};
 
 use crate::fixture::{AGENT, Fixture, Put, write};
 
@@ -93,14 +93,14 @@ impl NoHoldHost {
 }
 
 impl HostFs for NoHoldHost {
-    fn write_file(&self, root: &Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
+    fn write_file(&self, root: &Path, rel: &str, bytes: &[u8]) -> HostResult<()> {
         if NoHoldHost::refuses(root, rel) {
-            return Err(io::Error::other("refused by the test"));
+            return Err(io::Error::other("refused by the test").into());
         }
         self.0.write_file(root, rel, bytes)
     }
 
-    fn symlink(&self, root: &Path, rel: &str, target: &str) -> io::Result<()> {
+    fn symlink(&self, root: &Path, rel: &str, target: &str) -> HostResult<()> {
         self.0.symlink(root, rel, target)
     }
 
@@ -116,19 +116,19 @@ impl HostFs for NoHoldHost {
         self.0.read_dir(path)
     }
 
-    fn remove_file(&self, root: &Path, rel: &str) -> io::Result<()> {
+    fn remove_file(&self, root: &Path, rel: &str) -> HostResult<()> {
         self.0.remove_file(root, rel)
     }
 
-    fn remove_dir_if_empty(&self, root: &Path, rel: &str) -> io::Result<bool> {
+    fn remove_dir_if_empty(&self, root: &Path, rel: &str) -> HostResult<bool> {
         self.0.remove_dir_if_empty(root, rel)
     }
 
-    fn create_dir_all(&self, root: &Path, rel: &str) -> io::Result<()> {
+    fn create_dir_all(&self, root: &Path, rel: &str) -> HostResult<()> {
         self.0.create_dir_all(root, rel)
     }
 
-    fn rename(&self, root: &Path, from: &str, to: &str) -> io::Result<()> {
+    fn rename(&self, root: &Path, from: &str, to: &str) -> HostResult<()> {
         self.0.rename(root, from, to)
     }
 
@@ -136,7 +136,7 @@ impl HostFs for NoHoldHost {
         self.0.read_link(path)
     }
 
-    fn set_mode(&self, root: &Path, rel: &str, mode: u32) -> io::Result<()> {
+    fn set_mode(&self, root: &Path, rel: &str, mode: u32) -> HostResult<()> {
         self.0.set_mode(root, rel, mode)
     }
 }

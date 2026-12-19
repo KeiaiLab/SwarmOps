@@ -516,6 +516,20 @@ fn a_signal_reaches_only_a_process_that_exists() {
 }
 
 #[test]
+fn a_childs_pid_is_its_process_number() {
+    // 1. A child that ends at once: its pid is the number the child itself reports.
+    let mut child = swarmops_process::Command::new("true").spawn().unwrap();
+    let pid = Pid::from_child(&child);
+    assert_eq!(pid.as_raw_nonzero().get().cast_unsigned(), child.id());
+
+    // 2. That pid names the child to `waitid`, which sees it exit and leaves it to be reaped.
+    let how = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
+    let seen = rustix::process::waitid(WaitId::Pid(pid), how).unwrap();
+    assert!(seen.is_some_and(|status| status.exited()));
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
 fn waitid_refuses_a_process_that_is_no_child() {
     let me = Pid::from_raw(i32::try_from(std::process::id()).unwrap()).unwrap();
     let how = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;

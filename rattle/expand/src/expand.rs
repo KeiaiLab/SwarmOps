@@ -537,6 +537,16 @@ mod tests {
     }
 
     #[test]
+    fn a_tag_is_written_as_a_reference_to_its_string() {
+        let src = "#[derive(Serialize)]\n#[serde(tag = \"kind\", rename_all = \"snake_case\")]\n\
+                   enum E {\n    A,\n    B { x: u8 },\n}\n";
+        let out = expand(src).expect("it expands");
+        assert!(out.contains("state.serialize_field(\"kind\", &\"a\")?;"));
+        assert!(out.contains("state.serialize_field(\"kind\", &\"b\")?;"));
+        assert!(!out.contains("(\"kind\", \""));
+    }
+
+    #[test]
     fn unsupported_shapes_are_refused_by_line() {
         let cases = [
             ("#[derive(Serialize)]\nstruct A(u8, u8);", 1, "tuple struct"),

@@ -20,6 +20,9 @@ mod run;
 // crate, so the Rattle build, where a panic aborts, leaves this module out.
 #[cfg(panic = "unwind")]
 mod shim_ignore;
+// The crate's own tests of what the shim stands in for, read from outside this crate's folder:
+// the Rattle build runs that file over the shim by itself (`ignore_tests` of `rattle/build.sh`).
+#[cfg(panic = "unwind")]
 mod shim_ignore_behaviour;
 // A shim of `rattle/shims` against the crate it stands in for. Only Cargo's build has that
 // crate, so the Rattle build, where a panic aborts, leaves these modules out.

@@ -57,8 +57,8 @@ uuid rattle/shims/uuid/src/lib.rs
 rayon rattle/shims/rayon/src/lib.rs
 tempfile rattle/shims/tempfile/src/lib.rs
 proptest rattle/shims/proptest/src/lib.rs
-rustix rattle/shims/rustix/src/lib.rs
 swarmops_process rattle/shims/process/src/lib.rs
+rustix rattle/shims/rustix/src/lib.rs swarmops_process
 ignore rattle/shims/ignore/src/lib.rs
 tar rattle/shims/tar/src/lib.rs
 quick_xml rattle/shims/quick-xml/src/lib.rs
@@ -97,6 +97,7 @@ clap outside:clap-4.6.7 clap_builder anstyle anstream clap_lex strsim anstyle_pa
 swarmops_api expanded:crates/swarmops-api/src/lib.rs serde serde_json serde_core schemars
 swarmops_repo expanded:crates/swarmops-repo/src/lib.rs swarmops_core swarmops_merge swarmops_store swarmops_process blake3 postcard serde
 swarmops_testkit expanded:crates/swarmops-testkit/src/lib.rs swarmops_core swarmops_process swarmops_repo swarmops_store base64 serde serde_json tar tempfile
+swarmops_ws expanded:crates/swarmops-ws/src/lib.rs swarmops_api swarmops_core swarmops_merge swarmops_store swarmops_process rayon base64 serde serde_json blake3 tempfile ignore uuid rustix
 EOF
 }
 
@@ -155,7 +156,7 @@ swarmops_core crates/swarmops-core/src/lib.rs - blake3 hex
 swarmops_merge crates/swarmops-merge/src/lib.rs - swarmops_core imara_diff proptest
 core_tests crates/swarmops-core/tests/all.rs crates/swarmops-core swarmops_core blake3 hex proptest
 proptest_tests rattle/shims/proptest/tests/invariants.rs - proptest
-rustix_tests rattle/shims/rustix/tests/behaviour.rs - rustix
+rustix_tests rattle/shims/rustix/tests/behaviour.rs - rustix swarmops_process
 zstd_tests rattle/shims/zstd/tests/behaviour.rs - zstd
 process_tests rattle/shims/process/tests/behaviour.rs - swarmops_process
 process_signal_tests rattle/shims/process/tests/signals.rs - swarmops_process
@@ -168,6 +169,8 @@ swarmops_api expanded:crates/swarmops-api/src/lib.rs crates/swarmops-api serde s
 api_tests expanded:crates/swarmops-api/tests/all.rs crates/swarmops-api swarmops_api serde serde_json serde_core schemars
 swarmops_repo expanded:crates/swarmops-repo/src/lib.rs crates/swarmops-repo swarmops_core swarmops_merge swarmops_store swarmops_process blake3 postcard serde tempfile
 store_tests expanded:crates/swarmops-store/tests/all.rs crates/swarmops-store swarmops_store swarmops_core swarmops_testkit swarmops_process proptest blake3 crc32fast getrandom libc rayon tempfile zstd rustix
+swarmops_ws expanded:crates/swarmops-ws/src/lib.rs crates/swarmops-ws swarmops_api swarmops_core swarmops_merge swarmops_store swarmops_process rayon base64 serde serde_json blake3 tempfile ignore uuid rustix swarmops_testkit proptest
+ws_run_tests crates/swarmops-ws/tests/run.rs crates/swarmops-ws swarmops_ws swarmops_api swarmops_core swarmops_merge swarmops_store swarmops_process rayon base64 serde serde_json blake3 tempfile ignore uuid rustix swarmops_testkit proptest
 EOF
 }
 
@@ -335,4 +338,5 @@ while read -r name root manifest dependencies; do
 done < <(tests)
 echo "  not run: crates/swarmops-merge/tests/all.rs, which needs serde_json and diffy"
 echo "  not run: crates/swarmops-repo/tests/all.rs"
+echo "  not run: crates/swarmops-ws/tests/all.rs but its run.rs, which needs swarmops-ops"
 echo "built with Rattle, with no proofs: $(crates | wc -l) crates, $(tests | wc -l) sets of tests"

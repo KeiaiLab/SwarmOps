@@ -88,6 +88,18 @@ impl Pid {
         }
     }
 
+    /// The process of `child`, a child this process started.
+    ///
+    /// # Panics
+    ///
+    /// If the child's number is not one a process has: 0, or above `i32::MAX`. The system
+    /// gives no child such a number.
+    #[must_use]
+    pub fn from_child(child: &swarmops_process::Child) -> Self {
+        let raw = RawPid::try_from(child.id()).ok().and_then(Self::from_raw);
+        raw.expect("a child's process number is above 0 and fits an i32")
+    }
+
     /// The process's number, which is not 0.
     #[must_use]
     pub const fn as_raw_nonzero(self) -> NonZeroI32 {

@@ -274,6 +274,14 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
 
 ### Changed
 
+- `swarmops-ws`: a write of `HostFs` (`write_file`, `write_private`, `symlink`, `remove_file`,
+  `remove_dir_if_empty`, `create_dir_all`, `rename`, `set_mode`) returns `HostResult`, whose error
+  is the new `HostError`: `Swapped` (the path a write found replaced below the root), `Unopened`
+  (a directory that would not open, and why) or `Io` (the host's own error); `volume::probe`
+  returns it too. The reads keep `io::Result`. Before, a write said which of the two it met in a
+  value carried inside an `io::Error`, which the Rattle build's `io::Error` does not give back. No
+  command's output or error changes: the codes, messages and details are those of before. A
+  `HostFs` of one's own changes the return type of those eight methods.
 - `git export`, and so `push` and `sync`, also records in the external id index a commit that
   its changeset holds as its `git.oid` and exports to, where the index has no entry for it: a
   signed land's, or that of a changeset another store sent over `so://`. Before, it recorded the

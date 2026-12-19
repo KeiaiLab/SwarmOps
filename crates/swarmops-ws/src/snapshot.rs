@@ -566,6 +566,9 @@ mod tests {
     use std::sync::Arc;
 
     use swarmops_api::{CommitReq, Identity, StoreOps};
+    // What opens a store goes through `swarmops-ops`, which the Rattle build does not hold yet:
+    // each item marked `panic = "unwind"` below is Cargo's alone.
+    #[cfg(panic = "unwind")]
     use swarmops_ops::LocalOps;
 
     use super::*;
@@ -574,6 +577,7 @@ mod tests {
 
     /// A store of a head holding `a.txt` and `b.txt`, a snapshot `S` and a rebased head `H'` on
     /// it, each the head with `ours` and `theirs` put; what `carry` decides for `a.txt`.
+    #[cfg(panic = "unwind")]
     fn carry_of(ours: &str, theirs: &str) -> Carried {
         // 1. A store, its head.
         let tmp = tempfile::tempdir().unwrap();
@@ -616,6 +620,7 @@ mod tests {
     }
 
     /// The content a carried change puts.
+    #[cfg(panic = "unwind")]
     fn put_of(carried: &Carried) -> Option<&ContentInput> {
         carried
             .changes
@@ -625,6 +630,7 @@ mod tests {
 
     /// `H'` left the path as the head had it: S's entry, by blob id.
     #[test]
+    #[cfg(panic = "unwind")]
     fn a_path_the_new_head_left_carries_the_snapshots_entry() {
         let carried = carry_of("1\nmine\n3\n", "");
         assert_eq!(carried.dropped, Vec::<String>::new());
@@ -633,6 +639,7 @@ mod tests {
 
     /// `H'` holds S's entry already: nothing to change, nothing dropped.
     #[test]
+    #[cfg(panic = "unwind")]
     fn a_path_the_new_head_holds_already_changes_nothing() {
         let carried = carry_of("1\nsame\n3\n", "1\nsame\n3\n");
         assert_eq!(carried, Carried::default());
@@ -640,6 +647,7 @@ mod tests {
 
     /// Both changed different lines of a text file: the merged bytes.
     #[test]
+    #[cfg(panic = "unwind")]
     fn a_clean_merge_carries_the_merged_bytes() {
         let carried = carry_of("one\n2\n3\n", "1\n2\nthree\n");
         assert_eq!(carried.dropped, Vec::<String>::new());
@@ -651,6 +659,7 @@ mod tests {
 
     /// Both changed the same line: dropped, no change.
     #[test]
+    #[cfg(panic = "unwind")]
     fn a_conflicting_edit_is_dropped() {
         let carried = carry_of("1\nmine\n3\n", "1\ntheirs\n3\n");
         assert_eq!(carried.changes, []);

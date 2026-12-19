@@ -255,6 +255,73 @@ fn a_walk_with_no_filter_of_its_own_lists_everything() {
     }
 }
 
+/// Every entry a parallel scan of `root` lists, in no order.
+fn found_in_parallel(root: &Path) -> Vec<ignore::DirEntry> {
+    let found = Mutex::new(Vec::new());
+    scan(root).build_parallel().run(|| {
+        Box::new(|entry| {
+            found.lock().unwrap().push(entry.unwrap());
+            WalkState::Continue
+        })
+    });
+    found.into_inner().unwrap()
+}
+
+#[test]
+fn an_entrys_metadata_is_its_own_and_an_error_once_it_is_gone() {
+    // 1. A file of five bytes and a link to it, found by both walks.
+    let scratch = Scratch::new("metadata");
+    scratch.file("five", "12345");
+    std::os::unix::fs::symlink("five", scratch.0.join("to-five")).unwrap();
+    let serial: Vec<_> = scan(&scratch.0).build().map(Result::unwrap).collect();
+    let walks = [serial, found_in_parallel(&scratch.0)];
+
+    // 2. Each entry's metadata is that of its own path: a link's is the link's.
+    for entries in &walks {
+        assert_eq!(entries.len(), 3);
+        for entry in entries {
+            let meta = entry.metadata().unwrap();
+            if entry.file_name() == "five" {
+                assert!(meta.is_file());
+                assert_eq!(meta.len(), 5);
+            } else if entry.file_name() == "to-five" {
+                assert!(meta.file_type().is_symlink());
+            } else {
+                assert!(meta.is_dir());
+            }
+        }
+    }
+
+    // 3. A root that is a link to a file: the serial walk reads the file's, the parallel walk
+    //    the link's.
+    let link = scratch.0.join("to-five");
+    let root = scan(&link).build().next().unwrap().unwrap();
+    assert_eq!(root.metadata().unwrap().len(), 5);
+    let roots = found_in_parallel(&link);
+    assert_eq!(roots.len(), 1);
+    assert!(roots[0].metadata().unwrap().file_type().is_symlink());
+
+    // 4. The file gone: an error at the entry's depth that names its path.
+    let gone = scratch.0.join("five");
+    fs::remove_file(&gone).unwrap();
+    for entries in &walks {
+        let entry = entries.iter().find(|entry| entry.file_name() == "five");
+        let error = entry.unwrap().metadata().unwrap_err();
+        let ignore::Error::WithPath { path, err } = &error else {
+            panic!("no path: {error:?}");
+        };
+        assert_eq!(*path, gone);
+        assert!(matches!(**err, ignore::Error::WithDepth { depth: 1, .. }));
+        let io = error.io_error().unwrap();
+        assert_eq!(io.kind(), std::io::ErrorKind::NotFound);
+        assert!(
+            error
+                .to_string()
+                .starts_with(&format!("{}: ", gone.display()))
+        );
+    }
+}
+
 #[test]
 fn a_missing_root_is_an_error_that_names_it() {
     let scratch = Scratch::new("missing");

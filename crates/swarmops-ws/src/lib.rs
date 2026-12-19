@@ -67,7 +67,7 @@ pub use delete::delete;
 pub use diff::diff;
 pub use discard::discard;
 pub use hold::{HOLD_FORMAT, WS_LEASE_S};
-pub use hostfs::{HostFs, HostMeta, RealHost};
+pub use hostfs::{HostError, HostFs, HostMeta, HostResult, RealHost};
 pub use info::info;
 pub use land::land;
 pub use list::list;

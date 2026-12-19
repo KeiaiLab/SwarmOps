@@ -769,7 +769,7 @@ pub mod sweep {
     };
     use swarmops_store::{CrashAtFs, FsMethod, LinkOutcome};
     use swarmops_testkit::child;
-    use swarmops_ws::hostfs::{CrashAtHost, HostMeta};
+    use swarmops_ws::hostfs::{CrashAtHost, HostMeta, HostResult};
     use swarmops_ws::pending::PendingOp;
     use swarmops_ws::registry::Registry;
     use swarmops_ws::state::SWARMWS_DIR;
@@ -992,12 +992,12 @@ pub mod sweep {
     }
 
     impl HostFs for TraceHost {
-        fn write_file(&self, root: &Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
+        fn write_file(&self, root: &Path, rel: &str, bytes: &[u8]) -> HostResult<()> {
             self.note("write_file", &root.join(rel))?;
             self.inner.write_file(root, rel, bytes)
         }
 
-        fn symlink(&self, root: &Path, rel: &str, target: &str) -> io::Result<()> {
+        fn symlink(&self, root: &Path, rel: &str, target: &str) -> HostResult<()> {
             self.note("symlink", &root.join(rel))?;
             self.inner.symlink(root, rel, target)
         }
@@ -1014,20 +1014,20 @@ pub mod sweep {
             self.inner.read_dir(path)
         }
 
-        fn remove_file(&self, root: &Path, rel: &str) -> io::Result<()> {
+        fn remove_file(&self, root: &Path, rel: &str) -> HostResult<()> {
             self.note("remove_file", &root.join(rel))?;
             self.inner.remove_file(root, rel)
         }
 
-        fn remove_dir_if_empty(&self, root: &Path, rel: &str) -> io::Result<bool> {
+        fn remove_dir_if_empty(&self, root: &Path, rel: &str) -> HostResult<bool> {
             self.inner.remove_dir_if_empty(root, rel)
         }
 
-        fn create_dir_all(&self, root: &Path, rel: &str) -> io::Result<()> {
+        fn create_dir_all(&self, root: &Path, rel: &str) -> HostResult<()> {
             self.inner.create_dir_all(root, rel)
         }
 
-        fn rename(&self, root: &Path, from: &str, to: &str) -> io::Result<()> {
+        fn rename(&self, root: &Path, from: &str, to: &str) -> HostResult<()> {
             self.note("rename", &root.join(to))?;
             self.inner.rename(root, from, to)
         }
@@ -1036,7 +1036,7 @@ pub mod sweep {
             self.inner.read_link(path)
         }
 
-        fn set_mode(&self, root: &Path, rel: &str, mode: u32) -> io::Result<()> {
+        fn set_mode(&self, root: &Path, rel: &str, mode: u32) -> HostResult<()> {
             self.note("set_mode", &root.join(rel))?;
             self.inner.set_mode(root, rel, mode)
         }

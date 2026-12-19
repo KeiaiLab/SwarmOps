@@ -66,17 +66,18 @@ RATTLE=<a bootstrapped checkout>/rattle rattle/build.sh
 
 | Crate | Compiles with Rattle | Its tests under Rattle |
 |---|---|---|
-| `swarmops-expand` | yes | its 55 unit tests pass |
+| `swarmops-expand` | yes | its 56 unit tests pass |
 | serde_core, serde, serde_json, itoa, zmij, cobs, postcard, toml, toml_parser, toml_writer, toml_datetime, serde_spanned, winnow | yes, patched | not run here |
 | schemars, clap, clap_builder, clap_lex, anstream, anstyle, anstyle-parse, anstyle-query, colorchoice, is_terminal_polyfill, utf8parse, strsim | yes, five of them patched | not run here |
-| the shims below | yes | `proptest`'s own 32, `rustix`'s 23, `zstd`'s 16, `process`' 34, `ignore`'s 10, `tar`'s 6 and `signal-hook`'s 6 pass; Cargo's tests compare the others with the crates |
+| the shims below | yes | `proptest`'s own 32, `rustix`'s 24, `zstd`'s 16, `process`' 34, `ignore`'s 11, `tar`'s 6 and `signal-hook`'s 6 pass; Cargo's tests compare the others with the crates |
 | `swarmops-core` | yes | its unit test and the 63 of `tests/` pass |
 | `swarmops-merge` | yes | its 3 unit tests pass; `tests/` needs `serde_json` and `diffy` |
 | `swarmops-store` | yes | its 113 unit tests and 374 of `tests/` pass; the `test-hooks` feature does not compile yet, so the tests that need it are not built |
 | `swarmops-api` | yes | its 5 unit tests and the 91 of `tests/` pass |
 | `swarmops-repo` | yes | 24 of its 25 unit tests pass (the other needs `test-hooks`); `tests/` needs `swarmops-testkit` |
 | `swarmops-testkit` | yes, with its default features | it has none of its own under Rattle |
-| the other four (`ws`, `git`, `ops`, `cli`) | not yet | |
+| `swarmops-ws` | yes | 31 of its unit tests pass (the 12 others open a store through `swarmops-ops`) and the 8 of `tests/run.rs`; the rest of `tests/` needs `swarmops-ops`, and `stale` the test kit's `git` |
+| the other three (`git`, `ops`, `cli`) | not yet | |
 
 Nothing is proved yet, and no contract is written. The shims are known to behave as the crates
 do under Cargo; under Rattle they compile, and a program that calls seven of them printed what
@@ -96,8 +97,8 @@ the crates give.
 | `tempfile` | tempfile 3 | `swarmops-store` | the calls SwarmOps makes; an unnamed file has a name for an instant and mode 0600, where the crate asks for `O_TMPFILE` and leaves the mode to the umask |
 | `memchr` | memchr 2.8 | `swarmops-merge` | the three searches `serde_json` calls and their iterators, a byte at a time |
 | `proptest` | proptest 1.12 | its own package's tests (`shims/proptest/tests`) | draws values and does not shrink a failure; its own distributions and seeds; the forms SwarmOps' tests use |
-| `rustix` | rustix 1 | `swarmops-store` runs the shim's own tests (`shims/rustix/tests`) over the crate; the Rattle build runs them over the shim | Rattle only: it calls Linux through Rattle's library, and libc's `kill` and `waitid`; no `Pid::from_child` |
-| `rayon` | rayon 1.12 | `swarmops-store` | no standing workers: a call starts its threads, and a call made inside one runs in line |
+| `rustix` | rustix 1 | `swarmops-store` runs the shim's own tests (`shims/rustix/tests`) over the crate; the Rattle build runs them over the shim | Rattle only: it calls Linux through Rattle's library, and libc's `kill` and `waitid`; `Pid::from_child` takes the `process` shim's child |
+| `rayon` | rayon 1.12 | `swarmops-store` | no standing workers: a call starts its threads, and a call made inside one runs in line; a reference to a borrowed slice is a parallel iterator too, which `par_iter` on a `&[T]` needs under Rattle |
 | `process` | `swarmops-process`, which under Cargo is `std::process` itself | its own tests (`shims/process/tests`), which `swarmops-process` runs over the standard library and the Rattle build over the shim | Rattle only: it starts a child through libc's `posix_spawnp`, and is `unsafe` code as `rustix` and `zstd` are; of `CommandExt`, `process_group` alone; a name is looked for in the child's `PATH` only when the command changes it; `abort` is the C library's |
 | `ignore` | ignore 0.4 | `swarmops-ws`, on random lines and trees, and the shim's own tests (`shims/ignore/tests`) over both | walks with the settings SwarmOps uses and refuses the others; its own matcher in place of a regular expression; a bad line of an ignore file below the root is passed over in silence |
 | `tar` | tar 0.4 | `swarmops-testkit`, byte for byte, and the shim's own tests (`shims/tar/tests`) over both | writes GNU headers; lists links and does not unpack them; refuses sparse members |

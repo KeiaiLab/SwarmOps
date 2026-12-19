@@ -1021,7 +1021,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::hostfs::RealHost;
+    use crate::hostfs::{HostResult, RealHost};
 
     use swarmops_store::utf8_path;
 
@@ -1035,10 +1035,10 @@ mod tests {
     }
 
     impl HostFs for SlowReads {
-        fn write_file(&self, root: &Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
+        fn write_file(&self, root: &Path, rel: &str, bytes: &[u8]) -> HostResult<()> {
             RealHost.write_file(root, rel, bytes)
         }
-        fn symlink(&self, root: &Path, rel: &str, target: &str) -> io::Result<()> {
+        fn symlink(&self, root: &Path, rel: &str, target: &str) -> HostResult<()> {
             RealHost.symlink(root, rel, target)
         }
         fn symlink_metadata(&self, path: &Path) -> io::Result<Option<HostMeta>> {
@@ -1056,22 +1056,22 @@ mod tests {
         fn read_dir(&self, path: &Path) -> io::Result<Vec<String>> {
             RealHost.read_dir(path)
         }
-        fn remove_file(&self, root: &Path, rel: &str) -> io::Result<()> {
+        fn remove_file(&self, root: &Path, rel: &str) -> HostResult<()> {
             RealHost.remove_file(root, rel)
         }
-        fn remove_dir_if_empty(&self, root: &Path, rel: &str) -> io::Result<bool> {
+        fn remove_dir_if_empty(&self, root: &Path, rel: &str) -> HostResult<bool> {
             RealHost.remove_dir_if_empty(root, rel)
         }
-        fn create_dir_all(&self, root: &Path, rel: &str) -> io::Result<()> {
+        fn create_dir_all(&self, root: &Path, rel: &str) -> HostResult<()> {
             RealHost.create_dir_all(root, rel)
         }
-        fn rename(&self, root: &Path, from: &str, to: &str) -> io::Result<()> {
+        fn rename(&self, root: &Path, from: &str, to: &str) -> HostResult<()> {
             RealHost.rename(root, from, to)
         }
         fn read_link(&self, path: &Path) -> io::Result<String> {
             RealHost.read_link(path)
         }
-        fn set_mode(&self, root: &Path, rel: &str, mode: u32) -> io::Result<()> {
+        fn set_mode(&self, root: &Path, rel: &str, mode: u32) -> HostResult<()> {
             RealHost.set_mode(root, rel, mode)
         }
     }
@@ -1107,10 +1107,10 @@ mod tests {
     }
 
     impl HostFs for FoldingStat {
-        fn write_file(&self, root: &Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
+        fn write_file(&self, root: &Path, rel: &str, bytes: &[u8]) -> HostResult<()> {
             RealHost.write_file(root, rel, bytes)
         }
-        fn symlink(&self, root: &Path, rel: &str, target: &str) -> io::Result<()> {
+        fn symlink(&self, root: &Path, rel: &str, target: &str) -> HostResult<()> {
             RealHost.symlink(root, rel, target)
         }
         fn symlink_metadata(&self, path: &Path) -> io::Result<Option<HostMeta>> {
@@ -1125,22 +1125,22 @@ mod tests {
         fn read_dir(&self, path: &Path) -> io::Result<Vec<String>> {
             RealHost.read_dir(path)
         }
-        fn remove_file(&self, root: &Path, rel: &str) -> io::Result<()> {
+        fn remove_file(&self, root: &Path, rel: &str) -> HostResult<()> {
             RealHost.remove_file(root, rel)
         }
-        fn remove_dir_if_empty(&self, root: &Path, rel: &str) -> io::Result<bool> {
+        fn remove_dir_if_empty(&self, root: &Path, rel: &str) -> HostResult<bool> {
             RealHost.remove_dir_if_empty(root, rel)
         }
-        fn create_dir_all(&self, root: &Path, rel: &str) -> io::Result<()> {
+        fn create_dir_all(&self, root: &Path, rel: &str) -> HostResult<()> {
             RealHost.create_dir_all(root, rel)
         }
-        fn rename(&self, root: &Path, from: &str, to: &str) -> io::Result<()> {
+        fn rename(&self, root: &Path, from: &str, to: &str) -> HostResult<()> {
             RealHost.rename(root, from, to)
         }
         fn read_link(&self, path: &Path) -> io::Result<String> {
             RealHost.read_link(path)
         }
-        fn set_mode(&self, root: &Path, rel: &str, mode: u32) -> io::Result<()> {
+        fn set_mode(&self, root: &Path, rel: &str, mode: u32) -> HostResult<()> {
             RealHost.set_mode(root, rel, mode)
         }
     }
@@ -1149,7 +1149,9 @@ mod tests {
     /// gone: a file renamed by case alone, one whose directory was, and an ignored one, which
     /// the walk meets under neither name. A row under its own spelling is still there. The
     /// folding is the stand-in's, so this is the same test on a host that keeps case apart.
+    // Opens a store through `swarmops-ops`, which the Rattle build does not hold yet: Cargo's alone.
     #[test]
+    #[cfg(panic = "unwind")]
     fn a_row_the_host_spells_otherwise_is_gone() {
         use swarmops_api::{
             ChangeInput, ChangeOp, CommitReq, ContentInput, Identity, StatusAfter, WsCreateReq,
@@ -1245,7 +1247,9 @@ mod tests {
     /// The scan on [`SCAN_THREADS`] threads finds what a single-thread run finds on a tree of
     /// 5,000 files with every kind of change (the M19 design §8.1): the same changes, the same
     /// outside entries, the same rows; for every file, for some paths, and hashing every file.
+    // Opens a store through `swarmops-ops`, which the Rattle build does not hold yet: Cargo's alone.
     #[test]
+    #[cfg(panic = "unwind")]
     fn the_scan_on_its_threads_equals_one_thread() {
         use swarmops_api::{
             ChangeInput, ChangeOp, CommitReq, ContentInput, Identity, StatusAfter, WsCreateReq,

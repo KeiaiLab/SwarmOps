@@ -14,7 +14,7 @@ use swarmops_api::{
 };
 use swarmops_ws::hostfs::HostMeta;
 use swarmops_ws::state::{self, SWARMWS_DIR, Volume};
-use swarmops_ws::{HostFs, RealFs, RealHost};
+use swarmops_ws::{HostFs, HostResult, RealFs, RealHost};
 
 use crate::fixture::{BARE, Fixture, Put, Watched, changes, remove, tree_holds, write};
 
@@ -188,11 +188,11 @@ impl EditAfterRead {
 }
 
 impl HostFs for EditAfterRead {
-    fn write_file(&self, root: &Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
+    fn write_file(&self, root: &Path, rel: &str, bytes: &[u8]) -> HostResult<()> {
         self.inner.write_file(root, rel, bytes)
     }
 
-    fn symlink(&self, root: &Path, rel: &str, target: &str) -> io::Result<()> {
+    fn symlink(&self, root: &Path, rel: &str, target: &str) -> HostResult<()> {
         self.inner.symlink(root, rel, target)
     }
 
@@ -213,19 +213,19 @@ impl HostFs for EditAfterRead {
         self.inner.read_dir(path)
     }
 
-    fn remove_file(&self, root: &Path, rel: &str) -> io::Result<()> {
+    fn remove_file(&self, root: &Path, rel: &str) -> HostResult<()> {
         self.inner.remove_file(root, rel)
     }
 
-    fn remove_dir_if_empty(&self, root: &Path, rel: &str) -> io::Result<bool> {
+    fn remove_dir_if_empty(&self, root: &Path, rel: &str) -> HostResult<bool> {
         self.inner.remove_dir_if_empty(root, rel)
     }
 
-    fn create_dir_all(&self, root: &Path, rel: &str) -> io::Result<()> {
+    fn create_dir_all(&self, root: &Path, rel: &str) -> HostResult<()> {
         self.inner.create_dir_all(root, rel)
     }
 
-    fn rename(&self, root: &Path, from: &str, to: &str) -> io::Result<()> {
+    fn rename(&self, root: &Path, from: &str, to: &str) -> HostResult<()> {
         self.inner.rename(root, from, to)
     }
 
@@ -233,7 +233,7 @@ impl HostFs for EditAfterRead {
         self.inner.read_link(path)
     }
 
-    fn set_mode(&self, root: &Path, rel: &str, mode: u32) -> io::Result<()> {
+    fn set_mode(&self, root: &Path, rel: &str, mode: u32) -> HostResult<()> {
         self.inner.set_mode(root, rel, mode)
     }
 }
@@ -1057,11 +1057,11 @@ fn folded(path: &Path) -> PathBuf {
 }
 
 impl HostFs for FoldingHost {
-    fn write_file(&self, root: &Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
+    fn write_file(&self, root: &Path, rel: &str, bytes: &[u8]) -> HostResult<()> {
         self.inner.write_file(root, rel, bytes)
     }
 
-    fn symlink(&self, root: &Path, rel: &str, target: &str) -> io::Result<()> {
+    fn symlink(&self, root: &Path, rel: &str, target: &str) -> HostResult<()> {
         self.inner.symlink(root, rel, target)
     }
 
@@ -1077,19 +1077,19 @@ impl HostFs for FoldingHost {
         self.inner.read_dir(path)
     }
 
-    fn remove_file(&self, root: &Path, rel: &str) -> io::Result<()> {
+    fn remove_file(&self, root: &Path, rel: &str) -> HostResult<()> {
         self.inner.remove_file(root, rel)
     }
 
-    fn remove_dir_if_empty(&self, root: &Path, rel: &str) -> io::Result<bool> {
+    fn remove_dir_if_empty(&self, root: &Path, rel: &str) -> HostResult<bool> {
         self.inner.remove_dir_if_empty(root, rel)
     }
 
-    fn create_dir_all(&self, root: &Path, rel: &str) -> io::Result<()> {
+    fn create_dir_all(&self, root: &Path, rel: &str) -> HostResult<()> {
         self.inner.create_dir_all(root, rel)
     }
 
-    fn rename(&self, root: &Path, from: &str, to: &str) -> io::Result<()> {
+    fn rename(&self, root: &Path, from: &str, to: &str) -> HostResult<()> {
         self.inner.rename(root, from, to)
     }
 
@@ -1097,7 +1097,7 @@ impl HostFs for FoldingHost {
         self.inner.read_link(path)
     }
 
-    fn set_mode(&self, root: &Path, rel: &str, mode: u32) -> io::Result<()> {
+    fn set_mode(&self, root: &Path, rel: &str, mode: u32) -> HostResult<()> {
         self.inner.set_mode(root, rel, mode)
     }
 }

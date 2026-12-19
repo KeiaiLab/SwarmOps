@@ -39,7 +39,7 @@ use swarmops_api::{
 use swarmops_core::{ObjectKind, RepoPath};
 
 use crate::hold::{self, Done, Op};
-use crate::hostfs::{self, HostFs, HostKind, HostMeta};
+use crate::hostfs::{HostError, HostFailure, HostFs, HostKind, HostMeta};
 use crate::pending::{self, Intent};
 use crate::portable::{self, HOST};
 use crate::scan;
@@ -1509,13 +1509,13 @@ pub(crate) fn dirty(mut paths: Vec<String>) -> OpError {
 /// The error of a host call on the workspace's `path` that failed with `e`: `E_WS_DIRTY` naming
 /// the path a write found swapped below the root, else `E_IO` naming the directory that would
 /// not open, or `path` (the M16 design §1).
-pub(crate) fn host_failed(path: &str, e: &io::Error) -> OpError {
+pub(crate) fn host_failed<E: HostFailure>(path: &str, e: &E) -> OpError {
     // 1. A directory or file replaced during the write: the agent's change, in the way. An
     //    update's intent stays, so every command that opens the workspace refuses until it is
     //    moved aside, `ws status` and `ws discard` among them: kept so on purpose (the known
     //    limitation "A write refused at a swapped link blocks the workspace"), since a command
     //    that ran past the intent would read files of two changesets.
-    if let Some(swapped) = hostfs::swapped_path(e) {
+    if let Some(swapped) = e.swapped_path() {
         let hint = format!(
             "move {swapped} aside: it changed while a write went through it; then run the \
              command again"
@@ -1525,7 +1525,7 @@ pub(crate) fn host_failed(path: &str, e: &io::Error) -> OpError {
 
     // 2. Else the directory that would not open, which its error names already, or the path
     //    itself.
-    let (path, message) = match hostfs::unopened_dir(e) {
+    let (path, message) = match e.unopened_dir() {
         Some(dir) => (dir, e.to_string()),
         None => (path, format!("{path}: {e}")),
     };
@@ -1540,8 +1540,8 @@ const ROOT_SHOWN: &str = ".";
 /// failed with `e`: as [`host_failed`] of `path`, but a swap is `E_WS_DIRTY` naming the
 /// workspace's directory itself. The call names that directory by its name in the parent,
 /// which in an error would read as a path below the workspace.
-pub(crate) fn root_failed(path: &str, e: &io::Error) -> OpError {
-    if hostfs::swapped_path(e).is_none() {
+pub(crate) fn root_failed(path: &str, e: &HostError) -> OpError {
+    if e.swapped_path().is_none() {
         return host_failed(path, e);
     }
     dirty(vec![ROOT_SHOWN.to_owned()]).with_hint(

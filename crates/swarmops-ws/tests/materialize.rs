@@ -1384,7 +1384,7 @@ mod swap {
     use std::sync::{Arc, Mutex};
 
     use swarmops_api::{OpError, WsStatusReq};
-    use swarmops_ws::hostfs::{HostFs, HostMeta};
+    use swarmops_ws::hostfs::{HostFs, HostMeta, HostResult};
     use swarmops_ws::{RealHost, lock, materialize};
 
     use crate::fixture::{Fixture, Put};
@@ -1478,12 +1478,12 @@ mod swap {
     }
 
     impl HostFs for Swapper {
-        fn write_file(&self, root: &Path, rel: &str, bytes: &[u8]) -> io::Result<()> {
+        fn write_file(&self, root: &Path, rel: &str, bytes: &[u8]) -> HostResult<()> {
             self.hit(Write::Any, &root.join(rel));
             self.inner.write_file(root, rel, bytes)
         }
 
-        fn symlink(&self, root: &Path, rel: &str, target: &str) -> io::Result<()> {
+        fn symlink(&self, root: &Path, rel: &str, target: &str) -> HostResult<()> {
             self.hit(Write::Any, &root.join(rel));
             self.inner.symlink(root, rel, target)
         }
@@ -1500,22 +1500,22 @@ mod swap {
             self.inner.read_dir(path)
         }
 
-        fn remove_file(&self, root: &Path, rel: &str) -> io::Result<()> {
+        fn remove_file(&self, root: &Path, rel: &str) -> HostResult<()> {
             self.hit(Write::Any, &root.join(rel));
             self.inner.remove_file(root, rel)
         }
 
-        fn remove_dir_if_empty(&self, root: &Path, rel: &str) -> io::Result<bool> {
+        fn remove_dir_if_empty(&self, root: &Path, rel: &str) -> HostResult<bool> {
             self.hit(Write::Any, &root.join(rel));
             self.inner.remove_dir_if_empty(root, rel)
         }
 
-        fn create_dir_all(&self, root: &Path, rel: &str) -> io::Result<()> {
+        fn create_dir_all(&self, root: &Path, rel: &str) -> HostResult<()> {
             self.hit(Write::Any, &root.join(rel));
             self.inner.create_dir_all(root, rel)
         }
 
-        fn rename(&self, root: &Path, from: &str, to: &str) -> io::Result<()> {
+        fn rename(&self, root: &Path, from: &str, to: &str) -> HostResult<()> {
             self.hit(Write::Any, &root.join(to));
             self.inner.rename(root, from, to)
         }
@@ -1524,7 +1524,7 @@ mod swap {
             self.inner.read_link(path)
         }
 
-        fn set_mode(&self, root: &Path, rel: &str, mode: u32) -> io::Result<()> {
+        fn set_mode(&self, root: &Path, rel: &str, mode: u32) -> HostResult<()> {
             self.hit(Write::SetMode, &root.join(rel));
             self.inner.set_mode(root, rel, mode)
         }

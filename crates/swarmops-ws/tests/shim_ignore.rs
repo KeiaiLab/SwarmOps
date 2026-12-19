@@ -712,7 +712,28 @@ fn kind(kind: Option<fs::FileType>) -> &'static str {
 /// One walker of each, set up alike, and what their walks list. `$krate` is the crate or the
 /// shim.
 macro_rules! walkers {
-    ($builder:ident, $serial:ident, $parallel:ident, $krate:ident, $error:ident) => {
+    ($builder:ident, $serial:ident, $parallel:ident, $line:ident, $krate:ident, $error:ident) => {
+        /// An entry as a line: its path, kind, depth and name, then what its metadata says or
+        /// how reading it failed.
+        fn $line(entry: &$krate::DirEntry) -> String {
+            let meta = match entry.metadata() {
+                Ok(meta) => format!(
+                    "{} {} {:o}",
+                    kind(Some(meta.file_type())),
+                    meta.len(),
+                    meta.permissions().mode()
+                ),
+                Err(error) => $error(&error),
+            };
+            format!(
+                "{:?} {} {} {:?} [{meta}]",
+                entry.path(),
+                kind(entry.file_type()),
+                entry.depth(),
+                entry.file_name()
+            )
+        }
+
         fn $builder(root: &Path, setup: Setup, also: &'static str) -> $krate::WalkBuilder {
             let mut builder = $krate::WalkBuilder::new(root);
             match setup {
@@ -758,13 +779,7 @@ macro_rules! walkers {
             $builder(root, setup, also)
                 .build()
                 .map(|step| match step {
-                    Ok(entry) => format!(
-                        "{:?} {} {} {:?}",
-                        entry.path(),
-                        kind(entry.file_type()),
-                        entry.depth(),
-                        entry.file_name()
-                    ),
+                    Ok(entry) => $line(&entry),
                     Err(error) => $error(&error),
                 })
                 .collect()
@@ -788,13 +803,7 @@ macro_rules! walkers {
                 Box::new(|step| {
                     let (line, state) = match step {
                         Ok(entry) => {
-                            let line = format!(
-                                "{:?} {} {} {:?}",
-                                entry.path(),
-                                kind(entry.file_type()),
-                                entry.depth(),
-                                entry.file_name()
-                            );
+                            let line = $line(&entry);
                             let state = if entry.file_name().as_bytes() == skip.as_bytes() {
                                 $krate::WalkState::Skip
                             } else {
@@ -819,10 +828,18 @@ walkers!(
     crate_builder,
     crate_serial,
     crate_parallel,
+    crate_line,
     ignore,
     crate_error
 );
-walkers!(shim_builder, shim_serial, shim_parallel, mine, shim_error);
+walkers!(
+    shim_builder,
+    shim_serial,
+    shim_parallel,
+    shim_line,
+    mine,
+    shim_error
+);
 
 /// A tree on disk, and what has to be put right before it can be removed.
 struct Tree {
@@ -1045,6 +1062,78 @@ fn roots_that_are_no_directory_walk_the_same() {
         }
     }
     fs::set_permissions(at("locked"), fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// Every entry of each walk of `root`, kept past the walk: the crate's and the shim's, the
+/// serial walks' in their order and the parallel walks' sorted by path.
+macro_rules! kept {
+    ($root:expr, $builder:ident, $krate:ident) => {{
+        let serial: Vec<_> = ($builder($root, Setup::Bootstrap, "").build())
+            .map(Result::unwrap)
+            .collect();
+        let found = Mutex::new(Vec::new());
+        let mut builder = $builder($root, Setup::Bootstrap, "");
+        builder.threads(2);
+        builder.build_parallel().run(|| {
+            Box::new(|step| {
+                found.lock().unwrap().push(step.unwrap());
+                $krate::WalkState::Continue
+            })
+        });
+        let mut parallel = found.into_inner().unwrap();
+        parallel.sort_by(|a, b| a.path().cmp(b.path()));
+        (serial, parallel)
+    }};
+}
+
+#[test]
+fn metadata_of_an_entry_that_is_gone_fails_the_same() {
+    // 1. A small tree, walked by both in both ways, the entries kept.
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("root");
+    fs::create_dir_all(root.join("sub/deeper")).unwrap();
+    fs::write(root.join("file"), b"x").unwrap();
+    fs::write(root.join("sub/deeper/inner"), b"xy").unwrap();
+    std::os::unix::fs::symlink("file", root.join("to-file")).unwrap();
+    let (crate_serial, crate_parallel) = kept!(&root, crate_builder, ignore);
+    let (shim_serial, shim_parallel) = kept!(&root, shim_builder, mine);
+    assert_eq!(crate_serial.len(), 6);
+
+    // 2. While the tree stands, every entry's metadata reads the same.
+    let lines = |theirs: &[ignore::DirEntry], ours: &[mine::DirEntry]| {
+        let theirs: Vec<String> = theirs.iter().map(crate_line).collect();
+        let ours: Vec<String> = ours.iter().map(shim_line).collect();
+        (theirs, ours)
+    };
+    let (theirs, ours) = lines(&crate_serial, &shim_serial);
+    assert_eq!(ours, theirs);
+    let (theirs, ours) = lines(&crate_parallel, &shim_parallel);
+    assert_eq!(ours, theirs);
+
+    // 3. The tree gone: every entry's metadata fails, each walk's in its own words.
+    fs::remove_dir_all(&root).unwrap();
+    let (theirs, ours) = lines(&crate_serial, &shim_serial);
+    assert_eq!(ours, theirs);
+    assert!(
+        theirs.iter().all(|line| line.contains("NotFound")),
+        "{theirs:?}"
+    );
+    assert!(
+        theirs[1].contains("IO error for operation on"),
+        "{}",
+        theirs[1]
+    );
+    let (theirs, ours) = lines(&crate_parallel, &shim_parallel);
+    assert_eq!(ours, theirs);
+    assert!(
+        theirs.iter().all(|line| line.contains("NotFound")),
+        "{theirs:?}"
+    );
+    assert!(
+        !theirs[1].contains("IO error for operation on"),
+        "{}",
+        theirs[1]
+    );
 }
 
 #[test]

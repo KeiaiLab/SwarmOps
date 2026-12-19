@@ -14,7 +14,7 @@
 use std::io;
 use std::path::Path;
 
-use crate::hostfs::{self, HostFs, HostKind};
+use crate::hostfs::{self, HostFs, HostKind, HostResult};
 use crate::state::Volume;
 
 /// The probe's file.
@@ -36,7 +36,7 @@ pub(crate) const EXEC_BITS: u32 = 0o111;
 /// the probe's files are removed afterwards, and ones a killed probe left first. Every write
 /// names the workspace's directory as its root and `.swarmws/<file>` below it, so a `.swarmws`
 /// that is a link is refused as swapped and nothing is written or removed through it.
-pub fn probe(host: &dyn HostFs, swarmws: &Path) -> io::Result<Volume> {
+pub fn probe(host: &dyn HostFs, swarmws: &Path) -> HostResult<Volume> {
     // 1. The workspace's directory is the root: `.swarmws` itself is walked without following.
     let (root, name) = hostfs::split_root(swarmws)?;
     let file_rel = format!("{name}/{PROBE}");
@@ -76,7 +76,7 @@ pub fn probe(host: &dyn HostFs, swarmws: &Path) -> io::Result<Volume> {
 }
 
 /// Removes the file or symlink `rel` below `root` if one is there.
-fn remove_if_there(host: &dyn HostFs, root: &Path, rel: &str) -> io::Result<()> {
+fn remove_if_there(host: &dyn HostFs, root: &Path, rel: &str) -> HostResult<()> {
     match host.remove_file(root, rel) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
@@ -131,7 +131,7 @@ mod tests {
 
         // 3. The probe refuses the link by its name below the workspace.
         let refused = probe(&RealHost, &swarmws).unwrap_err();
-        assert_eq!(hostfs::swapped_path(&refused), Some(".swarmws"));
+        assert_eq!(refused.swapped_path(), Some(".swarmws"));
 
         // 4. Nothing outside was removed, written or added.
         assert_eq!(std::fs::read(&kept).unwrap(), b"keep");

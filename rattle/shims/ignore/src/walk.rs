@@ -28,6 +28,20 @@ pub struct DirEntry {
     kind: Option<FileType>,
     /// How far below the root, which is at 0.
     depth: usize,
+    /// How the walk that found the entry reads its metadata.
+    look: Look,
+}
+
+/// How an entry's metadata is read, and how a failure to read it is worded: the crate's two
+/// walks differ in both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Look {
+    /// An entry of the serial walk: a link's metadata is the link's own.
+    Serial,
+    /// The root of a serial walk, a link that leads to a file: its metadata is the file's.
+    SerialFollowed,
+    /// An entry of the parallel walk: a link's metadata is the link's own.
+    Parallel,
 }
 
 impl DirEntry {
@@ -55,12 +69,34 @@ impl DirEntry {
         self.depth
     }
 
-    /// An entry of this path and kind.
-    fn new(path: PathBuf, kind: FileType, depth: usize) -> Self {
+    /// The metadata of what the entry's path names, read when asked. No link is followed but
+    /// the root of a serial walk that leads to a file.
+    ///
+    /// # Errors
+    ///
+    /// The host's error at the entry's depth and path, worded as the walk that found the entry
+    /// words a failed look.
+    pub fn metadata(&self) -> Result<fs::Metadata, Error> {
+        match self.look {
+            Look::Serial => fs::symlink_metadata(&self.path)
+                .map_err(|error| serial_error(self.depth, &self.path, &error)),
+            Look::SerialFollowed => fs::metadata(&self.path)
+                .map_err(|error| serial_error(self.depth, &self.path, &error)),
+            Look::Parallel => fs::symlink_metadata(&self.path).map_err(|error| {
+                Error::Io(error)
+                    .with_depth(self.depth)
+                    .with_path(&self.path)
+            }),
+        }
+    }
+
+    /// An entry of this path and kind, found by a walk that reads metadata as `look` says.
+    fn new(path: PathBuf, kind: FileType, depth: usize, look: Look) -> Self {
         Self {
             path,
             kind: Some(kind),
             depth,
+            look,
         }
     }
 
@@ -489,15 +525,17 @@ impl Walk {
         };
         let leads_to_file = path.is_file();
         let mut kind = look(false)?.file_type();
+        let mut read = Look::Serial;
         if kind.is_symlink() && leads_to_file {
             kind = look(true)?.file_type();
+            read = Look::SerialFollowed;
         }
         let enter = kind.is_dir() || (kind.is_symlink() && look(true)?.is_dir());
         if enter {
             let rules = self.plan.below(None, &path);
             self.open.push(Level::open(&path, 0, rules));
         }
-        Ok(DirEntry::new(path, kind, 0))
+        Ok(DirEntry::new(path, kind, 0, read))
     }
 
     /// The next entry or error below the root; none at the end.
@@ -525,7 +563,7 @@ impl Walk {
                 Ok(kind) => kind,
                 Err(error) => return Some(Err(serial_error(depth, &path, &error))),
             };
-            let entry = DirEntry::new(path, kind, depth);
+            let entry = DirEntry::new(path, kind, depth, Look::Serial);
             if self.plan.skips(level.rules.as_ref(), &entry) {
                 continue;
             }
@@ -741,7 +779,7 @@ impl Worker<'_, '_> {
                 return (self.visitor)(Err(error));
             }
         };
-        let entry = DirEntry::new(path, kind, depth);
+        let entry = DirEntry::new(path, kind, depth, Look::Parallel);
         if !self.plan.skips(rules, &entry) {
             self.shared.push(Work {
                 entry,
@@ -771,7 +809,7 @@ impl WalkParallel {
         };
         drop(first);
         let root = Work {
-            entry: DirEntry::new(self.root, kind, 0),
+            entry: DirEntry::new(self.root, kind, 0, Look::Parallel),
             rules: None,
         };
 

@@ -19,10 +19,10 @@ use swarmops_ws::{Ctx, RealFs};
 use crate::fixture::{Fixture, Put, file, tree_holds, tree_of, write};
 
 /// The `WorktreeCreate` input of the hooks reference.
-const CREATE_JSON: &[u8] = include_bytes!("fixtures/hooks/worktree_create.json");
+const CREATE_JSON: &[u8] = include_str!("fixtures/hooks/worktree_create.json").as_bytes();
 
 /// The `WorktreeRemove` input of the hooks reference.
-const REMOVE_JSON: &[u8] = include_bytes!("fixtures/hooks/worktree_remove.json");
+const REMOVE_JSON: &[u8] = include_str!("fixtures/hooks/worktree_remove.json").as_bytes();
 
 /// The fixture's context without an identity, as the hook runs without `--as`.
 fn anonymous(f: &Fixture) -> Ctx<'_> {

@@ -359,6 +359,14 @@ fn open_variant_arm(model: &Model, variant: &VariantModel, code: &mut Code) -> V
     bindings
 }
 
+/// The value written under an internally tagged enum's tag: a reference to the variant's quoted
+/// `key`. A reference to the literal is a sized `&str`, where the literal alone would make
+/// `str` the type that `serialize_field` is generic over, which Rattle cannot state. Both write
+/// the same string.
+fn tag_value(key: &str) -> String {
+    format!("&{key}")
+}
+
 /// Writes the body of `serialize` for an enum.
 fn enum_body(model: &Model, variants: &[VariantModel], tag: Option<&str>, code: &mut Code) {
     let name = quote(&model.name);
@@ -408,7 +416,12 @@ fn enum_body(model: &Model, variants: &[VariantModel], tag: Option<&str>, code: 
                     &args,
                     "?;",
                 );
-                code.call("", "state.serialize_field", &[quote(tag), key], "?;");
+                code.call(
+                    "",
+                    "state.serialize_field",
+                    &[quote(tag), tag_value(&key)],
+                    "?;",
+                );
                 code.line("state.end()");
                 code.close("}");
             }
@@ -423,7 +436,12 @@ fn enum_body(model: &Model, variants: &[VariantModel], tag: Option<&str>, code: 
                 if let Some(tag) = tag {
                     let args = [name.clone(), (count + 1).to_string()];
                     code.call(binding, "serializer.serialize_struct", &args, "?;");
-                    code.call("", "state.serialize_field", &[quote(tag), key], "?;");
+                    code.call(
+                        "",
+                        "state.serialize_field",
+                        &[quote(tag), tag_value(&key)],
+                        "?;",
+                    );
                 } else {
                     let mut args = place.to_vec();
                     args.push(count.to_string());

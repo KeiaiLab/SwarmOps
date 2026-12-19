@@ -638,6 +638,18 @@ pub mod slice {
             Iter { slice: self }
         }
     }
+
+    /// A reference to a borrowed slice: what `par_iter` on a `&[T]` asks for where the slice
+    /// itself cannot be the type that `IntoParallelRefIterator` is implemented for, as under
+    /// Rattle. The crate has no such impl and needs none: rustc reaches the slice's own.
+    impl<'data, T: Sync> IntoParallelIterator for &'data &[T] {
+        type Iter = Iter<'data, T>;
+        type Item = &'data T;
+
+        fn into_par_iter(self) -> Iter<'data, T> {
+            Iter { slice: self }
+        }
+    }
 }
 
 /// Parallel iterators over vectors.
