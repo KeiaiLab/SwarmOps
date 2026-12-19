@@ -16,6 +16,7 @@ mod queue;
 mod rebase;
 mod registry;
 mod run;
+mod shim_uuid;
 mod stale;
 mod status;
 #[cfg(feature = "test-hooks")]
