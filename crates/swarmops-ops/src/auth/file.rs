@@ -764,7 +764,9 @@ mod tests {
         assert_eq!(first.login.source.as_deref(), Some("with_token"));
         assert_eq!(first.login.scopes, None);
         assert_eq!(mode(&path), 0o600);
-        assert_eq!(mode(path.parent().unwrap()), 0o700);
+        // Its permission bits: under a set-group-ID directory, as a host's temporary folder may
+        // be, a new directory takes that bit too, and it gives no one access.
+        assert_eq!(mode(path.parent().unwrap()) & 0o777, 0o700);
         let text = fs::read_to_string(&path).unwrap();
         assert!(text.starts_with(HEADER), "{text}");
         assert!(text.contains("version = 1"), "{text}");

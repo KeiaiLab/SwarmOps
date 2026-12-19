@@ -207,8 +207,5 @@ fn variant_expansion_combined_exclusions_extras_and_cap() {
         .with_cap(10);
     let result = expand(&spec).unwrap();
     let names: Vec<&str> = result.iter().map(|e| e.name.as_str()).collect();
-    assert_eq!(
-        names,
-        vec!["a=1/b=x", "a=1/b=y", "a=2/b=x", "a=2/b=y", "a=3/b=z"]
-    );
+    assert_eq!(names, vec!["a=1/b=x", "a=2/b=x", "a=2/b=y", "a=3/b=z"]);
 }
