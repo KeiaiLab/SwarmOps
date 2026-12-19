@@ -9,6 +9,8 @@ mod id;
 mod lints;
 mod path;
 mod portable;
+mod shim_blake3;
+mod shim_hex;
 mod supply_chain;
 
 /// Every test file is a module here: with `autotests = false` Cargo builds no target from a file
