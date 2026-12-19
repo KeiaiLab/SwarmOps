@@ -17,6 +17,12 @@ crates.io:
   (`crates/swarmops-core/tests/shim_blake3.rs`, for one), so `just check` holds the two
   together for as long as both builds exist. A comparison too long for `just check` is an
   ignored test, which the slow suite runs.
+- **Two shims call foreign code**, `rustix` and `zstd`: the first reaches Linux through
+  Rattle's own library and libc, the second calls the system's `libzstd`. They are the
+  only code of the build that is `unsafe`, and Cargo, where no code of the workspace may be,
+  cannot build them. Their tests name the crate alone, so the same file runs over the shim
+  under Rattle and over the real crate under Cargo (`crates/swarmops-store/tests/shim_rustix.rs`).
+  A program that holds `zstd` needs `libzstd.so.1` to run. No proof covers what they call.
 - **A derive from a procedural macro is written out** in the crate itself, as every error
   type's is: an `impl Display` and an `impl Error` where `thiserror` derived them. No crate of
   the workspace depends on `thiserror` any more.
@@ -50,10 +56,11 @@ RATTLE=<a bootstrapped checkout>/rattle rattle/build.sh
 | Crate | Compiles with Rattle | Its tests under Rattle |
 |---|---|---|
 | `swarmops-expand` | yes | its 55 unit tests pass |
-| the eleven shims below | yes | `proptest`'s own 32 pass; Cargo's tests compare the others with the crates |
+| the thirteen shims below | yes | `proptest`'s own 32, `rustix`'s 23 and `zstd`'s 16 pass; Cargo's tests compare the others with the crates |
 | `swarmops-core` | yes | its unit test and the 63 of `tests/` pass |
 | `swarmops-merge` | yes | its 3 unit tests pass; `tests/` needs `serde_json` and `diffy` |
-| the other eight | not tried | |
+| `swarmops-store` | yes | not run: they start processes, which Rattle's library cannot yet |
+| the other seven | not tried | |
 
 Nothing is proved yet, and no contract is written. The shims are known to behave as the crates
 do under Cargo; under Rattle they compile, and a program that calls seven of them printed what
@@ -69,11 +76,13 @@ the crates give.
 | `getrandom` | getrandom 0.4 | `swarmops-store` (no comparison possible) | reads `/dev/urandom`, where the crate calls `getrandom(2)` |
 | `libc` | libc 0.2 | `swarmops-store` | five constants, for x86-64 Linux |
 | `uuid` | uuid 1 | `swarmops-ws` | parsing, the hyphenated form and version 7 alone |
+| `zstd` | zstd 0.14 | as `rustix`: `shims/zstd/tests` | Rattle only: it calls the system's `libzstd.so.1` (1.5.7 where it was tried, the crate's own version), and refuses the old frame formats itself |
 | `tempfile` | tempfile 3 | `swarmops-store` | the calls SwarmOps makes; an unnamed file has a name for an instant and mode 0600, where the crate asks for `O_TMPFILE` and leaves the mode to the umask |
 | `proptest` | proptest 1.12 | its own package's tests (`shims/proptest/tests`) | draws values and does not shrink a failure; its own distributions and seeds; the forms SwarmOps' tests use |
+| `rustix` | rustix 1 | `swarmops-store` runs the shim's own tests (`shims/rustix/tests`) over the crate; the Rattle build runs them over the shim | Rattle only: it calls Linux through Rattle's library, and libc's `kill` and `waitid`; no `Pid::from_child` |
 | `rayon` | rayon 1.12 | `swarmops-store` | no standing workers: a call starts its threads, and a call made inside one runs in line |
 
-Still to come from outside: `zstd`, `rustix`, `postcard`,
+Still to come from outside: `postcard`,
 `serde` and `serde_json`, `ignore`, `gix`, `toml`, `quick-xml`, `schemars`, `clap` and
 `signal-hook`, and for the tests `insta`, `assert_cmd`, `diffy` and `criterion`.
 

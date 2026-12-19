@@ -9,6 +9,9 @@
 # `bootstrap.sh` has run: it holds the compiler (`build/rattle`) and the standard library that
 # compiler was built with (`build/stage5`). OUT is where the results go (default: a temporary
 # folder, removed at the end). x86-64 Linux only, as Rattle is.
+#
+# Two shims call foreign code (`foreign` below), so the build also needs the system's C compiler
+# (`cc`) and `libzstd.so.1`, and a program that holds one of them needs that library to run.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -43,9 +46,22 @@ uuid rattle/shims/uuid/src/lib.rs
 rayon rattle/shims/rayon/src/lib.rs
 tempfile rattle/shims/tempfile/src/lib.rs
 proptest rattle/shims/proptest/src/lib.rs
+rustix rattle/shims/rustix/src/lib.rs
+zstd rattle/shims/zstd/src/lib.rs
 swarmops_expand rattle/expand/src/lib.rs
 swarmops_core crates/swarmops-core/src/lib.rs blake3 hex
 swarmops_merge crates/swarmops-merge/src/lib.rs swarmops_core imara_diff
+swarmops_store crates/swarmops-store/src/lib.rs swarmops_core blake3 crc32fast getrandom libc rayon tempfile zstd rustix
+EOF
+}
+
+# NAME ARGUMENT.., the crates that have an `extern "C"` block: a program that holds one is
+# linked with an image, which the system's linker makes of what they import. The arguments are
+# what that linker needs beside the C library, which it always has.
+foreign() {
+  cat <<'EOF'
+rustix
+zstd -l:libzstd.so.1
 EOF
 }
 
@@ -58,6 +74,8 @@ swarmops_core crates/swarmops-core/src/lib.rs - blake3 hex
 swarmops_merge crates/swarmops-merge/src/lib.rs - swarmops_core imara_diff proptest
 core_tests crates/swarmops-core/tests/all.rs crates/swarmops-core swarmops_core blake3 hex proptest
 proptest_tests rattle/shims/proptest/tests/invariants.rs - proptest
+rustix_tests rattle/shims/rustix/tests/behaviour.rs - rustix
+zstd_tests rattle/shims/zstd/tests/behaviour.rs - zstd
 swarmops_expand rattle/expand/src/lib.rs -
 EOF
 }
@@ -107,12 +125,35 @@ compile() {
   step "$folder" object "$name" "${options[@]}" --baseline "${interfaces[@]}" "$root"
 }
 
+# image FOLDER NAME OBJECT..: if one of those objects is a foreign crate's, the image
+# FOLDER/NAME.image that the system's linker makes of what all of them import, and the option
+# that names it to the link.
+image() {
+  local folder=$1 name=$2 crate arguments object needed=() found=
+  shift 2
+  while read -r crate arguments; do
+    for object; do
+      [ "$(basename "$object")" = "$crate.object" ] || continue
+      found=1
+      # shellcheck disable=SC2206  # The arguments are words.
+      needed+=($arguments)
+    done
+  done < <(foreign)
+  [ -n "$found" ] || return 0
+  step "$folder" imports "$name" "$@"
+  cc "$folder/$name.imports" "${needed[@]}" -o "$folder/$name.image"
+  echo "--image $folder/$name.image"
+}
+
 # link FOLDER NAME OBJECT..: an executable FOLDER/NAME of those objects and the library's.
 link() {
-  local folder=$1 name=$2 objects=() crate
+  local folder=$1 name=$2 objects=() crate image
   shift 2
   for crate in "${library[@]}"; do objects+=("$RATTLE/build/stage5/$crate.object"); done
-  step "$folder" link "$name" --unproved "${objects[@]}" "$@" 2>&1 | sed '/no theorem covers it/d' >&2
+  objects+=("$@")
+  image=$(image "$folder" "$name" "${objects[@]}")
+  # shellcheck disable=SC2086  # The image's option is two words, or none.
+  step "$folder" link "$name" --unproved $image "${objects[@]}" 2>&1 | sed '/no theorem covers it/d' >&2
   mv --no-target-directory "$folder/$name.link" "$folder/$name"
   chmod +x "$folder/$name"
 }
@@ -156,4 +197,5 @@ while read -r name root manifest dependencies; do
   run_tests "$name" "$root" "$manifest" $dependencies
 done < <(tests)
 echo "  not run: crates/swarmops-merge/tests/all.rs, which needs serde_json and diffy"
+echo "  not run: the tests of swarmops-store, which start processes"
 echo "built with Rattle, with no proofs: $(crates | wc -l) crates, $(tests | wc -l) sets of tests"

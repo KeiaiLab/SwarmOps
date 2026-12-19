@@ -44,7 +44,11 @@ mod shim_libc;
 #[cfg(panic = "unwind")]
 mod shim_rayon;
 #[cfg(panic = "unwind")]
+mod shim_rustix;
+#[cfg(panic = "unwind")]
 mod shim_tempfile;
+#[cfg(panic = "unwind")]
+mod shim_zstd;
 mod sources;
 // Every test of it builds its store with the sweeps' harness, which needs the hooks.
 #[cfg(feature = "test-hooks")]
