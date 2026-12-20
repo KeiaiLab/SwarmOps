@@ -80,7 +80,7 @@ RATTLE=<a bootstrapped checkout>/rattle rattle/build.sh
 | `swarmops-ws` | yes | its 43 unit tests pass, and the 277 of `tests/`, the test hooks on |
 | `swarmops-git` | yes | its 152 unit tests pass, those of `src/ondisk` among them, and `tests/` runs, the test hooks on: 348 tests, without the modules that hold the code to gix (`ondisk`, and the oracles of `support`) |
 | `swarmops-ops` | yes | its 635 unit tests and the 139 of `tests/` run, the test hooks on |
-| `swarmops-cli` | yes: the library, and the programs `swarmops` and `so` | its 198 unit tests run, and `tests/`, the test hooks on, over the programs the build links: 988 tests, of which 115 are slow ones kept out (`#[ignore]`) |
+| `swarmops-cli` | yes: the library, and the programs `swarmops` and `so` | its 198 unit tests pass, and `tests/`, the test hooks on, over the programs the build links: of 988 tests, 873 run (115 are slow ones kept out, `#[ignore]`) and pass, seven of them only with more time than 300 seconds (below) |
 
 The tests run over a second build of the crates, the one with the `test-hooks` feature (`hooks` in
 `build.sh`), as they do under `cargo test --all-features`: the build as it ships is compiled and
@@ -92,6 +92,15 @@ A test that fails under Cargo fails here too, and stops `build.sh` at its set. M
 the store sync every file they write, and a test has `TEST_SECONDS` to end: on a slow disk the
 sweeps that kill or fail a command at each of its calls need more than the 60 seconds a test
 has unless told otherwise.
+
+Code that Rattle compiles runs slower than Cargo's: the tests that build a store of thousands
+of changesets take 25 to 45 times as long (`counted_work::a_one_file_commit_counts_the_same`,
+2.7 seconds under Cargo, 119 here). Seven tests of `swarmops-cli` passed alone, with an hour to
+end, and not in 300 seconds: four of `counted_work`, `format3_perf::deciles_resume_from_results_and_start_over_after_ten`
+and the two of `serve_lock`, which build their stores once under `SWARMOPS_BENCH_DIR`
+(`~/.local/state/swarmops-bench` unless set) and took 284 and 1,586 seconds there on a disk
+whose `fsync` is slow. Put `TMPDIR` and that folder on a fast disk, and give `TEST_SECONDS`
+accordingly.
 
 A test that catches a panic and goes on cannot run under Rattle, where a panic ends the process:
 it is kept for Cargo's build (`#[cfg(panic = "unwind")]`), and a `#[should_panic]` test beside it
