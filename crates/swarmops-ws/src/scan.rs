@@ -1149,9 +1149,7 @@ mod tests {
     /// gone: a file renamed by case alone, one whose directory was, and an ignored one, which
     /// the walk meets under neither name. A row under its own spelling is still there. The
     /// folding is the stand-in's, so this is the same test on a host that keeps case apart.
-    // Opens a store through `swarmops-ops`, which the Rattle build does not hold yet: Cargo's alone.
     #[test]
-    #[cfg(panic = "unwind")]
     fn a_row_the_host_spells_otherwise_is_gone() {
         use swarmops_api::{
             ChangeInput, ChangeOp, CommitReq, ContentInput, Identity, StatusAfter, WsCreateReq,
@@ -1160,6 +1158,18 @@ mod tests {
 
         use crate::workspace::Locate;
         use crate::{RealFs, create};
+
+        // A function, not a closure: the Rattle build infers no lifetime for a closure that
+        // returns a borrow of what it captures.
+        fn ctx_on<'a>(
+            ops: &'a LocalOps,
+            root: &std::path::Path,
+            who: &Identity,
+            host: Arc<dyn HostFs>,
+        ) -> Ctx<'a> {
+            let fs = Arc::new(RealFs::new());
+            Ctx::new(ops, root.to_path_buf(), Some(who.clone()), fs, host)
+        }
 
         // 1. A workspace of five files, two of them ignored, made on the host as it is.
         let tmp = tempfile::tempdir().unwrap();
@@ -1181,11 +1191,7 @@ mod tests {
             })
             .collect();
         let base = ops.commit(&who, CommitReq::new(puts, "seed")).unwrap();
-        let ctx_on = |host: Arc<dyn HostFs>| {
-            let fs = Arc::new(RealFs::new());
-            Ctx::new(&ops, root.clone(), Some(who.clone()), fs, host)
-        };
-        let real = ctx_on(Arc::new(RealHost));
+        let real = ctx_on(&ops, &root, &who, Arc::new(RealHost));
         let dir = root.parent().unwrap().join("w");
         let mut req = WsCreateReq::new("w".to_owned());
         req.path = Some(dir.display().to_string());
@@ -1194,7 +1200,7 @@ mod tests {
         create(&real, req).unwrap();
 
         // 2. Scanned through a stat that folds case, as on a volume recorded as folding it.
-        let folding = ctx_on(Arc::new(FoldingStat));
+        let folding = ctx_on(&ops, &root, &who, Arc::new(FoldingStat));
         let mut ws = Workspace::open(&real, Locate::Name("w".to_owned())).unwrap();
         ws.file.volume.case_insensitive = true;
         let found = |want: &Want, threads: usize| -> Vec<(String, WsChangeKind)> {
@@ -1247,9 +1253,7 @@ mod tests {
     /// The scan on [`SCAN_THREADS`] threads finds what a single-thread run finds on a tree of
     /// 5,000 files with every kind of change (the M19 design §8.1): the same changes, the same
     /// outside entries, the same rows; for every file, for some paths, and hashing every file.
-    // Opens a store through `swarmops-ops`, which the Rattle build does not hold yet: Cargo's alone.
     #[test]
-    #[cfg(panic = "unwind")]
     fn the_scan_on_its_threads_equals_one_thread() {
         use swarmops_api::{
             ChangeInput, ChangeOp, CommitReq, ContentInput, Identity, StatusAfter, WsCreateReq,

@@ -711,8 +711,7 @@ fn changed_meanwhile(path: &str) -> OpError {
     .with_details(Map::from_iter([("path".to_owned(), Value::from(path))]))
 }
 
-// Opens a store through `swarmops-ops`, which the Rattle build does not hold yet: Cargo's alone.
-#[cfg(all(test, panic = "unwind"))]
+#[cfg(test)]
 mod tests {
 
     use std::sync::Arc;

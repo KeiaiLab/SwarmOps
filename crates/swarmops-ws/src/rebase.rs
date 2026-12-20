@@ -1001,8 +1001,7 @@ pub(crate) fn remove_record(ctx: &Ctx<'_>, ws: &Workspace, name: &str) -> Result
     (ctx.fs.fsync_dir(&dir)).map_err(|e| io_error::io_failed(FsMethod::FsyncDir, &file, &e))
 }
 
-// Opens a store through `swarmops-ops`, which the Rattle build does not hold yet: Cargo's alone.
-#[cfg(all(test, panic = "unwind"))]
+#[cfg(test)]
 mod tests {
     use std::path::PathBuf;
     use std::sync::Arc;

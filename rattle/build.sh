@@ -161,6 +161,7 @@ ops_tests
 ws_tests
 git_tests
 cli_tests
+ws_unit_tests
 EOF
 }
 
@@ -179,6 +180,9 @@ EOF
 # NAME ROOT MANIFEST DEPENDENCY.., the tests that run: the crate ROOT again with its tests kept,
 # under the name NAME. With the name of a crate above, they are that crate's unit tests; else
 # ROOT is a file of tests. MANIFEST is what `env!("CARGO_MANIFEST_DIR")` gives it, or `-`.
+# `swarmops-ws`'s unit tests open a store through `swarmops-ops`, which depends on
+# `swarmops-ws` itself: they take another name (`ws_unit_tests`), so that the crate they make
+# and the `swarmops_ws` that `swarmops_ops` holds are two, as Cargo builds them.
 tests() {
   cat <<'EOF'
 swarmops_core crates/swarmops-core/src/lib.rs - blake3 hex
@@ -202,7 +206,7 @@ api_tests expanded:crates/swarmops-api/tests/all.rs crates/swarmops-api swarmops
 swarmops_repo expanded:crates/swarmops-repo/src/lib.rs crates/swarmops-repo swarmops_core swarmops_merge swarmops_store swarmops_process blake3 postcard serde tempfile
 store_tests expanded:crates/swarmops-store/tests/all.rs crates/swarmops-store swarmops_store swarmops_core swarmops_testkit swarmops_process proptest blake3 crc32fast getrandom libc rayon tempfile zstd rustix
 repo_tests expanded:crates/swarmops-repo/tests/all.rs crates/swarmops-repo swarmops_repo swarmops_core swarmops_merge swarmops_store swarmops_testkit swarmops_process proptest tempfile blake3 postcard serde
-swarmops_ws expanded:crates/swarmops-ws/src/lib.rs crates/swarmops-ws swarmops_api swarmops_core swarmops_merge swarmops_store swarmops_process rayon base64 serde serde_json blake3 tempfile ignore uuid rustix swarmops_testkit proptest
+ws_unit_tests expanded:crates/swarmops-ws/src/lib.rs crates/swarmops-ws swarmops_api swarmops_core swarmops_merge swarmops_store swarmops_process rayon base64 serde serde_json blake3 tempfile ignore uuid rustix swarmops_testkit proptest swarmops_ops swarmops_git swarmops_repo
 swarmops_git expanded:crates/swarmops-git/src/lib.rs crates/swarmops-git swarmops_core swarmops_repo swarmops_store swarmops_process base64 blake3 rayon serde swarmops_testkit proptest tempfile serde_json
 swarmops_ops expanded:crates/swarmops-ops/src/lib.rs crates/swarmops-ops swarmops_api swarmops_core swarmops_git swarmops_repo swarmops_store swarmops_ws swarmops_process base64 blake3 libc quick_xml rustix serde serde_json tempfile toml uuid proptest schemars swarmops_testkit
 ops_tests expanded:crates/swarmops-ops/tests/all.rs crates/swarmops-ops swarmops_ops swarmops_api swarmops_core swarmops_git swarmops_repo swarmops_store swarmops_ws swarmops_process base64 blake3 libc quick_xml rustix serde serde_json tempfile toml uuid proptest schemars swarmops_testkit

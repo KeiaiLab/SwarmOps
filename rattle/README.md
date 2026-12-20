@@ -77,7 +77,7 @@ RATTLE=<a bootstrapped checkout>/rattle rattle/build.sh
 | `swarmops-api` | yes | its 5 unit tests and the 91 of `tests/` pass |
 | `swarmops-repo` | yes | its 25 unit tests and 443 of `tests/` pass, the test hooks on |
 | `swarmops-testkit` | yes, with its default features | it has none of its own under Rattle |
-| `swarmops-ws` | yes | 31 of its unit tests pass (the 12 others open a store through `swarmops-ops`), and `tests/` runs whole, the test hooks on: 277 tests |
+| `swarmops-ws` | yes | its 43 unit tests pass, and the 277 of `tests/`, the test hooks on |
 | `swarmops-git` | yes | its 152 unit tests pass, those of `src/ondisk` among them, and `tests/` runs, the test hooks on: 348 tests, without the modules that hold the code to gix (`ondisk`, and the oracles of `support`) |
 | `swarmops-ops` | yes | its 635 unit tests and the 139 of `tests/` run, the test hooks on |
 | `swarmops-cli` | yes: the library, and the programs `swarmops` and `so` | its 198 unit tests run, and `tests/`, the test hooks on, over the programs the build links: 988 tests, of which 115 are slow ones kept out (`#[ignore]`) |
