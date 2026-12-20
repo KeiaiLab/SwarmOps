@@ -128,8 +128,11 @@ default: check
 # Then scripts/bench-gate.py's selftest shows that the benchmark gate still finds what it is for,
 # scripts/repo-settings.py's that each rule over .github/repo-settings.json does, offline, and
 # scripts/golden-frozen.py's that the release cut's golden check (`golden-frozen`) still does.
-# Last, scripts/release-marks.py's shows that `release-marks` still gives each release the marks
+# Then scripts/release-marks.py's shows that `release-marks` still gives each release the marks
 # its rules say, and runs gh as it should, against a stand-in for gh and offline.
+# Last, scripts/rattle-guard.py holds the tree to what the Rattle build (rattle/) takes, with no
+# Rattle at hand: a form Rattle refuses, past the uses rattle/guard-allowed.txt lists, fails here.
+# The Rattle build itself is `just rattle`, a check of its own.
 # `so check run --dir . --stage before-land` (M31) runs this recipe and `check-compare`, the two
 # before-land checks of .swarmops/checks.toml, one after the other, each with a log of its own.
 # The definition of done: fmt, clippy, tests, hook proof, docs, deny, notices, script checks.
@@ -175,6 +178,8 @@ check:
     python3 -I scripts/repo-settings.py selftest
     python3 -I scripts/golden-frozen.py selftest
     python3 -I scripts/release-marks.py selftest
+    python3 -I scripts/rattle-guard.py selftest
+    python3 -I scripts/rattle-guard.py
     sh scripts/gates/devspace_surface.sh devspace.yaml packaging/helm/swarmops-dev/values-dev.yaml
 
 # The release cut (.github/workflows/release.yml) runs this: every golden file of the previous
@@ -517,6 +522,15 @@ check-compare:
     cargo deny --locked --manifest-path bench/compare/Cargo.toml --config bench/compare/deny.toml \
         check bans licenses sources
     cargo check --locked --manifest-path bench/compare/Cargo.toml --all-targets
+
+# The Rattle build (rattle/README.md), the reference build of this repository: every crate compiled
+# with Rattle, with no proofs, the programs linked and every test run over them. It needs
+# x86-64 Linux, RATTLE (a bootstrapped checkout's rattle folder) and CRATES (the outside crates'
+# sources), and takes more than an hour: a check of its own, not of `check`, which
+# scripts/rattle-guard.py keeps from drifting from it meanwhile.
+# Builds every crate with Rattle and runs every test over it (rattle/build.sh).
+rattle out="":
+    bash rattle/build.sh {{out}}
 
 # cargo-fuzz takes no `--locked`; `just check` lints the fuzz workspace with it, so a
 # fuzz/Cargo.lock that has gone stale fails the gate before a fuzz build could rewrite it.

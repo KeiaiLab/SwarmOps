@@ -22,6 +22,11 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
 
 ### Added
 
+- The Rattle build is this repository's reference build: `just check` now runs
+  `scripts/rattle-guard.py`, which fails on a form the Rattle build refuses (running a program
+  other than through `swarmops-process`, `catch_unwind`, `include_str!` of a file outside the
+  crate, …) past the uses `rattle/guard-allowed.txt` lists, and the new `manual` check `rattle`
+  (`just rattle`) runs the whole Rattle build and its tests. Release binaries are still Cargo's.
 - The forge kind of a remote (M41-1). A remote in `remotes.toml` may name the forge it lives on,
   `forge` (`github`, `forgejo` or `gitea`), and `api`, the base address of that forge's API, both
   after its `branch`; the two come together, and nothing is derived from the remote's URL. The

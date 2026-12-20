@@ -289,6 +289,7 @@ fn this_repository_s_checks_are_its_recipes() {
             "check-compare",
             "dev-check",
             "lint-workflows",
+            "rattle",
             "server-acceptance",
             "server-entrances",
             "site-check",
@@ -307,6 +308,7 @@ fn this_repository_s_checks_are_its_recipes() {
             ("check-compare", &gate),
             ("dev-check", &manual),
             ("lint-workflows", &manual),
+            ("rattle", &manual),
             ("server-acceptance", &manual),
             ("server-entrances", &manual),
             ("site-check", &manual),
@@ -315,7 +317,7 @@ fn this_repository_s_checks_are_its_recipes() {
     let text = fs::read_to_string(root.join(".swarmops/checks.toml")).unwrap();
     assert_eq!(
         text.matches("\nstages = ").count(),
-        7,
+        8,
         "every check writes its stages"
     );
 

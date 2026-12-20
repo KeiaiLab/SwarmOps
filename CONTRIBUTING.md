@@ -174,6 +174,12 @@ A change is done when `just check` passes on it. It runs, in order:
     builds may install it automatically ([RELEASE.md](RELEASE.md), step 9), still gives each
     crafted changelog the marks its rules say, and uploads and withdraws them as it should,
     against a stand-in for `gh` and with no network.
+15. `scripts/rattle-guard.py` (and its `selftest`): the tree takes no form that the Rattle build
+    ([rattle/README.md](rattle/README.md)) refuses, such as `std::process::Command` outside
+    `swarmops-process` or a `catch_unwind`, past the uses that `rattle/guard-allowed.txt` lists,
+    each kept for Cargo's build alone. A change that needs another adds it to that file, where a
+    reviewer sees it. The Rattle build itself is `just rattle` (x86-64 Linux, more than an hour),
+    the `manual` check `rattle`.
 
 The same gate starts through SwarmOps, using a build of a `stable` commit that holds
 `check run` (0.13.0 or later once it is released), never the build under test:

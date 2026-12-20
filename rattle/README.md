@@ -55,6 +55,20 @@ package of its own that needs the expanded copy.
 `rattle/expand/NOTICE.md` names the sources of serde, schemars, clap_derive and heck that the
 written-out code follows, and their licences.
 
+
+## The reference build
+
+This build is the reference build of the repository; Cargo's makes the release binaries, which
+run 25 to 45 times as fast. Two checks hold the tree to it:
+
+- `just check` runs `scripts/rattle-guard.py`, which needs no Rattle: it fails when a Rust file
+  of `crates/` or `rattle/` holds a form this build refuses past what
+  `rattle/guard-allowed.txt` lets it, such as `std::process::Command` outside
+  `swarmops-process`, `catch_unwind`, `Box::leak` or an `include_str!` of a file outside its
+  crate. Each use listed there is kept for Cargo's build alone (`#[cfg(panic = "unwind")]`) or is
+  the facade that stands in for the form. `--write` rewrites the list from the tree.
+- `just rattle`, the `manual` check `rattle`, runs this script: every crate, every test.
+
 ## Where it stands
 
 `rattle/build.sh` builds every crate of the workspace, with no proofs (`rattle build --unproved`:

@@ -60,6 +60,16 @@ argv = ["just", "server-entrances"]
 timeout_s = 1800
 stages = ["manual"]
 
+# The Rattle build (rattle/README.md): every crate with Rattle, every test over the programs it
+# links. Manual: it needs x86-64 Linux, a bootstrapped Rattle and the outside crates' sources (RATTLE
+# and CRATES), which no runner of the gate carries, and more than an hour; the gate holds the tree
+# to what it takes with scripts/rattle-guard.py. Four hours: its last run took about two, the
+# slowest tests given 30 minutes each.
+[check.rattle]
+argv = ["just", "rattle"]
+timeout_s = 14400
+stages = ["manual"]
+
 # server.yml, job `acceptance`: the packages installed and accepted.
 [check.server-acceptance]
 argv = ["just", "server-acceptance"]

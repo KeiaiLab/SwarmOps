@@ -71,5 +71,9 @@ python3 -I scripts/golden-frozen.py selftest
 # `just release-marks` still gives each release the marks its rules say, and runs gh as it
 # should: against a stand-in for gh, with no network.
 python3 -I scripts/release-marks.py selftest
+# The tree takes no form the Rattle build (rattle/) refuses past rattle/guard-allowed.txt; the
+# Rattle build itself is `just rattle`, a check of its own.
+python3 -I scripts/rattle-guard.py selftest
+python3 -I scripts/rattle-guard.py
 # devspace.yaml stays inside swarmops-dev (the surface gate; the chart guard is `just dev-check`).
 sh scripts/gates/devspace_surface.sh devspace.yaml packaging/helm/swarmops-dev/values-dev.yaml
