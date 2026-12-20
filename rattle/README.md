@@ -72,8 +72,8 @@ run 25 to 45 times as fast. Two checks hold the tree to it:
 ## Where it stands
 
 `rattle/build.sh` builds every crate of the workspace, with no proofs (`rattle build --unproved`:
-Rattle makes no guarantee for such a build), links the two programs, `swarmops` and `so`, and
-runs the tests:
+Rattle makes no guarantee for such a build), links the two programs, `swarmops` and `so`,
+runs the tests, and links the benches and runs each once:
 
 ```sh
 RATTLE=<a bootstrapped checkout>/rattle rattle/build.sh
@@ -94,6 +94,7 @@ RATTLE=<a bootstrapped checkout>/rattle rattle/build.sh
 | `swarmops-ws` | yes | its 43 unit tests pass, and the 277 of `tests/`, the test hooks on |
 | `swarmops-git` | yes | its 152 unit tests pass, those of `src/ondisk` among them, and `tests/` runs, the test hooks on: 348 tests, without the modules that hold the code to gix (`ondisk`, and the oracles of `support`) |
 | `swarmops-ops` | yes | its 635 unit tests and the 139 of `tests/` run, the test hooks on |
+| the benches of `swarmops-store`, `swarmops-repo` and `swarmops-ws` (`benches/`, 11 programs) | yes, over the `criterion` shim and the build as it ships | each runs once with `--test`, as `cargo test --benches` runs it: every benchmark's routine once (below) |
 | `swarmops-cli` | yes: the library, and the programs `swarmops` and `so` | its 198 unit tests pass, and `tests/`, the test hooks on, over the programs the build links: of 988 tests, 873 run (115 are slow ones kept out, `#[ignore]`) and pass, seven of them only with more time than 300 seconds (below) |
 
 The tests run over a second build of the crates, the one with the `test-hooks` feature (`hooks` in
@@ -115,6 +116,29 @@ and the two of `serve_lock`, which build their stores once under `SWARMOPS_BENCH
 (`~/.local/state/swarmops-bench` unless set) and took 284 and 1,586 seconds there on a disk
 whose `fsync` is slow. Put `TMPDIR` and that folder on a fast disk, and give `TEST_SECONDS`
 accordingly.
+
+The benches (`crates/*/benches`) are linked as `OUT/benches/NAME` over the build as it ships,
+with the `criterion` shim (`benches` in `build.sh`), and each runs once with `--test`, as
+`cargo test --benches` runs it: every benchmark's routine once, between `Testing ID` and
+`Success`. They build their stores first, as they do under Cargo, under `SWARMOPS_BENCH_DIR`
+(`OUT/bench` unless set), and a bench has `BENCH_SECONDS` (10,800 unless set) to end. Built with
+the shim, a bench program also measures (`--bench`), lists (`--list`) and filters as criterion's
+does; what it prints for a measurement is its own (the shim's table, above). Where it was tried, on a
+disk shared with other builds and slow to sync, the eleven ran 147 benchmarks and every one passed;
+they took from seconds to an hour, and `ws_commit`, which first commits its 50,000 files with every sync
+the product makes, nearly two hours, hence the default. A bench run under Cargo's
+`--test` prints the same lines (`fsync_latency` and `remerge` were compared), but for the notice
+criterion gives when it finds no gnuplot.
+
+`bench/compare`, which measures the native store against SQLite, redb, fjall and sled, is not
+built: it links all four, and none compiles with Rattle. `rusqlite` needs SQLite's C sources
+compiled by a build script, and it and `hashlink` and `smallvec` hold unions; fjall's
+`lsm-tree` derives with a procedural macro (`enum_dispatch`) and `byteview` holds a union;
+sled stands on `crossbeam-epoch` and `crossbeam-utils`, which holds a union too; redb uses
+`#[target_feature]`, `core::arch`, and libc's `flock`, `fcntl`, `pread` and `pwrite`, and
+stores `[u8]` and `str` as the unsized types of its tables' keys and values. Its sync tracer, which
+Rattle's target (`x86_64`, Linux) keeps, calls `ptrace` through `nix`, which holds unions and
+stands on the `libc` crate itself.
 
 A test that catches a panic and goes on cannot run under Rattle, where a panic ends the process:
 it is kept for Cargo's build (`#[cfg(panic = "unwind")]`), and a `#[should_panic]` test beside it
@@ -153,9 +177,9 @@ the crates give.
 | `quick-xml` | quick-xml 0.42 | `swarmops-ops`, event by event and position by position | the reader over a string alone, with the events the JUnit reader matches; no writer |
 | `assert_cmd` | assert_cmd 2.2 | `swarmops-cli`, command by command, and the shim's own tests (`shims/assert_cmd/tests`) over both | the command the CLI's tests build and its `output`, over `swarmops-process`; no assertions; with a deadline it looks every few milliseconds whether the child has ended, where the crate waits for `SIGCHLD` |
 | `insta` | insta 1.49 | `swarmops-cli`: the JSON of a value, the value a file holds and whether a value matches it, on random values and on every snapshot of the CLI's tests; and the shim's own tests (`shims/insta/tests`) over both, against snapshots the crate wrote | `assert_snapshot!` and `assert_json_snapshot!` alone; it reads a snapshot and never writes one, so a difference or a missing file fails the test and is settled under Cargo; it skips a file's header without reading it; no settings, no inline snapshots |
+| `criterion` | criterion 0.8 | `swarmops-store`: the same benchmarks run under both in child processes of the test binary, with the arguments Cargo's harness takes, and print the same ids and run the same routines once each; how the shim measures, lists and filters is checked on the shim alone | a filter is plain text with `^` and `$` at its ends, where the crate reads a regular expression (the shim refuses one); it measures without statistics: the samples criterion would take, then the lowest, median and highest time per iteration, where the crate prints a confidence interval; no baselines, plots or reports on disk; the options it has no use for are accepted and change nothing; `Criterion` and `Bencher` take no measurement parameter |
 | `signal-hook` | signal-hook 0.4 | `swarmops-cli` runs the shim's own tests (`shims/signal-hook/tests`) over the crate; the Rattle build runs them over the shim | Rattle only: no handler runs; a thread reads `SIGHUP`, `SIGINT` and `SIGTERM` from a `signalfd` and acts a moment after one comes; the first registration has to come before the program starts a thread, and is refused after; it calls libc's `pthread_sigmask` and `raise` |
 
-Still to come from outside, for the tests: `criterion`.
 Nothing stands in for `gix`: `swarmops-git` reads and writes a repository's files with its own
 code (`src/ondisk`), and Cargo's tests hold that code to gix.
 

@@ -38,6 +38,8 @@ mod runs;
 #[cfg(panic = "unwind")]
 mod shim_crc32fast;
 #[cfg(panic = "unwind")]
+mod shim_criterion;
+#[cfg(panic = "unwind")]
 mod shim_getrandom;
 #[cfg(panic = "unwind")]
 mod shim_libc;

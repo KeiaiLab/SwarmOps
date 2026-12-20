@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds with Rattle, with no proofs, every crate of the first list below, links the programs
-# (`swarmops` and `so`, as OUT/programs/NAME), and runs the tests of the second list. It uses no
+# (`swarmops` and `so`, as OUT/programs/NAME), runs the tests of the second list, and links the
+# benches (as OUT/benches/NAME) and runs each once, as `cargo test --benches` does. It uses no
 # package manager and no build system: it calls the compiler once per step, as Rattle's own
 # bootstrap does.
 #
@@ -19,7 +20,9 @@
 # Four shims call foreign code (`foreign` below), so the build also needs the system's C compiler
 # (`cc`) and `libzstd.so.1`, and a program that holds one of them needs that library to run.
 #
-# A test has TEST_SECONDS to end, 60 unless set: a loaded machine may need more.
+# A test has TEST_SECONDS to end, 60 unless set: a loaded machine may need more. A bench, which
+# builds its stores before it runs, has BENCH_SECONDS, 10800 unless set; it builds them under
+# SWARMOPS_BENCH_DIR, OUT/bench unless set.
 set -euo pipefail
 # A function that fails inside `$( )` stops the build too.
 shopt -s inherit_errexit
@@ -67,6 +70,7 @@ tar rattle/shims/tar/src/lib.rs
 quick_xml rattle/shims/quick-xml/src/lib.rs
 signal_hook rattle/shims/signal-hook/src/lib.rs
 zstd rattle/shims/zstd/src/lib.rs
+criterion rattle/shims/criterion/src/lib.rs
 swarmops_expand rattle/expand/src/lib.rs
 swarmops_core crates/swarmops-core/src/lib.rs blake3 hex
 swarmops_merge crates/swarmops-merge/src/lib.rs swarmops_core imara_diff
@@ -243,6 +247,25 @@ so crates/swarmops-cli/src/bin/so.rs swarmops_cli
 EOF
 }
 
+# NAME PACKAGE DEPENDENCY.., the benches: each is the file PACKAGE/benches/NAME.rs, which holds
+# its `main` (`criterion_main!`), linked as OUT/benches/NAME over the build as it ships, as
+# `cargo bench` builds it. `criterion` is the shim.
+benches() {
+  cat <<'EOF'
+fsync_latency crates/swarmops-store criterion swarmops_testkit tempfile
+put_batch crates/swarmops-store criterion swarmops_core swarmops_store swarmops_testkit tempfile
+index_lookup crates/swarmops-store criterion swarmops_core swarmops_store swarmops_testkit tempfile
+fsync_fanout crates/swarmops-store criterion swarmops_core swarmops_store swarmops_testkit tempfile
+read_snapshot crates/swarmops-store criterion swarmops_core swarmops_repo swarmops_store swarmops_testkit tempfile
+compaction crates/swarmops-store criterion swarmops_core swarmops_store swarmops_testkit tempfile
+history crates/swarmops-store criterion swarmops_core swarmops_store swarmops_testkit tempfile
+remerge crates/swarmops-repo criterion swarmops_core swarmops_repo swarmops_store swarmops_testkit tempfile
+commit_latency crates/swarmops-repo criterion swarmops_core swarmops_repo swarmops_store swarmops_testkit tempfile
+ancestry crates/swarmops-repo criterion swarmops_core swarmops_repo swarmops_store swarmops_testkit tempfile
+ws_commit crates/swarmops-ws criterion swarmops_api swarmops_core swarmops_ops swarmops_store swarmops_testkit swarmops_ws tempfile
+EOF
+}
+
 # root_of NAME ROOT: the file ROOT names, made first if it is a copy.
 root_of() {
   local name=$1 root=$2 folder
@@ -313,13 +336,13 @@ step() {
 }
 
 # where FOLDER CRATE: the folder whose build of that crate a step in FOLDER uses: FOLDER's own,
-# else the one with the test hooks unless FOLDER is the plain build or holds its programs, else
-# the plain one.
+# else the one with the test hooks unless FOLDER is the plain build or holds its programs or its
+# benches, else the plain one.
 where() {
   local folder
   for folder in "$1" "$out/hooks"; do
     case $1 in
-      ("$out" | "$out/programs") [ "$folder" = "$1" ] || continue ;;
+      ("$out" | "$out/programs" | "$out/benches") [ "$folder" = "$1" ] || continue ;;
     esac
     if [ -e "$folder/$2.interface" ]; then
       echo "$folder"
@@ -480,10 +503,47 @@ link_programs "$out"
 echo "linking with the test hooks"
 link_programs "$out/hooks"
 
+# run_benches: each bench of `benches`, linked into OUT/benches and run once with `--test`, as
+# `cargo test --benches` runs it: each of its benchmarks runs its routine once, between
+# `Testing ID` and `Success`. A bench that fails, ends late or runs no benchmark stops the build.
+run_benches() {
+  local folder=$out/benches name package dependencies options objects crate log tested passed
+  mkdir -p "$folder" "${SWARMOPS_BENCH_DIR:=$out/bench}"
+  export SWARMOPS_BENCH_DIR
+  while read -r name package dependencies; do
+    echo "  $name"
+    mapfile -t options < <(told "$name" "$package" "$out" | tr ' ' '\n')
+    # shellcheck disable=SC2086  # The dependencies are words.
+    compile "$folder" "$name" "$package/benches/$name.rs" "${options[@]}" -- $dependencies
+    objects=()
+    # shellcheck disable=SC2086
+    for crate in $(closure $dependencies); do
+      objects+=("$(where "$folder" "$crate")/$crate.object")
+    done
+    link "$folder" "$name" "${objects[@]}" "$folder/$name.object"
+    log=$folder/$name.log
+    if ! timeout "${BENCH_SECONDS:-10800}" "$folder/$name" --test >"$log" 2>&1; then
+      sed "s/^/    /" "$log" >&2
+      echo "error: the bench $name failed or did not end in time" >&2
+      exit 1
+    fi
+    tested=$(grep -c '^Testing ' "$log" || true)
+    passed=$(grep -cx 'Success' "$log" || true)
+    if [ "$tested" -eq 0 ] || [ "$tested" -ne "$passed" ]; then
+      sed "s/^/    /" "$log" >&2
+      echo "error: the bench $name ran $tested benchmarks and $passed passed" >&2
+      exit 1
+    fi
+    grep '^Testing ' "$log" | sed "s/^Testing /    ok /"
+  done < <(benches)
+}
+
 echo "testing"
 while read -r name root manifest dependencies; do
   echo "  $name"
   # shellcheck disable=SC2086
   run_tests "$name" "$root" "$manifest" $dependencies
 done < <(tests)
-echo "built with Rattle, with no proofs: $(crates | wc -l) crates, $(tests | wc -l) sets of tests"
+echo "running the benches once"
+run_benches
+echo "built with Rattle, with no proofs: $(crates | wc -l) crates, $(tests | wc -l) sets of tests, $(benches | wc -l) benches"
