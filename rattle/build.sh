@@ -23,6 +23,9 @@
 # A test has TEST_SECONDS to end, 60 unless set: a loaded machine may need more. A bench, which
 # builds its stores before it runs, has BENCH_SECONDS, 10800 unless set; it builds them under
 # SWARMOPS_BENCH_DIR, OUT/bench unless set.
+#
+# CODEGEN chooses how the crates' code is made: o3 (the default), dev or baseline (below, and
+# rattle/README.md).
 set -euo pipefail
 # A function that fails inside `$( )` stops the build too.
 shopt -s inherit_errexit
@@ -44,6 +47,16 @@ fi
 ulimit -c 0
 
 library=(core os access heap global alloc std)
+
+# CODEGEN is how the crates' code is made: `o3` (the default) runs every pass, as for a release;
+# `dev` is Rattle's dev build, which compiles faster; `baseline` uses only its baseline
+# generator, the fastest to compile and the slowest to run.
+codegen=${CODEGEN:-o3}
+case $codegen in
+  (o3) optimizer=-O3 ;;
+  (dev | baseline) optimizer= ;;
+  (*) echo "error: CODEGEN is o3, dev or baseline, not $codegen" >&2; exit 1 ;;
+esac
 
 # NAME ROOT DEPENDENCY.., a crate after those it depends on. A shim has the name of the crate it
 # stands in for. A root `outside:FOLDER` is src/lib.rs of that folder of CRATES, patched; a root
@@ -368,6 +381,29 @@ below() {
   done
 }
 
+# beneath FOLDER CRATE..: those crates and every crate below them, each once, as a step in FOLDER
+# finds them: below a crate are its dependencies in `crates`, but in OUT/tests-NAME, where
+# `where` gives that folder's own build of NAME, NAME's are those of its line of `tests`.
+beneath() {
+  local folder=$1 queue seen=" " crate
+  shift
+  queue=("$@")
+  while [ ${#queue[@]} -gt 0 ]; do
+    crate=${queue[0]}
+    queue=("${queue[@]:1}")
+    case $seen in (*" $crate "*) continue ;; esac
+    seen+="$crate "
+    echo "$crate"
+    if [ "$folder" = "$out/tests-$crate" ]; then
+      # shellcheck disable=SC2207  # The dependencies are words.
+      queue+=($(tests | awk -v name="$crate" '$1 == name { for (i = 4; i <= NF; i++) print $i }'))
+    else
+      # shellcheck disable=SC2207
+      queue+=($(crates | awk -v name="$crate" '$1 == name { for (i = 3; i <= NF; i++) print $i }'))
+    fi
+  done
+}
+
 # compile FOLDER NAME ROOT OPTION.. -- DEPENDENCY..: the crate's interfaces and its code.
 compile() {
   local folder=$1 name=$2 root=$3 options=() interfaces
@@ -377,7 +413,19 @@ compile() {
   mapfile -t interfaces < <(below "$folder" "$@" | tr ' ' '\n')
   step "$folder" interface "$name" "${options[@]}" "${interfaces[@]}" "$root"
   step "$folder" codegen-interface "$name" "${options[@]}" "${interfaces[@]}" "$root"
-  step "$folder" object "$name" "${options[@]}" --baseline "${interfaces[@]}" "$root"
+  if [ "$codegen" = baseline ]; then
+    step "$folder" object "$name" "${options[@]}" --baseline "${interfaces[@]}" "$root"
+    return
+  fi
+  # A dev build or O3, as Rattle's bootstrap makes them: the crate's bodies, then its code, which
+  # may inline any function of the crates below it, the library's included.
+  local bodies=() crate
+  step "$folder" bodies "$name" "${options[@]}" "${interfaces[@]}" "$root"
+  for crate in "${library[@]}"; do bodies+=("$RATTLE/build/stage5/$crate.bodies"); done
+  for crate in $(beneath "$folder" "$@"); do bodies+=("$(where "$folder" "$crate")/$crate.bodies"); done
+  # shellcheck disable=SC2086  # The optimizer's options are words, or none.
+  step "$folder" object "$name" $optimizer "$folder/$name.bodies" "${bodies[@]}" 2>&1 |
+    sed '/no theorem covers it/d' >&2
 }
 
 # image FOLDER NAME OBJECT..: if one of those objects is a foreign crate's, the image
@@ -432,7 +480,11 @@ run_tests() {
   mapfile -t interfaces < <(below "$tests" "$@" | tr ' ' '\n')
   step "$tests" test-list "$name" "${options[@]}" "${interfaces[@]}" "$root"
   compile "$tests" "$name" "$root" "${options[@]}" -- "$@"
-  compile "$tests" harness rattle/harness.rs --env "harness/TEST_LIST=$tests/$name.test-list" -- "$name"
+  # The harness alone with the baseline generator: at O3, Rattle (3237c149) refuses some sets'
+  # harness, whose object then names a copy it does not declare (`_declare_copy`). The tests'
+  # own code is still the build's, O3 by default. A subshell, not `codegen=baseline compile`,
+  # which bash in its POSIX mode would leave set for the sets after this one.
+  (codegen=baseline; compile "$tests" harness rattle/harness.rs --env "harness/TEST_LIST=$tests/$name.test-list" -- "$name")
   for crate in $(closure "$@"); do objects+=("$(where "$tests" "$crate")/$crate.object"); done
   link "$tests" harness "${objects[@]}" "$tests/$name.object" "$tests/harness.object"
   # The harness is this build's own (rattle/harness.rs): a test may run it again as a child.

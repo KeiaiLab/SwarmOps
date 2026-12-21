@@ -58,8 +58,8 @@ written-out code follows, and their licences.
 
 ## The reference build
 
-This build is the reference build of the repository; Cargo's makes the release binaries, which
-run 25 to 45 times as fast. Two checks hold the tree to it:
+This build is the reference build of the repository; Cargo's makes the release binaries (how
+fast each runs: below). Two checks hold the tree to it:
 
 - `just check` runs `scripts/rattle-guard.py`, which needs no Rattle: it fails when a Rust file
   of `crates/` or `rattle/` holds a form this build refuses past what
@@ -78,6 +78,20 @@ runs the tests, and links the benches and runs each once:
 ```sh
 RATTLE=<a bootstrapped checkout>/rattle rattle/build.sh
 ```
+
+`CODEGEN` chooses how the crates' code is made, as Rattle's own bootstrap makes it:
+
+- `o3`, the default: each crate's bodies (`rattle bodies`), then its object with every pass
+  (`rattle object -O3`), given the bodies of the library and of every crate below it, so that
+  it may inline their functions;
+- `dev`: the same without `-O3`, Rattle's dev build, which compiles faster;
+- `baseline`: the baseline generator alone (`rattle object --baseline`), the fastest to
+  compile and the slowest to run, which was all this build used before.
+
+One exception: the test harness (`rattle/harness.rs`) of each set of tests is always compiled
+with the baseline generator, since at `-O3` Rattle (3237c149) refuses some sets' harness, whose
+object names a copy it does not declare (`_declare_copy`). The tests' own code, and every crate
+below them, is compiled as `CODEGEN` says.
 
 | Crate | Compiles with Rattle | Its tests under Rattle |
 |---|---|---|
@@ -108,10 +122,16 @@ the store sync every file they write, and a test has `TEST_SECONDS` to end: on a
 sweeps that kill or fail a command at each of its calls need more than the 60 seconds a test
 has unless told otherwise.
 
-Code that Rattle compiles runs slower than Cargo's: the tests that build a store of thousands
-of changesets take 25 to 45 times as long (`counted_work::a_one_file_commit_counts_the_same`,
-2.7 seconds under Cargo, 119 here). Seven tests of `swarmops-cli` passed alone, with an hour to
-end, and not in 300 seconds: four of `counted_work`, `format3_perf::deciles_resume_from_results_and_start_over_after_ten`
+How fast the code runs depends on `CODEGEN`. On tests that the CPU bounds, the 64 of
+`swarmops-core` took 1,294 ms with the baseline generator and 238 ms at `-O3`, and the 48 of
+`swarmops-merge`'s `tests/` 2,799 ms and 560 ms; under Cargo, a release build runs the 130
+tests of the two crates' `tests/all` in 0.22 seconds, in parallel under nextest (where the
+Rattle harness runs each test in a process of its own). Tests that sync what they write are
+bound by the disk more than by the code, and their times compare neither generators nor
+compilers: with the baseline generator, `counted_work::a_one_file_commit_counts_the_same` took
+119 seconds here and 2.7 under Cargo. With the baseline generator, seven tests of `swarmops-cli`
+passed alone, with an hour to end, and not in 300 seconds: four of `counted_work`,
+`format3_perf::deciles_resume_from_results_and_start_over_after_ten`
 and the two of `serve_lock`, which build their stores once under `SWARMOPS_BENCH_DIR`
 (`~/.local/state/swarmops-bench` unless set) and took 284 and 1,586 seconds there on a disk
 whose `fsync` is slow. Put `TMPDIR` and that folder on a fast disk, and give `TEST_SECONDS`

@@ -27,6 +27,12 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
   other than through `swarmops-process`, `catch_unwind`, `include_str!` of a file outside the
   crate, …) past the uses `rattle/guard-allowed.txt` lists, and the new `manual` check `rattle`
   (`just rattle`) runs the whole Rattle build and its tests. Release binaries are still Cargo's.
+- `rattle/build.sh` compiles the crates at Rattle's `-O3` by default, each crate given the bodies
+  of every crate below it as Rattle's bootstrap does, where it used only the baseline generator;
+  `CODEGEN=dev` makes Rattle's dev build and `CODEGEN=baseline` the build as before. A set of
+  tests' harness stays on the baseline generator, which Rattle needs for now. The CPU-bound tests
+  of `swarmops-core` and `swarmops-merge` run about five times as fast (1,294 ms to 238 ms and
+  2,799 ms to 560 ms).
 - The forge kind of a remote (M41-1). A remote in `remotes.toml` may name the forge it lives on,
   `forge` (`github`, `forgejo` or `gitea`), and `api`, the base address of that forge's API, both
   after its `branch`; the two come together, and nothing is derived from the remote's URL. The
