@@ -29,4 +29,5 @@ mod binary;
 pub use binary::{
     BUSY_RETRIES, Program, RUN_TIMEOUT, Racers, Run, Store, agent, isolate, isolation, removed,
     retry_busy, run, run_bin, run_bin_within, run_within, swarmops, swarmops_vars,
+    try_run_bin_within, try_run_within,
 };

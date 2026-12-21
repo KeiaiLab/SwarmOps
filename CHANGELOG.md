@@ -33,6 +33,13 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
   tests' harness stays on the baseline generator, which Rattle needs for now. The CPU-bound tests
   of `swarmops-core` and `swarmops-merge` run about five times as fast (1,294 ms to 238 ms and
   2,799 ms to 560 ms).
+- `just rattle-expand-check` compares `swarmops-expand`, which writes out the derives of serde,
+  schemars and clap for the Rattle build, with those derives (`rattle/expand/diff`, a workspace of
+  its own): the expanded files it holds must be what the expander writes for their definitions
+  and for `crates/swarmops-cli/src/cli.rs`, byte for byte (`just rattle-expand-write` writes them
+  again), and the tests compare what the two do. The expander now also writes out the serde and
+  schemars derives of a tuple struct and of a newtype struct without `#[serde(transparent)]`,
+  which it refused before; what it writes for the workspace's own sources is unchanged.
 - The forge kind of a remote (M41-1). A remote in `remotes.toml` may name the forge it lives on,
   `forge` (`github`, `forgejo` or `gitea`), and `api`, the base address of that forge's API, both
   after its `branch`; the two come together, and nothing is derived from the remote's URL. The

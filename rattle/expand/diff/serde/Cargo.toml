@@ -1,0 +1,32 @@
+# serde's and schemars' derives against what swarmops-expand writes for them (src/real.rs and
+# src/real_schema.rs, expanded into src/mine.rs and src/mine_schema.rs).
+[package]
+name = "swarmops-expand-diff"
+description = "Compares serde's and schemars' derives with the impls swarmops-expand writes in their place"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+
+[lints]
+workspace = true
+
+# Every version is pinned exactly, at the version of the root workspace's lockfile, so that the
+# comparison runs over the crates the Rattle build patches (rattle/patches/).
+[dependencies]
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = { version = "=1.0.154", features = ["raw_value"] }
+schemars = { version = "=1.2.3", features = ["preserve_order"] }
+postcard = { version = "=1.1.3", default-features = false, features = ["use-std"] }
+toml = { version = "=1.1.8", default-features = false, features = ["parse", "display", "serde", "std"] }
+
+[dev-dependencies]
+# The expander, at the workspace's version (RELEASE.md bumps it here too): cargo deny refuses a
+# dependency without a version requirement, a path one included.
+swarmops-expand = { path = "../..", version = "0.13.0" }
+
+# One integration-test binary: each file of `tests/` is a module of `tests/all.rs`.
+[[test]]
+name = "all"
+path = "tests/all.rs"

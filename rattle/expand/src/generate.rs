@@ -135,7 +135,7 @@ impl Target<'_, '_> {
         wanted: impl Fn(&FieldModel) -> bool,
     ) -> Result<Vec<String>, Error> {
         let fields: Vec<&FieldModel> = match &self.model.body {
-            Body::Struct(fields) => fields.iter().collect(),
+            Body::Struct(fields) | Body::Tuple(fields) => fields.iter().collect(),
             Body::Transparent(field) => vec![field],
             Body::Enum { variants, .. } => variants.iter().flat_map(|v| &v.fields).collect(),
             Body::MacroEnum(_) => Vec::new(),
@@ -335,6 +335,30 @@ fn struct_body(
     Ok(())
 }
 
+/// Writes the body of `serialize` for a struct with unnamed fields: a newtype struct writes
+/// its one field as a newtype struct, a tuple struct each of its fields in order.
+fn tuple_body(model: &Model, fields: &[FieldModel], code: &mut Code) {
+    let name = quote(&model.name);
+    if let [field] = fields {
+        let args = [name, format!("&self.{}", field.member)];
+        code.call("", "serializer.serialize_newtype_struct", &args, "");
+        return;
+    }
+    code.line("use ::serde::ser::SerializeTupleStruct as _;");
+    let args = [name, fields.len().to_string()];
+    code.call(
+        "let mut state = ",
+        "serializer.serialize_tuple_struct",
+        &args,
+        "?;",
+    );
+    for field in fields {
+        let value = format!("&self.{}", field.member);
+        code.call("", "state.serialize_field", &[value], "?;");
+    }
+    code.line("state.end()");
+}
+
 /// Writes the pattern of a variant with named fields and opens the arm's block; returns the
 /// bindings of the fields.
 fn open_variant_arm(model: &Model, variant: &VariantModel, code: &mut Code) -> Vec<String> {
@@ -488,6 +512,7 @@ pub(crate) fn serialize(target: &mut Target<'_, '_>, code: &mut Code) -> Result<
             let args = [format!("&self.{}", field.member), "serializer".to_owned()];
             code.call("", "::serde::Serialize::serialize", &args, "");
         }
+        Body::Tuple(fields) => tuple_body(model, fields, code),
         Body::Enum { variants, tag } => enum_body(model, variants, tag.as_deref(), code),
         Body::MacroEnum(_) => return Err(target.refuse("an enum of a macro outside its macro")),
     }

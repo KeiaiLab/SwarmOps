@@ -13,6 +13,8 @@ cargo clippy --locked -p swarmops-cli --test test_hooks -- -D warnings
 cargo clippy --locked --manifest-path fuzz/Cargo.toml --all-targets -- -D warnings
 # bench/compare is not built here, but a stale lockfile of it fails here all the same.
 cargo metadata --locked --format-version 1 --manifest-path bench/compare/Cargo.toml >/dev/null
+# rattle/expand/diff, which `just rattle-expand-check` builds, the same.
+cargo metadata --locked --format-version 1 --manifest-path rattle/expand/diff/Cargo.toml >/dev/null
 # `--all-features` turns on the test hooks the crash tests drive; the release run of
 # `test_hooks` is built without them, as `cargo build --release` is, and checks it ignores them.
 # That test exists only without the feature, so it must run: a build that turns the feature on

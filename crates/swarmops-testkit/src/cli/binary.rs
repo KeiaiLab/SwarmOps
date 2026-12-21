@@ -201,10 +201,20 @@ pub fn run_within<P: Program, S: AsRef<str>>(
     env: &[(&str, &str)],
     timeout: Duration,
 ) -> Run {
+    try_run_within::<P, S>(args, env, timeout).unwrap_or_else(|overdue| panic!("{overdue}"))
+}
+
+/// [`run_within`], a run still going after `timeout` killed, reaped and given as the error it
+/// fails the test with, where [`run_within`] panics with it: for a test of the deadline itself.
+pub fn try_run_within<P: Program, S: AsRef<str>>(
+    args: &[S],
+    env: &[(&str, &str)],
+    timeout: Duration,
+) -> Result<Run, String> {
     no_core_dumps();
 
     let child = swarmops::<P, S>(args, env).spawn().expect("run swarmops");
-    Running::start(args, child).finish(Instant::now() + timeout)
+    Running::start(args, child).try_finish(Instant::now() + timeout)
 }
 
 /// Runs the binary by the name `bin` (its path by either of its names, `swarmops` or `so`) with
@@ -223,6 +233,18 @@ pub fn run_bin_within<S: AsRef<str>>(
     input: &str,
     timeout: Duration,
 ) -> Run {
+    try_run_bin_within(bin, args, env, input, timeout).unwrap_or_else(|overdue| panic!("{overdue}"))
+}
+
+/// [`run_bin_within`], a run still going after `timeout` killed, reaped and given as the error
+/// it fails the test with, where [`run_bin_within`] panics with it.
+pub fn try_run_bin_within<S: AsRef<str>>(
+    bin: &str,
+    args: &[S],
+    env: &[(&str, &str)],
+    input: &str,
+    timeout: Duration,
+) -> Result<Run, String> {
     no_core_dumps();
 
     let mut child = named(bin, args, env)
@@ -232,9 +254,9 @@ pub fn run_bin_within<S: AsRef<str>>(
     let stdin = child.stdin.take().expect("a piped stdin");
     let mut running = Running::start(args, child);
     let feeding = feed(stdin, input);
-    let run = running.finish(Instant::now() + timeout);
-    // The child is reaped, so the write is over. Past the deadline, `finish` fails the test
-    // before this, and the thread ends by itself: the killed child's end of the pipe is closed.
+    let run = running.try_finish(Instant::now() + timeout);
+    // The child is reaped, so the write is over, past its deadline too: the killed child's end
+    // of the pipe is closed.
     feeding.join().expect("write a child's stdin");
     run
 }
@@ -263,12 +285,14 @@ impl Running {
     }
 
     /// Waits for the child to end, until `deadline`: one still running then is killed, reaped,
-    /// and fails the test with what it printed.
-    fn finish(&mut self, deadline: Instant) -> Run {
+    /// and given as the error that fails the test, with what it printed.
+    fn try_finish(&mut self, deadline: Instant) -> Result<Run, String> {
         let (output, killed) = self.child.finish(deadline);
         let run = Run::new(&self.args, output.status, &output.stdout, &output.stderr);
-        assert!(!killed, "past its deadline, so killed: {run}");
-        run
+        if killed {
+            return Err(format!("past its deadline, so killed: {run}"));
+        }
+        Ok(run)
     }
 }
 
@@ -464,7 +488,15 @@ impl<P: Program> Racers<P> {
     /// Lets every child go at once, once all of them wait at the barrier, then waits for each
     /// to end; their runs, in the order they were spawned. Children still running `timeout`
     /// after they were let go are killed, and fail the test.
-    pub fn race_within(mut self, timeout: Duration) -> Vec<Run> {
+    pub fn race_within(self, timeout: Duration) -> Vec<Run> {
+        self.try_race_within(timeout)
+            .unwrap_or_else(|overdue| panic!("{overdue}"))
+    }
+
+    /// [`Racers::race_within`], the first child still running `timeout` after they were let go
+    /// given as the error it fails the test with: it and every child after it are killed and
+    /// reaped before this returns.
+    pub fn try_race_within(mut self, timeout: Duration) -> Result<Vec<Run>, String> {
         let deadline = Instant::now() + READY_TIMEOUT;
         for at in 0..self.children.len() {
             let ready = self.dir.path().join(format!("ready-{at}"));
@@ -481,9 +513,11 @@ impl<P: Program> Racers<P> {
             let _ = gate.write_all(b"\n");
         }
         let deadline = Instant::now() + timeout;
+        // At the first child past the deadline, the children are dropped with `self`: each
+        // still running is killed, and every one is reaped.
         self.children
             .iter_mut()
-            .map(|child| child.finish(deadline))
+            .map(|child| child.try_finish(deadline))
             .collect()
     }
 }

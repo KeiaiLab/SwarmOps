@@ -66,17 +66,18 @@ pub fn set_len(path: impl AsRef<Path>, len: u64) {
 
 #[cfg(test)]
 mod tests {
-    use std::panic;
-
     use swarmops_store::INIT_FORMATS;
 
     use super::*;
+    use crate::child::Panics;
 
     /// A root without `FORMAT` lays out as FORMAT 1, and one with a marker as the format it
     /// names. A `FORMAT` that names no format, or cannot be read (a directory), is no layout:
-    /// the helper panics, naming the file, where it once fell back to FORMAT 1.
+    /// the helper panics, naming the file, where it once fell back to FORMAT 1. Each panic is
+    /// judged in a child process of its own ([`Panics`]).
     #[test]
     fn layout_of_guesses_no_format() {
+        let panics = Panics::new(&crate::test_name!("layout_of_guesses_no_format"));
         let (_dir, root) = temp_dir();
         assert_eq!(layout_of(root.clone()).format(), StoreFormat::V1);
         for &format in INIT_FORMATS {
@@ -84,19 +85,19 @@ mod tests {
             assert_eq!(layout_of(root.clone()).format(), format);
         }
 
-        let panics = |what: &str| {
-            let caught = panic::catch_unwind(|| layout_of(root.clone()));
-            let payload = caught.expect_err(what);
-            let message = payload.downcast_ref::<String>().expect("a message");
-            assert!(message.contains("/FORMAT"), "{what}: {message}");
-            message.clone()
+        let refused = |what: &str, holds: &str| {
+            panics.panic_of(
+                || drop(layout_of(root.clone())),
+                |message| {
+                    assert!(message.contains("/FORMAT"), "{what}: {message}");
+                    assert!(message.contains(holds), "{what}: {message}");
+                },
+            );
         };
         stdfs::write(root.join("FORMAT"), b"swarmops-store 9\n").unwrap();
-        let unknown = panics("a marker of no format");
-        assert!(unknown.contains("names no format"), "{unknown}");
+        refused("a marker of no format", "names no format");
         stdfs::remove_file(root.join("FORMAT")).unwrap();
         stdfs::create_dir(root.join("FORMAT")).unwrap();
-        let unread = panics("a FORMAT that is a directory");
-        assert!(unread.contains("read "), "{unread}");
+        refused("a FORMAT that is a directory", "read ");
     }
 }

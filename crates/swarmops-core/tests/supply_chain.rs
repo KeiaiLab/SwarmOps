@@ -447,17 +447,34 @@ fn every_lockfile_the_automation_builds_is_checked_where_it_is_built() {
     );
 }
 
+/// The (table, line) entries of deny.toml that the policy at `path` lacks.
+fn missing_from(path: &str) -> Vec<(String, String)> {
+    let ours = table_lines(&read("deny.toml"));
+    let theirs = table_lines(&read(path));
+    ours.difference(&theirs).cloned().collect()
+}
+
 /// bench/compare's policy keeps every line of the workspace's, each in the same table: the
 /// harness's own entries (the advisories it ignores, its license exceptions) come on top, and a
 /// line the workspace's policy gains or changes reaches it too.
 #[test]
 fn bench_compare_keeps_every_line_of_the_workspace_policy() {
-    let ours = table_lines(&read("deny.toml"));
-    let bench = table_lines(&read("bench/compare/deny.toml"));
-    let missing: Vec<_> = ours.difference(&bench).collect();
+    let missing = missing_from("bench/compare/deny.toml");
     assert!(
         missing.is_empty(),
         "bench/compare/deny.toml lacks these (table, line) of deny.toml: {missing:?}"
+    );
+}
+
+/// rattle/expand/diff's policy, the comparison of the expander with the derives (a workspace
+/// and lockfile of its own, which `just rattle-expand-check` checks), keeps every line of the
+/// workspace's in the same way.
+#[test]
+fn the_expander_comparison_keeps_every_line_of_the_workspace_policy() {
+    let missing = missing_from("rattle/expand/diff/deny.toml");
+    assert!(
+        missing.is_empty(),
+        "rattle/expand/diff/deny.toml lacks these (table, line) of deny.toml: {missing:?}"
     );
 }
 

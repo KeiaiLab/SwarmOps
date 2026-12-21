@@ -174,6 +174,9 @@ pub(crate) enum Body {
     Struct(Vec<FieldModel>),
     /// `#[serde(transparent)]` on a struct with one unnamed field.
     Transparent(FieldModel),
+    /// A struct with unnamed fields and no `transparent`: a newtype struct with one, a tuple
+    /// struct with more. Its fields take no serde attribute.
+    Tuple(Vec<FieldModel>),
     /// An enum; `tag` is the key of an internally tagged one.
     Enum {
         /// The variants, in order.
@@ -486,8 +489,30 @@ fn resolve_body(source: &Source<'_>, item: &Item, container: &Container) -> Resu
             model.borrowed.clear();
             Body::Transparent(model)
         }
-        Data::Struct(Fields::Tuple(_)) => {
-            return refuse("a tuple struct that is not a transparent newtype");
+        Data::Struct(Fields::Tuple(fields)) => {
+            if container.transparent {
+                return refuse("transparent on a struct with more than one unnamed field");
+            }
+            if container.tag.is_some() || container.deny_unknown_fields || container.rule.is_some()
+            {
+                return refuse("tag, rename_all or deny_unknown_fields on a tuple struct");
+            }
+            if fields.is_empty() {
+                return refuse("a tuple struct without fields");
+            }
+            let mut models = Vec::new();
+            for (index, field) in fields.iter().enumerate() {
+                let member = index.to_string();
+                models.push(resolve_field(
+                    source,
+                    &field.attrs,
+                    &member,
+                    field.ty,
+                    None,
+                    false,
+                )?);
+            }
+            Body::Tuple(models)
         }
         Data::Struct(Fields::Unit) => return refuse("a unit struct"),
         Data::Enum(variants) => {
@@ -552,7 +577,9 @@ pub(crate) fn resolve(source: &Source<'_>, item: &Item) -> Result<Model, Error> 
     }
     let body = resolve_body(source, item, &container)?;
     let borrows = match &body {
-        Body::Struct(fields) => fields.iter().any(|field| !field.borrowed.is_empty()),
+        Body::Struct(fields) | Body::Tuple(fields) => {
+            fields.iter().any(|field| !field.borrowed.is_empty())
+        }
         Body::Enum { variants, .. } => variants
             .iter()
             .flat_map(|variant| &variant.fields)

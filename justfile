@@ -89,7 +89,7 @@ default: check
 # workspace's) that the manifests no longer match fails the gate instead of being rewritten.
 # bench/compare's lockfile, which the recipe does not build, is resolved `--locked` too
 # (`cargo metadata`, no build), so a dependency change that leaves it stale fails every push,
-# not the weekly run.
+# not the weekly run; so is rattle/expand/diff's, the comparison `just rattle-expand-check` runs.
 # `cargo deny` checks both lockfiles the recipe builds, with deny.toml: the fuzz crate's too,
 # whose build scripts the fuzz clippy step runs (its one license exception is in
 # fuzz/deny.exceptions.toml). swarmops-core's `supply_chain` tests fail a recipe, script or
@@ -147,6 +147,7 @@ check:
     cargo check --locked --workspace --all-targets
     cargo clippy --locked --manifest-path fuzz/Cargo.toml --all-targets -- -D warnings
     cargo metadata --locked --format-version 1 --manifest-path bench/compare/Cargo.toml >/dev/null
+    cargo metadata --locked --format-version 1 --manifest-path rattle/expand/diff/Cargo.toml >/dev/null
     status=0; cargo nextest run --locked --workspace --all-features --no-tests=warn || status=$?; \
         profile="${NEXTEST_PROFILE:-default}"; \
         made="${CARGO_TARGET_DIR:-target}/nextest/$profile/junit.xml"; \
@@ -531,6 +532,48 @@ check-compare:
 # Builds every crate with Rattle and runs every test over it (rattle/build.sh).
 rattle out="":
     bash rattle/build.sh {{out}}
+
+# The files the comparison of rattle/expand with the derives holds (rattle/README.md, "Derives"):
+# each definition file with the real derives, and beside it the file swarmops-expand writes for
+# it. The command line is crates/swarmops-cli/src/cli.rs itself, read in place.
+expand_pairs := "rattle/expand/diff/serde/src/real.rs=rattle/expand/diff/serde/src/mine.rs rattle/expand/diff/serde/src/real_schema.rs=rattle/expand/diff/serde/src/mine_schema.rs crates/swarmops-cli/src/cli.rs=rattle/expand/diff/clap/src/mine.rs"
+
+# swarmops-expand against the derives it writes out: rattle/expand/diff, a cargo workspace of its
+# own that `just check` neither builds nor lints (it resolves its lockfile `--locked`). Its
+# lockfile under its own policy first (rattle/expand/diff/deny.toml, every line of deny.toml),
+# which fetches the advisory database. Then swarmops-expand, built by the root workspace as the
+# Rattle build runs it over crates/, writes each definition file out again into a temporary
+# directory, and the file beside it must be that byte for byte: none is edited by hand, and a
+# change of cli.rs or of the expander shows here (`just rattle-expand-write` writes them again).
+# Last the two packages' format, lints and tests, which compare what the real derives and the
+# written-out impls do: serde's (every format, every input made from what the derive wrote),
+# schemars' (every schema, under every setting) and clap's (every command, help screen and
+# thousands of parsed lines); the tests expand each file once more themselves.
+# Checks swarmops-expand against serde's, schemars' and clap's own derives (rattle/expand/diff).
+rattle-expand-check:
+    cargo deny --locked --manifest-path rattle/expand/diff/Cargo.toml \
+        --config rattle/expand/diff/deny.toml check
+    cargo build --locked --quiet -p swarmops-expand
+    tmp="$(mktemp -d)" && trap 'rm -rf "$tmp"' EXIT && \
+        for pair in {{expand_pairs}}; do \
+            cargo run --locked --quiet -p swarmops-expand -- "${pair%%=*}" "$tmp/expanded.rs" && \
+            cmp -s "$tmp/expanded.rs" "${pair#*=}" || { \
+                echo "rattle-expand-check: ${pair#*=} is not what swarmops-expand writes for ${pair%%=*}; \
+        just rattle-expand-write writes it again" >&2; exit 1; }; \
+        done
+    cargo fmt --manifest-path rattle/expand/diff/Cargo.toml --check
+    cargo clippy --locked --manifest-path rattle/expand/diff/Cargo.toml --workspace --all-targets \
+        --all-features -- -D warnings
+    cargo test --locked --manifest-path rattle/expand/diff/Cargo.toml --workspace
+
+# Writes each file of the comparison that swarmops-expand writes again, from the definitions
+# beside it (`expand_pairs`): after a change of the expander or of cli.rs, whose comparison
+# `just rattle-expand-check` then runs over what was written.
+# Writes rattle/expand/diff's expanded files again with swarmops-expand.
+rattle-expand-write:
+    for pair in {{expand_pairs}}; do \
+        cargo run --locked --quiet -p swarmops-expand -- "${pair%%=*}" "${pair#*=}" || exit 1; \
+    done
 
 # cargo-fuzz takes no `--locked`; `just check` lints the fuzz workspace with it, so a
 # fuzz/Cargo.lock that has gone stale fails the gate before a fuzz build could rewrite it.

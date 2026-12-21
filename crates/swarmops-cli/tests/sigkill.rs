@@ -46,7 +46,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -58,9 +57,9 @@ use serde_json::Value;
 use swarmops_core::ObjectId;
 use swarmops_process::{ExitStatus, ExitStatusExt, Output};
 use swarmops_store::{DEFAULT_INIT_FORMAT, LEAD_WAIT_ENV, MetaLock, StoreFormat};
-use swarmops_testkit::child::{Child, SIGKILL};
-use swarmops_testkit::per_format;
+use swarmops_testkit::child::{Child, Panics, SIGKILL};
 use swarmops_testkit::ws::Rng;
+use swarmops_testkit::{per_format, test_name};
 
 use crate::support::{Run, Store, agent, swarmops};
 
@@ -1673,22 +1672,6 @@ fn readers_flag_a_missing_object() {
     assert!(tally.violations >= READERS, "{tally:?}");
 }
 
-/// Asserts that `check` fails, with a message that holds `needle`: an oracle given what breaks
-/// its rule.
-// Cargo's alone, with the tests that call it: under Rattle a panic ends the process.
-#[cfg(panic = "unwind")]
-#[track_caller]
-fn fires(check: impl FnOnce(), needle: &str) {
-    let caught = panic::catch_unwind(AssertUnwindSafe(check));
-    let Err(panic) = caught else {
-        panic!("the oracle passed what breaks its rule ({needle})");
-    };
-    let message = (panic.downcast_ref::<String>().map(String::as_str))
-        .or_else(|| panic.downcast_ref::<&str>().copied())
-        .unwrap_or_default();
-    assert!(message.contains(needle), "failed otherwise: {message}");
-}
-
 /// A made-up run of a read that ended with exit code `exit` and printed `stdout`.
 fn read_run(exit: i32, stdout: &str) -> Run {
     Run {
@@ -1701,9 +1684,9 @@ fn read_run(exit: i32, stdout: &str) -> Run {
 
 /// The readers' count has a check of its own: `E_BUSY` and `E_IO` are counted apart and allowed,
 /// any other failure is a violation, and readers that read nothing fail the loop.
-#[cfg(panic = "unwind")]
 #[test]
 fn a_tally_with_a_violation_or_no_read_fails() {
+    let panics = Panics::new(&test_name!("a_tally_with_a_violation_or_no_read_fails"));
     // 1. What each kind of run counts as.
     let mut tally = Tally::default();
     let read = tally.judge(&read_run(0, "{\"ok\":true,\"result\":{\"refs\":[]}}\n"));
@@ -1729,7 +1712,7 @@ fn a_tally_with_a_violation_or_no_read_fails() {
     let mut unread = Tally::default();
     unread.judge(&failed("E_BUSY"));
     unread.judge(&failed("E_IO"));
-    fires(|| assert_tally_clean(&unread, "unread"), "read nothing");
+    panics.fires(|| assert_tally_clean(&unread, "unread"), "read nothing");
 
     // 3. Any other failure is a violation, a torn envelope included.
     for run in [failed("E_REV_NOT_FOUND"), read_run(1, "{\"ok\":fal")] {
@@ -1737,15 +1720,15 @@ fn a_tally_with_a_violation_or_no_read_fails() {
         violated.judge(&read_run(0, "{\"ok\":true,\"result\":{}}\n"));
         violated.judge(&run);
         assert_eq!(violated.violations, 1, "{violated:?}");
-        fires(|| assert_tally_clean(&violated, "violated"), "violated");
+        panics.fires(|| assert_tally_clean(&violated, "violated"), "violated");
     }
 }
 
 /// The commit test's oracle has a check of its own: a reported commit `main` does not hold, a
 /// commit in the log twice, and a `main` that left the head read before each fail it.
-#[cfg(panic = "unwind")]
 #[test]
 fn the_commit_oracle_flags_a_lost_commit() {
+    let panics = Panics::new(&test_name!("the_commit_oracle_flags_a_lost_commit"));
     let store = Store::init();
     let (first, _) = commit(&store, 0);
     let mut log = MainLog::from(first);
@@ -1761,7 +1744,7 @@ fn the_commit_oracle_flags_a_lost_commit() {
     // 2. A commit reported and not on main: made off main, as one a broken replay dropped.
     let off = store.commit(&agent(0), "off.txt", "off\n", None);
     let gained = log.follow(&store, "off main");
-    fires(
+    panics.fires(
         || {
             unacknowledged(&gained, std::slice::from_ref(&off), "lost");
         },
@@ -1770,7 +1753,7 @@ fn the_commit_oracle_flags_a_lost_commit() {
 
     // 3. A main that no longer holds the head read before.
     let mut left = MainLog::from(off);
-    fires(
+    panics.fires(
         || {
             left.follow(&store, "left");
         },
@@ -1781,7 +1764,7 @@ fn the_commit_oracle_flags_a_lost_commit() {
     let made: Vec<String> = (2..=2 + NEW_PER_LOOK)
         .map(|n| commit(&store, n).0)
         .collect();
-    fires(
+    panics.fires(
         || {
             log.follow(&store, "surplus");
         },
@@ -1793,7 +1776,7 @@ fn the_commit_oracle_flags_a_lost_commit() {
         ids: BTreeSet::from([main_head(&store)]),
         head: made[0].clone(),
     };
-    fires(
+    panics.fires(
         || {
             again.follow(&store, "twice");
         },
@@ -1803,9 +1786,9 @@ fn the_commit_oracle_flags_a_lost_commit() {
 
 /// The land tests' oracles have a check of their own: a changeset too many or too few on `main`,
 /// a key on two changesets and a key on none each fail them.
-#[cfg(panic = "unwind")]
 #[test]
 fn the_land_oracle_flags_a_land_made_twice() {
+    let panics = Panics::new(&test_name!("the_land_oracle_flags_a_land_made_twice"));
     let store = Store::init();
     let base = store.commit(&agent(0), "base.txt", "base\n", None);
     let create = ["ref", "set", MAIN, &base, "--create"];
@@ -1822,16 +1805,16 @@ fn the_land_oracle_flags_a_land_made_twice() {
 
     // 2. A land the test did not count: one changeset too many, and the count one too few.
     let second = land_again(&store, &change_off_main(&store, 1), 1);
-    fires(|| drop(main_ids(&store, 2, "surplus")), "main's log");
-    fires(|| drop(main_ids(&store, 4, "missing")), "main's log");
+    panics.fires(|| drop(main_ids(&store, 2, "surplus")), "main's log");
+    panics.fires(|| drop(main_ids(&store, 4, "missing")), "main's log");
 
     // 3. A key on two changesets, as a land made twice leaves; a key on none, as a lost one.
     keys.insert(second, Some(land_key(0)));
-    fires(
+    panics.fires(
         || assert_one_per_key(&keys, &land_key(0), "twice"),
         "changesets with key",
     );
-    fires(
+    panics.fires(
         || assert_one_per_key(&keys, &land_key(1), "lost"),
         "changesets with key",
     );
@@ -1840,9 +1823,11 @@ fn the_land_oracle_flags_a_land_made_twice() {
 /// The ref test's model has a check of its own: an operation the model does not hold, one the
 /// store does not hold, a move recorded as another (the newest, or one before it), a ref at
 /// neither target and an acknowledged move that was not kept each fail it.
-#[cfg(panic = "unwind")]
 #[test]
 fn the_ref_oracle_flags_an_operation_recorded_twice() {
+    let panics = Panics::new(&test_name!(
+        "the_ref_oracle_flags_an_operation_recorded_twice"
+    ));
     let store = Store::init();
     let me = agent(0);
     let a = store.commit(&me, "a.txt", "a\n", None);
@@ -1865,12 +1850,12 @@ fn the_ref_oracle_flags_an_operation_recorded_twice() {
     // 2. The model holds an operation the store does not, then lacks one the store holds.
     let mut longer = model.clone();
     longer.push(release_move(&a));
-    fires(
+    panics.fires(
         || assert_ops(&store, &longer, "not recorded"),
         "op log's tail",
     );
     let shorter = &model[..model.len() - 1];
-    fires(
+    panics.fires(
         || assert_ops(&store, shorter, "recorded twice"),
         "op log's tail",
     );
@@ -1878,7 +1863,7 @@ fn the_ref_oracle_flags_an_operation_recorded_twice() {
     // 3. The newest move recorded as one to another target.
     let mut other = shorter.to_vec();
     other.push(release_move(&a));
-    fires(
+    panics.fires(
         || assert_ops(&store, &other, "another move"),
         "op log's tail",
     );
@@ -1886,7 +1871,7 @@ fn the_ref_oracle_flags_an_operation_recorded_twice() {
     // 4. An older operation of the tail recorded as another, the newest as modelled.
     let mut older = model.clone();
     older[model.len() - 2] = release_move(&b);
-    fires(
+    panics.fires(
         || assert_ops(&store, &older, "an older move"),
         "op log's tail",
     );
@@ -1894,13 +1879,13 @@ fn the_ref_oracle_flags_an_operation_recorded_twice() {
     // 5. What the ref names after a kill.
     assert!(move_made(&b, &a, &b, Acked::Yes, "made"));
     assert!(!move_made(&a, &a, &b, Acked::No, "not made"));
-    fires(
+    panics.fires(
         || {
             move_made("neither", &a, &b, Acked::No, "torn");
         },
         "release/1 at",
     );
-    fires(
+    panics.fires(
         || {
             move_made(&a, &a, &b, Acked::Yes, "taken back");
         },
@@ -1910,9 +1895,11 @@ fn the_ref_oracle_flags_an_operation_recorded_twice() {
 
 /// The batch test's reading of a lander's end has a check of its own: a lander killed that the
 /// test did not kill, and one that failed otherwise than `E_BUSY`, each fail it.
-#[cfg(panic = "unwind")]
 #[test]
 fn a_lander_killed_unasked_or_failed_otherwise_fails() {
+    let panics = Panics::new(&test_name!(
+        "a_lander_killed_unasked_or_failed_otherwise_fails"
+    ));
     let ended = |status: i32, stdout: &str| Output {
         status: ExitStatus::from_raw(status),
         stdout: stdout.as_bytes().to_vec(),
@@ -1932,11 +1919,11 @@ fn a_lander_killed_unasked_or_failed_otherwise_fails() {
     assert!(matches!(landed_as(0, &landed, false), Landed::Exited(id) if id == "x"));
 
     // 2. A lander no test killed; a failure that is not `E_BUSY`; a success without an envelope.
-    fires(|| drop(landed_as(1, &killed, false)), "lander 1 killed");
+    panics.fires(|| drop(landed_as(1, &killed, false)), "lander 1 killed");
     let corrupt = failed("E_STORE_CORRUPT");
-    fires(|| drop(landed_as(2, &corrupt, false)), "lander 2");
+    panics.fires(|| drop(landed_as(2, &corrupt, false)), "lander 2");
     let silent = ended(0, "");
-    fires(|| drop(landed_as(3, &silent, false)), "no envelope");
+    panics.fires(|| drop(landed_as(3, &silent, false)), "no envelope");
 }
 
 /// A window far longer than any round: what a first round slowed by the host, or by a leader

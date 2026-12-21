@@ -68,7 +68,7 @@ use swarmops_store::{
     ChangesetMeta, Frame, FsObjectStore, InsertOutcome, Journal, Layout, MetaStore, ObjectStore,
     RealFs, Record, StoreError,
 };
-use swarmops_testkit::child::test_args;
+use swarmops_testkit::child::{Panics, test_args};
 use swarmops_testkit::faults::checked;
 use swarmops_testkit::fs::RecordingFs;
 use swarmops_testkit::measure::{base_dir, mix, percentile};
@@ -913,13 +913,10 @@ fn in_lock_subtracts_each_transactions_own_wait() {
 
 /// Self-check of [`check_object_syncs`]: it passes a store that holds every object the lines
 /// say the children put, and fails one that holds none, and a line that says a child put no
-/// objects. Cargo's build alone: it catches the check's panics, and where a panic aborts (the
-/// Rattle build) none is caught.
-#[cfg(panic = "unwind")]
+/// objects. Each failure is a panic, judged in a child process of its own ([`Panics`]), so that
+/// the test runs where a panic ends the process (the Rattle build) too.
 #[test]
 fn check_object_syncs_fails_without_the_objects_or_with_a_wrong_line() {
-    use std::panic::catch_unwind;
-
     const SHAPE: Shape = Shape {
         test: "check_object_syncs_fails_without_the_objects_or_with_a_wrong_line",
         children: 2,
@@ -932,10 +929,13 @@ fn check_object_syncs_fails_without_the_objects_or_with_a_wrong_line() {
     let good = [line(0, OBJECTS), line(1, OBJECTS)];
     let (_dir, layout) = new_root();
     let root = layout.root().to_owned();
+    let panics = Panics::new(&test_name!(SHAPE.test));
 
     // 1. An empty store: no child put its objects.
-    let empty = catch_unwind(|| check_object_syncs(&root, SHAPE, OBJECTS, &good));
-    assert!(empty.is_err(), "an empty store passed");
+    let empty = || check_object_syncs(&root, SHAPE, OBJECTS, &good);
+    panics.judge(empty, |ended| {
+        assert!(ended.is_err(), "an empty store passed");
+    });
 
     // 2. Every child's objects put: the good lines pass.
     let prelude = Prelude {
@@ -949,8 +949,10 @@ fn check_object_syncs_fails_without_the_objects_or_with_a_wrong_line() {
 
     // 3. A line that says its child put no objects.
     let wrong = [line(0, OBJECTS), line(1, 0)];
-    let refused = catch_unwind(|| check_object_syncs(&root, SHAPE, OBJECTS, &wrong));
-    assert!(refused.is_err(), "a line of 0 objects passed");
+    let refused = || check_object_syncs(&root, SHAPE, OBJECTS, &wrong);
+    panics.judge(refused, |ended| {
+        assert!(ended.is_err(), "a line of 0 objects passed");
+    });
 }
 
 /// The method a call recorded as `"<method> <path>"` is of.

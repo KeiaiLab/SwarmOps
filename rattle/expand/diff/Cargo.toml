@@ -1,0 +1,32 @@
+# The comparison of rattle/expand (`swarmops-expand`) with the derives it writes out: a cargo
+# workspace and lockfile of its own, outside the root workspace, as bench/compare is. Each package
+# holds the definitions twice, once with the real derives and once as the expander writes them,
+# and its tests compare what the two do; a test of each also expands the first again and
+# requires the second byte for byte. `just rattle-expand-check` checks this lockfile under its
+# own policy (deny.toml beside this file) and runs both; `just check`, which builds nothing of
+# it, resolves the lockfile `--locked` all the same. rattle/README.md says more.
+[workspace]
+resolver = "3"
+members = ["serde", "clap"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# The root workspace's lints, which a workspace of its own cannot inherit, but the two that keep
+# a public type of a published crate open to extension: the definitions under test are the
+# workspace's own and the comparison's, and not an API.
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+doc_markdown = "allow"
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"

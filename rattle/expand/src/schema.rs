@@ -744,6 +744,53 @@ fn transparent(
     Ok(())
 }
 
+/// Writes the impl of a struct with unnamed fields and no `transparent`: a newtype struct has
+/// the schema of its one field, a tuple struct that of an array of exactly its fields.
+fn tuple(
+    writer: &mut Writer<'_, '_, '_>,
+    fields: &[Field],
+    models: &[FieldModel],
+    container: &Container,
+    code: &mut Code,
+) -> Result<(), Error> {
+    for field in fields {
+        bare(
+            writer.target.source,
+            &field.attrs,
+            "field of a tuple struct",
+        )?;
+    }
+    let mut docs = Docs::default();
+    let doc = docs.add(writer.target, "DOC".to_owned(), container.doc.clone())?;
+    docs.write(code);
+    let mut body = code.nested();
+    body.enter();
+    body.enter();
+    let schemas: Vec<String> = models
+        .iter()
+        .map(|model| {
+            format!(
+                "generator.subschema_for::<{}>()",
+                writer.target.ty(model.ty)
+            )
+        })
+        .collect();
+    if let [model] = models {
+        let callee = format!("generator.subschema_for::<{}>", writer.target.ty(model.ty));
+        create(writer, container, doc.as_deref(), (&callee, &[]), &mut body)?;
+    } else {
+        writer.target.needs.insert(Piece::SchemaTuple);
+        let head = format!("{}(vec![", helper("tuple"));
+        if doc.is_none() && container.transforms.is_empty() {
+            body.array(&head, &schemas, "])");
+        } else {
+            body.array(&format!("let mut schema = {head}"), &schemas, "]);");
+            writer.tail(container, doc.as_deref(), &mut body)?;
+        }
+    }
+    writer.implement(&name_of(writer, container), &body, code)
+}
+
 /// The name `json_schema` binds the schema of the variant `ident` to.
 fn local(ident: &str) -> String {
     let name = constant(ident).to_ascii_lowercase();
@@ -942,6 +989,9 @@ pub(crate) fn json_schema(target: &mut Target<'_, '_>, code: &mut Code) -> Resul
             structure(&mut writer, fields, models, &found, code)
         }
         (Body::Transparent(field), _) => transparent(&mut writer, field, &found, code),
+        (Body::Tuple(models), Data::Struct(Fields::Tuple(fields))) => {
+            tuple(&mut writer, fields, models, &found, code)
+        }
         (
             Body::Enum {
                 variants,

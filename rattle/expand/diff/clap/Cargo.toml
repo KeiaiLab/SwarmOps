@@ -1,0 +1,35 @@
+# clap's derives against what swarmops-expand writes for them: the command line of swarmops-cli
+# (crates/swarmops-cli/src/cli.rs, read in place) and its expansion (src/mine.rs).
+[package]
+name = "swarmops-expand-diff-clap"
+description = "Compares clap's derives on the command line with the impls swarmops-expand writes in their place"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+
+[lints]
+workspace = true
+
+# The library compiles cli.rs as it is, whose unit tests name the rest of swarmops-cli: its own
+# test build holds nothing (src/lib.rs), and `cargo test` skips it.
+[lib]
+test = false
+
+# clap pinned exactly, at the version of the root workspace's lockfile. The command line names
+# constants and types of the two crates of this tree, each at the workspace's version
+# (RELEASE.md bumps them here too): cargo deny refuses a dependency without a version
+# requirement, a path one included.
+[dependencies]
+clap = { version = "=4.6.7", features = ["derive"] }
+swarmops-api = { path = "../../../../crates/swarmops-api", version = "0.13.0" }
+swarmops-ws = { path = "../../../../crates/swarmops-ws", version = "0.13.0" }
+
+[dev-dependencies]
+swarmops-expand = { path = "../..", version = "0.13.0" }
+
+# One integration-test binary: each file of `tests/` is a module of `tests/all.rs`.
+[[test]]
+name = "all"
+path = "tests/all.rs"

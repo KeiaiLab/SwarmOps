@@ -18,7 +18,9 @@ use swarmops_store::{
     ChangesetMeta, FsOps, GC_TEMP_GRACE, Layout, Leftover, MaintLease, MetaStore, RealFs,
     StoreError, StoreFormat, StoreFs, UPGRADE_POISON, UPGRADE_POISON_V3,
 };
+use swarmops_testkit::child::Panics;
 use swarmops_testkit::store::new_root;
+use swarmops_testkit::test_name;
 use tempfile::TempDir;
 
 /// A temp file past the grace by this much.
@@ -348,23 +350,18 @@ fn a_lease_file_that_is_no_regular_file_is_refused() {
 }
 
 /// The order is the lease, then `meta/lock`: taken so, both are held at once; a lease asked for
-/// while a `meta/lock` taken under one is held is the reverse order, and panics. Cargo's build
-/// alone: it goes on after the panic, which ends the process where a panic aborts (the Rattle
-/// build). `a_lease_asked_for_under_meta_lock_panics` holds the panic in both.
-#[cfg(panic = "unwind")]
+/// while a `meta/lock` taken under one is held is the reverse order, and panics. The panic is
+/// judged in a child process of its own ([`Panics`]), and the test goes on after it in both
+/// builds; `a_lease_asked_for_under_meta_lock_panics` holds the panic in one test.
 #[test]
 fn the_lease_comes_before_meta_lock() {
+    let panics = Panics::new(&test_name!("the_lease_comes_before_meta_lock"));
     let (_dir, layout) = new_store();
     let lease = MaintLease::try_acquire(&layout).unwrap();
     let meta = lease.meta_lock(&layout, Duration::ZERO).unwrap();
 
     drop(lease);
-    let reversed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        MaintLease::try_acquire(&layout)
-    }));
-    let message = reversed.expect_err("the reverse order was taken");
-    let message = message.downcast_ref::<String>().expect("a formatted panic");
-    assert!(message.contains("lock order"), "{message}");
+    panics.fires(|| MaintLease::try_acquire(&layout), "lock order");
 
     drop(meta);
     let lease = MaintLease::try_acquire(&layout).expect("in order again");

@@ -207,6 +207,9 @@ until the `check` job of `ci.yml` makes that switch with a pinned build
 The third lockfile, `bench/compare/Cargo.lock`, which `just check` does not build, is checked
 where it is built, by `just bench-compare` and the weekly scheduled run, with a policy of its
 own: `bench/compare/deny.toml`, every line of `deny.toml` and the harness's own entries. The
+fourth, `rattle/expand/diff/Cargo.lock` (the comparison of the Rattle build's derive expander with
+the derives), is checked the same way by `just rattle-expand-check`, with
+`rattle/expand/diff/deny.toml`. The
 `supply_chain` tests of `swarmops-core` fail a gate step, recipe, script or workflow job that
 builds a workspace whose lockfile no `cargo deny` checks.
 

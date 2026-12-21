@@ -779,12 +779,11 @@ mod hooks {
     //! crash and power-loss sweeps on a FORMAT 2 store.
 
     use std::ffi::OsString;
-    use std::panic::{self, AssertUnwindSafe};
     use std::path::Path;
     use swarmops_process::ExitStatusExt;
 
     use swarmops_store::{CRASH_AT_ENV, CrashAtFs, OrderCheckFs, RealFs};
-    use swarmops_testkit::child::{SIGABRT, run, this_test};
+    use swarmops_testkit::child::{Panics, SIGABRT, run, this_test};
     use swarmops_testkit::faults::checked;
     use swarmops_testkit::power::{ImageRecordingFs, RecordedCall, Seeded, Timeline};
     use swarmops_testkit::test_name;
@@ -793,23 +792,6 @@ mod hooks {
 
     /// Set only in the children of the crash sweep: the store root.
     const CRASH_ROOT: &str = "SWARMOPS_TEST_JOURNAL2_CRASH_ROOT";
-
-    /// The panic message of `run`, if it panics.
-    #[cfg(panic = "unwind")]
-    fn panic_message(run: impl FnOnce()) -> Option<String> {
-        let hook = panic::take_hook();
-        panic::set_hook(Box::new(|_| {}));
-        let result = panic::catch_unwind(AssertUnwindSafe(run));
-        panic::set_hook(hook);
-        let payload = result.err()?;
-        Some(
-            payload
-                .downcast_ref::<String>()
-                .cloned()
-                .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_owned()))
-                .unwrap_or_default(),
-        )
-    }
 
     /// The order checker knows FORMAT 2's files under the rules it knows FORMAT 1's by: a whole
     /// store's life passes it, journal, entries of 16 bytes, checkpoint of 20 and all.
@@ -832,11 +814,14 @@ mod hooks {
     }
 
     /// And it catches FORMAT 2 writes out of order: a frame listed before it is durable (W1), a
-    /// checkpoint past the durable journal (W3). It goes on after each panic, which takes a build
-    /// that unwinds (Cargo's): the two tests after it are for one that aborts.
-    #[cfg(panic = "unwind")]
+    /// checkpoint past the durable journal (W3). Each panic is judged in a child process of its
+    /// own ([`Panics`]), and the test goes on after it in both builds; the two tests after it
+    /// hold each panic in one test.
     #[test]
     fn the_order_check_catches_format_2_writes_out_of_order() {
+        let panics = Panics::new(&test_name!(
+            "the_order_check_catches_format_2_writes_out_of_order"
+        ));
         let (_dir, layout) = v2_root();
         Journal::create(&layout, Arc::new(RealFs::new())).unwrap();
         let fs = OrderCheckFs::new(RealFs::new());
@@ -844,20 +829,18 @@ mod hooks {
         let frame = frame2(&payload(&[compacted(0)]), 0, 0);
         fs.append(&log, &frame).unwrap();
         let crc = crc32fast::hash(&payload(&[compacted(0)]));
-        let listed = panic_message(|| {
-            let _ = fs.append_durable(&off, &entry2(0, 0, crc));
-        });
-        let listed = listed.expect("listing a frame not durable panics");
-        assert!(listed.starts_with("order check: W1 violated"), "{listed}");
+        panics.fires(
+            || fs.append_durable(&off, &entry2(0, 0, crc)),
+            "order check: W1 violated",
+        );
 
         let mut ckpt = COMPACTED_FRAME.to_le_bytes().to_vec();
         ckpt.extend(1u64.to_le_bytes());
         ckpt.extend(crc32fast::hash(&ckpt).to_le_bytes());
-        let moved = panic_message(|| {
-            let _ = fs.atomic_replace(&layout.journal_ckpt(), &ckpt);
-        });
-        let moved = moved.expect("a checkpoint past the durable journal panics");
-        assert!(moved.starts_with("order check: W3 violated"), "{moved}");
+        panics.fires(
+            || fs.atomic_replace(&layout.journal_ckpt(), &ckpt),
+            "order check: W3 violated",
+        );
 
         // Synced, the same frame is listed, and the checkpoint moves past it.
         fs.sync_data(&log).unwrap();

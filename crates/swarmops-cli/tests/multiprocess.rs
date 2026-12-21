@@ -9,12 +9,10 @@
 //!
 //! Each test owns its temp dirs, and the tests share nothing.
 
-use std::any::Any;
 use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::os::unix::fs::MetadataExt;
-use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -27,7 +25,10 @@ use swarmops_store::{Layout, MetaLock, RealFs};
 use swarmops_testkit::fs::{Call, Watch, Watched};
 use swarmops_testkit::stop::StopOnDrop;
 
-use crate::support::{BIN, Racers, Run, Store, agent, retry_busy, run, run_bin_within, run_within};
+use crate::support::{
+    BIN, Racers, Run, Store, agent, retry_busy, run, run_bin_within, run_within,
+    try_run_bin_within, try_run_within,
+};
 
 /// How many children the commit tests race.
 const COMMITTERS: usize = 8;
@@ -626,19 +627,6 @@ fn mixed(targets: &[String]) -> bool {
 // The harness's own deadlines.
 // ---------------------------------------------------------------------------------------------
 
-/// The message of a panic that `catch_unwind` caught. Cargo's alone, with the three tests that
-/// catch one: under Rattle a panic ends the process.
-#[cfg(panic = "unwind")]
-fn panic_message(panic: Box<dyn Any + Send>) -> String {
-    match panic.downcast::<String>() {
-        Ok(message) => *message,
-        Err(panic) => panic.downcast_ref::<&str>().map_or_else(
-            || "a panic without a message".to_owned(),
-            |m| (*m).to_owned(),
-        ),
-    }
-}
-
 /// Holds `store`'s writer lock, as a writer in another process would: a commit then waits, for
 /// as long as the lock's timeout (10 s), for the lock.
 fn hold_the_lock(store: &Store) -> MetaLock {
@@ -648,7 +636,6 @@ fn hold_the_lock(store: &Store) -> MetaLock {
 
 /// A run still going at its deadline is killed (SIGKILL), reaped, and fails the test with what
 /// it printed; at its deadline, not at the end of its wait.
-#[cfg(panic = "unwind")]
 #[test]
 fn a_run_past_its_deadline_is_killed_and_reported() {
     let store = Store::init();
@@ -656,8 +643,8 @@ fn a_run_past_its_deadline_is_killed_and_reported() {
     let changes = store.changes("waits", "waits.txt", "waits for the lock\n");
     let args = store.args(&agent(0), &["commit", "-m", "waits", "--changes", &changes]);
     let started = Instant::now();
-    let caught = panic::catch_unwind(|| run_within(&args, &[], Duration::from_millis(300)));
-    let message = panic_message(caught.expect_err("a run past its deadline fails the test"));
+    let caught = try_run_within(&args, &[], Duration::from_millis(300));
+    let message = caught.expect_err("a run past its deadline fails the test");
     assert!(message.contains("past its deadline"), "{message}");
     assert!(message.contains("signal: 9"), "killed: {message}");
     let waited = started.elapsed();
@@ -673,7 +660,6 @@ fn a_run_past_its_deadline_is_killed_and_reported() {
 /// is written while the deadline runs, not before it starts. Here the child, a commit waiting
 /// for the lock, reads none of it, and it is more than a pipe holds (64 KiB on Linux), so a
 /// write of all of it would block until the child ends.
-#[cfg(panic = "unwind")]
 #[test]
 fn a_run_whose_input_goes_unread_is_killed_at_its_deadline() {
     let store = Store::init();
@@ -682,9 +668,8 @@ fn a_run_whose_input_goes_unread_is_killed_at_its_deadline() {
     let args = store.args(&agent(0), &["commit", "-m", "waits", "--changes", &changes]);
     let input = "x".repeat(1 << 20);
     let started = Instant::now();
-    let caught =
-        panic::catch_unwind(|| run_bin_within(BIN, &args, &[], &input, Duration::from_millis(300)));
-    let message = panic_message(caught.expect_err("a run past its deadline fails the test"));
+    let caught = try_run_bin_within(BIN, &args, &[], &input, Duration::from_millis(300));
+    let message = caught.expect_err("a run past its deadline fails the test");
     assert!(message.contains("past its deadline"), "{message}");
     assert!(message.contains("signal: 9"), "killed: {message}");
     let waited = started.elapsed();
@@ -698,7 +683,6 @@ fn a_run_whose_input_goes_unread_is_killed_at_its_deadline() {
 
 /// Racers still going at their deadline are killed and reaped, every one of them, though the
 /// test fails at the first: none is left running, nor unreaped.
-#[cfg(panic = "unwind")]
 #[test]
 fn racers_past_their_deadline_are_killed_and_reaped() {
     let store = Store::init();
@@ -711,10 +695,8 @@ fn racers_past_their_deadline_are_killed_and_reaped() {
     }
     let pids = racers.pids();
     let started = Instant::now();
-    let caught = panic::catch_unwind(AssertUnwindSafe(|| {
-        racers.race_within(Duration::from_millis(300))
-    }));
-    let message = panic_message(caught.expect_err("racers past their deadline fail the test"));
+    let caught = racers.try_race_within(Duration::from_millis(300));
+    let message = caught.expect_err("racers past their deadline fail the test");
     assert!(message.contains("past its deadline"), "{message}");
     let waited = started.elapsed();
     assert!(
@@ -729,8 +711,8 @@ fn racers_past_their_deadline_are_killed_and_reaped() {
     store.assert_clean("after commits killed while they waited for the lock");
 }
 
-/// A run still going at its deadline fails the test, where the panic is caught or not: the three
-/// tests above in the one form both builds run.
+/// A run still going at its deadline fails the test, by a panic: the three tests above, through
+/// the runners that panic.
 #[test]
 #[should_panic(expected = "past its deadline")]
 fn a_run_past_its_deadline_fails_the_test() {

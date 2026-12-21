@@ -32,16 +32,14 @@
 //! Each test owns its temp dirs, and the tests share nothing.
 
 use std::io;
-#[cfg(panic = "unwind")]
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use swarmops_process::{ExitStatus, ExitStatusExt};
 use swarmops_store::{FAIL_AT_ENV, StoreFormat};
-use swarmops_testkit::child::SIGABRT;
-use swarmops_testkit::per_format;
+use swarmops_testkit::child::{Panics, SIGABRT};
+use swarmops_testkit::{per_format, test_name};
 
 use crate::support::sweep::{
     NOW, SWEPT_PUTS, commit_template, dry_commit, dry_init, init_again, init_args, sweep,
@@ -207,12 +205,13 @@ fn made_up_abort(stderr: &str) -> Run {
 /// that committed or is not retryable, a filesystem failure without its operation or with a file
 /// outside the store's root, and the store's path in an error or in a warning, with its leading
 /// `/` or without it ([`holds_store_path`]). A sweep whose oracle lost one of these checks would
-/// stay green; this test does not. Each refusal is a panic, which this test catches: where a panic
-/// ends the process (the Rattle build) it makes the runs and judges none of them, and
-/// [`the_fault_oracle_refuses_an_abort_not_documented`] says the first refusal there.
+/// stay green; this test does not. Each refusal is a panic, which this test judges in a child
+/// process of its own ([`Panics`]), so that it does in both builds, where a panic ends the
+/// process (the Rattle build) too.
 #[test]
 fn the_fault_oracle_refuses_each_thing_it_checks() {
     const STORE: &str = "/tmp/sweep/store";
+    let panics = Panics::new(&test_name!("the_fault_oracle_refuses_each_thing_it_checks"));
     let op = swarmops_store::FileOp::ALL[0].as_str();
     let failing = |code: &str, details: Value| {
         let retryable = code == "E_IO_TRANSIENT";
@@ -304,10 +303,11 @@ fn the_fault_oracle_refuses_each_thing_it_checks() {
             made_up_failure(made(&format!("{STORE}/FORMAT"))),
         ),
     ];
-    #[cfg(panic = "unwind")]
     for (what, run) in &refused {
-        let judged = catch_unwind(AssertUnwindSafe(|| ended(run, STORE)));
-        assert!(judged.is_err(), "{what} was taken: {run}");
+        panics.judge(
+            || ended(run, STORE),
+            |judged| assert!(judged.is_err(), "{what} was taken: {run}"),
+        );
     }
     assert_eq!(refused.len(), 12);
 
@@ -643,33 +643,37 @@ mod advance {
     /// without its `--advance` leaves the changeset without main's move, which the oracle
     /// refuses however the run ended; it refuses a success that left neither and a failure that
     /// left both; and it takes a failure with neither and a success with both. Each refusal is
-    /// a panic, which this test catches: Cargo's alone, and the two tests below say the first
-    /// refusal and what the oracle takes where a panic ends the process too.
-    #[cfg(panic = "unwind")]
+    /// a panic, judged in a child process of its own ([`Panics`]), in both builds; the two tests
+    /// below say the first refusal and what the oracle takes in one test each.
     #[test]
     fn the_advance_oracle_refuses_a_changeset_without_its_move() {
+        let panics = Panics::new(&test_name!(
+            "the_advance_oracle_refuses_a_changeset_without_its_move"
+        ));
         let template = commit_template(swarmops_store::DEFAULT_INIT_FORMAT);
         let dry = dry_advance(&template);
         let succeeded = || Ended::Succeeded(Value::Null);
         let failed = || Ended::Failed(Value::Null);
-        let refuses = |store: &Store, ended: Ended| {
-            let judge = || both_or_neither(store, &ended, &dry, "a made-up run");
-            catch_unwind(AssertUnwindSafe(judge)).is_err()
+        let refuses = |store: &Store, ended: Ended, what: &str| {
+            panics.judge(
+                || both_or_neither(store, &ended, &dry, "a made-up run"),
+                |judged| assert!(judged.is_err(), "{what}"),
+            );
         };
 
         // 1. The changeset without the move: refused behind a success and behind a failure.
         let half = Store::copy_of(&template);
         let committed = swept_commit(&half, &[]).ok();
         assert_eq!(committed["changeset"], dry.0.changeset.as_str());
-        assert!(refuses(&half, succeeded()), "half a publish, a success");
-        assert!(refuses(&half, failed()), "half a publish, a failure");
+        refuses(&half, succeeded(), "half a publish, a success");
+        refuses(&half, failed(), "half a publish, a failure");
 
         // 2. Neither behind a success, both behind a failure: refused.
         let neither = Store::copy_of(&template);
-        assert!(refuses(&neither, succeeded()), "a success with neither");
+        refuses(&neither, succeeded(), "a success with neither");
         let both = Store::copy_of(&template);
         swept_advance(&both, &dry.1, &[]).ok();
-        assert!(refuses(&both, failed()), "a failure with both");
+        refuses(&both, failed(), "a failure with both");
 
         // 3. Neither behind a failure, both behind a success: taken.
         both_or_neither(&neither, &failed(), &dry, "a failure with neither");

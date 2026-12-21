@@ -547,9 +547,45 @@ mod tests {
     }
 
     #[test]
+    fn a_tuple_struct_is_written_as_serde_writes_it() {
+        let src = "#[derive(Serialize, Deserialize)]\nstruct P(u8, String);\n\n\
+                   #[derive(Serialize, Deserialize)]\nstruct N(u64);\n";
+        let out = expand(src).expect("it expands");
+        for line in [
+            "let mut state = serializer.serialize_tuple_struct(\"P\", 2)?;",
+            "state.serialize_field(&self.1)?;",
+            "const ELEMENTS: &str = \"tuple struct P with 2 elements\";",
+            "let field1 = __serde_support::element(&mut seq, 1, ELEMENTS)?;",
+            "Ok(P(field0, field1))",
+            "deserializer.deserialize_tuple_struct(\"P\", 2, __Visitor)",
+            "serializer.serialize_newtype_struct(\"N\", &self.0)",
+            "::serde::Deserialize::deserialize(deserializer).map(N)",
+            "deserializer.deserialize_newtype_struct(\"N\", __Visitor)",
+        ] {
+            assert!(out.contains(line), "{line}\n{out}");
+        }
+        assert!(!out.contains("visit_map"), "a tuple struct reads no map");
+        assert_eq!(expand(&out).expect("the output expands"), out);
+    }
+
+    #[test]
     fn unsupported_shapes_are_refused_by_line() {
         let cases = [
-            ("#[derive(Serialize)]\nstruct A(u8, u8);", 1, "tuple struct"),
+            (
+                "#[derive(Serialize)]\nstruct A(#[serde(default)] u8, u8);",
+                2,
+                "of a tuple",
+            ),
+            (
+                "#[derive(Serialize)]\n#[serde(rename_all = \"lowercase\")]\nstruct A(u8, u8);",
+                1,
+                "tuple struct",
+            ),
+            (
+                "#[derive(Serialize)]\nstruct A();",
+                1,
+                "tuple struct without fields",
+            ),
             ("#[derive(Serialize)]\nstruct A;", 1, "unit struct"),
             (
                 "\n#[derive(Serialize)]\nstruct A<T> where T: Copy { a: T }",

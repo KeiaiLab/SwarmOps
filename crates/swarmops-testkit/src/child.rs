@@ -7,7 +7,12 @@
 //! [`Child`] is the testkit's one runner of children: the runs of the binary ([`crate::cli`])
 //! wait for theirs through it too. The contention tests and the MCP tests' server spawn their
 //! children themselves, each with a deadline and a kill and reap on drop of its own.
+//!
+//! [`Panics`] runs a test's calls that may panic each in a child of its own, so that a test
+//! judges a panic and goes on after it in both builds, where a panic unwinds (Cargo's) and where
+//! it ends the process (Rattle's).
 
+use std::cell::RefCell;
 use std::io::Read;
 use std::process;
 use std::sync::Once;
@@ -98,6 +103,131 @@ pub(crate) fn no_core_dumps() {
             .stderr(Stdio::null())
             .status();
     });
+}
+
+/// The variable that tells a child of [`Panics`] which call of its test to run: the test's
+/// name, then `=`, the call's number (from 1), `:` and how each call before it ended, a letter
+/// a call, `r` for one that returned and `p` for one that panicked.
+const PANICS_AT: &str = "SWARMOPS_TEST_PANICS_AT";
+
+/// What a child of [`Panics`] writes on stderr right before the call it was asked for: what
+/// follows it is that call's panic.
+const PANICS_START: &str = "\n[swarmops-testkit] the call asked for starts\n";
+
+/// What a child of [`Panics`] prints on stdout when the call it was asked for returned.
+const PANICS_RETURNED: &str = "[swarmops-testkit] the call asked for returned";
+
+/// The calls of a test that may panic, each judged by how it ended, in both builds: where a
+/// panic unwinds (Cargo's) and where it ends the process (Rattle's). Each such call is run in a
+/// child process, this test binary running the same test again ([`this_test`]): the child makes
+/// the test's calls before it as the test did (it runs again those that returned, and skips those
+/// that panicked, as the test itself does), runs the call asked for, and ends there. A call that
+/// returned in the child is run again in the test, so what it does stays; one that panicked is
+/// not run in the test at all. The test then judges the call's end.
+///
+/// What runs between the calls runs again in each child, so it must do the same each time, as a
+/// test's setup does; and a call that panics must leave nothing that the test's later steps
+/// need, since the test skips it.
+pub struct Panics {
+    /// The name the test harness knows the test by ([`test_name!`]).
+    test: String,
+    /// In a child: the call asked for, and how each before it ended (`true`: it returned).
+    asked: Option<(usize, Vec<bool>)>,
+    /// How each call so far ended (`true`: it returned).
+    ends: RefCell<Vec<bool>>,
+}
+
+impl Panics {
+    /// The calls that may panic of the test the harness knows as `test` ([`test_name!`]), in
+    /// the process that runs it: the test itself, or one of the children [`Panics::judge`]
+    /// spawns.
+    pub fn new(test: &str) -> Panics {
+        let asked = std::env::var(PANICS_AT).ok().and_then(|value| {
+            let (name, call) = value.split_once('=')?;
+            if name != test {
+                return None;
+            }
+            let (at, ends) = call.split_once(':').expect("a call and the ends before it");
+            let at = at.parse().expect("a call's number");
+            Some((at, ends.chars().map(|end| end == 'r').collect()))
+        });
+        Panics {
+            test: test.to_owned(),
+            asked,
+            ends: RefCell::new(Vec::new()),
+        }
+    }
+
+    /// Makes `call`, the test's next call that may panic, and gives `judge` how it ended: what it
+    /// returned, or the text of its panic (what the child wrote on stderr from the call's start
+    /// to its end: the panic's message, and what the harness writes around it). In a child,
+    /// `judge` is not called, and the child ends at the call it was asked for.
+    pub fn judge<T>(&self, call: impl FnOnce() -> T, judge: impl FnOnce(Result<T, &str>)) {
+        let n = self.ends.borrow().len() + 1;
+        if let Some((at, ends)) = &self.asked {
+            if n < *at {
+                let returned = ends[n - 1];
+                if returned {
+                    drop(call());
+                }
+                self.ends.borrow_mut().push(returned);
+                return;
+            }
+            assert_eq!(n, *at, "a child of {} went past its call", self.test);
+            eprint!("{PANICS_START}");
+            drop(call());
+            println!("\n{PANICS_RETURNED}");
+            process::exit(0);
+        }
+
+        let ends: String = (self.ends.borrow().iter())
+            .map(|&returned| if returned { 'r' } else { 'p' })
+            .collect();
+        let output = run(this_test(&self.test).env(PANICS_AT, format!("{}={n}:{ends}", self.test)));
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let returned = output.status.success() && stdout.contains(PANICS_RETURNED);
+        self.ends.borrow_mut().push(returned);
+        if returned {
+            judge(Ok(call()));
+            return;
+        }
+        let panic = stderr
+            .split_once(PANICS_START)
+            .map(|(_, panic)| panic.trim());
+        let panic = panic.unwrap_or_else(|| {
+            panic!(
+                "the child of {} for call {n} ended before it: {:?}\n--- stdout ---\n{stdout}\n--- stderr ---\n{stderr}",
+                self.test, output.status
+            )
+        });
+        assert!(
+            !output.status.success(),
+            "the child of {} for call {n} printed no return, yet succeeded: {stdout}",
+            self.test
+        );
+        judge(Err(panic));
+    }
+
+    /// Makes `call` as [`Panics::judge`] does, and asserts that it panicked, with a message that
+    /// holds `needle`.
+    #[track_caller]
+    pub fn fires<T>(&self, call: impl FnOnce() -> T, needle: &str) {
+        self.judge(call, |ended| match ended {
+            Ok(_) => panic!("{} passed what it is to refuse ({needle})", self.test),
+            Err(panic) => assert!(panic.contains(needle), "failed otherwise: {panic}"),
+        });
+    }
+
+    /// Makes `call` as [`Panics::judge`] does: the text of its panic, given to `judge`, or a
+    /// failure of the test if it returned.
+    #[track_caller]
+    pub fn panic_of(&self, call: impl FnOnce(), judge: impl FnOnce(&str)) {
+        self.judge(call, |ended| match ended {
+            Ok(()) => panic!("a call of {} returned that is to panic", self.test),
+            Err(panic) => judge(panic),
+        });
+    }
 }
 
 /// The threads that read a child's stdout and stderr to their ends.
@@ -201,6 +331,52 @@ fn drain(pipe: Option<impl Read + Send + 'static>) -> JoinHandle<Vec<u8>> {
         let _ = pipe.read_to_end(&mut bytes);
         bytes
     })
+}
+
+#[cfg(test)]
+mod panics_tests {
+    use std::cell::Cell;
+
+    use super::*;
+
+    /// Each call's end reaches the test, whichever way the build ends a panic: a return with
+    /// what it returned, a panic with its message. Each child makes the calls before its own as
+    /// they ended, so it sees what the ones that returned left, and none of what a panic left.
+    #[test]
+    fn each_call_is_judged_by_how_it_ended() {
+        let panics = Panics::new(&crate::test_name!("each_call_is_judged_by_how_it_ended"));
+        let made = Cell::new(0);
+        panics.judge(
+            || {
+                made.set(made.get() + 1);
+                made.get()
+            },
+            |ended| assert_eq!(ended, Ok(1)),
+        );
+        panics.panic_of(
+            || {
+                made.set(made.get() + 100);
+                panic!("the second call, after {} made", made.get());
+            },
+            |panic| assert!(panic.contains("the second call, after 101 made"), "{panic}"),
+        );
+        panics.fires(
+            || assert_eq!(made.get(), 2, "the third call"),
+            "the third call",
+        );
+        panics.judge(|| made.get() * 10, |ended| assert_eq!(ended, Ok(10)));
+        assert_eq!(made.get(), 1);
+    }
+
+    /// A call that is to panic and returns fails the test, with the call it was.
+    #[test]
+    #[should_panic(expected = "returned that is to panic")]
+    fn a_call_that_returns_where_it_is_to_panic_fails() {
+        let panics = Panics::new(&crate::test_name!(
+            "a_call_that_returns_where_it_is_to_panic_fails"
+        ));
+        panics.panic_of(|| {}, |_| {});
+    }
 }
 
 #[cfg(all(test, target_os = "linux"))]

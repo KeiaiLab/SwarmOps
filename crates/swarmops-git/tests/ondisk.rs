@@ -14,6 +14,7 @@ use swarmops_git::{
     BranchUpdate, GitOid, GitSink, GitSource, GixSink, GixSource, RawKind, SinkError, SourceError,
     Stored, git_hash,
 };
+use swarmops_process::Command;
 use swarmops_testkit::git;
 
 use crate::support::{OracleSink, OracleSource, oracle_sha1};
@@ -111,7 +112,7 @@ fn packed_ids(repo: &Path) -> Vec<GitOid> {
             continue;
         }
         let index = fs::File::open(&path).unwrap();
-        let listed = std::process::Command::new("git")
+        let listed = Command::new("git")
             .arg("show-index")
             .stdin(index)
             .output()
@@ -551,7 +552,7 @@ fn refs_move_and_go_as_through_gix() {
 
     // What is left is the same repository to git: the same refs, the same values.
     let listed = |repo: &Path| {
-        let output = std::process::Command::new("git")
+        let output = Command::new("git")
             .arg("--git-dir")
             .arg(repo)
             .args(["for-each-ref", "--format=%(refname) %(objectname)"])
@@ -602,7 +603,7 @@ fn an_empty_repository_is_made_as_gix_made_it() {
         fs::read(theirs.join("HEAD")).unwrap()
     );
     let config = |repo: &Path| -> BTreeSet<String> {
-        let output = std::process::Command::new("git")
+        let output = Command::new("git")
             .args(["config", "--list", "--file"])
             .arg(repo.join("config"))
             .output()

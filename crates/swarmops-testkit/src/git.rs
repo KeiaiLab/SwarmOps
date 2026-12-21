@@ -1542,14 +1542,20 @@ mod tests {
     }
 
     /// The claims are no tautology: none holds for `linear`, a plain history made to hold none
-    /// of them. A check that panics on it, looking up a ref `linear` lacks, holds nothing.
+    /// of them. A check that panics on it, looking up a ref `linear` lacks, holds nothing: each
+    /// check is made in a child process of its own first ([`crate::child::Panics`]).
     #[test]
     fn the_claims_do_not_hold_for_a_plain_fixture() {
+        let panics = crate::child::Panics::new(&crate::test_name!(
+            "the_claims_do_not_hold_for_a_plain_fixture"
+        ));
         let fixture = fixture("linear");
         let manifest = fixture.manifest.as_ref().expect("linear has a manifest");
         let repo = fixture.repo.as_ref().expect("linear has a repository");
         let holds = |check: &dyn Fn() -> bool| {
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(check)).unwrap_or(false)
+            let mut held = false;
+            panics.judge(check, |ended| held = ended.unwrap_or(false));
+            held
         };
         let mut held: Vec<String> = (CLAIMS.iter())
             .filter(|(_, _, claim)| holds(&|| claim(manifest)))

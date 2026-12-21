@@ -286,15 +286,18 @@ installs the same tool versions as `ci.yml`'s: move them together.
    (`.github/ISSUE_TEMPLATE/config.yml`).
 5. **Bump the version** in `[workspace.package]` of `Cargo.toml` and in the
    `version = "X.Y.Z"` of every internal dependency in `crates/*/Cargo.toml`,
-   `fuzz/Cargo.toml` and `bench/compare/Cargo.toml`; let `cargo check` update `Cargo.lock`.
+   `fuzz/Cargo.toml`, `bench/compare/Cargo.toml` and `rattle/expand/diff/*/Cargo.toml`; let
+   `cargo check` update `Cargo.lock`.
    In the same change, update every version in README.md's code blocks to `X.Y.Z`
    (`scripts/check-docs.py`, rule `readme-version`, compares them with the workspace version).
-   The two other workspaces' lockfiles record the path crates' version too and fail `--locked`
+   The other workspaces' lockfiles record the path crates' version too and fail `--locked`
    until they are updated:
    `cargo update --manifest-path fuzz/Cargo.toml -p swarmops-core -p swarmops-store -p swarmops-testkit`,
-   and `cargo update --manifest-path bench/compare/Cargo.toml -p swarmops-core -p swarmops-store`
-   (`-p` leaves every other pinned entry as it is; `just check` gates only the fuzz lockfile,
-   `just bench-compare` the other). Run `just check` again. The first release, 0.1.0, is the
+   `cargo update --manifest-path bench/compare/Cargo.toml -p swarmops-core -p swarmops-store`
+   and `cargo update --manifest-path rattle/expand/diff/Cargo.toml -p swarmops-expand -p swarmops-api -p swarmops-ws -p swarmops-core -p swarmops-merge -p swarmops-process -p swarmops-store`
+   (`-p` leaves every other pinned entry as it is; `just check` resolves all three `--locked`
+   but builds only the fuzz crate's, `just bench-compare` and `just rattle-expand-check` the
+   others). Run `just check` again. The first release, 0.1.0, is the
    version the workspace already has, so it skips this step. Commit the changelog and the bump
    (for 0.1.0, the changelog and the first release's updates): `chore: release X.Y.Z`.
 6. **Land that commit on `stable`** and wait for `tests-pass` to be green for it. Push `stable`

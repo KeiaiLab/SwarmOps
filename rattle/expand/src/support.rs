@@ -72,6 +72,8 @@ pub(crate) enum Piece {
     SchemaOneOf,
     /// `listed`: the schema of an enum whose variants a macro lists.
     SchemaListed,
+    /// `tuple`: the schema of a tuple struct.
+    SchemaTuple,
     /// `arg`: adds an argument to a command.
     ClapArg,
     /// `args`: adds the arguments of a type to a command.
@@ -135,6 +137,7 @@ impl Piece {
             Self::SchemaTagged => include_str!("support/schema_tagged.rs"),
             Self::SchemaOneOf => include_str!("support/schema_one_of.rs"),
             Self::SchemaListed => include_str!("support/schema_listed.rs"),
+            Self::SchemaTuple => include_str!("support/schema_tuple.rs"),
             Self::ClapArg => include_str!("support/clap_arg.rs"),
             Self::ClapArgs => include_str!("support/clap_args.rs"),
             Self::ClapSubcommands => include_str!("support/clap_subcommands.rs"),

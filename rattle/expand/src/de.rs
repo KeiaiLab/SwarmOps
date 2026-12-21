@@ -79,7 +79,7 @@ impl Shape<'_> {
 fn generics(target: &Target<'_, '_>) -> Result<Generics, Error> {
     let model = target.model;
     let mut borrowed: Vec<&str> = Vec::new();
-    if let Body::Struct(fields) = &model.body {
+    if let Body::Struct(fields) | Body::Tuple(fields) = &model.body {
         for lifetime in fields.iter().flat_map(|field| &field.borrowed) {
             if lifetime == "'static" {
                 return Err(target.refuse("a field that borrows for 'static"));
@@ -548,6 +548,101 @@ fn structure(
     Ok(())
 }
 
+/// Writes the impl for a struct with unnamed fields. Its visitor reads a sequence of the
+/// fields, and a newtype struct's also the value of its one field; it reads no map.
+fn tuple(target: &mut Target<'_, '_>, fields: &[FieldModel], code: &mut Code) -> Result<(), Error> {
+    let model = target.model;
+    let ident = &model.ident;
+    let generics = generics(target)?;
+    let natural = format!("tuple struct {ident}");
+    let expected = model.expecting.clone().unwrap_or_else(|| natural.clone());
+    code.constant("EXPECTING", "&str", &quote(&expected));
+    let counted = model
+        .expecting
+        .clone()
+        .unwrap_or_else(|| elements(&natural, fields.len()));
+    code.constant("ELEMENTS", "&str", &quote(&counted));
+    code.blank();
+    if generics.of_visitor.is_empty() {
+        code.line("struct __Visitor;");
+    } else {
+        let marker = format!("::core::marker::PhantomData<{}>", target.self_ty());
+        code.line(&format!(
+            "struct __Visitor{}({marker});",
+            generics.of_visitor
+        ));
+    }
+    code.blank();
+    code.line("#[automatically_derived]");
+    let head = format!(
+        "impl{} ::serde::de::Visitor<'de> for {}",
+        generics.of_impl, generics.visitor_ty
+    );
+    code.header(&head, &generics.predicates);
+    let value = target.self_ty();
+    code.line(&format!("type Value = {value};"));
+    code.blank();
+    expecting(code, "EXPECTING");
+    code.blank();
+    if fields.len() == 1 {
+        let bound = "::serde::Deserializer<'de>";
+        open_function(
+            code,
+            "visit_newtype_struct",
+            "__E",
+            bound,
+            &["self", "deserializer: __E"],
+            &value,
+        );
+        code.line(&format!(
+            "::serde::Deserialize::deserialize(deserializer).map({ident})"
+        ));
+        code.close("}");
+        code.blank();
+    }
+    let bound = "::serde::de::SeqAccess<'de>";
+    open_function(
+        code,
+        "visit_seq",
+        "__A",
+        bound,
+        &["self", "mut seq: __A"],
+        &value,
+    );
+    target.needs.insert(Piece::Element);
+    let mut bindings = Vec::new();
+    for index in 0..fields.len() {
+        let binding = format!("field{index}");
+        let args = [
+            "&mut seq".to_owned(),
+            index.to_string(),
+            "ELEMENTS".to_owned(),
+        ];
+        let prefix = format!("let {binding} = ");
+        code.call(&prefix, &format!("{MODULE}::element"), &args, "?;");
+        bindings.push(binding);
+    }
+    code.call("Ok(", ident, &bindings, ")");
+    code.close("}");
+    code.close("}");
+    code.blank();
+    open_impl(&generics, code);
+    if fields.len() == 1 {
+        let args = [quote(&model.name), generics.visitor.clone()];
+        code.call("", "deserializer.deserialize_newtype_struct", &args, "");
+    } else {
+        let args = [
+            quote(&model.name),
+            fields.len().to_string(),
+            generics.visitor.clone(),
+        ];
+        code.call("", "deserializer.deserialize_tuple_struct", &args, "");
+    }
+    code.close("}");
+    code.close("}");
+    Ok(())
+}
+
 /// Writes the visitors of the variants with named fields.
 fn variant_visitors(
     target: &mut Target<'_, '_>,
@@ -740,6 +835,7 @@ pub(crate) fn deserialize(target: &mut Target<'_, '_>, code: &mut Code) -> Resul
             code.close("}");
             Ok(())
         }
+        Body::Tuple(fields) => tuple(target, fields, code),
         Body::Enum {
             variants,
             tag: None,

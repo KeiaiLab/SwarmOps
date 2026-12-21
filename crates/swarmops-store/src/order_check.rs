@@ -1130,15 +1130,20 @@ rules! {
 /// Panics if `violation` holds one: rule `rule` is broken by `method` on `paths`.
 fn verdict(rule: Rule, method: FsMethod, paths: &[&Path], violation: Option<String>) {
     if let Some(why) = violation {
-        let paths: Vec<String> = paths
-            .iter()
-            .map(|path| path.display().to_string())
-            .collect();
-        panic!(
-            "order check: {rule} violated by {method} {}: {why}",
-            paths.join(" ")
-        );
+        panic!("{}", violated(rule, method, paths, &why));
     }
+}
+
+/// What [`verdict`] panics with when rule `rule` is broken by `method` on `paths`, for `why`.
+fn violated(rule: Rule, method: FsMethod, paths: &[&Path], why: &str) -> String {
+    let paths: Vec<String> = paths
+        .iter()
+        .map(|path| path.display().to_string())
+        .collect();
+    format!(
+        "order check: {rule} violated by {method} {}: {why}",
+        paths.join(" ")
+    )
 }
 
 /// The length of the file at `path` now; 0 if there is none.

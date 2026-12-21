@@ -12,7 +12,7 @@ use swarmops_process::Command;
 use swarmops_testkit::cli::{self, Program};
 pub use swarmops_testkit::cli::{
     RUN_TIMEOUT, Run, agent, isolate, isolation, removed, retry_busy, run_bin, run_bin_within,
-    swarmops_vars,
+    swarmops_vars, try_run_bin_within,
 };
 
 /// The binary under test.
@@ -89,6 +89,16 @@ pub fn run<S: AsRef<str>>(args: &[S], env: &[(&str, &str)]) -> Run {
 /// and fails the test.
 pub fn run_within<S: AsRef<str>>(args: &[S], env: &[(&str, &str)], timeout: Duration) -> Run {
     cli::run_within::<Swarmops, S>(args, env, timeout)
+}
+
+/// [`run_within`], a run still going after `timeout` killed, reaped and given as the error it
+/// fails the test with ([`cli::try_run_within`]).
+pub fn try_run_within<S: AsRef<str>>(
+    args: &[S],
+    env: &[(&str, &str)],
+    timeout: Duration,
+) -> Result<Run, String> {
+    cli::try_run_within::<Swarmops, S>(args, env, timeout)
 }
 
 /// What the crash and error sweeps share (`swarmops_testkit::cli::sweep`), through [`BIN`].

@@ -47,10 +47,22 @@ with Rattle and runs it over `crates/` before it compiles a crate that derives. 
 keeps the derives. It refuses, with the file and line, a form it does not know.
 
 Built by Rattle and by Cargo, it writes the same bytes for every file of `crates/`, `bench/`
-and `fuzz/`. The copy it writes builds under Cargo with the three derive features off. Its
-comparison with the derives themselves (what each impl writes, reads and refuses, every schema,
-every command, help page and parsed line) is not in this repository yet: it runs from a
-package of its own that needs the expanded copy.
+and `fuzz/`. The copy it writes builds under Cargo with the three derive features off.
+
+`rattle/expand/diff` compares what it writes with the derives themselves: a Cargo workspace of
+its own (Cargo alone builds it, with the real derives), like `bench/compare`, with its own
+lockfile and its own `deny.toml`. The package `serde` holds definitions in every serde and
+schemars form the workspace uses, and tuple and newtype structs besides, twice: `src/real*.rs`
+with the derives, `src/mine*.rs` as `swarmops-expand` writes them. Its tests write every value
+with JSON, postcard and TOML, read each type from inputs made from what the derive wrote (with
+one thing wrong at a time), and compare every schema under every setting. The package `clap`
+reads `crates/swarmops-cli/src/cli.rs` in place beside its expansion (`src/mine.rs`) and
+compares every command, help screen and version, and what thousands of command lines parse to.
+No `mine` file is edited by hand: `just rattle-expand-check` writes each one again with
+`swarmops-expand` into a temporary directory and requires the same bytes, then runs the
+format, lints and tests of both (the tests expand each file once more). A change of the
+expander or of `cli.rs` turns it red until `just rattle-expand-write` writes the files again.
+`just check` builds none of it, but resolves its lockfile `--locked`.
 
 `rattle/expand/NOTICE.md` names the sources of serde, schemars, clap_derive and heck that the
 written-out code follows, and their licences.
@@ -160,11 +172,15 @@ stores `[u8]` and `str` as the unsized types of its tables' keys and values. Its
 Rattle's target (`x86_64`, Linux) keeps, calls `ptrace` through `nix`, which holds unions and
 stands on the `libc` crate itself.
 
-A test that catches a panic and goes on cannot run under Rattle, where a panic ends the process:
-it is kept for Cargo's build (`#[cfg(panic = "unwind")]`), and a `#[should_panic]` test beside it
-says the same of the first panic in both builds. That is so for the 20 tests of the store's order
-checker that break a rule on purpose (two tests stand for them under Rattle), and for a few
-others of the store, of `swarmops-ops` and of the tests of `swarmops-cli`.
+A test cannot catch a panic and go on under Rattle, where a panic ends the process. A test that
+judges a panic and goes on makes each call that is to panic in a child process instead: its test
+binary runs the same test again alone (`--exact NAME`), the child makes the calls before it as
+the test did and then the one asked for, and the test reads how the child ended and what it wrote
+on stderr (`swarmops_testkit::child::Panics`; the unit tests of the store's order checker, which
+have no test kit, hold their own, `Breaks`). Such a test runs in both builds. A test of
+unwinding itself, such as of what a guard does while a panic unwinds, is kept for Cargo's build
+(`#[cfg(panic = "unwind")]`), and a `#[should_panic]` test beside a test of either kind says the
+same of the first panic in both builds.
 
 For the same reason a program built with Rattle answers no panic with an `E_INTERNAL` envelope:
 `swarmops` and `swarmops mcp` catch a panic to do that (`catch_unwind`), and here the process has
@@ -215,7 +231,8 @@ Cargo does, and the shim puts that name first.
 
 The tests run under `rattle/harness.rs`, which takes what Rattle's own harness takes and also
 the `--exact NAME` by which a test of SwarmOps runs its own test binary again in a child.
-Where a panic ends the process no test can catch one: the few that did are Cargo's alone
+Where a panic ends the process no test can catch one: a test judges a panic in a child of its
+own test binary instead (`Panics`), and the few that test unwinding itself are Cargo's alone
 (`#[cfg(panic = "unwind")]`), beside a `#[should_panic]` test that holds the panic in both.
 
 Rattle includes a file (`include_str!`) only from the folder of the crate's root file. The

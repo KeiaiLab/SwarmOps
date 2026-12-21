@@ -958,6 +958,8 @@ mod tests {
 
     use serde_json::json;
     use swarmops_api::{ChangeInput, ChangeOp, CommitReq, ContentInput, Rev, ShowReq};
+    use swarmops_testkit::child::Panics;
+    use swarmops_testkit::test_name;
 
     use super::*;
 
@@ -1091,14 +1093,21 @@ mod tests {
     }
 
     /// The self-check of the reach tests: without the reach check, the unreached changeset is
-    /// sent, so the test above fails. Cargo's alone: it catches the panic to go on.
-    #[cfg(panic = "unwind")]
+    /// sent, so the test above fails. The failure is judged in a child process of its own
+    /// ([`Panics`]), and the test goes on after it in both builds.
     #[test]
     fn without_the_reach_check_the_unreached_object_is_sent() {
-        let unchecked = std::panic::catch_unwind(|| unreached_changeset_answers(Reach::Unchecked));
-        assert!(
-            unchecked.is_err(),
-            "the reach test passes with no reach check"
+        let panics = Panics::new(&test_name!(
+            "without_the_reach_check_the_unreached_object_is_sent"
+        ));
+        panics.judge(
+            || unreached_changeset_answers(Reach::Unchecked),
+            |unchecked| {
+                assert!(
+                    unchecked.is_err(),
+                    "the reach test passes with no reach check"
+                );
+            },
         );
 
         // And the object is indeed sent.
