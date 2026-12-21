@@ -480,11 +480,7 @@ run_tests() {
   mapfile -t interfaces < <(below "$tests" "$@" | tr ' ' '\n')
   step "$tests" test-list "$name" "${options[@]}" "${interfaces[@]}" "$root"
   compile "$tests" "$name" "$root" "${options[@]}" -- "$@"
-  # The harness alone with the baseline generator: at O3, Rattle (3237c149) refuses some sets'
-  # harness, whose object then names a copy it does not declare (`_declare_copy`). The tests'
-  # own code is still the build's, O3 by default. A subshell, not `codegen=baseline compile`,
-  # which bash in its POSIX mode would leave set for the sets after this one.
-  (codegen=baseline; compile "$tests" harness rattle/harness.rs --env "harness/TEST_LIST=$tests/$name.test-list" -- "$name")
+  compile "$tests" harness rattle/harness.rs --env "harness/TEST_LIST=$tests/$name.test-list" -- "$name"
   for crate in $(closure "$@"); do objects+=("$(where "$tests" "$crate")/$crate.object"); done
   link "$tests" harness "${objects[@]}" "$tests/$name.object" "$tests/harness.object"
   # The harness is this build's own (rattle/harness.rs): a test may run it again as a child.

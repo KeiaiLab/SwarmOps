@@ -2,6 +2,7 @@
 //! cases.
 
 use super::strategy::Strategy;
+use std::cell::RefCell;
 use std::fmt;
 
 /// The variable that holds the case count of a test whose settings name none.
@@ -387,17 +388,59 @@ where
     Ok(())
 }
 
+thread_local! {
+    /// The failures [`run`] kept on this thread in place of its panic, while a call of
+    /// [`failures_of`] runs on it; `None` outside one.
+    static KEPT: RefCell<Option<Vec<TestFailure>>> = const { RefCell::new(None) };
+}
+
+/// Puts back, when dropped, what [`KEPT`] held before a call of [`failures_of`]: also when
+/// what that call runs panics and the panic unwinds.
+struct Restore(Option<Vec<TestFailure>>);
+
+impl Drop for Restore {
+    fn drop(&mut self) {
+        let before = self.0.take();
+        KEPT.with(|kept| *kept.borrow_mut() = before);
+    }
+}
+
+/// Runs `tests`, which calls functions that [`proptest!`](super::proptest) made (or holds its
+/// closure form), and gives the failure of each that did not pass, in the order they ran:
+/// [`TestFailure`]'s text is, to the letter, what the function panics with when it is called
+/// outside this one. While `tests` runs, on its thread alone, such a function returns where it
+/// would have panicked. This shim's own: it is how a test reads a failure where a panic ends the
+/// process, and so cannot be caught.
+pub fn failures_of(tests: impl FnOnce()) -> Vec<TestFailure> {
+    let before = KEPT.with(|kept| kept.borrow_mut().replace(Vec::new()));
+    let restore = Restore(before);
+    tests();
+    let failures = KEPT.with(|kept| kept.borrow_mut().take());
+    drop(restore);
+    failures.expect("only failures_of takes the failures it keeps")
+}
+
 /// [`check`], with a panic for a test that does not pass.
 ///
 /// # Panics
 ///
-/// If a case fails, or too many are rejected: with [`TestFailure`]'s text.
+/// If a case fails, or too many are rejected: with [`TestFailure`]'s text. Inside
+/// [`failures_of`] it keeps the failure and returns instead.
 pub fn run<S, F>(config: &Config, name: &str, parameters: &str, strategy: &S, test: F)
 where
     S: Strategy,
     F: Fn(S::Value) -> Result<(), TestCaseError>,
 {
     if let Err(failure) = check(config, name, parameters, strategy, test) {
-        panic!("{failure}");
+        let failure = KEPT.with(|kept| match kept.borrow_mut().as_mut() {
+            Some(failures) => {
+                failures.push(failure);
+                None
+            }
+            None => Some(failure),
+        });
+        if let Some(failure) = failure {
+            panic!("{failure}");
+        }
     }
 }

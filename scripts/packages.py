@@ -15,7 +15,8 @@ LICENSE and THIRD-PARTY-LICENSES. The binaries are the archive's, byte for byte.
 gives the same packages, byte for byte: entries sorted, owned by root, dated at the archive's own
 date (the tagged commit's), with fixed modes. The dependencies are the binaries' own: each shared
 library their ELF dynamic section needs, and for glibc the newest version they need that is not
-weak. A library the script does not know, a binary of another machine, an entry the archive
+weak (zstd's library too, for the Rattle build's archive, which scripts/rattle-dist.py packs).
+A library the script does not know, a binary of another machine, an entry the archive
 should not hold or a version the formats cannot carry fails the run before anything is written.
 With `--in-image` the same build runs inside the `package-build` image
 packaging/entrance/Dockerfile names (docker, no network), so that the xz bytes come from that
@@ -175,6 +176,8 @@ LIBRARIES = {
     "ld-linux-x86-64.so.2": "libc6",
     "ld-linux-aarch64.so.1": "libc6",
     "libgcc_s.so.1": "libgcc-s1",
+    # The Rattle build's programs alone (scripts/rattle-dist.py): cargo's hold zstd themselves.
+    "libzstd.so.1": "libzstd1",
 }
 GLIBC_PACKAGE = "libc6"
 GLIBC_VERSION = re.compile(r"GLIBC_(\d+(?:\.\d+)*)")

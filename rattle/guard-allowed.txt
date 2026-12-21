@@ -10,5 +10,4 @@ crates/swarmops-store/tests/shim_rayon.rs catch_unwind 5
 crates/swarmops-testkit/src/lib.rs resume_unwind 1
 crates/swarmops-testkit/src/stop.rs catch_unwind 2
 rattle/expand/diff/clap/tests/clap.rs catch_unwind 2
-rattle/shims/proptest/tests/invariants.rs catch_unwind 2
 rattle/shims/rayon/src/lib.rs resume_unwind 1

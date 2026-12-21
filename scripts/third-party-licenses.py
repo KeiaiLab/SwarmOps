@@ -18,6 +18,10 @@ of a license its expression offers and it is not used under. A crate that compil
 build-dependency on `cc`), or has such files below its package root, can carry notices that this
 rule does not find: REVIEWED says, for each version read by hand, what is taken from which file,
 and any other version fails until it has been read.
+
+SwarmOps' own crates can hold code ported from another project, whose notice the binaries carry
+as a crate's: PORTED names each such file of license text, and a license or notice file in a
+compiled crate of the workspace that PORTED does not name fails until it is added.
 """
 
 import argparse
@@ -71,6 +75,20 @@ REVIEWED = {
         ),
     },
 }
+
+# Code of other projects that SwarmOps' own crates hold as a port: the crate's folder below
+# crates/, the file there with the license text and the copyright lines, the license the code is
+# used under, and what it is. The crate's NOTICE.md says which files are the port.
+PORTED = (
+    (
+        "swarmops-git", "sha1dc-LICENSE-MIT", "MIT",
+        "sha1dc 0.1.5, which follows sha1collisiondetection, ported as src/ondisk/sha1dc.rs",
+    ),
+)
+# A file of a workspace crate's folder that describes its ported code and carries no license text.
+PORTED_DESCRIPTION = "NOTICE.md"
+# A file name that can carry a license or a notice, wherever the word is in it.
+PORTED_NAME = re.compile(r"(?i)licen[cs]e|copying|copyright|notice")
 
 NOTICE_NAME = re.compile(r"(?i)^(licen[cs]e|copying|copyright|notice|unlicense)")
 # A file named for a license, which a crate not used under that license may leave out; any other
@@ -340,6 +358,35 @@ def notices(package, crate, offers, chosen):
     return texts
 
 
+def ported(workspace, linked):
+    """The ported code in the workspace's crates that the binaries hold, each (crate, file,
+    license, note, text); fails on a license or notice file that PORTED does not name."""
+    named = {(folder, file) for folder, file, _, _ in PORTED}
+    found = []
+    for folder, file, license_id, note in PORTED:
+        path = ROOT / "crates" / folder / file
+        if not path.is_file():
+            fail(f"PORTED names crates/{folder}/{file}, which is not there")
+        text = clean(read_text(path, folder))
+        if license_id not in licenses_in(text):
+            fail(f"crates/{folder}/{file} does not carry the {license_id} that PORTED names")
+        if not (path.parent / PORTED_DESCRIPTION).is_file():
+            fail(f"crates/{folder} has no {PORTED_DESCRIPTION} that says which files are the port")
+        if (folder, workspace[folder]) in linked:
+            found.append((folder, file, license_id, note, text))
+    for folder in sorted(workspace):
+        directory = ROOT / "crates" / folder
+        if not directory.is_dir():
+            continue
+        for entry in sorted(os.listdir(directory)):
+            if entry == PORTED_DESCRIPTION or not PORTED_NAME.search(entry):
+                continue
+            if (directory / entry).is_file() and (folder, entry) not in named:
+                fail(f"crates/{folder}/{entry} looks like a license or a notice of ported code:"
+                     " add it to PORTED")
+    return found
+
+
 def version_key(version):
     return [(0, int(p), "") if p.isdigit() else (1, 0, p) for p in re.split(r"[.+-]", version)]
 
@@ -350,7 +397,7 @@ def wrap(text, indent=""):
     )
 
 
-def render(crates, targets, texts):
+def render(crates, targets, texts, ports):
     command = f"    cargo build --release --locked -p {PACKAGE} --bins --target <target>"
     paragraphs = [
         "`swarmops` and `so` in each SwarmOps release archive are built from SwarmOps' own"
@@ -373,6 +420,9 @@ def render(crates, targets, texts):
         "The Rust standard library, which every Rust binary links, has notices of its own:"
         " share/doc/rust/COPYRIGHT-library.html in the Rust toolchain that rust-toolchain.toml"
         " pins.",
+        "SwarmOps' own crates hold code ported from other projects too, which Ported code lists"
+        " with the license it is used under; its license text, with its copyright lines, is"
+        " among the texts.",
         "scripts/third-party-licenses.py writes this file from Cargo.lock, and `just check` fails"
         " when the file no longer matches it.",
     ]
@@ -388,6 +438,14 @@ def render(crates, targets, texts):
         lines.append(
             f"{crate['name']} {crate['version']}{marks}: {crate['expression']};"
             f" used under {' AND '.join(crate['chosen'])} {refs}"
+        )
+    heading = f"Ported code ({len(ports)})"
+    lines += ["", "", heading, "-" * len(heading), ""]
+    for port in ports:
+        lines += wrap(
+            f"{port['crate']}, SwarmOps' own crate, holds {port['note']}; used under"
+            f" {port['license']} [{port['ref']}]",
+            "    ",
         )
     heading = f"Texts ({len(texts)})"
     lines += ["", "", heading, "-" * len(heading), ""]
@@ -411,6 +469,7 @@ def generate():
     metadata = json.loads(cargo("metadata", "--format-version", "1", "--locked", *platforms))
     members = set(metadata["workspace_members"])
     workspace = {(p["name"], p["version"]) for p in metadata["packages"] if p["id"] in members}
+    workspace_versions = dict(workspace)
     packages = {}
     for package in metadata["packages"]:
         key = (package["name"], package["version"])
@@ -469,7 +528,14 @@ def generate():
             texts[number - 1]["from"].append((f"{crate['name']} {crate['version']}", where, note))
             if number not in crate["refs"]:
                 crate["refs"].append(number)
-    return render(crates, targets, texts), len(crates), len(texts)
+    ports = []
+    for folder, file, license_id, note, text in ported(workspace_versions, linked):
+        if text not in numbers:
+            texts.append({"license": license_id, "text": text, "from": []})
+            numbers[text] = len(texts)
+        texts[numbers[text] - 1]["from"].append((f"SwarmOps' {folder}", file, note))
+        ports.append({"crate": folder, "note": note, "license": license_id, "ref": numbers[text]})
+    return render(crates, targets, texts, ports), len(crates), len(texts)
 
 
 def main():

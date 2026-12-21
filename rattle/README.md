@@ -81,6 +81,15 @@ fast each runs: below). Two checks hold the tree to it:
   the facade that stands in for the form. `--write` rewrites the list from the tree.
 - `just rattle`, the `manual` check `rattle`, runs this script: every crate, every test.
 
+`just rattle-dist OUT DIST` packs the programs of a build that ended, `OUT/programs`, as a
+release archive in `DIST`: the name, the files and the layout of the release workflow's x86-64
+Linux archive, with its `.sha256`. It needs `RATTLE` again, for Rattle's `LICENSE` and `NOTICE`,
+which the archive carries. The programs need `libzstd.so.1` and `libc.so.6` (glibc 2.34 or
+newer, as measured on a Debian 13 host) from the system to run, where Cargo's hold zstd
+themselves; the archive's `THIRD-PARTY-LICENSES` says so, and what the programs hold, before
+the committed file. No release uses it yet:
+[RELEASE.md](../RELEASE.md#releasing-the-rattle-build) says what choosing it would change.
+
 ## Where it stands
 
 `rattle/build.sh` builds every crate of the workspace, with no proofs (`rattle build --unproved`:
@@ -100,17 +109,15 @@ RATTLE=<a bootstrapped checkout>/rattle rattle/build.sh
 - `baseline`: the baseline generator alone (`rattle object --baseline`), the fastest to
   compile and the slowest to run, which was all this build used before.
 
-One exception: the test harness (`rattle/harness.rs`) of each set of tests is always compiled
-with the baseline generator, since at `-O3` Rattle (3237c149) refuses some sets' harness, whose
-object names a copy it does not declare (`_declare_copy`). The tests' own code, and every crate
-below them, is compiled as `CODEGEN` says.
+The test harness (`rattle/harness.rs`) of each set of tests is compiled as `CODEGEN` says too,
+as the tests' own code and every crate below them are.
 
 | Crate | Compiles with Rattle | Its tests under Rattle |
 |---|---|---|
 | `swarmops-expand` | yes | its 56 unit tests pass |
 | serde_core, serde, serde_json, itoa, zmij, cobs, postcard, toml, toml_parser, toml_writer, toml_datetime, serde_spanned, winnow | yes, patched | not run here |
 | schemars, clap, clap_builder, clap_lex, anstream, anstyle, anstyle-parse, anstyle-query, colorchoice, is_terminal_polyfill, utf8parse, strsim | yes, five of them patched | not run here |
-| the shims below | yes | `proptest`'s own 32, `rustix`'s 24, `zstd`'s 16, `process`' 34, `ignore`'s 11, `tar`'s 6, `signal-hook`'s 6, `assert_cmd`'s 14 and `insta`'s 9 pass; Cargo's tests compare the others with the crates |
+| the shims below | yes | `proptest`'s own 74, `rustix`'s 24, `zstd`'s 16, `process`' 34, `ignore`'s 11, `tar`'s 6, `signal-hook`'s 6, `assert_cmd`'s 14 and `insta`'s 9 pass; Cargo's tests compare the others with the crates |
 | `swarmops-core` | yes | its unit test and the 63 of `tests/` pass |
 | `swarmops-merge` | yes | its 3 unit tests and the 48 of `tests/` pass |
 | `swarmops-store` | yes | 137 unit tests and 452 of `tests/` pass, the test hooks on |

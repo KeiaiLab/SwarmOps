@@ -47,7 +47,9 @@ the macOS build waits, and nothing is published without it.
    (both binaries, `LICENSE`, `THIRD-PARTY-LICENSES`, `README.md` and `CHANGELOG.md`; entries
    sorted, owned by root and dated at the tagged commit), with its SHA-256, and the packing fails
    unless the archive holds exactly these files. `THIRD-PARTY-LICENSES` gives each third-party
-   crate compiled into the binaries with its license and the license texts; it is committed, and
+   crate compiled into the binaries with its license and the license texts, and the code that
+   SwarmOps' own crates hold as a port of another project (sha1dc, in `swarmops-git`) with its
+   license text; it is committed, and
    `just check`, which the release gate runs, fails when it no longer matches `Cargo.lock`.
 
    The macOS build (job `build aarch64-apple-darwin`) is the same build for
@@ -123,6 +125,77 @@ same pull request. The rustup-init release the build installs is moved by hand, 
 at once (`just check` fails otherwise). No job restores a cache: what a
 release ships is built from the tagged commit and `Cargo.lock` alone. Its `just check` job
 installs the same tool versions as `ci.yml`'s: move them together.
+
+## Releasing the Rattle build
+
+Not done by any release: the workflow builds every archive with cargo. This section is what is
+ready for the Rattle build's programs ([rattle/README.md](rattle/README.md)) to be the x86-64
+Linux release, and what choosing that would change. The choice is the maintainers'.
+
+**What is ready.** `just rattle-dist OUT DIST` packs `OUT/programs/swarmops` and `so` of a
+`rattle/build.sh OUT` that ended as `DIST/swarmops-X.Y.Z-x86_64-unknown-linux-gnu.tar.gz` with
+its `.sha256`: the workflow's archive name, its seven entries, order, owners, modes and gzip
+header, so the same programs, tree and date give the same bytes, and `scripts/packages.py` and
+the installer read it as they read cargo's. It needs `RATTLE`, the folder the build used, and
+dates the entries at the checkout's commit (or at `SOURCE_DATE_EPOCH`). It runs each packed
+program's `--version` on x86-64 Linux and publishes nothing. `just check` runs
+`scripts/test-rattle-dist.py`, which packs fake programs and reads the archive back, on any
+host. A release's programs are built with `SWARMOPS_BUILD_CHANNEL=release` in the environment
+of `rattle/build.sh`, which passes it on as cargo's build reads it.
+
+**How the programs differ from cargo's.**
+
+| | cargo's x86-64 Linux build | the Rattle build |
+|---|---|---|
+| Linked against | `libc.so.6` and `libgcc_s.so.1`, the system's (glibc, dynamic) | `libc.so.6` and `libzstd.so.1`, the system's (glibc, dynamic) |
+| zstd | its C library compiled into the programs | the system's `libzstd.so.1`: a host without it does not start them |
+| glibc floor | 2.34, which the build job enforces | 2.34 in the build measured (a Debian 13 host, glibc 2.41); it follows the host's C compiler, so the job's check has to stay |
+| Static or musl | neither | neither |
+| Library and crates | Rust's standard library and the 87 crates of `THIRD-PARTY-LICENSES` | Rattle's library (Apache-2.0, with a notice of its own), 25 of those crates compiled from their sources with `rattle/patches`, the stand-ins of `rattle/shims` for 16 more, and the one for SwarmOps' own `swarmops-process` |
+| Guarantee | rustc's checks | built with no proofs (`--unproved`): Rattle makes no guarantee for such a build |
+| Targets | x86-64 and aarch64 Linux, Apple silicon | x86-64 Linux alone |
+
+So the archive's `THIRD-PARTY-LICENSES` is not the committed file alone: `rattle-dist` writes a
+page before it with the libraries the programs need (read from their ELF dynamic sections, a
+library that `scripts/packages.py` knows no package for failing the run), Rattle's `LICENSE`
+and `NOTICE`, and the license and notice files of each stand-in, crate of the workspace and
+written-out derive the programs hold; the committed file follows whole. The `.deb` made of
+such an archive depends on `libzstd1` beside `libc6`, and the `.rpm` requires
+`libzstd.so.1()(64bit)`.
+
+**What choosing it would change**, none of it changed here:
+
+1. `.github/workflows/build.yml`, job `build`, the `x86_64-unknown-linux-gnu` entry of its
+   matrix alone (`release.yml`'s `build` job calls that file; the aarch64 entry and
+   `release.yml`'s `build-macos` stay cargo's, as Rattle builds for x86-64 Linux only):
+   - the install step also needs zstd's library (`libzstd1`; the linker's `-l:libzstd.so.1`
+     needs no development package), a Rattle checkout pinned by commit with its `bootstrap.sh`
+     run, and the crates' sources (`cargo vendor --versioned-dirs`, `--locked`) as `CRATES`;
+   - "Build swarmops and so" becomes `SWARMOPS_BUILD_CHANNEL=release RATTLE=… CRATES=… bash
+     rattle/build.sh "$OUT"`. That script also runs every test and bench, more than an hour
+     against the job's `timeout-minutes: 30`: either the limit goes up, or `build.sh` gains a
+     way to stop after the programs are linked (the tables `tests`, `benches` and `hooks`
+     emptied build them in minutes);
+   - "Smoke-test the binaries" reads `$OUT/programs` instead of cargo's target directory; its
+     glibc check, its `--version` and its store test hold as they are (a Rattle build made
+     with `SWARMOPS_BUILD_CHANNEL=release` ignored every `SWARMOPS_TEST_*` hook there);
+   - "Pack the archive" becomes `just rattle-dist "$OUT" dist` (or its one line of Python);
+     the step's listing check holds as it is. An `edge` build's archive name
+     (`ARCHIVE_STEM`) is not something `rattle-dist` writes yet.
+2. `release.yml`, job `packages`: no command changes. Its install containers (Debian 12,
+   AlmaLinux 9) must have zstd's library for the native target; both base images are expected
+   to, and `packages.py smoke` on a Rattle archive has not been run.
+3. `release.yml`, jobs `version`, `check`, `image` and `publish`: nothing. `just check` stays
+   cargo's gate; `just rattle` would have to pass on the tagged commit too, in a job of its
+   own or by hand (checklist step 2).
+4. Outside the workflows: the pages that say what a host needs (README.md's platform line,
+   `docs/guides/install.md`, `docs/policies/msrv-and-platforms.md`,
+   `docs/operate/install-and-upgrade.md`) gain zstd's library for x86-64 Linux; the installer
+   does not check for it, and an installed build that updates itself to such a release on a
+   host without the library gets programs that do not start (whether its `--version` check
+   then keeps the old ones is to be tried before the first such release);
+   `THIRD-PARTY-LICENSES`' opening paragraph and step 3 above, which say cargo builds every
+   archive; and `docs/perf.md`, whose figures are cargo's.
 
 ## Not there yet
 

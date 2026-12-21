@@ -27,11 +27,18 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
   other than through `swarmops-process`, `catch_unwind`, `include_str!` of a file outside the
   crate, …) past the uses `rattle/guard-allowed.txt` lists, and the new `manual` check `rattle`
   (`just rattle`) runs the whole Rattle build and its tests. Release binaries are still Cargo's.
+- `just rattle-dist OUT DIST` packs the programs of a Rattle build as a release archive, in the
+  name and layout of the release workflow's x86-64 Linux archive, with its `.sha256`. Those
+  programs need `libzstd.so.1` and `libc.so.6` from the system (glibc 2.34 or newer in the build
+  measured), where cargo's hold zstd themselves: the archive's `THIRD-PARTY-LICENSES` says so,
+  and carries Rattle's license and notice and those of the stand-ins the programs hold, before
+  the committed file. `scripts/packages.py` maps `libzstd.so.1` to `libzstd1` for such an
+  archive. No release uses it: RELEASE.md, "Releasing the Rattle build", says what would change.
 - `rattle/build.sh` compiles the crates at Rattle's `-O3` by default, each crate given the bodies
   of every crate below it as Rattle's bootstrap does, where it used only the baseline generator;
   `CODEGEN=dev` makes Rattle's dev build and `CODEGEN=baseline` the build as before. A set of
-  tests' harness stays on the baseline generator, which Rattle needs for now. The CPU-bound tests
-  of `swarmops-core` and `swarmops-merge` run about five times as fast (1,294 ms to 238 ms and
+  tests' harness is compiled the same way as the tests it runs. The CPU-bound tests of
+  `swarmops-core` and `swarmops-merge` run about five times as fast (1,294 ms to 238 ms and
   2,799 ms to 560 ms).
 - `just rattle-expand-check` compares `swarmops-expand`, which writes out the derives of serde,
   schemars and clap for the Rattle build, with those derives (`rattle/expand/diff`, a workspace of
@@ -365,6 +372,11 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
 
 ### Fixed
 
+- `THIRD-PARTY-LICENSES`, which every release archive and package carries, left out the notice
+  of sha1dc, whose code `swarmops-git` holds as a port (`src/ondisk/sha1dc.rs`): the file now
+  lists it under "Ported code" with its MIT license text and copyright lines.
+  `scripts/third-party-licenses.py` reads such notices from the crates' folders and fails on a
+  license or notice file there that it does not name.
 - In a FORMAT 1 store on a case-insensitive volume (the macOS default), a ref name that differed
   only in case from a held name (`release/Foo` beside `release/foo`) wrote over that ref's file,
   because a FORMAT 1 ref's file is named by its name, so a rule or a grant naming one spelling

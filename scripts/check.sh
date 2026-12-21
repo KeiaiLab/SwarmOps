@@ -61,6 +61,9 @@ python3 -I scripts/third-party-licenses.py --check
 # against fake release archives, both offline.
 python3 -I scripts/test-install.py
 python3 -I scripts/test-packages.py
+# `just rattle-dist`'s packer against fake programs: the archive's layout, what its notices say
+# the Rattle build needs and holds, and the .deb the packer above makes of it; offline.
+python3 -I scripts/test-rattle-dist.py
 # The public Markdown: its links and anchors resolve, and it carries no host path or tool
 # attribution; the selftest first shows that each rule still finds what it is for.
 python3 -I scripts/check-docs.py selftest

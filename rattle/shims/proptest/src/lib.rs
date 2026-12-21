@@ -35,6 +35,9 @@
 //!   keeps its count, as in proptest. A value that is no number is an error, not a warning.
 //! - A panic in a test's body is not caught. Where a panic unwinds, the case, the seed and the
 //!   inputs are printed as it passes; where a panic aborts, they are lost.
+//! - [`test_runner::failures_of`] gives the failures of the tests it runs as values, where
+//!   they would have panicked: a test of a failure needs no panic caught, which a build whose
+//!   panics end the process cannot do.
 //! - [`strategy::Strategy::generate`] stands in for proptest's value trees, and
 //!   [`arbitrary::Arbitrary`] draws a value itself. [`strategy::Just`] is a variant of an enum, not a
 //!   struct. `prop_recursive` bounds the depth and ignores the two sizes it is given.

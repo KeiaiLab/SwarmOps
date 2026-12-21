@@ -164,7 +164,8 @@ A change is done when `just check` passes on it. It runs, in order:
     installer, copy it to `web/public/install.sh`.
 11. `scripts/test-packages.py`: the `.deb` and `.rpm` packer, `scripts/packages.py`, run on fake
     release archives and its packages read back by readers of the test's own, with no network
-    and without dpkg or rpm.
+    and without dpkg or rpm. Then `scripts/test-rattle-dist.py`: `scripts/rattle-dist.py`, the
+    packer of `just rattle-dist`, run on fake programs, and its archive read back the same way.
 12. `scripts/check-docs.py`, its `selftest` first: the public Markdown's relative links and
     anchors resolve as GitHub reads them, and it carries no host path or tool attribution;
 13. `scripts/golden-frozen.py selftest`: the release cut's golden check (`just golden-frozen`,

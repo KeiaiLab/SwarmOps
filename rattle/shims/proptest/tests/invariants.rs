@@ -1,13 +1,13 @@
 //! What the proptest shim promises of every form SwarmOps' tests use, checked on values it
-//! draws: with this shim alone, so the file is also a test crate of the Rattle build. Where a
-//! panic aborts, the tests that catch one are left out.
+//! draws: with this shim alone, so the file is also a test crate of the Rattle build, where a
+//! panic ends the process: no test here catches one.
 
 use proptest::collection::{SizeRange, btree_map, btree_set, vec};
 use proptest::prelude::*;
 use proptest::sample::{Index, select, subsequence};
 use proptest::strategy::Union;
 use proptest::test_runner::{
-    Config, Reason, RngAlgorithm, TestRng, cases_from_env, check, seed_of,
+    Config, Reason, RngAlgorithm, TestRng, cases_from_env, check, failures_of, run, seed_of,
 };
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -869,35 +869,87 @@ fn an_assumption_rejects_its_case_and_another_is_drawn() {
     assert_eq!((outcome, runs.get()), (Ok(()), 300));
 }
 
-/// What needs a panic that unwinds: a false property through the function `proptest!` makes,
-/// and what the shim refuses.
-#[cfg(panic = "unwind")]
-mod unwinding {
+/// A test that does not pass, and what the shim refuses: each ends in a panic. No test here
+/// catches one, so they run where a panic ends the process too. A failure is read as the value
+/// [`failures_of`] gives. A panic is held to its message twice: by `#[should_panic]`, which
+/// looks for a text in the message, and by [`the_panic_is`], which takes no other message.
+mod failures {
     use super::*;
+    use std::cell::RefCell;
+    use std::io::Write;
     use std::ops::RangeInclusive;
-    use std::panic::{UnwindSafe, catch_unwind};
+    use std::panic::{set_hook, take_hook};
+    use std::sync::Once;
+
+    thread_local! {
+        /// The message that the next panic of this thread has to have ([`the_panic_is`]).
+        static THE_PANIC: RefCell<Option<String>> = const { RefCell::new(None) };
+    }
+
+    /// The exit status of a test binary that a panic with another message than
+    /// [`the_panic_is`] named has ended: neither a test's that passed nor one's that panicked.
+    const ANOTHER_PANIC: i32 = 86;
+
+    /// Holds the next panic of this thread to `message`, all of it and no more, which
+    /// `#[should_panic]` cannot ask for. A hook reads the message before the panic unwinds or
+    /// ends the process; a test cannot fail from inside a hook, so one with another message ends
+    /// the whole process, with [`ANOTHER_PANIC`], after saying on stderr what it was.
+    fn the_panic_is(message: &str) {
+        static HOOKED: Once = Once::new();
+
+        HOOKED.call_once(|| {
+            let before = take_hook();
+            set_hook(Box::new(move |info| {
+                let wanted = THE_PANIC.with(|wanted| wanted.borrow_mut().take());
+                if let Some(wanted) = wanted
+                    && info.payload_as_str() != Some(wanted.as_str())
+                {
+                    // Not `eprintln!`, which Cargo's harness keeps to itself.
+                    let _ = writeln!(
+                        std::io::stderr(),
+                        "the panic of {:?} is not the one it is to be.\n--- it is ---\n{}\n\
+                         --- it is to be ---\n{wanted}",
+                        std::thread::current().name(),
+                        info.payload_as_str().unwrap_or("(no text)"),
+                    );
+                    std::process::exit(ANOTHER_PANIC);
+                }
+                before(info);
+            }));
+        });
+        THE_PANIC.with(|wanted| *wanted.borrow_mut() = Some(message.to_owned()));
+    }
 
     proptest! {
         fn a_false_property(value in 0..100_u8, name in "[a-z]{1,3}") {
             prop_assert!(value < 50, "{} is too large for {}", value, name);
         }
+
+        fn a_true_property(value in 0..100_u8) {
+            prop_assert!(value < 100);
+        }
     }
 
-    /// The message of the panic that `run` ends in.
-    fn panic_of(run: impl FnOnce() + UnwindSafe) -> String {
-        let payload = catch_unwind(run).expect_err("a panic");
-        match payload.downcast::<String>() {
-            Ok(text) => *text,
-            Err(payload) => (*payload
-                .downcast::<&'static str>()
-                .expect("a panic with a message"))
-            .to_owned(),
+    /// The failure that `test`, a function `proptest!` made, panics with.
+    fn failure_of(test: fn()) -> String {
+        let mut failures = failures_of(test);
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        failures.remove(0).to_string()
+    }
+
+    /// The same for a test that is to panic with it, and so may not panic here: an assertion's
+    /// message would hold the report, which is the text `#[should_panic]` looks for. A test
+    /// with no failure, or more than one, gives a text that no panic has.
+    fn the_one_failure_of(test: fn()) -> String {
+        match failures_of(test).as_slice() {
+            [failure] => failure.to_string(),
+            failures => format!("{} failures, not one", failures.len()),
         }
     }
 
     #[test]
     fn a_false_property_is_reported_with_its_inputs() {
-        let text = panic_of(a_false_property);
+        let text = failure_of(a_false_property);
         let after = text.strip_prefix("Test failed: ").expect(&text);
         let value: u8 = after.split(' ').next().unwrap().parse().expect(&text);
         assert!(value >= 50, "{text}");
@@ -908,77 +960,206 @@ mod unwinding {
             .rsplit(' ')
             .next()
             .unwrap();
+        // The test's name starts with the crate's, which each build names itself.
         assert!(
-            text.contains("invariants::unwinding::a_false_property failed in case "),
+            text.contains(concat!(
+                "\n",
+                module_path!(),
+                "::a_false_property failed in case "
+            )),
+            "{text}"
+        );
+        assert!(
+            text.contains("::failures::a_false_property failed in case "),
             "{text}"
         );
         assert!(text.contains("(seed 0x"), "{text}");
         let inputs = format!("(value, name) = {:#?}", (value, name.to_owned()));
         assert!(text.ends_with(&inputs), "{text}\nlacks\n{inputs}");
-        // The same panic again: nothing but the name seeds the test.
-        assert_eq!(panic_of(a_false_property), text);
+        // The same failure again: nothing but the name seeds the test.
+        assert_eq!(failure_of(a_false_property), text);
+    }
+
+    /// The function itself, outside `failures_of`: it panics, with the report read above and
+    /// no more.
+    #[test]
+    #[should_panic(expected = "::failures::a_false_property failed in case ")]
+    fn a_false_property_panics_with_its_report() {
+        the_panic_is(&the_one_failure_of(a_false_property));
+        a_false_property();
+    }
+
+    /// The name [`a_fixed_failure`] runs under: the seed's source, so the report is the same in
+    /// every build.
+    const FIXED: &str = "invariants::a_fixed_failure";
+
+    /// A test whose first case fails, as `proptest!` would have made it: every part of its
+    /// report but the seed is fixed text.
+    fn a_fixed_failure() {
+        run(
+            &Config::with_cases(3),
+            FIXED,
+            "value",
+            &(Just(7_u8),),
+            |(_value,)| Err(TestCaseError::fail("no")),
+        );
     }
 
     #[test]
-    fn a_regular_expression_outside_the_subset_is_refused() {
-        for regex in [
-            ".", "a*", "a+", "a{2,}", "[^a]", "\\d", "\\w+", "\\pL", "\\PL", "^a", "a$", "(?i)a",
-            "a{1,2}?", "a??", "[a-[b]]", "[z-a]", "a{3,2}", "(a", "a)", "[a", "a{x}", "[]", "a\\",
-            "\\n", "[\\n]", "{2}", "a|*",
-        ] {
-            let text = panic_of(move || {
-                let _ = regex.generate(&mut TestRng::seeded(0));
-            });
-            assert!(
-                text.starts_with("proptest shim: the regular expression"),
-                "{regex}: {text}"
-            );
-            assert!(text.contains(&format!("{regex:?}")), "{regex}: {text}");
+    fn what_failures_of_keeps_is_the_whole_report() {
+        // The first case draws from the seed itself.
+        let seed = seed_of(FIXED, std::env::var("PROPTEST_RNG_SEED").ok().as_deref());
+        let report = format!(
+            "Test failed: no.\ninvariants::a_fixed_failure failed in case 1 (seed {seed:#018x}, \
+             the case's own {seed:#018x}), after 0 passed.\nInputs, as drawn and not shrunk:\n\
+             (value) = (\n    7,\n)"
+        );
+        assert_eq!(failure_of(a_fixed_failure), report);
+
+        // Each failure is kept, in order; a test that passes leaves none, and so does nothing.
+        let texts: Vec<String> = failures_of(|| {
+            a_fixed_failure();
+            a_true_property();
+            a_false_property();
+        })
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+        assert_eq!(texts, [report, failure_of(a_false_property)]);
+        assert_eq!(failures_of(a_true_property), Vec::new());
+
+        // One call inside another keeps its own, and the outer one goes on keeping after it.
+        let outer = failures_of(|| {
+            a_fixed_failure();
+            assert_eq!(failures_of(a_fixed_failure).len(), 1);
+            a_fixed_failure();
+        });
+        assert_eq!(outer.len(), 2);
+    }
+
+    /// The panic is the report that `failures_of` keeps, to the letter: here its start, up to
+    /// the seed, which `PROPTEST_RNG_SEED` changes.
+    #[test]
+    #[should_panic(
+        expected = "Test failed: no.\ninvariants::a_fixed_failure failed in case 1 (seed 0x"
+    )]
+    fn a_failure_panics_with_the_start_of_its_report() {
+        the_panic_is(&the_one_failure_of(a_fixed_failure));
+        a_fixed_failure();
+    }
+
+    /// And its end, from the seed on.
+    #[test]
+    #[should_panic(
+        expected = "), after 0 passed.\nInputs, as drawn and not shrunk:\n(value) = (\n    7,\n)"
+    )]
+    fn a_failure_panics_with_the_end_of_its_report() {
+        the_panic_is(&the_one_failure_of(a_fixed_failure));
+        a_fixed_failure();
+    }
+
+    /// A test of each `name: call => "message"`: the call panics, with that message and no
+    /// more.
+    macro_rules! refused {
+        ($($name:ident: $call:expr => $message:literal;)+) => {
+            $(
+                #[test]
+                #[should_panic(expected = $message)]
+                fn $name() {
+                    the_panic_is($message);
+                    let _ = $call;
+                }
+            )+
+        };
+    }
+
+    /// A regular expression outside the subset is refused, with what it has and where.
+    mod a_regular_expression_with {
+        use super::*;
+
+        refused! {
+            any_character: ".".generate(&mut TestRng::seeded(0)) =>
+                "proptest shim: the regular expression \".\" has `.` where a character is read at character 1, which this shim does not generate (see the module's documentation)";
+            a_star: "a*".generate(&mut TestRng::seeded(0)) =>
+                "proptest shim: the regular expression \"a*\" has a repetition with no upper bound at character 2, which this shim does not generate (see the module's documentation)";
+            a_plus: "a+".generate(&mut TestRng::seeded(0)) =>
+                "proptest shim: the regular expression \"a+\" has a repetition with no upper bound at character 2, which this shim does not generate (see the module's documentation)";
+            a_count_with_no_most: "a{2,}".generate(&mut TestRng::seeded(0)) =>
+                "proptest shim: the regular expression \"a{2,}\" has a repetition with no upper bound at character 5, which this shim does not generate (see the module's documentation)";
+            a_negated_class: "[^a]".generate(&mut TestRng::seeded(0)) =>
+                "proptest shim: the regular expression \"[^a]\" has a negated class at character 2, which this shim does not generate (see the module's documentation)";
+            a_digit_escape: "\\d".generate(&mut TestRng::seeded(0)) =>
+                "proptest shim: the regular expression \"\\\\d\" has a `\\` escape other than `\\PC` and punctuation at character 2, which this shim does not generate (see the module's documentation)";
+            a_word_escape: "\\w+".generate(&mut TestRng::seeded(0)) =>
+                "proptest shim: the regular expression \"\\\\w+\" has a `\\` escape other than `\\PC` and punctuation at character 2, which this shim does not generate (see the module's documentation)";
+            a_property_class: "\\pL".generate(&mut TestRng::seeded(0)) =>
+                "proptest shim: the regular expression \"\\\\pL\" has a `\\` escape other than `\\PC` and punctuation at character 2, which this shim does not generate (see the module's documentation)";
+            a_negated_property_class: "\\PL".generate(&mut TestRng::seeded(0)) =>
+                "proptest shim: the regular expression \"\\\\PL\" has a `\\P` class other than `\\PC` at character 3, which this shim does not generate (see the module's documentation)";
+            an_anchor_at_the_start: "^a".generate(&mut TestRng::seeded(0)) =>
+                "proptest shim: the regular expression \"^a\" has `^` where a character is read at character 1, which this shim does not generate (see the module's documentation)";
+            an_anchor_at_the_end: "a$".generate(&mut TestRng::seeded(0)) =>
+                "proptest shim: the regular expression \"a$\" has `$` where a character is read at character 2, which this shim does not generate (see the module's documentation)";
+            a_flag_group: "(?i)a".generate(&mut TestRng::seeded(0)) =>
+                "proptest shim: the regular expression \"(?i)a\" has a group that starts with `?` at character 2, which this shim does not generate (see the module's documentation)";
+            a_lazy_count: "a{1,2}?".generate(&mut TestRng::seeded(0)) =>
+                "proptest shim: the regular expression \"a{1,2}?\" has a repetition of a repetition, or a lazy one at character 7, which this shim does not generate (see the module's documentation)";
+            a_lazy_option: "a??".generate(&mut TestRng::seeded(0)) =>
+                "proptest shim: the regular expression \"a??\" has a repetition of a repetition, or a lazy one at character 3, which this shim does not generate (see the module's documentation)";
+            a_class_in_a_class: "[a-[b]]".generate(&mut TestRng::seeded(0)) =>
+                "proptest shim: the regular expression \"[a-[b]]\" has a class inside a class at character 4, which this shim does not generate (see the module's documentation)";
+            a_range_out_of_order: "[z-a]".generate(&mut TestRng::seeded(0)) =>
+                "proptest shim: the regular expression \"[z-a]\" has a range whose ends are out of order at character 4, which this shim does not generate (see the module's documentation)";
+            a_count_out_of_order: "a{3,2}".generate(&mut TestRng::seeded(0)) =>
+                "proptest shim: the regular expression \"a{3,2}\" has a count whose bounds are out of order at character 6, which this shim does not generate (see the module's documentation)";
+            an_open_group: "(a".generate(&mut TestRng::seeded(0)) =>
+                "proptest shim: the regular expression \"(a\" has a group with no `)` at character 2, which this shim does not generate (see the module's documentation)";
+            a_close_with_no_group: "a)".generate(&mut TestRng::seeded(0)) =>
+                "proptest shim: the regular expression \"a)\" has a `)` with no group at character 2, which this shim does not generate (see the module's documentation)";
+            an_open_class: "[a".generate(&mut TestRng::seeded(0)) =>
+                "proptest shim: the regular expression \"[a\" has a class with no `]` at character 2, which this shim does not generate (see the module's documentation)";
+            a_count_that_is_no_number: "a{x}".generate(&mut TestRng::seeded(0)) =>
+                "proptest shim: the regular expression \"a{x}\" has a count that is no number at character 2, which this shim does not generate (see the module's documentation)";
+            an_empty_class: "[]".generate(&mut TestRng::seeded(0)) =>
+                "proptest shim: the regular expression \"[]\" has an empty class at character 2, which this shim does not generate (see the module's documentation)";
+            a_backslash_at_the_end: "a\\".generate(&mut TestRng::seeded(0)) =>
+                "proptest shim: the regular expression \"a\\\\\" has a `\\` escape other than `\\PC` and punctuation at character 2, which this shim does not generate (see the module's documentation)";
+            a_newline_escape: "\\n".generate(&mut TestRng::seeded(0)) =>
+                "proptest shim: the regular expression \"\\\\n\" has a `\\` escape other than `\\PC` and punctuation at character 2, which this shim does not generate (see the module's documentation)";
+            a_newline_escape_in_a_class: "[\\n]".generate(&mut TestRng::seeded(0)) =>
+                "proptest shim: the regular expression \"[\\\\n]\" has a `\\` escape other than punctuation, in a class at character 3, which this shim does not generate (see the module's documentation)";
+            a_count_of_nothing: "{2}".generate(&mut TestRng::seeded(0)) =>
+                "proptest shim: the regular expression \"{2}\" has `{` where a character is read at character 1, which this shim does not generate (see the module's documentation)";
+            a_star_of_nothing: "a|*".generate(&mut TestRng::seeded(0)) =>
+                "proptest shim: the regular expression \"a|*\" has `*` where a character is read at character 3, which this shim does not generate (see the module's documentation)";
         }
     }
 
-    #[test]
-    fn what_cannot_be_drawn_is_refused() {
-        let refused = |run: fn(), what: &str| {
-            let text = panic_of(run);
-            assert!(
-                text.starts_with("proptest shim: ") && text.contains(what),
-                "{text}"
-            );
-        };
-        refused(
-            || drop((5..5_u8).generate(&mut TestRng::seeded(0))),
-            "is empty",
-        );
-        refused(
-            || drop(RangeInclusive::new(5, 4_i32).generate(&mut TestRng::seeded(0))),
-            "is empty",
-        );
-        refused(|| drop(vec(Just(String::new()), 3..3)), "is empty");
-        refused(
-            || drop(select(Vec::<String>::new())),
-            "select needs a value",
-        );
-        refused(
-            || drop(subsequence(vec![String::new()], 1..3)),
-            "up to 2 of 1 values",
-        );
-        refused(
-            || drop(Union::<u8>::new_weighted(Vec::new())),
-            "a union needs",
-        );
-        refused(
-            || assert_eq!(cases_from_env(Some("many")), 0),
-            "PROPTEST_CASES",
-        );
-        refused(
-            || assert_eq!(seed_of("a", Some("x")), 0),
-            "PROPTEST_RNG_SEED",
-        );
-        refused(
-            || assert_eq!(Index::arbitrary(&mut TestRng::seeded(0)).index(0), 0),
-            "below 0",
-        );
-        refused(|| assert_eq!(TestRng::seeded(0).below(0), 0), "below 0");
+    /// What cannot be drawn is refused.
+    mod what_cannot_be_drawn {
+        use super::*;
+
+        refused! {
+            an_empty_range: (5..5_u8).generate(&mut TestRng::seeded(0)) =>
+                "proptest shim: the range 5..5 is empty";
+            an_empty_inclusive_range: RangeInclusive::new(5, 4_i32).generate(&mut TestRng::seeded(0)) =>
+                "proptest shim: the range 5..=4 is empty";
+            an_empty_size_range: vec(Just(String::new()), 3..3) =>
+                "proptest shim: the size range 3..3 is empty";
+            a_selection_of_nothing: select(Vec::<String>::new()) =>
+                "proptest shim: select needs a value to pick";
+            a_subsequence_longer_than_the_values: subsequence(vec![String::new()], 1..3) =>
+                "proptest shim: a subsequence of up to 2 of 1 values";
+            a_union_of_nothing: Union::<u8>::new_weighted(Vec::new()) =>
+                "proptest shim: a union needs a strategy of a weight above 0";
+            a_case_count_that_is_no_number: cases_from_env(Some("many")) =>
+                "proptest shim: PROPTEST_CASES holds \"many\", which is no case count";
+            a_seed_that_is_no_number: seed_of("a", Some("x")) =>
+                "proptest shim: PROPTEST_RNG_SEED holds \"x\", which is no seed";
+            an_index_below_0: Index::arbitrary(&mut TestRng::seeded(0)).index(0) =>
+                "proptest shim: no index is below 0";
+            a_number_below_0: TestRng::seeded(0).below(0) =>
+                "proptest shim: no number is below 0";
+        }
     }
 }

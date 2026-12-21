@@ -124,7 +124,8 @@ default: check
 # form and pins the names, so a file deleted or moved back to workspaces.json fails that test.
 # Then scripts/test-install.py runs the one-line installer against a fake release on 127.0.0.1,
 # offline, and checks that web/public/install.sh is the same file; scripts/test-packages.py packs
-# fake release archives with scripts/packages.py and reads the .deb and .rpm back, offline.
+# fake release archives with scripts/packages.py and reads the .deb and .rpm back, offline;
+# scripts/test-rattle-dist.py packs fake programs as `rattle-dist` does and reads the archive back.
 # Then scripts/bench-gate.py's selftest shows that the benchmark gate still finds what it is for,
 # scripts/repo-settings.py's that each rule over .github/repo-settings.json does, offline, and
 # scripts/golden-frozen.py's that the release cut's golden check (`golden-frozen`) still does.
@@ -173,6 +174,7 @@ check:
     python3 -I scripts/third-party-licenses.py --check
     python3 -I scripts/test-install.py
     python3 -I scripts/test-packages.py
+    python3 -I scripts/test-rattle-dist.py
     python3 -I scripts/check-docs.py selftest
     python3 -I scripts/check-docs.py
     python3 -I scripts/bench-gate.py selftest
@@ -532,6 +534,19 @@ check-compare:
 # Builds every crate with Rattle and runs every test over it (rattle/build.sh).
 rattle out="":
     bash rattle/build.sh {{out}}
+
+# RELEASE.md, "Releasing the Rattle build": `build` is the OUT of a `rattle/build.sh OUT` that
+# ended, built with `SWARMOPS_BUILD_CHANNEL=release` for a release's programs. The archive has
+# the name and the layout of the release workflow's x86-64 Linux archive, with its `.sha256`
+# beside it, and its THIRD-PARTY-LICENSES says first what this build needs to run (zstd's
+# library and the C library, the system's) and holds (Rattle's library and its notices, the
+# stand-ins), before the committed file. It reads RATTLE, as the build does, for Rattle's LICENSE
+# and NOTICE; the entries are dated at the checkout's commit, or at SOURCE_DATE_EPOCH. On x86-64
+# Linux it runs each packed program's `--version`. It publishes nothing.
+# Packs the programs of the Rattle build in `build` as a release archive into `dist`.
+rattle-dist build dist:
+    python3 -I scripts/rattle-dist.py {{ quote(build / "programs") }} {{ quote(dist) }} \
+        --rattle "${RATTLE:?set RATTLE to the rattle folder the build used}"
 
 # The files the comparison of rattle/expand with the derives holds (rattle/README.md, "Derives"):
 # each definition file with the real derives, and beside it the file swarmops-expand writes for
