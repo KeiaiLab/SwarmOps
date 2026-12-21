@@ -128,7 +128,7 @@ as the tests' own code and every crate below them are.
 | `swarmops-git` | yes | its 152 unit tests pass, those of `src/ondisk` among them, and `tests/` runs, the test hooks on: 348 tests, without the modules that hold the code to gix (`ondisk`, and the oracles of `support`) |
 | `swarmops-ops` | yes | its 635 unit tests and the 139 of `tests/` run, the test hooks on |
 | the benches of `swarmops-store`, `swarmops-repo` and `swarmops-ws` (`benches/`, 11 programs) | yes, over the `criterion` shim and the build as it ships | each runs once with `--test`, as `cargo test --benches` runs it: every benchmark's routine once (below) |
-| `swarmops-cli` | yes: the library, and the programs `swarmops` and `so` | its 198 unit tests pass, and `tests/`, the test hooks on, over the programs the build links: of 988 tests, 873 run (115 are slow ones kept out, `#[ignore]`) and pass, seven of them only with more time than 300 seconds (below) |
+| `swarmops-cli` | yes: the library, and the programs `swarmops` and `so` | its 198 unit tests pass, and `tests/`, the test hooks on, over the programs the build links: of 997 tests, 882 run (115 are slow ones kept out, `#[ignore]`) and pass |
 
 The tests run over a second build of the crates, the one with the `test-hooks` feature (`hooks` in
 `build.sh`), as they do under `cargo test --all-features`: the build as it ships is compiled and
@@ -148,13 +148,12 @@ tests of the two crates' `tests/all` in 0.22 seconds, in parallel under nextest 
 Rattle harness runs each test in a process of its own). Tests that sync what they write are
 bound by the disk more than by the code, and their times compare neither generators nor
 compilers: with the baseline generator, `counted_work::a_one_file_commit_counts_the_same` took
-119 seconds here and 2.7 under Cargo. With the baseline generator, seven tests of `swarmops-cli`
-passed alone, with an hour to end, and not in 300 seconds: four of `counted_work`,
-`format3_perf::deciles_resume_from_results_and_start_over_after_ten`
-and the two of `serve_lock`, which build their stores once under `SWARMOPS_BENCH_DIR`
-(`~/.local/state/swarmops-bench` unless set) and took 284 and 1,586 seconds there on a disk
-whose `fsync` is slow. Put `TMPDIR` and that folder on a fast disk, and give `TEST_SECONDS`
-accordingly. A test that runs children gives each a deadline, two minutes for most: on such a
+119 seconds here and 2.7 under Cargo. On that disk, whose `fsync` is slow, seven tests of `swarmops-cli` needed more than 300
+seconds with the baseline generator; on a disk that syncs quickly, at `-O3`, the 882 ran in
+205 seconds, in eight processes at a time. `TEST_JOBS` (1 unless set) runs a set's tests so,
+each process over every `TEST_JOBS`-th test of the list. Put `TMPDIR` and
+`SWARMOPS_BENCH_DIR` (`~/.local/state/swarmops-bench` unless set), where some tests build their
+stores once, on a fast disk, and give `TEST_SECONDS` accordingly. A test that runs children gives each a deadline, two minutes for most: on such a
 disk, set `SWARMOPS_TEST_TIME_SCALE` (a whole number, 1 unless set) to stretch them all, as a
 child of a crash sweep there once waited more than two minutes on the journal's commits.
 
@@ -167,7 +166,10 @@ the shim, a bench program also measures (`--bench`), lists (`--list`) and filter
 does; what it prints for a measurement is its own (the shim's table, above). Where it was tried, on a
 disk shared with other builds and slow to sync, the eleven ran 147 benchmarks and every one passed;
 they took from seconds to an hour, and `ws_commit`, which first commits its 50,000 files with every sync
-the product makes, nearly two hours, hence the default. A bench run under Cargo's
+the product makes, nearly two hours, hence the default. On a disk that syncs quickly, built at `-O3`, each took less
+than a minute. Measured (`--bench`) beside Cargo's release build on that host, the 108 benchmarks
+of `ancestry`, `remerge`, `index_lookup`, `read_snapshot` and `history` took 0.95 times as long
+as under Cargo, as a geometric mean, from 0.80 to 1.55 times. A bench run under Cargo's
 `--test` prints the same lines (`fsync_latency` and `remerge` were compared), but for the notice
 criterion gives when it finds no gnuplot.
 

@@ -39,7 +39,9 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
   `CODEGEN=dev` makes Rattle's dev build and `CODEGEN=baseline` the build as before. A set of
   tests' harness is compiled the same way as the tests it runs. The CPU-bound tests of
   `swarmops-core` and `swarmops-merge` run about five times as fast (1,294 ms to 238 ms and
-  2,799 ms to 560 ms).
+  2,799 ms to 560 ms). Its benches measured within 0.80 to 1.55 times the time of Cargo's
+  release build, 0.95 times as a geometric mean over 108 benchmarks. `TEST_JOBS=N` runs a set's
+  tests in N processes at a time.
 - `just rattle-expand-check` compares `swarmops-expand`, which writes out the derives of serde,
   schemars and clap for the Rattle build, with those derives (`rattle/expand/diff`, a workspace of
   its own): the expanded files it holds must be what the expander writes for their definitions

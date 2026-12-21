@@ -485,8 +485,39 @@ run_tests() {
   link "$tests" harness "${objects[@]}" "$tests/$name.object" "$tests/harness.object"
   # The harness is this build's own (rattle/harness.rs): a test may run it again as a child.
   # The second one is for tests with `io` clauses, and these crates have none.
-  bash "$RATTLE/bazel/run_tests.sh" "$tests/harness" "$tests/harness" "$tests/$name.test-list" "${TEST_SECONDS:-60}" |
-    grep -v '^ok ' | sed "s/^/    /"
+  run_list "$tests" "$tests/$name.test-list"
+}
+
+# run_list FOLDER LIST: runs the tests of LIST with FOLDER's harness, in TEST_JOBS processes at a
+# time (1 unless set), each over every TEST_JOBS-th line of the list; fails if any test fails.
+run_list() {
+  local folder=$1 list=$2 jobs=${TEST_JOBS:-1} k pids=() status=0 passed=0 failed=0 counts
+  case $jobs in
+    ('' | *[!0-9]* | 0*) echo "error: TEST_JOBS is $jobs, not a whole number from 1" >&2; exit 1 ;;
+  esac
+  if [ "$jobs" = 1 ]; then
+    bash "$RATTLE/bazel/run_tests.sh" "$folder/harness" "$folder/harness" "$list" "${TEST_SECONDS:-60}" |
+      grep -v '^ok ' | sed "s/^/    /"
+    return
+  fi
+  for ((k = 0; k < jobs; k++)); do
+    awk -v jobs="$jobs" -v k="$k" 'NR % jobs == k' "$list" >"$folder/list.$k"
+    if [ -s "$folder/list.$k" ]; then
+      bash "$RATTLE/bazel/run_tests.sh" "$folder/harness" "$folder/harness" "$folder/list.$k" \
+        "${TEST_SECONDS:-60}" >"$folder/run.$k" 2>&1 &
+      pids+=($!)
+    else
+      : >"$folder/run.$k"
+    fi
+  done
+  for k in "${pids[@]}"; do wait "$k" || status=1; done
+  for ((k = 0; k < jobs; k++)); do
+    grep -v '^ok \|^[0-9]* passed, [0-9]* failed$' "$folder/run.$k" | sed "s/^/    /" || true
+    counts=$(sed -n 's/^\([0-9]*\) passed, \([0-9]*\) failed$/\1 \2/p' "$folder/run.$k")
+    [ -z "$counts" ] || { passed=$((passed + ${counts% *})); failed=$((failed + ${counts#* })); }
+  done
+  echo "    $passed passed, $failed failed"
+  return $status
 }
 
 # The version of the workspace, which every crate of it has (`version.workspace = true`).
