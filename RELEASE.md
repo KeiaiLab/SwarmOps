@@ -174,9 +174,9 @@ such an archive depends on `libzstd1` beside `libc6`, and the `.rpm` requires
    - "Build swarmops and so" becomes `SWARMOPS_BUILD_CHANNEL=release RATTLE=… CRATES=… bash
      rattle/build.sh "$OUT"`. That script also runs every test and bench: 12 minutes on
      32 cores with a disk that syncs quickly (`TEST_JOBS=16`), more than an hour one test at a
-     time on a slow disk, against the job's `timeout-minutes: 30`: either the limit goes up, or `build.sh` gains a
-     way to stop after the programs are linked (the tables `tests`, `benches` and `hooks`
-     emptied build them in minutes);
+     time on a slow disk, against the job's `timeout-minutes: 30`: so the job builds with `PROGRAMS_ONLY=1`, which
+     stops once the programs are linked (85 seconds on those 32 cores), and the tests run as
+     `just rattle` does, in a job of their own or before the release;
    - "Smoke-test the binaries" reads `$OUT/programs` instead of cargo's target directory; its
      glibc check, its `--version` and its store test hold as they are (a Rattle build made
      with `SWARMOPS_BUILD_CHANNEL=release` ignored every `SWARMOPS_TEST_*` hook there);

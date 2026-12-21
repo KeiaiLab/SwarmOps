@@ -41,7 +41,7 @@ next release ([RELEASE.md](RELEASE.md)) moves them into a section of its own.
   `swarmops-core` and `swarmops-merge` run about five times as fast (1,294 ms to 238 ms and
   2,799 ms to 560 ms). Its benches measured within 0.80 to 1.55 times the time of Cargo's
   release build, 0.95 times as a geometric mean over 108 benchmarks. `TEST_JOBS=N` runs a set's
-  tests in N processes at a time.
+  tests in N processes at a time, and `PROGRAMS_ONLY=1` stops once the programs are linked.
 - `just rattle-expand-check` compares `swarmops-expand`, which writes out the derives of serde,
   schemars and clap for the Rattle build, with those derives (`rattle/expand/diff`, a workspace of
   its own): the expanded files it holds must be what the expander writes for their definitions

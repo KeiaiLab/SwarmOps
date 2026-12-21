@@ -25,7 +25,8 @@
 # SWARMOPS_BENCH_DIR, OUT/bench unless set.
 #
 # CODEGEN chooses how the crates' code is made: o3 (the default), dev or baseline (below, and
-# rattle/README.md).
+# rattle/README.md). PROGRAMS_ONLY=1 stops once the programs are linked, as a release needs:
+# no build with the test hooks, no tests, no benches.
 set -euo pipefail
 # A function that fails inside `$( )` stops the build too.
 shopt -s inherit_errexit
@@ -566,6 +567,13 @@ while read -r name root dependencies; do
   # shellcheck disable=SC2086  # The dependencies are words.
   compile_line "$out" "$name" "$root" $dependencies
 done < <(crates)
+
+if [ -n "${PROGRAMS_ONLY:-}" ]; then
+  echo "linking"
+  link_programs "$out"
+  echo "built with Rattle, with no proofs: $(crates | wc -l) crates, the programs alone"
+  exit 0
+fi
 
 echo "compiling with the test hooks"
 mkdir -p "$out/hooks"
