@@ -16,6 +16,7 @@ use std::cell::RefCell;
 use std::io::Read;
 use std::process;
 use std::sync::Once;
+use std::sync::OnceLock;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -23,6 +24,36 @@ use swarmops_process::{Command, Output, Stdio};
 
 /// How long a child may run.
 pub const CHILD_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// What stretches every deadline a child is given: `SWARMOPS_TEST_TIME_SCALE`, a whole number
+/// from 1, or 1 unset. A machine whose disk syncs slowly, or a build whose code runs slower, sets
+/// it, so that a child still working is not taken for a hung one; the deadlines stay what they
+/// are for, a bound on a child that hangs.
+pub fn time_scale() -> u32 {
+    static SCALE: OnceLock<u32> = OnceLock::new();
+    *SCALE.get_or_init(|| {
+        let Ok(value) = std::env::var("SWARMOPS_TEST_TIME_SCALE") else {
+            return 1;
+        };
+        match value.parse::<u32>() {
+            Ok(scale) if scale >= 1 => scale,
+            _ => panic!("SWARMOPS_TEST_TIME_SCALE is a whole number from 1, not {value:?}"),
+        }
+    })
+}
+
+/// `deadline`, as far from now again as [`time_scale`] says.
+fn stretched(deadline: Instant) -> Instant {
+    stretched_by(deadline, Instant::now(), time_scale())
+}
+
+/// `deadline`, seen from `now`, `scale` times as far.
+fn stretched_by(deadline: Instant, now: Instant, scale: u32) -> Instant {
+    if scale == 1 {
+        return deadline;
+    }
+    now + deadline.saturating_duration_since(now) * scale
+}
 
 /// The signal `swarmops_process::abort` raises: how a `SWARMOPS_TEST_CRASH_AT` crash ends.
 pub const SIGABRT: i32 = 6;
@@ -276,6 +307,7 @@ impl Child {
     /// reaped. What it printed and how it ended, and whether it was killed. A child is waited
     /// for once.
     pub fn finish(&mut self, deadline: Instant) -> (Output, bool) {
+        let deadline = stretched(deadline);
         let mut killed = false;
         let status = loop {
             if let Some(status) = self.child.try_wait().expect("look whether a child ended") {
@@ -453,5 +485,32 @@ mod tests {
         let (soft, hard) = core_limits();
         assert_eq!(soft, "1");
         assert_eq!(hard, hard_before);
+    }
+}
+
+#[cfg(test)]
+mod stretch_tests {
+    use std::time::{Duration, Instant};
+
+    use super::stretched_by;
+
+    #[test]
+    fn a_scale_stretches_what_is_left_of_a_deadline() {
+        let now = Instant::now();
+        let deadline = now + Duration::from_secs(120);
+        assert_eq!(stretched_by(deadline, now, 1), deadline, "1 leaves it");
+        assert_eq!(
+            stretched_by(deadline, now, 3),
+            now + Duration::from_secs(360),
+            "3 makes it three times as far"
+        );
+        let past = now
+            .checked_sub(Duration::from_secs(5))
+            .expect("a past instant");
+        assert_eq!(
+            stretched_by(past, now, 3),
+            now,
+            "a deadline gone stays gone"
+        );
     }
 }

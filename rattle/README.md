@@ -147,7 +147,9 @@ passed alone, with an hour to end, and not in 300 seconds: four of `counted_work
 and the two of `serve_lock`, which build their stores once under `SWARMOPS_BENCH_DIR`
 (`~/.local/state/swarmops-bench` unless set) and took 284 and 1,586 seconds there on a disk
 whose `fsync` is slow. Put `TMPDIR` and that folder on a fast disk, and give `TEST_SECONDS`
-accordingly.
+accordingly. A test that runs children gives each a deadline, two minutes for most: on such a
+disk, set `SWARMOPS_TEST_TIME_SCALE` (a whole number, 1 unless set) to stretch them all, as a
+child of a crash sweep there once waited more than two minutes on the journal's commits.
 
 The benches (`crates/*/benches`) are linked as `OUT/benches/NAME` over the build as it ships,
 with the `criterion` shim (`benches` in `build.sh`), and each runs once with `--test`, as
