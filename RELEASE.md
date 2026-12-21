@@ -172,8 +172,9 @@ such an archive depends on `libzstd1` beside `libc6`, and the `.rpm` requires
      needs no development package), a Rattle checkout pinned by commit with its `bootstrap.sh`
      run, and the crates' sources (`cargo vendor --versioned-dirs`, `--locked`) as `CRATES`;
    - "Build swarmops and so" becomes `SWARMOPS_BUILD_CHANNEL=release RATTLE=… CRATES=… bash
-     rattle/build.sh "$OUT"`. That script also runs every test and bench, more than an hour
-     against the job's `timeout-minutes: 30`: either the limit goes up, or `build.sh` gains a
+     rattle/build.sh "$OUT"`. That script also runs every test and bench: 12 minutes on
+     32 cores with a disk that syncs quickly (`TEST_JOBS=16`), more than an hour one test at a
+     time on a slow disk, against the job's `timeout-minutes: 30`: either the limit goes up, or `build.sh` gains a
      way to stop after the programs are linked (the tables `tests`, `benches` and `hooks`
      emptied build them in minutes);
    - "Smoke-test the binaries" reads `$OUT/programs` instead of cargo's target directory; its

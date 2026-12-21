@@ -150,7 +150,8 @@ bound by the disk more than by the code, and their times compare neither generat
 compilers: with the baseline generator, `counted_work::a_one_file_commit_counts_the_same` took
 119 seconds here and 2.7 under Cargo. On that disk, whose `fsync` is slow, seven tests of `swarmops-cli` needed more than 300
 seconds with the baseline generator; on a disk that syncs quickly, at `-O3`, the 882 ran in
-205 seconds, in eight processes at a time. `TEST_JOBS` (1 unless set) runs a set's tests so,
+205 seconds, in eight processes at a time, and the whole of `build.sh`, every crate, test and
+bench (4,219 tests), in 727 seconds on 32 cores with `TEST_JOBS=16`. `TEST_JOBS` (1 unless set) runs a set's tests so,
 each process over every `TEST_JOBS`-th test of the list. Put `TMPDIR` and
 `SWARMOPS_BENCH_DIR` (`~/.local/state/swarmops-bench` unless set), where some tests build their
 stores once, on a fast disk, and give `TEST_SECONDS` accordingly. A test that runs children gives each a deadline, two minutes for most: on such a

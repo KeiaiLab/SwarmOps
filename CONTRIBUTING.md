@@ -179,7 +179,8 @@ A change is done when `just check` passes on it. It runs, in order:
     ([rattle/README.md](rattle/README.md)) refuses, such as `std::process::Command` outside
     `swarmops-process` or a `catch_unwind`, past the uses that `rattle/guard-allowed.txt` lists,
     each kept for Cargo's build alone. A change that needs another adds it to that file, where a
-    reviewer sees it. The Rattle build itself is `just rattle` (x86-64 Linux, more than an hour),
+    reviewer sees it. The Rattle build itself is `just rattle` (x86-64 Linux; 12 minutes on 32 cores with a fast
+    disk and `TEST_JOBS=16`, more than an hour on a slow disk),
     the `manual` check `rattle`.
 
 The same gate starts through SwarmOps, using a build of a `stable` commit that holds
