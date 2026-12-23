@@ -345,3 +345,28 @@ fn factory_m30_11() {
     assert_eq!(selected[0]["name"], "docs");
     assert_eq!(selected[0]["state"], "run");
 }
+
+#[test]
+fn factory_m30_9() {
+    let tree = check_run::Tree::new(
+        "[check.labeled]\nargv = [\"true\"]\nlabels = [\"linux\", \"x86_64\"]\nsize = \"medium\"\n\
+         [check.plain]\nargv = [\"true\"]\n",
+    );
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_so"))
+        .current_dir(tree.tmp())
+        .args(["check", "plan", "--dir"])
+        .arg(tree.dir())
+        .args(["--changed", "src/lib.rs"])
+        .args(["--force-all"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let envelope: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let checks = envelope["result"]["checks"].as_array().unwrap();
+    assert_eq!(checks[0]["name"], serde_json::json!("labeled"));
+    assert_eq!(checks[0]["labels"], serde_json::json!(["linux", "x86_64"]));
+    assert_eq!(checks[0]["size_hint"], serde_json::json!("medium"));
+    assert_eq!(checks[1]["name"], serde_json::json!("plain"));
+    assert!(checks[1].get("labels").is_none());
+    assert!(checks[1].get("size_hint").is_none());
+}

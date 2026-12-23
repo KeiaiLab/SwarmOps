@@ -120,6 +120,11 @@ pub struct Check {
     pub group: Option<Group>,
     /// The line its table starts at; none for [`LEGACY_CHECK`].
     pub line: Option<u64>,
+    /// The runner labels the check requires, sorted bytewise; none when the file names none.
+    pub labels: Vec<String>,
+    /// The runner size hint the check asks for: `small`, `medium` or `large`. None when the
+    /// file names none.
+    pub size_hint: Option<String>,
 }
 
 /// A report a check declares: a file it leaves in its tree, read into findings once it has
@@ -202,6 +207,8 @@ impl Check {
         out.group = (self.group.as_ref())
             .map(|group| CheckGroupOut::new(group.name.clone(), group.scope, group.wait_s));
         out.line = self.line;
+        out.labels.clone_from(&self.labels);
+        out.size_hint.clone_from(&self.size_hint);
         out
     }
 
@@ -506,6 +513,8 @@ pub fn parse_legacy(bytes: &[u8]) -> Result<Option<Check>, Refusal> {
         always: false,
         group: None,
         line: None,
+        labels: Vec::new(),
+        size_hint: None,
     }))
 }
 
@@ -738,6 +747,8 @@ fn check_of(lines: &Lines, name: &str, at: u64, fields: &DeTable<'_>) -> Result<
     let mut needs = None;
     let mut always = None;
     let mut group = None;
+    let mut labels = None;
+    let mut size_hint = None;
     for (key, value) in in_file_order(fields) {
         let field: &str = key.get_ref();
         let path = dotted(&[CHECKS_KEY, name, field]);
@@ -768,6 +779,12 @@ fn check_of(lines: &Lines, name: &str, at: u64, fields: &DeTable<'_>) -> Result<
                 always = Some(always_of(value).map_err(|what| refused(what, value.span()))?);
             }
             "group" => group = Some(group_of(lines, name, at, value)?),
+            "labels" => {
+                labels = Some(labels_of(value).map_err(|(what, span)| refused(what, span))?);
+            }
+            "size" => {
+                size_hint = Some(size_of(value).map_err(|(what, span)| refused(what, span))?);
+            }
             _ => return Err(unknown_key(path, line(key.span()))),
         }
     }
@@ -790,6 +807,8 @@ fn check_of(lines: &Lines, name: &str, at: u64, fields: &DeTable<'_>) -> Result<
         always: always.unwrap_or(false),
         group,
         line: Some(at),
+        labels: labels.unwrap_or_default(),
+        size_hint,
     })
 }
 
@@ -1135,6 +1154,41 @@ fn needs_of(
     }
     needs.sort();
     Ok(needs)
+}
+
+/// `labels`' runner labels, sorted bytewise, or what is wrong with them and where.
+fn labels_of(
+    value: &Spanned<DeValue<'_>>,
+) -> Result<Vec<String>, (String, std::ops::Range<usize>)> {
+    let DeValue::Array(items) = value.get_ref() else {
+        let what = format!("{}, not an array of labels", shown(value.get_ref()));
+        return Err((what, value.span()));
+    };
+    let mut labels: Vec<String> = Vec::with_capacity(items.len());
+    for item in items {
+        let DeValue::String(text) = item.get_ref() else {
+            let what = format!("holds {}, not a string", shown(item.get_ref()));
+            return Err((what, item.span()));
+        };
+        labels.push(text.to_string());
+    }
+    labels.sort();
+    Ok(labels)
+}
+
+/// `size`'s runner size hint, or what is wrong with it.
+fn size_of(value: &Spanned<DeValue<'_>>) -> Result<String, (String, std::ops::Range<usize>)> {
+    let DeValue::String(text) = value.get_ref() else {
+        let what = format!("{}, not a string", shown(value.get_ref()));
+        return Err((what, value.span()));
+    };
+    match text.as_ref() {
+        "small" | "medium" | "large" => Ok(text.to_string()),
+        other => {
+            let what = format!("{}, not a size hint: small, medium or large", quoted(other));
+            Err((what, value.span()))
+        }
+    }
 }
 
 /// `always`' truth, or what is wrong with it.

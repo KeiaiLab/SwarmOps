@@ -220,6 +220,13 @@ pub struct CheckOut {
     /// `default` read from `.swarmops/workspaces.json`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<u64>,
+    /// The runner labels the check requires. Omitted when it requires none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<String>,
+    /// The runner size hint the check asks for: `small`, `medium` or `large`. Omitted when the
+    /// check names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_hint: Option<String>,
 }
 
 impl CheckOut {
@@ -245,6 +252,8 @@ impl CheckOut {
             always: false,
             group: None,
             line: None,
+            labels: Vec::new(),
+            size_hint: None,
         }
     }
 }
@@ -525,6 +534,13 @@ pub struct CheckPlanCheckOut {
     /// The check that needs it, when that is the reason it runs. Omitted otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub needed_by: Option<String>,
+    /// The runner labels the check requires. Omitted when it requires none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<String>,
+    /// The runner size hint the check asks for: `small`, `medium` or `large`. Omitted when the
+    /// check names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_hint: Option<String>,
 }
 
 impl CheckPlanCheckOut {
@@ -543,6 +559,8 @@ impl CheckPlanCheckOut {
             stages: default_stages(),
             needs: Vec::new(),
             needed_by: None,
+            labels: Vec::new(),
+            size_hint: None,
         }
     }
 }

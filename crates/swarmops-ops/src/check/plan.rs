@@ -289,6 +289,8 @@ pub fn decide(
             let mut out = CheckPlanCheckOut::new(check.name.clone(), mark, why, digest);
             out.stages.clone_from(&check.stages);
             out.needs.clone_from(&check.needs);
+            out.labels.clone_from(&check.labels);
+            out.size_hint.clone_from(&check.size_hint);
             out
         })
         .collect();
